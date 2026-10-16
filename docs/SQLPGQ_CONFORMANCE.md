@@ -41,7 +41,7 @@ grammar, rejected by the binder with a clear error), **no**.
 | **G040** | Vertex pattern | yes | Anonymous `()` binds to the only vertex table; with several vertex tables a label is required |
 | **G042** | Basic full edge patterns `-[]->`, `<-[]-`, `-[]-` | yes | Anonymous `-[]->` binds to the only edge table that connects its endpoints in that direction |
 | G043 | Complete full edge patterns `<-[]->`, `~[]~`, `<~[]~`, `~[]~>` | partial | `<-[]->` only |
-| G044, G045 | Abbreviated edge patterns `->`, `<-`, `-`, `<->` | no | |
+| G044, G045 | Abbreviated edge patterns `->`, `<-`, `-`, `<->` | yes | Anonymous edges; `~` undirected spellings are not accepted (no undirected edge tables) |
 | G046, G047 | Relaxed topological consistency | no | |
 | **G070** | Label disjunction `\|` | no | mandatory |
 | G071, G072, G074, G075 | Label `&`, `!`, `%`, parentheses | no | |
@@ -79,5 +79,6 @@ grammar, rejected by the binder with a clear error), **no**.
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
 
+- Abbreviated edge patterns `->`, `<-`, `-` and `<->`, with quantifiers (10.6, G044, G045). Adds `G044_abbreviated_edges.test`.
 - Anonymous vertex and edge patterns `()`, `(:L)`, `-[]->`, `-[:L]->` (10.6, G040, G042; issue #195). The label of an anonymous element is inferred when exactly one table fits; otherwise the binder names the candidates. Adds `G040_anonymous_elements.test`.
 - Added this document and the `test/sql/conformance/` layout.
