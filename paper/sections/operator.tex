@@ -1,22 +1,11 @@
 \section{The Path-Finding Operator}
 \label{sec:operator}
 
-In DuckPGQ, a `MATCH` clause is rewritten into a relational query. 
-The path pattern becomes a call to a scalar function which we will refer to as the marker.
-The rewrite sets the marker depending on the path function projected by the query. 
-Projecting `path\_length(p)` selects the `lengths` mode, projecting `vertices(p)`, `edges(p)` or `element\_id(p)` selects `paths`, and a destination without a filter selects `reach`. 
-The marker is in the select list as part of a subquery where the `FROM` clause is a cross join of the (source, destination) pairs and the edges of the graph or just the pairs if the edge table has a CSR index. 
-The marker function is never executed. 
-Instead, an optimizer rule changes the marker into a reference to the operator's output column and inserts a  logical operator beneath the projection with the two sides of the cross join forming the operator's children.
-The optimizer rule is applied before \duckdb's own optimizer.
-If the rule were applied after \duckdb's own optimizer rules, the cross join may be rewritten by join ordering or altered by the filter push-down, making it harder to recognize the input to the operator.
-
-
-% A path pattern in \sqlpgq asks, for a set of candidate (source, destination) pairs, whether a path of the allowed
-% length exists and how long it is, or which vertices and edges it uses. The path-finding operator evaluates this part of
-% the pattern. Filters on labels and on the source and destination vertices, the join back to the vertex tables and the
-% filter that the quantifier puts on the path length stay relational and are left to \duckdb's planner. The operator reads the candidate pairs and
-% the graph, either as the edge table, from which it builds a CSR on the fly, or as a persistent CSR index.
+A path pattern in \sqlpgq asks, for a set of candidate (source, destination) pairs, whether a path of the allowed
+length exists and how long it is, or which vertices and edges it uses. The path-finding operator evaluates this part of
+the pattern. Filters on labels and on the source and destination vertices, the join back to the vertex tables and the
+filter that the quantifier puts on the path length stay relational and are left to \duckdb's planner. The operator reads the candidate pairs and
+the graph, either as the edge table, from which it builds a CSR on the fly, or as a persistent CSR index.
 
 The operator answers in one of three modes. In the \texttt{lengths} mode it returns one hop count per candidate pair,
 and in the \texttt{paths} mode one list of vertices and edges per pair. The \texttt{reach} mode is for a pattern whose
@@ -29,18 +18,15 @@ evaluation of Section~\ref{sec:eval} (LDBC SNB \texttt{Person\_knows\_Person}, o
 \subsection{From \texttt{MATCH} to an operator}
 \label{sec:planner}
 
-\duckpgq rewrites \texttt{MATCH} into SQL, and the path pattern becomes a scalar function call in that SQL, which we refer to as
-the \emph{marker}. It takes the source and destination columns of the candidate pairs, the edges as a struct column of
-(source, destination) row ids, the vertex and edge counts, a constant key naming the graph, and the upper bound of the
-quantifier. Which function the marker calls depends on the mode. The rewrite asks for \texttt{lengths} when the query projects
-\texttt{path\_length(p)}, for \texttt{paths} when it projects \texttt{vertices(p)}, \texttt{edges(p)} or
-\texttt{element\_id(p)}, and for \texttt{reach} when the destination carries no condition. The marker is registered as a volatile scalar function so that no
-part of \duckdb folds or reorders it, and it is never executed. An optimizer extension runs before \duckdb's own
-optimizer, finds the projection that contains the marker, replaces the marker by a reference to the operator's output
-column, and places a logical path-finding operator beneath the projection, with the pairs as its first child and, when
-the CSR is built on the fly, the edges as its second. The rule runs on the binder's plan shape, before join
-reordering, because the two inputs are easy to identify there and hard to find after the optimizer has pushed filters
-into them.
+In DuckPGQ, a `MATCH` clause is rewritten into a relational query. 
+The path pattern becomes a call to a scalar function which we will refer to as the marker.
+The rewrite sets the marker depending on the path function projected by the query. 
+Projecting `path\_length(p)` selects the `lengths` mode, projecting `vertices(p)`, `edges(p)` or `element\_id(p)` selects `paths`, and a destination without a filter selects `reach`. 
+The marker is in the select list as part of a subquery where the `FROM` clause is a cross join of the (source, destination) pairs and the edges of the graph or just the pairs if the edge table has a CSR index. 
+The marker function is never executed. 
+Instead, an optimizer rule changes the marker into a reference to the operator's output column and inserts a  logical operator beneath the projection with the two sides of the cross join forming the operator's children.
+The optimizer rule is applied before \duckdb's own optimizer.
+If the rule were applied after \duckdb's own optimizer rules, the cross join may be rewritten by join ordering or altered by the filter push-down, making it harder to recognize the input to the operator.
 
 Three details of the rewrite matter for performance. First, the filters on the source and destination vertices are
 applied to each vertex set before the two are combined. A query with one source and a selective filter on the
