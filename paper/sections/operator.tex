@@ -1,54 +1,51 @@
 \section{The Path-Finding Operator}
 \label{sec:operator}
 
-A path pattern in \sqlpgq asks, for a set of candidate (source, destination) pairs, whether a path of the allowed
-length exists and how long it is, or which vertices and edges it uses. The path-finding operator evaluates this part of
-the pattern. Filters on labels and on the source and destination vertices, the join back to the vertex tables and the
-filter that the quantifier puts on the path length stay relational and are left to \duckdb's planner. The operator reads the candidate pairs and
-the graph, either as the edge table, from which it builds a CSR on the fly, or as a persistent CSR index.
-
-The operator answers in one of three modes. In the \texttt{lengths} mode it returns one hop count per candidate pair,
-and in the \texttt{paths} mode one list of vertices and edges per pair. The \texttt{reach} mode is for a pattern whose
-destination has no condition, such as every person reachable from a given one. Listing every vertex as a candidate
-destination would produce one pair per vertex. In the \texttt{reach} mode the operator therefore receives only the sources and
-returns each vertex a source reaches, with its distance, and the destinations are produced by the operator. It is opt-in through the setting \texttt{experimental\_path\_finding\_operator}; without it the
-rewrite emits the UDF calls of the CIDR design. Unless stated otherwise, the numbers in this section are from the
-evaluation of Section~\ref{sec:eval} (LDBC SNB \texttt{Person\_knows\_Person}, one m7a.8xlarge, 32 threads).
+A path pattern in \sqlpgq asks, for a set of (source, destination) pairs, whether a path of the allowed length exists and how long it is, or which vertices and edges it uses. 
+We introduce a path-finding operator that evaluates this part of the pattern. 
+Filters on labels and on the source and destination vertices, the join back to the vertex tables and the filter that the quantifier puts on the path length stay relational and are left to \duckdb's planner.
 
 \subsection{From \texttt{MATCH} to an operator}
 \label{sec:planner}
 
-In DuckPGQ, a `MATCH` clause is rewritten into a relational query. 
+In \duckpgq, a \texttt{MATCH} clause is rewritten into a relational query. 
 The path pattern becomes a call to a scalar function which we will refer to as the marker.
 The rewrite sets the marker depending on the path function projected by the query. 
-Projecting `path\_length(p)` selects the `lengths` mode, projecting `vertices(p)`, `edges(p)` or `element\_id(p)` selects `paths`, and a destination without a filter selects `reach`. 
-The marker is in the select list as part of a subquery where the `FROM` clause is a cross join of the (source, destination) pairs and the edges of the graph or just the pairs if the edge table has a CSR index. 
+The operator answers in one of three modes. 
+Projecting \texttt{path\_length(p)} selects the \texttt{lengths} mode, projecting \texttt{vertices(p)}, \texttt{edges(p)} or \texttt{element\_id(p)} selects \texttt{paths}, and a destination without a filter selects \texttt{reach}. 
+In the \texttt{lengths} mode the operator returns the length of the path per pair, and in the \texttt{paths} mode one list of alternating vertices and edges per pair. 
+In the \texttt{reach} mode the operator receives only the sources and returns each vertex a source reaches, with its path length. The destinations are produced by the operator. 
+
+The marker is in the select list as part of a subquery where the \texttt{FROM} clause is a cross join of the (source, destination) pairs and the edges of the graph or just the pairs if the edge table has a CSR index. 
 The marker function is never executed. 
-Instead, an optimizer rule changes the marker into a reference to the operator's output column and inserts a  logical operator beneath the projection with the two sides of the cross join forming the operator's children.
+Instead, an optimizer rule changes the marker into a reference to the operator's output column and inserts a logical operator beneath the projection with the two sides of the cross join forming the operator's children.
 The optimizer rule is applied before \duckdb's own optimizer.
 If the rule were applied after \duckdb's own optimizer rules, the cross join may be rewritten by join ordering or altered by the filter push-down, making it harder to recognize the input to the operator.
 
-Three details of the rewrite matter for performance. First, the filters on the source and destination vertices are
-applied to each vertex set before the two are combined. A query with one source and a selective filter on the
-destination therefore yields few candidate pairs, and the unfiltered cross product of the vertex tables is never
-formed.
-Second, the upper bound of the quantifier travels with the marker, so a search stops at that depth instead of
-exploring paths that a filter would discard afterwards. Third, when a CSR index exists for the edge table at bind
-time, the rewrite drops the edge input and passes the index name in the key. The operator then resolves the key to a
-snapshot (Section~\ref{sec:index}), and the pairs carry vertex keys instead of row ids, because the index identifies
-vertices by key.
+Three details for the rewrite are important to mention, both for performance and correctness. 
+First, a filter on the source or the destination is pushed down to reduce the number of resulting pairs. 
+This avoids the materialization of a full cross join between the source vertex table and the destination vertex table. 
+Second, if the path pattern holds an upper bound, this is passed on with the marker as an argument to ensure the search stops at that depth. 
+Third, if a persistent CSR index is present, the operator resolves the index to a snapshot and the pairs are vertex keys rather than row ids, because the index identifies the vertices by key. 
 
-In \duckdb's execution model the physical operator is a sink for the pipelines of its children and the source of
-the pipeline above it. Its first child produces the candidate pairs. When the CSR is built on the fly, a second
-child produces the edges, the join of the edge table with its two vertex tables, as (source row id, destination row
-id) pairs. Each of \duckdb's threads pushes vectors from these pipelines into a local state of its own; the pairs
-are appended to a column collection, and the edges are partitioned as they arrive (Section~\ref{sec:csr}). When the
-last vector has arrived, the operator's finalize step runs once. It translates the pairs to vertex ids, groups them by
-source, picks the traversal and the orientation (Section~\ref{sec:choice}), and schedules the events that build the
-CSR and traverse it (Sections~\ref{sec:traversals} and~\ref{sec:phases}). Once those events are done,
-\duckdb starts the pipeline that reads the operator as its source, and that pipeline emits the results in parallel
-(Section~\ref{sec:results}). The planner sees an operator with one or two children and a cardinality and plans the
-rest of the query around it. The rest of this section follows a query through these steps.
+In \duckdb's execution model the physical operator is a sink for the pipelines of its children and the source for the pipeline above it. 
+Vectors of the child operators are pushed into the operator. The pairs are collected, while the edges are partitioned as soon as they arrive (\autoref{sec:csr}). 
+During the finalize step, executed after the final vector has arrived, four things happen: (1) The pairs are translated to vertex ids, (2) pairs are grouped by source, (3) the traversal and orientation, starting the search from the source or the destination, are chosen (\autoref{sec:choice}), and (4) the events that build the CSR and traverse it are scheduled (\autoref{sec:traversals} and \autoref{sec:phases}).
+Once the events are finished, the next pipeline starts to read the results (\autoref{sec:results}). 
+From the perspective of \duckdb's query planner, the path finding operator is like any other operator with one or two children and a cardinality. 
+
+
+%In \duckdb's execution model the physical operator is a sink for the pipelines of its children and the source of
+%the pipeline above it. Its first child produces the candidate pairs. When the CSR is built on the fly, a second
+%child produces the edges, the join of the edge table with its two vertex tables, as (source row id, destination row
+%id) pairs. Each of \duckdb's threads pushes vectors from these pipelines into a local state of its own; the pairs
+%are appended to a column collection, and the edges are partitioned as they arrive (Section~\ref{sec:csr}). When the
+%last vector has arrived, the operator's finalize step runs once. It translates the pairs to vertex ids, groups them by
+%source, picks the traversal and the orientation (Section~\ref{sec:choice}), and schedules the events that build the
+%CSR and traverse it (Sections~\ref{sec:traversals} and~\ref{sec:phases}). Once those events are done,
+%\duckdb starts the pipeline that reads the operator as its source, and that pipeline emits the results in parallel
+%(Section~\ref{sec:results}). The planner sees an operator with one or two children and a cardinality and plans the
+%rest of the query around it. The rest of this section follows a query through these steps.
 
 \subsection{The partitioned CSR}
 \label{sec:csr}
