@@ -265,6 +265,87 @@ unique_ptr<CommonTableExpressionInfo> CreateDirectedCSRCTE(const shared_ptr<Prop
 	return DuckPGQSQL::ParseCTE(query.str());
 }
 
+string PathFindingSourceCountSQL(const PropertyGraphTable &edge_table) {
+	return CSRCountTableSQL(*edge_table.source_pg_table, "__pgq_source", edge_table.source_pk[0]);
+}
+
+string PathFindingVertexCountSQL(const PropertyGraphTable &edge_table) {
+	return "SELECT add((" + PathFindingSourceCountSQL(edge_table) + "), (" +
+	       CSRCountTableSQL(*edge_table.destination_pg_table, "__pgq_destination", edge_table.destination_pk[0]) + "))";
+}
+
+// The rowid of a destination vertex, moved behind the source vertices.
+static string HeterogeneousDestinationIdSQL(const PropertyGraphTable &edge_table, const string &binding) {
+	return "add(" + DuckPGQSQL::Column(string("rowid"), binding) + ", (" + PathFindingSourceCountSQL(edge_table) + "))";
+}
+
+unique_ptr<CommonTableExpressionInfo>
+CreateDirectedHeterogeneousCSRCTE(const shared_ptr<PropertyGraphTable> &edge_table, const string &prev_binding,
+                                  const string &edge_binding, const string &next_binding, int32_t csr_id) {
+	// Only the source vertices have outgoing edges; the destination vertices keep a degree of 0.
+	std::ostringstream vertex_query;
+	vertex_query << "SELECT sum(create_csr_vertex(" << csr_id << ", (" << PathFindingVertexCountSQL(*edge_table)
+	             << "), sub.dense_id, sub.cnt)) FROM (SELECT " << DuckPGQSQL::Column(string("rowid"), prev_binding)
+	             << " AS dense_id, count(" << DuckPGQSQL::Column(edge_table->source_fk[0], edge_table->table_name)
+	             << ") AS cnt FROM " << DuckPGQSQL::TableRef(*edge_table->source_pg_table, prev_binding)
+	             << " LEFT JOIN " << DuckPGQSQL::TableRef(*edge_table) << " ON "
+	             << DuckPGQSQL::Column(edge_table->source_fk[0], edge_table->table_name) << " = "
+	             << DuckPGQSQL::Column(edge_table->source_pk[0], prev_binding) << " GROUP BY dense_id) sub";
+
+	std::ostringstream query;
+	query << "SELECT create_csr_edge(" << csr_id << ", (" << PathFindingVertexCountSQL(*edge_table) << "), CAST(("
+	      << vertex_query.str() << ") AS BIGINT), (" << CSRCountEdgeTableSQL(*edge_table) << "), "
+	      << DuckPGQSQL::Column(string("rowid"), prev_binding) << ", "
+	      << HeterogeneousDestinationIdSQL(*edge_table, next_binding) << ", "
+	      << DuckPGQSQL::Column(string("rowid"), edge_binding) << ") AS temp FROM "
+	      << DuckPGQSQL::TableRef(*edge_table, edge_binding) << " INNER JOIN "
+	      << DuckPGQSQL::TableRef(*edge_table->source_pg_table, prev_binding) << " ON "
+	      << DuckPGQSQL::Column(edge_table->source_fk[0], edge_binding) << " = "
+	      << DuckPGQSQL::Column(edge_table->source_pk[0], prev_binding) << " INNER JOIN "
+	      << DuckPGQSQL::TableRef(*edge_table->destination_pg_table, next_binding) << " ON "
+	      << DuckPGQSQL::Column(edge_table->destination_fk[0], edge_binding) << " = "
+	      << DuckPGQSQL::Column(edge_table->destination_pk[0], next_binding);
+	return DuckPGQSQL::ParseCTE(query.str());
+}
+
+unique_ptr<CommonTableExpressionInfo>
+CreateUndirectedHeterogeneousCSRCTE(const shared_ptr<PropertyGraphTable> &edge_table,
+                                    const unique_ptr<SelectNode> &select_node, int32_t csr_id) {
+	const auto edges_cte = EdgesCTEName(csr_id);
+	if (select_node->cte_map.map.find(Identifier(edges_cte)) == select_node->cte_map.map.end()) {
+		std::ostringstream edges_query;
+		edges_query << "SELECT " << DuckPGQSQL::Column(string("rowid"), string("src_table")) << " AS src, "
+		            << HeterogeneousDestinationIdSQL(*edge_table, "dst_table") << " AS dst, "
+		            << DuckPGQSQL::Column(string("rowid"), edge_table->table_name) << " AS edges FROM "
+		            << DuckPGQSQL::TableRef(*edge_table) << " INNER JOIN "
+		            << DuckPGQSQL::TableRef(*edge_table->source_pg_table, string("src_table")) << " ON "
+		            << DuckPGQSQL::Column(edge_table->source_fk[0], edge_table->table_name) << " = "
+		            << DuckPGQSQL::Column(edge_table->source_pk[0], string("src_table")) << " INNER JOIN "
+		            << DuckPGQSQL::TableRef(*edge_table->destination_pg_table, string("dst_table")) << " ON "
+		            << DuckPGQSQL::Column(edge_table->destination_fk[0], edge_table->table_name) << " = "
+		            << DuckPGQSQL::Column(edge_table->destination_pk[0], string("dst_table"));
+		select_node->cte_map.map[Identifier(edges_cte)] = DuckPGQSQL::ParseCTE(edges_query.str());
+	}
+
+	// Every vertex of either table gets the number of distinct neighbours over both directions. The source and
+	// destination ranges do not overlap, so an edge and its reverse never coincide. Doubled like the edge count of
+	// CSRCountUndirectedEdgeTableSQL, which it is compared with.
+	std::ostringstream vertex_query;
+	vertex_query
+	    << "SELECT multiply(2, sum(create_csr_vertex(" << csr_id << ", (" << PathFindingVertexCountSQL(*edge_table)
+	    << "), sub.dense_id, sub.cnt))) FROM (SELECT src AS dense_id, count() AS cnt FROM (SELECT src, dst FROM "
+	    << edges_cte << " UNION SELECT dst AS src, src AS dst FROM " << edges_cte << ") GROUP BY src) sub";
+
+	std::ostringstream query;
+	query << "SELECT create_csr_edge(" << csr_id << ", (" << PathFindingVertexCountSQL(*edge_table) << "), CAST(("
+	      << vertex_query.str() << ") AS BIGINT), (" << CSRCountUndirectedEdgeTableSQL(csr_id)
+	      << "), src, dst, edge) AS temp FROM ("
+	      << "SELECT src, dst, any_value(edges) AS edge FROM ("
+	      << "SELECT src, dst, edges FROM " << edges_cte << " UNION ALL SELECT dst, src, edges FROM " << edges_cte
+	      << ") GROUP BY src, dst)";
+	return DuckPGQSQL::ParseCTE(query.str());
+}
+
 // Function to create a subquery for counting with CTE
 unique_ptr<SubqueryRef> CreateCountCTESubquery() {
 	return DuckPGQSQL::ParseSubqueryRef("SELECT multiply(0, count(csr_cte.temp)) AS temp FROM csr_cte", "__x");

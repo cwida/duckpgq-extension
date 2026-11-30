@@ -68,6 +68,19 @@ unique_ptr<CommonTableExpressionInfo> CreateDirectedCSRCTE(const shared_ptr<Prop
                                                            const string &prev_binding, const string &edge_binding,
                                                            const string &next_binding, int32_t csr_id = 0);
 
+// Path-finding over an edge table between two different vertex tables numbers the vertices of both tables in one
+// range: a source vertex keeps its rowid, a destination vertex gets count(source table) + its rowid.
+//! SELECT query for the number of source vertices (the offset of the destination vertices).
+string PathFindingSourceCountSQL(const PropertyGraphTable &edge_table);
+//! SELECT query for the number of vertices of the CSR: source plus destination vertices.
+string PathFindingVertexCountSQL(const PropertyGraphTable &edge_table);
+unique_ptr<CommonTableExpressionInfo>
+CreateDirectedHeterogeneousCSRCTE(const shared_ptr<PropertyGraphTable> &edge_table, const string &prev_binding,
+                                  const string &edge_binding, const string &next_binding, int32_t csr_id);
+unique_ptr<CommonTableExpressionInfo>
+CreateUndirectedHeterogeneousCSRCTE(const shared_ptr<PropertyGraphTable> &edge_table,
+                                    const unique_ptr<SelectNode> &select_node, int32_t csr_id);
+
 // Helper functions
 unique_ptr<CommonTableExpressionInfo> MakeEdgesCTE(const shared_ptr<PropertyGraphTable> &edge_table);
 unique_ptr<SubqueryExpression> CreateDirectedCSRVertexSubquery(const shared_ptr<PropertyGraphTable> &edge_table,

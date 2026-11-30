@@ -263,6 +263,8 @@ public:
 
 	static unique_ptr<ParsedExpression> AddPathQuantifierCondition(const string &prev_binding,
 	                                                               const string &next_binding,
+	                                                               const shared_ptr<PropertyGraphTable> &prev_table,
+	                                                               const shared_ptr<PropertyGraphTable> &next_table,
 	                                                               const shared_ptr<PropertyGraphTable> &edge_table,
 	                                                               const SubPath *subpath, const PathFindingCSR &csr);
 
@@ -285,6 +287,8 @@ public:
 
 	static void AddPathFinding(unique_ptr<SelectNode> &select_node, vector<unique_ptr<ParsedExpression>> &conditions,
 	                           const string &prev_binding, const string &edge_binding, const string &next_binding,
+	                           const shared_ptr<PropertyGraphTable> &prev_table,
+	                           const shared_ptr<PropertyGraphTable> &next_table,
 	                           const shared_ptr<PropertyGraphTable> &edge_table, CreatePropertyGraphInfo &pg_table,
 	                           SubPath *subpath, PGQMatchType edge_type, VertexJoinMap &vertex_joins,
 	                           PathFindingCSRs &csrs);
