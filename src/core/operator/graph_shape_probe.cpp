@@ -1,5 +1,8 @@
 #include "duckpgq/core/operator/graph_shape_probe.hpp"
 
+#include <algorithm>
+#include <chrono>
+
 namespace duckdb {
 
 namespace {
@@ -139,6 +142,71 @@ GraphShapeProbeResult GraphShapeProbe::Run(const SearchGraphSide &graph, idx_t v
 		}
 	}
 	return result;
+}
+
+GraphShapeStatistic GraphShapeProbe::RunSpread(const SearchGraphSide &graph, idx_t v_size) {
+	GraphShapeStatistic statistic;
+	statistic.level_limit = SPREAD_LEVEL_LIMIT;
+	if (v_size == 0 || graph.csrs.empty() || !graph.HasRowLookup()) {
+		return statistic;
+	}
+	auto start_time = std::chrono::steady_clock::now();
+	auto has_edge = [&](idx_t vertex) {
+		for (auto &csr : graph.csrs) {
+			uint32_t start_edges;
+			uint32_t end_edges;
+			if (csr && csr->GetRowEdges(NumericCast<uint32_t>(vertex), start_edges, end_edges) && end_edges > start_edges) {
+				return true;
+			}
+		}
+		return false;
+	};
+	DiscoveredSet discovered;
+	vector<uint32_t> frontier;
+	vector<uint32_t> next;
+	vector<idx_t> level_counts;
+	auto vertex_budget = std::min<idx_t>(VERTEX_BUDGET, std::max<idx_t>(MIN_VERTEX_BUDGET, v_size / 4));
+	auto probe_count = std::min<idx_t>(SPREAD_PROBES, v_size);
+	auto &result = statistic.result;
+	for (idx_t probe_idx = 0; probe_idx < probe_count; probe_idx++) {
+		// A vertex without an outgoing edge is exhausted at once and says nothing about the graph
+		auto vertex = probe_idx * v_size / probe_count;
+		auto scan_end = std::min<idx_t>(v_size, vertex + SPREAD_SCAN);
+		while (vertex < scan_end && !has_edge(vertex)) {
+			vertex++;
+		}
+		if (vertex >= scan_end) {
+			continue;
+		}
+		idx_t levels = 0;
+		idx_t discovered_count = 0;
+		auto outcome = ProbeSource(graph, NumericCast<uint32_t>(vertex), SPREAD_LEVEL_LIMIT, vertex_budget, discovered,
+		                           frontier, next, levels, discovered_count);
+		result.probes++;
+		result.max_levels = std::max(result.max_levels, levels);
+		level_counts.push_back(levels);
+		switch (outcome) {
+		case ProbeOutcome::DEEP:
+			result.deep++;
+			result.max_deep_discovered = std::max(result.max_deep_discovered, discovered_count);
+			break;
+		case ProbeOutcome::WIDE:
+			result.wide++;
+			break;
+		default:
+			result.exhausted++;
+			break;
+		}
+	}
+	result.planned = result.probes;
+	if (!level_counts.empty()) {
+		std::sort(level_counts.begin(), level_counts.end());
+		statistic.median_levels = level_counts[level_counts.size() / 2];
+		statistic.valid = true;
+	}
+	statistic.micros = NumericCast<idx_t>(
+	    std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start_time).count());
+	return statistic;
 }
 
 } // namespace duckdb

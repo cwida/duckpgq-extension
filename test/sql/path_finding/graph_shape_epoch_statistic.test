@@ -1,0 +1,177 @@
+# name: test/sql/path_finding/graph_shape_epoch_statistic.test
+# description: a CSR index keeps the shape of its graph with every epoch (64 bounded searches from vertices spread over the vertex ids, run when the epoch is created, folded or loaded) and the deep-graph rule of a query over the index reads it instead of probing from the query's sources; the per-query probe remains for the build route, for another level limit and behind experimental_path_finding_operator_deep_graph_epoch_statistic
+# group: [path_finding]
+
+require duckpgq
+
+load {TEST_DIR}/graph_shape_epoch_statistic.db
+
+statement ok
+SET experimental_path_finding_operator = true;
+
+# The choices below are those of a limit of 16 sources for every query shape
+statement ok
+SET experimental_path_finding_operator_few_sources_limit = 16;
+
+statement ok
+SET duckpgq_csr_index_fold_ratio = 1000;
+
+# ---- A directed ring of 600 vertices (deep) and a ring with chords of 1190 (a search discovers a quarter of the
+# vertices within a few levels: wide)
+statement ok
+CREATE TABLE rv AS SELECT range AS id FROM range(600);
+
+statement ok
+CREATE TABLE re AS SELECT id AS src, (id + 1) % 600 AS dst FROM rv;
+
+statement ok
+CREATE INDEX re_csr ON re USING CSR (src, dst);
+
+statement ok
+CREATE TABLE sv AS SELECT range AS id FROM range(1190);
+
+statement ok
+CREATE TABLE se AS SELECT id AS src, (id + 1) % 1190 AS dst FROM sv UNION ALL SELECT id, (id + 13) % 1190 FROM sv UNION ALL SELECT id, (id + 211) % 1190 FROM sv;
+
+statement ok
+CREATE INDEX se_csr ON se USING CSR (src, dst);
+
+# 40 sources x 5 destinations each
+statement ok
+CREATE TABLE ring_pairs AS SELECT s.id AS s, (s.id * 7 + d.k * 131 + 1) % 600 AS d FROM (SELECT id FROM rv WHERE id % 15 = 0) s, range(5) d(k);
+
+statement ok
+CREATE TABLE small_pairs AS SELECT s.id AS s, (s.id * 7 + d.k * 131 + 1) % 1190 AS d FROM (SELECT id FROM sv WHERE id % 29 = 0) s, range(5) d(k);
+
+# The lanes with the rule off: the reference
+statement ok
+SET experimental_path_finding_operator_deep_graph_levels = 0;
+
+statement ok
+CREATE TABLE ring_reference AS SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|graph_shape_epoch_statistic|main|re|re_csr') AS len FROM ring_pairs;
+
+statement ok
+CREATE TABLE small_reference AS SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|graph_shape_epoch_statistic|main|se|se_csr') AS len FROM small_pairs;
+
+statement ok
+RESET experimental_path_finding_operator_deep_graph_levels;
+
+# ---- The ring over its index: the epoch's statistic says deep (every one of the 64 searches), median 16 levels
+query I
+SELECT count(*) FROM (SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|graph_shape_epoch_statistic|main|re|re_csr') AS len FROM ring_pairs) q JOIN ring_reference r USING (s, d) WHERE q.len IS DISTINCT FROM r.len;
+----
+0
+
+query I
+SELECT s LIKE '%shape_probe=deep%' AND s LIKE '%shape_probe_source=epoch%' AND s LIKE '%shape_probe_outcomes=deep:64/wide:0/exhausted:0%' AND s LIKE '%shape_probe_median_levels=16%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# ---- The ring with chords: not deep, the lanes
+query I
+SELECT count(*) FROM (SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|graph_shape_epoch_statistic|main|se|se_csr') AS len FROM small_pairs) q JOIN small_reference r USING (s, d) WHERE q.len IS DISTINCT FROM r.len;
+----
+0
+
+query I
+SELECT s LIKE '%shape_probe=not_deep%' AND s LIKE '%shape_probe_source=epoch%' AND s LIKE '%shape_probe_outcomes=deep:0/wide:64/exhausted:0%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# ---- The setting chooses the per-query probe: three of the query's sources, decided by the first two
+statement ok
+SET experimental_path_finding_operator_deep_graph_epoch_statistic = false;
+
+query I
+SELECT count(*) FROM (SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|graph_shape_epoch_statistic|main|re|re_csr') AS len FROM ring_pairs) q JOIN ring_reference r USING (s, d) WHERE q.len IS DISTINCT FROM r.len;
+----
+0
+
+query I
+SELECT s LIKE '%shape_probe=deep%' AND s LIKE '%shape_probe_source=query%' AND s LIKE '%shape_probe_outcomes=deep:2/wide:0/exhausted:0%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+RESET experimental_path_finding_operator_deep_graph_epoch_statistic;
+
+# ---- Another level limit than the statistic's: the per-query probe
+statement ok
+SET experimental_path_finding_operator_deep_graph_levels = 8;
+
+query I
+SELECT count(*) FROM (SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|graph_shape_epoch_statistic|main|re|re_csr') AS len FROM ring_pairs) q JOIN ring_reference r USING (s, d) WHERE q.len IS DISTINCT FROM r.len;
+----
+0
+
+query I
+SELECT s LIKE '%shape_probe=deep%' AND s LIKE '%shape_probe_source=query%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+RESET experimental_path_finding_operator_deep_graph_levels;
+
+# ---- The build route has no epoch: the per-query probe
+query I
+SELECT count(*) FROM (SELECT s, d, iterativelengthoperator(s, d, struct_pack(src := src, dst := dst), 600::BIGINT, 600::BIGINT, 'graph:ring') AS len FROM ring_pairs, re) q JOIN ring_reference r USING (s, d) WHERE q.len IS DISTINCT FROM r.len;
+----
+0
+
+query I
+SELECT s LIKE '%shape_probe=deep%' AND s LIKE '%shape_probe_source=query%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# ---- A fold builds a new epoch with its own statistic: chords on the ring make it wide
+statement ok
+INSERT INTO re SELECT id, (id + 37) % 600 FROM rv UNION ALL SELECT id, (id + 211) % 600 FROM rv;
+
+# Before the fold the statistic is still that of the epoch (the chords are in the overlay)
+query I
+SELECT count(len) FROM (SELECT iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|graph_shape_epoch_statistic|main|re|re_csr') AS len FROM ring_pairs);
+----
+200
+
+query I
+SELECT s LIKE '%shape_probe=deep%' AND s LIKE '%shape_probe_source=epoch%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+CREATE TABLE chord_reference AS SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|graph_shape_epoch_statistic|main|re|re_csr') AS len FROM ring_pairs;
+
+statement ok
+SELECT duckpgq_csr_index_fold('re', 're_csr');
+
+query I
+SELECT count(*) FROM (SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|graph_shape_epoch_statistic|main|re|re_csr') AS len FROM ring_pairs) q JOIN chord_reference r USING (s, d) WHERE q.len IS DISTINCT FROM r.len;
+----
+0
+
+query I
+SELECT s LIKE '%shape_probe=not_deep%' AND s LIKE '%shape_probe_source=epoch%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# ---- After a restart the loaded epoch has its statistic again (it is not stored)
+statement ok
+CHECKPOINT;
+
+restart
+
+statement ok
+SET experimental_path_finding_operator = true;
+
+statement ok
+SET experimental_path_finding_operator_few_sources_limit = 16;
+
+query I
+SELECT count(*) FROM (SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|graph_shape_epoch_statistic|main|se|se_csr') AS len FROM small_pairs) q JOIN small_reference r USING (s, d) WHERE q.len IS DISTINCT FROM r.len;
+----
+0
+
+query I
+SELECT s LIKE '%shape_probe=not_deep%' AND s LIKE '%shape_probe_source=epoch%' AND s LIKE '%shape_probe_outcomes=deep:0/wide:64/exhausted:0%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
