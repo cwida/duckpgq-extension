@@ -7,7 +7,10 @@ require duckpgq
 statement ok
 SET experimental_path_finding_operator = true;
 
-# The lanes for every source count above the limit, whatever the graph looks like
+# The lanes for every query with more than one source, whatever its shape and whatever the graph looks like
+statement ok
+SET experimental_path_finding_operator_few_sources_limit = 0;
+
 statement ok
 SET experimental_path_finding_operator_deep_graph_levels = 0;
 

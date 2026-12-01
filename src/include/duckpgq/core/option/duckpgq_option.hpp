@@ -41,6 +41,9 @@ bool GetPathFindingTargetEarlyTermination(ClientContext &context);
 bool GetPathFindingBidirectionalPair(ClientContext &context);
 int32_t GetPathFindingSparseFrontierDivisor(ClientContext &context);
 int32_t GetPathFindingFewSourcesLimit(ClientContext &context);
+int32_t GetPathFindingFewSourcesLimitPairs(ClientContext &context);
+int32_t GetPathFindingFewSourcesLimitLengths(ClientContext &context);
+int32_t GetPathFindingFewSourcesLimitReach(ClientContext &context);
 //! Level limit of the graph shape probe (GraphShapeProbe); 0 = no probe
 int32_t GetPathFindingDeepGraphLevels(ClientContext &context);
 //! Most CSR partitions for which a deep graph is searched source by source; 0 = no limit
