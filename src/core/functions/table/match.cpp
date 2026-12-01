@@ -429,6 +429,29 @@ static bool PGQSameVertexTable(const shared_ptr<PropertyGraphTable> &reference,
 	return reference && reference->SameTableIdentity(*table);
 }
 
+// The number of vertices of the path-finding CSR of edge_table, as a SELECT query. See PathFindingVertexCountSQL for
+// an edge table between two different vertex tables.
+static string PGQPathFindingVertexCount(const PropertyGraphTable &edge_table, const string &binding) {
+	if (IsSameGraphVertexReference(edge_table)) {
+		return DuckPGQSQLCountTable(*edge_table.source_pg_table, binding, edge_table.source_pk[0]);
+	}
+	return PathFindingVertexCountSQL(edge_table);
+}
+
+// The id in the path-finding CSR of edge_table of the vertex bound to binding, a row of vertex_table.
+static string PGQPathFindingVertexId(const PropertyGraphTable &edge_table,
+                                     const shared_ptr<PropertyGraphTable> &vertex_table, const string &binding) {
+	auto rowid = DuckPGQSQL::Column(string("rowid"), binding);
+	if (IsSameGraphVertexReference(edge_table) || PGQSameVertexTable(edge_table.source_pg_table, vertex_table)) {
+		return rowid;
+	}
+	if (PGQSameVertexTable(edge_table.destination_pg_table, vertex_table)) {
+		return "add(" + rowid + ", (" + PathFindingSourceCountSQL(edge_table) + "))";
+	}
+	throw BinderException("Vertex table %s is neither the source nor the destination of edge table %s",
+	                      vertex_table->table_name.GetIdentifierName(), edge_table.table_name.GetIdentifierName());
+}
+
 // A named element whose variable is a registered label keeps the historical DuckPGQ reading (a) == (a:a).
 static bool PGQVariableIsLabel(const PathElement &element, const CreatePropertyGraphInfo &pg_table) {
 	return !element.anonymous && pg_table.label_map.find(element.variable_binding) != pg_table.label_map.end();
@@ -641,7 +664,12 @@ PathFindingCSR &PGQMatchFunction::GetPathFindingCSR(PathFindingCSRs &csrs, uniqu
 	csr.cte_name = "cte" + std::to_string(local_index + 1);
 	csr.count_alias = local_index == 0 ? string("__x") : "__x" + std::to_string(local_index);
 	unique_ptr<CommonTableExpressionInfo> cte;
-	if (directed) {
+	if (!IsSameGraphVertexReference(*edge_table)) {
+		// One vertex numbering over both vertex tables, see PathFindingVertexCountSQL.
+		cte = directed
+		          ? CreateDirectedHeterogeneousCSRCTE(edge_table, src_binding, edge_binding, dst_binding, csr.csr_id)
+		          : CreateUndirectedHeterogeneousCSRCTE(edge_table, select_node, csr.csr_id);
+	} else if (directed) {
 		cte = CreateDirectedCSRCTE(edge_table, src_binding, edge_binding, dst_binding, csr.csr_id);
 	} else {
 		// Adds the edges CTE it reads from to select_node first, so that it precedes this CTE.
@@ -778,29 +806,48 @@ PGQMatchFunction::GenerateShortestPathCTE(CreatePropertyGraphInfo &pg_table, Sub
 	// AddPathQuantifierCondition (iterativelengthbounded, which builds no path) drops the pairs without such a walk
 	// first, so the path is built once, for the pairs that remain.
 	const bool bounded = edge_subpath->lower > 0;
-	path_finding_conditions.push_back(AddPathQuantifierCondition(previous_vertex_element->variable_binding,
-	                                                             next_vertex_element->variable_binding, edge_table,
-	                                                             edge_subpath, csr));
+	const bool heterogeneous = !IsSameGraphVertexReference(*edge_table);
+	// Over an edge table between two different vertex tables the endpoints can come from either table (in both
+	// orders for an undirected edge), so take them from the vertex patterns.
+	const auto previous_vertex_table =
+	    heterogeneous ? FindGraphTable(previous_vertex_element->label, pg_table) : edge_table->source_pg_table;
+	const auto next_vertex_table =
+	    heterogeneous ? FindGraphTable(next_vertex_element->label, pg_table) : edge_table->destination_pg_table;
+	const auto &previous_binding = previous_vertex_element->variable_binding;
+	const auto &next_binding = next_vertex_element->variable_binding;
+	path_finding_conditions.push_back(AddPathQuantifierCondition(previous_binding, next_binding, previous_vertex_table,
+	                                                             next_vertex_table, edge_table, edge_subpath, csr));
 
-	std::ostringstream query;
-	query << "SELECT " << (bounded ? "shortestpathbounded(" : "shortestpath(") << csr.csr_id << ", ("
-	      << DuckPGQSQLCountTable(*edge_table->source_pg_table, previous_vertex_element->variable_binding,
-	                              edge_table->source_pk[0])
-	      << "), " << DuckPGQSQL::Column(string("rowid"), previous_vertex_element->variable_binding) << ", "
-	      << DuckPGQSQL::Column(string("rowid"), next_vertex_element->variable_binding);
+	std::ostringstream path;
+	path << (bounded ? "shortestpathbounded(" : "shortestpath(") << csr.csr_id << ", ("
+	     << PGQPathFindingVertexCount(*edge_table, previous_binding) << "), "
+	     << PGQPathFindingVertexId(*edge_table, previous_vertex_table, previous_binding) << ", "
+	     << PGQPathFindingVertexId(*edge_table, next_vertex_table, next_binding);
 	if (bounded) {
 		// Adding the CSR count column (always 0) makes the call depend on the CSR CTE, which must run first.
-		query << ", add(" << DuckPGQSQL::Column(string("temp"), csr.count_alias) << ", " << edge_subpath->lower << "), "
-		      << edge_subpath->upper;
+		path << ", add(" << DuckPGQSQL::Column(string("temp"), csr.count_alias) << ", " << edge_subpath->lower << "), "
+		     << edge_subpath->upper;
 	}
-	query << ") AS path, " << DuckPGQSQL::Column(string("rowid"), previous_vertex_element->variable_binding)
-	      << " AS src_rowid, " << DuckPGQSQL::Column(string("rowid"), next_vertex_element->variable_binding)
-	      << " AS dst_rowid FROM "
-	      << DuckPGQSQL::TableRef(*edge_table->source_pg_table, previous_vertex_element->variable_binding)
-	      << " CROSS JOIN "
-	      << DuckPGQSQL::TableRef(*edge_table->destination_pg_table, next_vertex_element->variable_binding)
-	      << " CROSS JOIN (SELECT multiply(0, count(" << csr.cte_name << ".temp)) AS temp FROM " << csr.cte_name
-	      << ") AS " << csr.count_alias;
+	path << ")";
+
+	std::ostringstream query;
+	if (heterogeneous) {
+		// The path lists CSR vertex ids at the odd positions; give the destination vertices their own rowids back.
+		const auto offset = DuckPGQSQL::Column(string("n"), string("__pgq_offset"));
+		query << "SELECT list_transform(" << path.str()
+		      << ", lambda __pgq_element, __pgq_index: CASE WHEN __pgq_index % 2 = 1 AND __pgq_element >= " << offset
+		      << " THEN __pgq_element - " << offset << " ELSE __pgq_element END)";
+	} else {
+		query << "SELECT " << path.str();
+	}
+	query << " AS path, " << DuckPGQSQL::Column(string("rowid"), previous_binding) << " AS src_rowid, "
+	      << DuckPGQSQL::Column(string("rowid"), next_binding) << " AS dst_rowid FROM "
+	      << DuckPGQSQL::TableRef(*previous_vertex_table, previous_binding) << " CROSS JOIN "
+	      << DuckPGQSQL::TableRef(*next_vertex_table, next_binding) << " CROSS JOIN (SELECT multiply(0, count("
+	      << csr.cte_name << ".temp)) AS temp FROM " << csr.cte_name << ") AS " << csr.count_alias;
+	if (heterogeneous) {
+		query << " CROSS JOIN (SELECT (" << PathFindingSourceCountSQL(*edge_table) << ") AS n) AS __pgq_offset";
+	}
 
 	auto select_statement = DuckPGQSQL::ParseSelect(query.str());
 	select_statement->node->Cast<SelectNode>().where_clause = CreateWhereClause(path_finding_conditions);
@@ -992,26 +1039,24 @@ void PGQMatchFunction::AddEdgeJoins(const shared_ptr<PropertyGraphTable> &edge_t
 	}
 }
 
-unique_ptr<ParsedExpression>
-PGQMatchFunction::AddPathQuantifierCondition(const string &prev_binding, const string &next_binding,
-                                             const shared_ptr<PropertyGraphTable> &edge_table, const SubPath *subpath,
-                                             const PathFindingCSR &csr) {
+unique_ptr<ParsedExpression> PGQMatchFunction::AddPathQuantifierCondition(
+    const string &prev_binding, const string &next_binding, const shared_ptr<PropertyGraphTable> &prev_table,
+    const shared_ptr<PropertyGraphTable> &next_table, const shared_ptr<PropertyGraphTable> &edge_table,
+    const SubPath *subpath, const PathFindingCSR &csr) {
+	const auto vertex_count = PGQPathFindingVertexCount(*edge_table, prev_binding);
+	const auto prev_id = PGQPathFindingVertexId(*edge_table, prev_table, prev_binding);
+	const auto next_id = PGQPathFindingVertexId(*edge_table, next_table, next_binding);
 	std::ostringstream expression;
 	if (subpath->lower > 0) {
 		// The shortest path may be shorter than the lower bound while a longer walk fits: ask for a walk within the
 		// bounds instead of filtering on the shortest length. Only its length is computed, no path is built.
-		expression << "iterativelengthbounded(" << csr.csr_id << ", ("
-		           << DuckPGQSQLCountTable(*edge_table->source_pg_table, prev_binding, edge_table->source_pk[0])
-		           << "), " << DuckPGQSQL::Column(string("rowid"), prev_binding) << ", "
-		           << DuckPGQSQL::Column(string("rowid"), next_binding) << ", add("
-		           << DuckPGQSQL::Column(string("temp"), csr.count_alias) << ", " << subpath->lower << "), "
-		           << subpath->upper << ") IS NOT NULL";
+		expression << "iterativelengthbounded(" << csr.csr_id << ", (" << vertex_count << "), " << prev_id << ", "
+		           << next_id << ", add(" << DuckPGQSQL::Column(string("temp"), csr.count_alias) << ", "
+		           << subpath->lower << "), " << subpath->upper << ") IS NOT NULL";
 		return DuckPGQSQL::ParseExpression(expression.str());
 	}
 	expression << "add(" << DuckPGQSQL::Column(string("temp"), csr.count_alias) << ", iterativelength(" << csr.csr_id
-	           << ", (" << DuckPGQSQLCountTable(*edge_table->source_pg_table, prev_binding, edge_table->source_pk[0])
-	           << "), " << DuckPGQSQL::Column(string("rowid"), prev_binding) << ", "
-	           << DuckPGQSQL::Column(string("rowid"), next_binding) << "))";
+	           << ", (" << vertex_count << "), " << prev_id << ", " << next_id << "))";
 	if (subpath->upper == NumericLimits<int64_t>::Maximum()) {
 		expression << " >= " << subpath->lower;
 		return DuckPGQSQL::ParseExpression(expression.str());
@@ -1023,6 +1068,8 @@ PGQMatchFunction::AddPathQuantifierCondition(const string &prev_binding, const s
 void PGQMatchFunction::AddPathFinding(unique_ptr<SelectNode> &select_node,
                                       vector<unique_ptr<ParsedExpression>> &conditions, const string &prev_binding,
                                       const string &edge_binding, const string &next_binding,
+                                      const shared_ptr<PropertyGraphTable> &prev_table,
+                                      const shared_ptr<PropertyGraphTable> &next_table,
                                       const shared_ptr<PropertyGraphTable> &edge_table,
                                       CreatePropertyGraphInfo &pg_table, SubPath *subpath, PGQMatchType edge_type,
                                       VertexJoinMap &vertex_joins, PathFindingCSRs &csrs) {
@@ -1036,6 +1083,8 @@ void PGQMatchFunction::AddPathFinding(unique_ptr<SelectNode> &select_node,
 	const bool reversed = edge_type == PGQMatchType::MATCH_EDGE_LEFT;
 	const auto &src_binding = reversed ? next_binding : prev_binding;
 	const auto &dst_binding = reversed ? prev_binding : next_binding;
+	const auto &src_table = reversed ? next_table : prev_table;
+	const auto &dst_table = reversed ? prev_table : next_table;
 	//! START
 	//! FROM (SELECT count(cte<n>.temp) * 0 as temp from cte<n>) __x<n>
 	auto &csr = GetPathFindingCSR(csrs, select_node, edge_table, edge_type != PGQMatchType::MATCH_EDGE_ANY, src_binding,
@@ -1054,7 +1103,8 @@ void PGQMatchFunction::AddPathFinding(unique_ptr<SelectNode> &select_node,
 	//! START
 	//! WHERE __x<n>.temp + iterativelength(<csr_id>, (SELECT count(c.id)
 	//!       from dst c, a.rowid, b.rowid) between lower and upper
-	conditions.push_back(AddPathQuantifierCondition(src_binding, dst_binding, edge_table, subpath, csr));
+	conditions.push_back(
+	    AddPathQuantifierCondition(src_binding, dst_binding, src_table, dst_table, edge_table, subpath, csr));
 	//! END
 	//! WHERE __x<n>.temp + iterativelength(<csr_id>, (SELECT count(s.id)
 	//! from src s, a.rowid, b.rowid) between lower and upper
@@ -1232,8 +1282,9 @@ void PGQMatchFunction::ProcessPathList(vector<unique_ptr<PathReference>> &path_l
 			} else if (edge_subpath->upper > 1) {
 				// Add the path-finding
 				AddPathFinding(final_select_node, conditions, previous_vertex_element->variable_binding,
-				               edge_element->variable_binding, next_vertex_element->variable_binding, edge_table,
-				               pg_table, edge_subpath, edge_element->match_type, vertex_joins, csrs);
+				               edge_element->variable_binding, next_vertex_element->variable_binding,
+				               previous_vertex_table, next_vertex_table, edge_table, pg_table, edge_subpath,
+				               edge_element->match_type, vertex_joins, csrs);
 			} else {
 				AddEdgeJoins(edge_table, previous_vertex_table, next_vertex_table, edge_element->match_type,
 				             edge_element->variable_binding, previous_vertex_element->variable_binding,
