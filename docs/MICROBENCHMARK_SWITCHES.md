@@ -65,6 +65,7 @@ has no switch; the right-hand column says what a microbenchmark would need.
 | Frontier summary bitmap (lane kernel) | `frontier_bitmap` | true | one bit per vertex in the working set, built in the check phase; lists the frontier of sparse levels |
 | Bitmap test per source on dense levels | `frontier_bitmap_filter` | -1 (on when one working set > `bitmap_filter_working_set` = 32 MiB) | SF100: 1.2-1.6x; SF10: 10% overhead, hence off there |
 | Sparse levels of the lane kernel | `sparse_level_divisor` | 16 (0 sweeps every level) | active vertices x divisor < V: row lookup of the active list per partition instead of the sweep |
+| Sparse check of the lane kernel | `sparse_check` | true (branch `traversal-choice`) | on a level expanded by row lookup the check phase visits only the vertices the level wrote, clears the frontier's lane words only and hands the next level its frontier as a list; false passes over every vertex after every level, as up to rc14 (`no_sparse_check`) |
 | Destination sub-range tasks (lane kernel) | `sub_range_tasks` | true | when batches x partitions < threads, each partition's destination range is split; rows are sorted by destination so a task reads only its slice |
 | Visit-line prefetch | `visit_prefetch` | 0 (off) | rows ahead in the partition's source list; neutral within 3% at every scale factor |
 | Snapshot cache | `snapshot_cache` (new) | true | `CSRIndex::BuildSnapshot` skips both the hit test and the store when false |

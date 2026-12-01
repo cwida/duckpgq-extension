@@ -6028,6 +6028,8 @@ MICROBENCH_CONFIGS["multi_source_dedup"] = ({OPT + "few_sources_limit": 0}, None
 MICROBENCH_CONFIGS["lane_per_pair"] = ({OPT + "source_group_ratio": 0}, None, False)
 # Deep-graph rule (19 Nov, my-beans-83ld): off, the source count alone chooses between the two kernels as up to rc13
 MICROBENCH_CONFIGS["no_shape_probe"] = ({OPT + "deep_graph_levels": 0}, None, False)
+# Sparse check (1 Dec, my-beans-yz5j): off, the check phase passes over every vertex after every level, as up to rc14
+MICROBENCH_CONFIGS["no_sparse_check"] = ({OPT + "sparse_check": "false"}, None, False)
 MICROBENCH_GROUPS = {
     "crossover": ["single_source_kernel", "multi_source_dedup", "lane_per_pair"],
     "kernel": ["baseline", "no_grouped_batches", "dedupe_pairs", "threads_per_batch_4", "no_source_grouping",
@@ -6146,6 +6148,12 @@ def microbenchmarks(args):
             points.append(("all_pairs", pair_table_name(s_count * t_count, "all_pairs", s_count, t_count),
                            s_count * t_count, s_count))
     configs = microbench_configs(args.configs)
+    extra_settings = {}
+    for setting in args.settings:
+        name, _, value = setting.partition("=")
+        if not name or not value:
+            raise SystemExit(f"--set expects name=value, got {setting}")
+        extra_settings[name if name.startswith(("experimental_", "duckpgq_")) or name == "threads" else OPT + name] = value
     results_dir = DATA_ROOT / "results" / sf_name(scale_factor)
     results_dir.mkdir(parents=True, exist_ok=True)
     path = results_dir / f"microbench_{sf_name(scale_factor)}_threads{args.threads}_{time.time_ns()}.csv"
@@ -6162,6 +6170,8 @@ def microbenchmarks(args):
             paths = entry[4] if len(entry) > 4 else False
             if route == "build" and config in MICROBENCH_INDEX_ONLY:
                 continue
+            # --set: settings of the whole run, under every configuration (a configuration's own value wins)
+            settings = dict(extra_settings, **settings)
             system = DuckPGQSystem(route, scale_factor, args.threads, args.timeout_s, settings=settings,
                                    index_with=index_with, multi_source_pair_mode=pair_mode, index_suffix=index_suffix,
                                    paths=paths)
@@ -7212,6 +7222,9 @@ def main():
     microbench_parser.add_argument("--source-counts", nargs="*", type=int, default=[1, 128, 1024])
     microbench_parser.add_argument("--repeats", type=int, default=3)
     microbench_parser.add_argument("--timeout-s", type=float, default=600)
+    microbench_parser.add_argument("--set", action="append", default=[], dest="settings",
+                                   help="a setting name=value under every configuration of the run (repeatable); a "
+                                        "name without a prefix is an experimental_path_finding_operator_ setting")
     microbench_parser.add_argument("--notes", default="")
     microbench_parser.set_defaults(func=microbenchmarks)
 
