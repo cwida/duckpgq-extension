@@ -401,7 +401,6 @@ void IterativeLengthState::PrepareLevel(idx_t active_total) {
 	// The flat explore variants (the ablation of the partitioned CSR) do not list what they write
 	sparse_check = sparse_check_enabled && explore_variant == ExploreVariant::PARTITIONED;
 	if (sparse_check) {
-		sparse_check_count++;
 		auto tasks = local_csrs.size() * sub_ranges;
 		if (task_touched.size() != tasks) {
 			task_touched.assign(tasks, vector<uint32_t>());
@@ -705,6 +704,19 @@ bool IterativeLengthState::AdvancePhase() {
 		phase = Phase::CHECK;
 		partition_counter = 0;
 		if (sparse_check) {
+			// A level that wrote a large part of the vertices (a small frontier of high degree: the first levels on
+			// a dense graph) is folded by the pass over every vertex: listing and sorting what it wrote would cost
+			// more (graph500-24 and datagen-8_4-fb, 1024 pairs and more: 3 to 7% slower without this bound)
+			idx_t touched_total = 0;
+			for (auto &touched : task_touched) {
+				touched_total += touched.size();
+			}
+			if (touched_total * SPARSE_CHECK_TOUCHED_DIVISOR >= static_cast<idx_t>(v_size)) {
+				sparse_check = false;
+			}
+		}
+		if (sparse_check) {
+			sparse_check_count++;
 			// The summary bits of the frontier just expanded go before the check phase sets those of the coming
 			// one (a vertex may be in both, for different lanes); the frontier is a small part of the vertices
 			for (auto vertex : frontier_list) {
