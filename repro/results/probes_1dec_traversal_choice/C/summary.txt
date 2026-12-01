@@ -1,0 +1,101 @@
+== sf10
+  shape    count      rc14    branch            probe off  kernel on the branch (probe off)        answers
+  pairs        1    0.0020    0.0020  1.00x faster     0.0020  single               (single)  1.00x slower with probe   same, = sweep
+  pairs       16    0.0050    0.0040  1.25x faster     0.0040  single               (single)  1.00x slower with probe   same, = sweep
+  pairs      128    0.0160    0.0070  2.29x faster     0.0070  single               (single)  1.00x slower with probe   same, = sweep
+  pairs     1024    0.0210    0.0170  1.24x faster     0.0170  lanes+probe:not_deep (lanes )  1.00x slower with probe   same, = sweep
+  pairs     2048    0.0300    0.0250  1.20x faster     0.0260  lanes+probe:not_deep (lanes )  1.04x faster with probe   same, = sweep
+  pairs    16384    0.1100    0.1020  1.08x faster     0.1030  lanes+probe:not_deep (lanes )  1.01x faster with probe   same, = sweep
+  pairs    65536    0.3240    0.2820  1.15x faster     0.2820  lanes+probe:not_deep (lanes )  1.00x slower with probe   same, = sweep
+  sources      1    0.0030    0.0040  1.33x slower     0.0040  single               (single)  1.00x slower with probe   same, = sweep
+  sources     16    0.0100    0.0140  1.40x slower     0.0150  lanes+probe:not_deep (lanes )  1.07x faster with probe   same, = sweep
+  sources    128    0.0260    0.0260  1.00x faster     0.0270  lanes+probe:not_deep (lanes )  1.04x faster with probe   same, = sweep
+  sources   1024    0.0660    0.0600  1.10x faster     0.0620  lanes+probe:not_deep (lanes )  1.03x faster with probe   same, = sweep
+== sf100
+  shape    count      rc14    branch            probe off  kernel on the branch (probe off)        answers
+  pairs        1    0.0030    0.0030  1.00x faster     0.0030  single               (single)  1.00x slower with probe   same, = sweep
+  pairs       16    0.0170    0.0170  1.00x faster     0.0170  single               (single)  1.00x slower with probe   same, = sweep
+  pairs      128    0.0650    0.0360  1.81x faster     0.0360  single               (single)  1.00x slower with probe   same, = sweep
+  pairs     1024    0.0970    0.0810  1.20x faster     0.0830  lanes+probe:not_deep (lanes )  1.02x faster with probe   same, = sweep
+  pairs     2048    0.1130    0.0900  1.26x faster     0.0910  lanes+probe:not_deep (lanes )  1.01x faster with probe   same, = sweep
+  pairs    16384    0.6320    0.5540  1.14x faster     0.5500  lanes+probe:not_deep (lanes )  1.01x slower with probe   same, = sweep
+  pairs    65536    2.3440    1.9930  1.18x faster     1.9730  lanes+probe:not_deep (lanes )  1.01x slower with probe   same, = sweep
+  sources      1    0.0190    0.0180  1.06x faster     0.0190  single               (single)  1.06x faster with probe   same, = sweep
+  sources     16    0.0580    0.0610  1.05x slower     0.0610  lanes+probe:not_deep (lanes )  1.00x slower with probe   same, = sweep
+  sources    128    0.1330    0.1350  1.02x slower     0.1340  lanes+probe:not_deep (lanes )  1.01x slower with probe   same, = sweep
+  sources   1024    0.4140    0.4040  1.02x faster     0.3820  lanes+probe:not_deep (lanes )  1.06x slower with probe   same, = sweep
+== sf300
+  shape    count      rc14    branch            probe off  kernel on the branch (probe off)        answers
+  pairs        1    0.0020    0.0030  1.50x slower     0.0030  single               (single)  1.00x slower with probe   same, = sweep
+  pairs       16    0.0560    0.0570  1.02x slower     0.0560  single               (single)  1.02x slower with probe   same, = sweep
+  pairs      128    0.1400    0.1230  1.14x faster     0.1210  single               (single)  1.02x slower with probe   same, = sweep
+  pairs     1024    0.1550    0.1250  1.24x faster     0.1230  lanes+probe:not_deep (lanes )  1.02x slower with probe   same, = sweep
+  pairs     2048    0.2650    0.1910  1.39x faster     0.1950  lanes+probe:not_deep (lanes )  1.02x faster with probe   same, = sweep
+  pairs    16384    1.9100    1.6510  1.16x faster     1.6740  lanes+probe:not_deep (lanes )  1.01x faster with probe   same, = sweep
+  pairs    65536    6.5610    5.4980  1.19x faster     5.5380  lanes+probe:not_deep (lanes )  1.01x faster with probe   same, = sweep
+  sources      1    0.0400    0.0380  1.05x faster     0.0390  single               (single)  1.03x faster with probe   same, = sweep
+  sources     16    0.1610    0.1170  1.38x faster     0.1250  lanes+probe:not_deep (lanes )  1.07x faster with probe   same, = sweep
+  sources    128    0.2970    0.2720  1.09x faster     0.2690  lanes+probe:not_deep (lanes )  1.01x slower with probe   same, = sweep
+  sources   1024    0.7110    0.7400  1.04x slower     0.7520  lanes+probe:not_deep (lanes )  1.02x faster with probe   same, = sweep
+== cit-Patents
+  shape    count      rc14    branch            probe off  kernel on the branch (probe off)        answers
+  sources      1    0.0310    0.0330  1.06x slower     0.0340  single               (single)  1.03x faster with probe   same, = sweep
+  sources     16    0.1150    0.0680  1.69x faster     0.0610  lanes+probe:too_many_partitions (lanes )  1.11x slower with probe   same, = sweep
+  sources    128    0.1850    0.0890  2.08x faster     0.0850  lanes+probe:too_many_partitions (lanes )  1.05x slower with probe   same, = sweep
+  sources   1024    0.4410    0.3040  1.45x faster     0.3020  lanes+probe:too_many_partitions (lanes )  1.01x slower with probe   same, = sweep
+== datagen-8_4-fb
+  shape    count      rc14    branch            probe off  kernel on the branch (probe off)        answers
+  pairs        1    0.0030    0.0030  1.00x faster     0.0030  single               (single)  1.00x slower with probe   same, = sweep
+  pairs       16    0.0080    0.0080  1.00x faster     0.0080  single               (single)  1.00x slower with probe   same, = sweep
+  pairs      128    0.3160    0.0140 22.57x faster     0.0140  single               (single)  1.00x slower with probe   same, = sweep
+  pairs     1024    0.9440    0.9580  1.01x slower     0.9390  lanes+probe:too_many_partitions (lanes )  1.02x slower with probe   same, = sweep
+  pairs     2048    1.9120    1.9520  1.02x slower     1.9250  lanes+probe:too_many_partitions (lanes )  1.01x slower with probe   same, = sweep
+  pairs    16384   13.9560   14.1980  1.02x slower    14.1490  lanes+probe:too_many_partitions (lanes )  1.00x slower with probe   same, = sweep
+  pairs    65536   51.6990   52.7440  1.02x slower    52.5990  lanes+probe:too_many_partitions (lanes )  1.00x slower with probe   same, = sweep
+  sources      1    0.1760    0.1700  1.04x faster     0.1690  single               (single)  1.01x slower with probe   same, = sweep
+  sources     16    2.1650    0.4700  4.61x faster     0.4570  lanes+probe:too_many_partitions (lanes )  1.03x slower with probe   same, = sweep
+  sources    128    1.2880    1.1770  1.09x faster     1.1740  lanes+probe:too_many_partitions (lanes )  1.00x slower with probe   same, = sweep
+  sources   1024    4.7570    4.1720  1.14x faster     4.2250  lanes+probe:too_many_partitions (lanes )  1.01x faster with probe   same, = sweep
+== graph500-24
+  shape    count      rc14    branch            probe off  kernel on the branch (probe off)        answers
+  pairs        1    0.0030    0.0030  1.00x faster     0.0030  single               (single)  1.00x slower with probe   same, = sweep
+  pairs       16    0.0070    0.0070  1.00x faster     0.0070  single               (single)  1.00x slower with probe   same, = sweep
+  pairs      128    0.7750    0.0120 64.58x faster     0.0120  single               (single)  1.00x slower with probe   same, = sweep
+  pairs     1024    3.0090    3.0730  1.02x slower     3.1210  lanes+probe:too_many_partitions (lanes )  1.02x faster with probe   same, = sweep
+  pairs     2048    5.7520    5.9960  1.04x slower     6.0350  lanes+probe:too_many_partitions (lanes )  1.01x faster with probe   same, = sweep
+  pairs    16384   39.0430   40.4460  1.04x slower    40.5190  lanes+probe:too_many_partitions (lanes )  1.00x faster with probe   same, = sweep
+  pairs    65536  146.1970  152.1520  1.04x slower   151.7820  lanes+probe:too_many_partitions (lanes )  1.00x slower with probe   same, = sweep
+  sources      1    0.3470    0.3470  1.00x faster     0.3430  single               (single)  1.01x slower with probe   same, = sweep
+  sources     16    4.9130    1.0410  4.72x faster     1.0390  lanes+probe:too_many_partitions (lanes )  1.00x slower with probe   same, = sweep
+  sources    128    2.7290    2.6610  1.03x faster     2.6920  lanes+probe:too_many_partitions (lanes )  1.01x faster with probe   same, = sweep
+  sources   1024    8.9210    9.0790  1.02x slower     8.9900  lanes+probe:too_many_partitions (lanes )  1.01x slower with probe   same, = sweep
+== osm-oberbayern
+  shape    count      rc14    branch            probe off  kernel on the branch (probe off)        answers
+  pairs        1    0.0170    0.0170  1.00x faster     0.0170  single               (single)  1.00x slower with probe   same, = sweep
+  pairs       16    0.0470    0.0460  1.02x faster     0.0480  single               (single)  1.04x faster with probe   same, = sweep
+  pairs      128    0.0960    0.0930  1.03x faster     0.0940  single               (single)  1.01x faster with probe   same, = sweep
+  pairs     1024    0.4440    0.4460  1.00x slower     1.6250  single+probe:deep    (lanes )  3.64x faster with probe   same, = sweep
+  pairs     2048    0.8490    0.8620  1.02x slower     2.8330  single+probe:deep    (lanes )  3.29x faster with probe   same, = sweep
+  pairs    16384    7.5590    7.6780  1.02x slower    14.0750  single+probe:deep    (lanes )  1.83x faster with probe   same, = sweep
+  pairs    65536   33.4110   34.8900  1.04x slower    50.5740  single+probe:deep    (lanes )  1.45x faster with probe   same, = sweep
+  sources      1    0.0760    0.0770  1.01x slower     0.0760  single               (single)  1.01x slower with probe   same, = sweep
+  sources     16    0.1670    0.1590  1.05x faster     0.4980  single+probe:deep    (lanes )  3.13x faster with probe   same, = sweep
+  sources    128    0.5410    0.5490  1.01x slower     2.4490  single+probe:deep    (lanes )  4.46x faster with probe   same, = sweep
+  sources   1024    3.7870    3.6750  1.03x faster     9.8540  single+probe:deep    (lanes )  2.68x faster with probe   same, = sweep
+points whose answers differ between the binaries or from the sweep: 0
+points more than a tenth faster with the probe than without: 
+  osm-oberbayern 1024 pairs: 0.4460 s with the probe, 1.6250 s without (3.64x)
+  osm-oberbayern 2048 pairs: 0.8620 s with the probe, 2.8330 s without (3.29x)
+  osm-oberbayern 16384 pairs: 7.6780 s with the probe, 14.0750 s without (1.83x)
+  osm-oberbayern 65536 pairs: 34.8900 s with the probe, 50.5740 s without (1.45x)
+  osm-oberbayern 16 sources: 0.1590 s with the probe, 0.4980 s without (3.13x)
+  osm-oberbayern 128 sources: 0.5490 s with the probe, 2.4490 s without (4.46x)
+  osm-oberbayern 1024 sources: 3.6750 s with the probe, 9.8540 s without (2.68x)
+== LDBC queries SF100: median per parameter set (rc14 / branch), then the median over the sets
+  ic13: 0.002/0.002  0.002/0.002  0.002/0.002  0.002/0.002  0.002/0.002   median 0.0020 -> 0.0020 s (1.00x faster); answers same
+  bi19: 0.176/0.207  0.179/0.176  0.175/0.198  0.166/0.163  0.117/0.125   median 0.1750 -> 0.1760 s (1.01x slower); answers same
+  bi20: 0.027/0.025  0.025/0.025  0.026/0.026  0.025/0.025  0.023/0.024   median 0.0250 -> 0.0250 s (1.00x faster); answers same
+== LDBC queries SF300: median per parameter set (rc14 / branch), then the median over the sets
+  ic13: 0.002/0.002  0.002/0.002  0.002/0.002  0.003/0.002  0.002/0.002   median 0.0020 -> 0.0020 s (1.00x faster); answers same
+  bi19: 1.180/1.273  1.194/1.231  1.200/1.197  1.129/1.183  0.490/0.575   median 1.1800 -> 1.1970 s (1.01x slower); answers same
+  bi20: 0.059/0.059  0.060/0.060  0.060/0.060  0.059/0.060  0.057/0.057   median 0.0590 -> 0.0600 s (1.02x slower); answers same

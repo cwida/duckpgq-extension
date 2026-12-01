@@ -1,0 +1,11 @@
+"('epoch_before=' || duckpgq_csr_index_stats('person_knows_person', 'pathfinding_benchmark_csr'))"
+epoch_before=epochs=1;delta=0;tombstones=0
+"('pending=' || duckpgq_csr_index_stats('person_knows_person', 'pathfinding_benchmark_csr'))"
+pending=epochs=1;delta=20000;tombstones=0
+"duckpgq_csr_index_fold('person_knows_person', 'pathfinding_benchmark_csr')"
+true
+Run Time (s): real 0.198 user 0.126178 sys 0.076465
+"('fold_stats=' || duckpgq_csr_index_fold_stats('person_knows_person', 'pathfinding_benchmark_csr'))"
+fold_stats=folds=1;last_fold_ms=186.1;last_fold_scan_ms=0.0;fold_ms=186.1;merge_folds=1;last_fold_rebuilt=1;last_fold_partitions=136;last_fold_snapshot_ms=6.1;renumber_folds=0
+"('after=' || duckpgq_csr_index_stats('person_knows_person', 'pathfinding_benchmark_csr'))"
+after=epochs=2;delta=20000;tombstones=0
