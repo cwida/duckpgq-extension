@@ -573,7 +573,12 @@ void IterativeLengthState::RunSparseCheck(idx_t worker_id, std::bitset<LANE_LIMI
 		}
 		auto &frontier = task_frontier[NumericCast<idx_t>(task_idx)];
 		frontier.clear();
-		for (auto vertex : task_touched[NumericCast<idx_t>(task_idx)]) {
+		// In vertex order, as a scan of the bitmap lists them: the coming level looks every frontier vertex up in
+		// every partition, and its rows and lane words are laid out by vertex (graph500-24, 1024 sources x all:
+		// 6% slower in discovery order)
+		auto &touched = task_touched[NumericCast<idx_t>(task_idx)];
+		std::sort(touched.begin(), touched.end());
+		for (auto vertex : touched) {
 			auto &line = next[vertex];
 			// A lane that found everything it looked for stops propagating (Then et al.)
 			line &= lane_active;
