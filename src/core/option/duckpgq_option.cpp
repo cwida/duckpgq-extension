@@ -165,6 +165,13 @@ const vector<DuckPGQSetting> &Settings() {
 	     "lookup in each partition instead of sweeping the partition's rows (the first two and "
 	     "the tail levels of a wave); 0 sweeps every level. 16 measured best (27 Oct)",
 	     LogicalType::INTEGER, Value(16)},
+	    {"experimental_path_finding_operator_sparse_check",
+	     "On an MS-BFS level that was expanded by row lookup (a sparse level), the check phase visits "
+	     "only the vertices the expansion wrote, clears the frontier's lane words only, updates the "
+	     "summary bitmap for those vertices only and hands the next level its frontier as a list; "
+	     "false passes over every vertex after every level, as up to rc14 (microbenchmark "
+	     "no_sparse_check)",
+	     LogicalType::BOOLEAN, Value(true)},
 	    {"experimental_path_finding_operator_partition_vertices",
 	     "Vertices per CSR partition (destination range) for the per-query build and for CREATE "
 	     "INDEX ... USING CSR; 65535 (default, the widest a uint16 destination allows) gives the "
@@ -398,6 +405,10 @@ int32_t GetPathFindingFrontierBitmapFilter(ClientContext &context) {
 
 int32_t GetPathFindingSparseLevelDivisor(ClientContext &context) {
 	return GetSetting<int32_t>(context, "experimental_path_finding_operator_sparse_level_divisor");
+}
+
+bool GetPathFindingSparseCheck(ClientContext &context) {
+	return GetSetting<bool>(context, "experimental_path_finding_operator_sparse_check");
 }
 
 int32_t GetPathFindingPartitionVertices(ClientContext &context) {

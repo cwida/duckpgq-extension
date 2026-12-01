@@ -51,6 +51,7 @@ int64_t GetPathFindingBitmapFilterWorkingSet(ClientContext &context);
 bool GetPathFindingFrontierBitmap(ClientContext &context);
 int32_t GetPathFindingFrontierBitmapFilter(ClientContext &context);
 int32_t GetPathFindingSparseLevelDivisor(ClientContext &context);
+bool GetPathFindingSparseCheck(ClientContext &context);
 int32_t GetPathFindingPartitionVertices(ClientContext &context);
 int32_t GetPathFindingRowBucketRows(ClientContext &context);
 bool GetPathFindingSubRangeTasks(ClientContext &context);

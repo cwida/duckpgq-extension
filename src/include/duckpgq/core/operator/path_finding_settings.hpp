@@ -28,6 +28,7 @@ struct PathFindingSettings {
 	      sub_range_tasks(GetPathFindingSubRangeTasks(context)),
 	      explore_variant(ParseExploreVariant(GetPathFindingExploreVariant(context))),
 	      sparse_level_divisor(NonNegative(GetPathFindingSparseLevelDivisor(context))),
+	      sparse_check(GetPathFindingSparseCheck(context)),
 	      row_bucket_rows(GetPathFindingRowBucketRows(context)), reach_lanes(GetPathFindingReachLanes(context)),
 	      reach_dense_divisor(NonNegative(GetPathFindingReachDenseDivisor(context))) {
 	}
@@ -44,7 +45,8 @@ struct PathFindingSettings {
 	idx_t sparse_frontier_divisor;
 	//! MS-BFS lane kernel: _frontier_bitmap, _frontier_bitmap_filter (-1 decides from the working set size against
 	//! _bitmap_filter_working_set bytes), _task_edges (edges per task of a worker group's phase; 0 = no split by
-	//! edges), _visit_prefetch (0 off), _sub_range_tasks, _sparse_level_divisor (0 sweeps)
+	//! edges), _visit_prefetch (0 off), _sub_range_tasks, _sparse_level_divisor (0 sweeps), _sparse_check (the check
+	//! phase of a sparse level touches only what the level wrote)
 	bool frontier_bitmap;
 	int32_t frontier_bitmap_filter;
 	idx_t bitmap_filter_working_set;
@@ -60,6 +62,7 @@ struct PathFindingSettings {
 	//! _explore_variant: the partitioned explore phase (default) or one of the flat-CSR ablation variants
 	ExploreVariant explore_variant;
 	idx_t sparse_level_divisor;
+	bool sparse_check;
 	//! CSR build: _row_bucket_rows (rows per bucket of a partition's row index; 0 = binary search)
 	int32_t row_bucket_rows;
 	//! Reach mode: _reach_lanes (more distinct sources than the few-sources limit run as lane waves),
