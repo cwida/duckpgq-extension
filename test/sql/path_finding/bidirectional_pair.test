@@ -10,6 +10,11 @@ SET active_grammar_extensions = ['duckpgq'];
 statement ok
 SET experimental_path_finding_operator = true;
 
+# The kernel choices below are those of a limit of 16 sources for every query shape (the default up to rc14; the
+# limits by shape have their own test, few_sources_limit_by_shape.test)
+statement ok
+SET experimental_path_finding_operator_few_sources_limit = 16;
+
 # 1999 vertices with three outgoing edges each (v -> 1922 v + 13 + 131 k mod 1999), and a chain 5000 -> ... -> 5004
 statement ok
 CREATE TABLE e AS
@@ -182,7 +187,7 @@ statement ok
 DROP INDEX e_und;
 
 statement ok
-RESET experimental_path_finding_operator_few_sources_limit;
+SET experimental_path_finding_operator_few_sources_limit = 16;
 
 # The hop bound of the pattern: the chain's four hops are found within four and not within three
 query II

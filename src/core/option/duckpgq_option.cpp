@@ -116,9 +116,25 @@ const vector<DuckPGQSetting> &Settings() {
 	     "vertex_count, and by a sweep over the partitions otherwise; 0 always sweeps",
 	     LogicalType::INTEGER, Value(64)},
 	    {"experimental_path_finding_operator_few_sources_limit",
-	     "Pair queries with at most this many distinct sources always use the per-source frontier "
-	     "kernel instead of MS-BFS lanes; 0 leaves the choice to the source group ratio",
-	     LogicalType::INTEGER, Value(16)},
+	     "Queries with at most this many distinct sources use the per-source frontier kernel instead "
+	     "of MS-BFS lanes, whatever their shape; 0 always runs the lanes. -1 (default) leaves the limit "
+	     "to the query's shape: _few_sources_limit_pairs, _few_sources_limit_lengths or "
+	     "_few_sources_limit_reach (16 for every shape up to rc14)",
+	     LogicalType::INTEGER, Value(-1)},
+	    {"experimental_path_finding_operator_few_sources_limit_pairs",
+	     "The few-sources limit of a lengths query whose source groups can all be searched from both "
+	     "ends (one destination per source, the other direction of the graph at hand): a search from "
+	     "both ends stops where the two meet, so the per-source kernel stays ahead of the lanes to "
+	     "far more sources than for the other shapes (measurement A of 1 Dec: lanes faster from 256 "
+	     "to 1024 pairs on LDBC, at no count on the dense graphs). Applies when _few_sources_limit is -1",
+	     LogicalType::INTEGER, Value(512)},
+	    {"experimental_path_finding_operator_few_sources_limit_lengths",
+	     "The few-sources limit of the other lengths queries (several destinations per source, or no "
+	     "search from both ends). Applies when _few_sources_limit is -1",
+	     LogicalType::INTEGER, Value(8)},
+	    {"experimental_path_finding_operator_few_sources_limit_reach",
+	     "The few-sources limit of reach queries (sources x all). Applies when _few_sources_limit is -1",
+	     LogicalType::INTEGER, Value(8)},
 	    {"experimental_path_finding_operator_deep_graph_levels",
 	     "Many sources run one single-source search each instead of MS-BFS lanes when the graph around "
 	     "them is deep: a bounded search from a few of the sources is still expanding after this many "
@@ -373,6 +389,18 @@ int32_t GetPathFindingSparseFrontierDivisor(ClientContext &context) {
 
 int32_t GetPathFindingFewSourcesLimit(ClientContext &context) {
 	return GetSetting<int32_t>(context, "experimental_path_finding_operator_few_sources_limit");
+}
+
+int32_t GetPathFindingFewSourcesLimitPairs(ClientContext &context) {
+	return GetSetting<int32_t>(context, "experimental_path_finding_operator_few_sources_limit_pairs");
+}
+
+int32_t GetPathFindingFewSourcesLimitLengths(ClientContext &context) {
+	return GetSetting<int32_t>(context, "experimental_path_finding_operator_few_sources_limit_lengths");
+}
+
+int32_t GetPathFindingFewSourcesLimitReach(ClientContext &context) {
+	return GetSetting<int32_t>(context, "experimental_path_finding_operator_few_sources_limit_reach");
 }
 
 int32_t GetPathFindingDeepGraphLevels(ClientContext &context) {
