@@ -210,8 +210,10 @@ public:
 	//! (task_frontier, the frontier of the coming level, also set in the summary bitmap) and clears `visit` for the
 	//! frontier just expanded, which are the only non-empty words of it. Dense levels keep the pass.
 	bool sparse_check_enabled = true;
-	//! This level's check phase is the sparse one (set with sparse_level in PrepareLevel)
+	//! This level's check phase is the sparse one (set with sparse_level in PrepareLevel; withdrawn after the explore
+	//! phase when the level wrote 1 / SPARSE_CHECK_TOUCHED_DIVISOR of the vertices or more)
 	bool sparse_check = false;
+	static constexpr idx_t SPARSE_CHECK_TOUCHED_DIVISOR = 4;
 	//! Per explore/check task (partition x sub-range): vertices written by this level's explore phase
 	vector<vector<uint32_t>> task_touched;
 	//! Per task: vertices with a newly reached, still active lane after this level's sparse check
