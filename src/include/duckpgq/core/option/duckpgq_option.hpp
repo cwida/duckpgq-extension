@@ -41,6 +41,7 @@ bool GetPathFindingTargetEarlyTermination(ClientContext &context);
 bool GetPathFindingBidirectionalPair(ClientContext &context);
 int32_t GetPathFindingSparseFrontierDivisor(ClientContext &context);
 int32_t GetPathFindingFewSourcesLimit(ClientContext &context);
+bool GetPathFindingDeepGraphEpochStatistic(ClientContext &context);
 int32_t GetPathFindingFewSourcesLimitPairs(ClientContext &context);
 int32_t GetPathFindingFewSourcesLimitLengths(ClientContext &context);
 int32_t GetPathFindingFewSourcesLimitReach(ClientContext &context);
