@@ -12,11 +12,6 @@ SET experimental_path_finding_operator = true;
 statement ok
 SET experimental_path_finding_operator_few_sources_limit = 16;
 
-# This test is about the probe from a query's own sources; the statistic an index keeps with its epoch has its own
-# test (graph_shape_epoch_statistic.test)
-statement ok
-SET experimental_path_finding_operator_deep_graph_epoch_statistic = false;
-
 # ---- A directed ring of 600 vertices: one new vertex per level, the longest distance is 599
 statement ok
 CREATE TABLE rv AS SELECT range AS id FROM range(600);

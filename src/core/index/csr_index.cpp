@@ -667,17 +667,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpoch(ClientContext &context, vector<CS
 	return epoch;
 }
 
-void CSRIndex::ComputeShapeStatistic(CSRIndexEpoch &epoch) {
-	if (epoch.shape.valid || !epoch.csr) {
-		return;
-	}
-	SearchGraphSide side {epoch.csr->forward_partitions, {}, {}};
-	epoch.shape = GraphShapeProbe::RunSpread(side, epoch.vertex_count);
-}
-
 void CSRIndex::InstallEpoch(shared_ptr<CSRIndexEpoch> epoch_p) {
-	// Outside the lock: the epoch is not visible yet
-	ComputeShapeStatistic(*epoch_p);
 	IndexLock l(*this);
 	// CREATE INDEX builds a fresh index: no earlier state (or pending load) applies
 	ClearStateLocked();
@@ -865,7 +855,6 @@ void CSRIndex::InstallEpochAndCompact(DuckTransaction &transaction, DataTable &t
 		}
 	}
 	// Keep the previous epoch for transactions that started before this fold
-	ComputeShapeStatistic(*epoch_p);
 	epochs.push_back(std::move(epoch_p));
 	while (epochs.size() > MAX_RETAINED_EPOCHS) {
 		epochs.erase(epochs.begin());
@@ -3142,7 +3131,6 @@ void CSRIndex::LoadFromStorageLocked(IndexLock &l, const IndexStorageInfo &info)
 		return;
 	}
 	epoch->generation = next_generation++;
-	ComputeShapeStatistic(*epoch);
 	epochs.clear();
 	epochs.push_back(std::move(epoch));
 	// Loaded entries carry no change group (0): readers decide their visibility per row until the next fold

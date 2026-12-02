@@ -1861,22 +1861,6 @@ private:
 			RecordStrategy(context, "shape_probe", "too_many_partitions");
 			return false;
 		}
-		// A query over an index reads the statistic of the index's epoch: the shape of the whole graph, computed
-		// once when the epoch was built, instead of three searches from this query's sources
-		if (gstate.index_snapshot && gstate.index_snapshot->epoch && gstate.index_snapshot->epoch->shape.valid &&
-		    gstate.index_snapshot->epoch->shape.level_limit == NumericCast<idx_t>(level_limit) &&
-		    GetPathFindingDeepGraphEpochStatistic(context)) {
-			auto &statistic = gstate.index_snapshot->epoch->shape;
-			auto &shape = statistic.result;
-			RecordStrategy(context, "shape_probe", shape.Deep() ? "deep" : "not_deep");
-			RecordStrategy(context, "shape_probe_source", "epoch");
-			RecordStrategy(context, "shape_probe_outcomes",
-			               "deep:" + std::to_string(shape.deep) + "/wide:" + std::to_string(shape.wide) +
-			                   "/exhausted:" + std::to_string(shape.exhausted));
-			RecordStrategy(context, "shape_probe_median_levels", std::to_string(statistic.median_levels));
-			RecordStrategy(context, "shape_probe_epoch_us", std::to_string(statistic.micros));
-			return shape.Deep();
-		}
 		SearchGraphSide side {partition_csrs, SearchDeltaCSRs(gstate), SearchSuppressed(gstate)};
 		if (!side.HasRowLookup()) {
 			RecordStrategy(context, "shape_probe", "unavailable");
@@ -1887,7 +1871,6 @@ private:
 		                                  gstate.source_group_sources, NumericCast<idx_t>(level_limit));
 		auto micros = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
 		RecordStrategy(context, "shape_probe", shape.Deep() ? "deep" : "not_deep");
-		RecordStrategy(context, "shape_probe_source", "query");
 		// No commas in a strategy value: the CLI's CSV mode would quote the line and the harness reads it by prefix
 		RecordStrategy(context, "shape_probe_outcomes",
 		               "deep:" + std::to_string(shape.deep) + "/wide:" + std::to_string(shape.wide) +

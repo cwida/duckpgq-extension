@@ -139,6 +139,14 @@ What I would keep
    costs under half a millisecond. Its use would be as an input to a cost rule for the pairs shape (item 2), where
    the choice has to be made for every query and not only above a limit. I would not merge it for the rule alone.
 
+Decision (author, 2 Dec 2026)
+-----------------------------
+Steps 1 and 2 are kept and merged into pathfindingoperator-forward-port: the sparse check, and the three limits
+with the defaults measured here (pairs searched from both ends 512, other lengths 8, reach 8). Step 3 is discarded:
+fb38f57a is reverted on the branch (the epoch statistic, its setting and its test are gone; section D above is the
+record of what it measured). The deep-graph probe stays as the per-query probe of rc14. Closing the gap to Umbra's
+navigational index on a road network is not a goal of this index: that takes an index built for road networks.
+
 Files
 -----
 A/, B/, C/, D/, check/: result files (harness CSVs; B/germany and D/germany: the Nav-Index probe driver's timings.csv)
