@@ -146,6 +146,41 @@ SinkFinalizeType FinishPathFindingChild(PathFindingGlobalSinkState &gstate, Clie
 
 } // namespace
 
+//! The distances of the destinations a source group found. Appended as they are found, sorted by destination once
+//! the search is over (Seal) and then looked up by binary search: one array per group. As a hash map this was a node
+//! per destination, allocated by the thread that ran the group's wave and freed when the query ended; a query of
+//! 2186 groups with 1040 destinations each (BI19 at SF300) spent a third of its time on those nodes, and more when
+//! the groups of a wave were not neighbours in the order they are destroyed in.
+class TargetDistances {
+public:
+	void Set(uint32_t target, int64_t distance) {
+		entries.emplace_back(target, NumericCast<int32_t>(distance));
+		sealed = false;
+	}
+	void Seal() {
+		std::sort(entries.begin(), entries.end());
+		sealed = true;
+	}
+	//! -1 when the destination was not found
+	int64_t Find(uint32_t target) const {
+		if (!sealed) {
+			// Not reached by a search that ends with Seal(): the few entries a group has before it runs
+			for (auto &entry : entries) {
+				if (entry.first == target) {
+					return entry.second;
+				}
+			}
+			return -1;
+		}
+		auto found = std::lower_bound(entries.begin(), entries.end(), std::make_pair(target, int32_t(-1)));
+		return found != entries.end() && found->first == target ? found->second : -1;
+	}
+
+private:
+	vector<std::pair<uint32_t, int32_t>> entries;
+	bool sealed = false;
+};
+
 //! The destinations of one source group: a hash set while they are few, a bitmap over the vertex ids once a group
 //! targets a large part of the graph (sources x all vertices registers one entry per vertex per group)
 class SourceGroupTargets {
@@ -394,8 +429,7 @@ public:
 			return -1;
 		}
 		if (lane_mode || results_extracted) {
-			auto found = target_distance.find(NumericCast<uint32_t>(target));
-			return found == target_distance.end() ? -1 : found->second;
+			return target_distance.Find(NumericCast<uint32_t>(target));
 		}
 		return distances.empty() ? -1 : distances[target];
 	}
@@ -440,7 +474,7 @@ public:
 				if (length < 0) {
 					return;
 				}
-				target_distance[target] = length;
+				target_distance.Set(target, length);
 				if (track_parents) {
 					auto offset = path_values.size();
 					pair_search->AppendPath(path_values, path_valid);
@@ -496,7 +530,7 @@ public:
 				if (distance < 0) {
 					return;
 				}
-				target_distance[target] = distance;
+				target_distance.Set(target, distance);
 				if (track_parents) {
 					auto offset = path_values.size();
 					WalkPath(target, identity, path_values, path_valid);
@@ -615,6 +649,10 @@ public:
 
 	//! Sizes the destination set before the destinations are registered
 	void ReserveTargets(idx_t expected_count) {
+		if (lane_mode) {
+			pending_targets.reserve(expected_count);
+			return;
+		}
 		targets.Reserve(expected_count, NumericCast<idx_t>(v_size));
 	}
 
@@ -624,11 +662,13 @@ public:
 		if (target < 0 || target >= v_size) {
 			return;
 		}
+		if (lane_mode) {
+			// The lane's work list; no set (a node per destination): the wave removes the duplicates once
+			pending_targets.push_back(NumericCast<uint32_t>(target));
+			return;
+		}
 		if (targets.Insert(NumericCast<uint32_t>(target))) {
 			remaining_targets.fetch_add(1, std::memory_order_relaxed);
-			if (lane_mode) {
-				pending_targets.push_back(NumericCast<uint32_t>(target));
-			}
 		}
 	}
 
@@ -640,7 +680,17 @@ public:
 		return pending_targets;
 	}
 	void SetTargetDistance(uint32_t target, int64_t distance) {
-		target_distance[target] = distance;
+		target_distance.Set(target, distance);
+	}
+	//! The lane's wave is over: the distances are complete
+	void SealTargetDistances() {
+		target_distance.Seal();
+	}
+	//! Lane mode keeps its destinations as a list only (AddTarget): duplicates go before the wave starts. Sorted,
+	//! so the lane checks them in vertex order after every level
+	void DeduplicatePendingTargets() {
+		std::sort(pending_targets.begin(), pending_targets.end());
+		pending_targets.erase(std::unique(pending_targets.begin(), pending_targets.end()), pending_targets.end());
 	}
 
 	ClientContext &context;
@@ -660,7 +710,7 @@ public:
 	//! Lane mode: the destinations still to find and the distances of those found
 	bool lane_mode = false;
 	vector<uint32_t> pending_targets;
-	std::unordered_map<uint32_t, int64_t> target_distance;
+	TargetDistances target_distance;
 	bool track_parents = false;
 	vector<uint32_t> parent_vertex;
 	vector<uint64_t> parent_edge;
@@ -1352,6 +1402,7 @@ public:
 		}
 		for (idx_t lane = 0; lane < groups.size() && lane < LANE_LIMIT; lane++) {
 			auto &group = *groups[lane];
+			group.DeduplicatePendingTargets();
 			auto &pending = group.PendingTargets();
 			// The source reaches itself at distance 0
 			auto self = std::find(pending.begin(), pending.end(), NumericCast<uint32_t>(group.source));
@@ -1417,6 +1468,7 @@ public:
 		for (idx_t lane = 0; lane < groups.size() && lane < LANE_LIMIT; lane++) {
 			lane_active[lane] = false;
 			lane_to_num[lane] = -1;
+			groups[lane]->SealTargetDistances();
 		}
 		active = 0;
 	}
@@ -1809,10 +1861,17 @@ public:
 		if (lane_waves) {
 			// Targets are registered now: pack the groups into waves of LANE_LIMIT lanes
 			vector<shared_ptr<IterativeLengthState>> waves;
+			auto &wave_order = gstate.source_group_wave_order;
+			D_ASSERT(wave_order.empty() || wave_order.size() == gstate.source_group_states.size());
 			for (idx_t begin = 0; begin < gstate.source_group_states.size(); begin += LANE_LIMIT) {
 				auto end = std::min<idx_t>(gstate.source_group_states.size(), begin + LANE_LIMIT);
-				vector<shared_ptr<SourceGroupedIterativeLengthState>> wave_groups(
-				    gstate.source_group_states.begin() + begin, gstate.source_group_states.begin() + end);
+				vector<shared_ptr<SourceGroupedIterativeLengthState>> wave_groups;
+				wave_groups.reserve(end - begin);
+				for (idx_t position = begin; position < end; position++) {
+					// Position in the order of the waves (by source id), or the group's own number
+					wave_groups.push_back(
+					    gstate.source_group_states[wave_order.empty() ? position : wave_order[position]]);
+				}
 				shared_ptr<LaneWaveState> wave;
 				if (reach) {
 					wave = make_shared_ptr<ReachLaneWaveState>(std::move(wave_groups), partition_csrs, gstate.num_threads,
@@ -1867,8 +1926,17 @@ private:
 			return false;
 		}
 		auto start = std::chrono::steady_clock::now();
+		// The probe spreads its searches over the sources in the order of the waves
+		vector<int64_t> ordered_sources;
+		if (!gstate.source_group_wave_order.empty()) {
+			ordered_sources.reserve(gstate.source_group_wave_order.size());
+			for (auto group_idx : gstate.source_group_wave_order) {
+				ordered_sources.push_back(gstate.source_group_sources[group_idx]);
+			}
+		}
 		auto shape = GraphShapeProbe::Run(side, NumericCast<idx_t>(GetPathFindingVSize(gstate)),
-		                                  gstate.source_group_sources, NumericCast<idx_t>(level_limit));
+		                                  ordered_sources.empty() ? gstate.source_group_sources : ordered_sources,
+		                                  NumericCast<idx_t>(level_limit));
 		auto micros = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
 		RecordStrategy(context, "shape_probe", shape.Deep() ? "deep" : "not_deep");
 		// No commas in a strategy value: the CLI's CSV mode would quote the line and the harness reads it by prefix
@@ -2396,34 +2464,14 @@ SinkFinalizeType FinalizeSourceGroupedPathFindingPhase(PathFindingGlobalSinkStat
 	                                   [](const SourceGroupBuildState &left, const SourceGroupBuildState &right) {
 		                                   return left.source < right.source;
 	                                   })) {
-		vector<idx_t> order(groups.size());
+		// Only the order of the waves: the groups keep their numbers (the order of first appearance), so the
+		// rows of the input still meet their groups in memory order when the destinations are registered and
+		// when the results are read
+		auto &order = gstate.source_group_wave_order;
+		order.resize(groups.size());
 		std::iota(order.begin(), order.end(), idx_t(0));
 		std::sort(order.begin(), order.end(),
 		          [&](idx_t left, idx_t right) { return groups[left].source < groups[right].source; });
-		// new_index[group in order of arrival] = its position by source id
-		vector<idx_t> new_index(groups.size());
-		vector<SourceGroupBuildState> sorted_groups;
-		sorted_groups.reserve(groups.size());
-		for (idx_t position = 0; position < order.size(); position++) {
-			new_index[order[position]] = position;
-			sorted_groups.push_back(groups[order[position]]);
-		}
-		groups = std::move(sorted_groups);
-		for (auto &output_states : gstate.source_group_output_states) {
-			for (auto &group_idx : output_states) {
-				if (group_idx != DConstants::INVALID_INDEX) {
-					group_idx = new_index[group_idx];
-				}
-			}
-		}
-		if (reach) {
-			auto rows_by_arrival = std::move(gstate.source_group_rows);
-			gstate.source_group_rows.clear();
-			gstate.source_group_rows.resize(rows_by_arrival.size());
-			for (idx_t group_idx = 0; group_idx < rows_by_arrival.size(); group_idx++) {
-				gstate.source_group_rows[new_index[group_idx]] = std::move(rows_by_arrival[group_idx]);
-			}
-		}
 	}
 
 	idx_t output_chunk_count = gstate.global_output_batches.size();
