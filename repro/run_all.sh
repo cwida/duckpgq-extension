@@ -81,7 +81,7 @@ if [ "$what" = all ] || [ "$what" = graphalytics ]; then
   # for the first step; their single-thread points alone would take hours)
   step "microbench_explore_variants_graph500_24" ${HARNESS} microbench --dataset graph500-24 "${COMMON[@]}" --configs explore_variants --routes index --shapes random multi_source --pair-counts 2048 --source-counts 256 1024 --notes "CSR ablation variants graph500-24 ${NOTE}"
   step "microbench_explore_scaling_graph500_24" ${HARNESS} microbench --dataset graph500-24 "${COMMON[@]}" --configs explore_threads --routes index --shapes random multi_source --pair-counts 2048 --source-counts 256 --notes "CSR ablation scaling graph500-24 ${NOTE}"
-  step "microbench_scheduling_graph500_24" ${HARNESS} microbench --dataset graph500-24 "${COMMON[@]}" --configs scheduling --shapes random --pair-counts 2048 16384 65536 --routes index --notes "W31 scheduling graph500-24 ${NOTE}"
+  step "microbench_scheduling_graph500_24" ${HARNESS} microbench --dataset graph500-24 "${COMMON[@]}" --configs scheduling --shapes random --pair-counts 2048 16384 65536 --routes index --expected-errors no_grouped_batches --notes "W31 scheduling graph500-24 ${NOTE}"
 fi
 
 if [ "$what" = all ] || [ "$what" = road ]; then
@@ -134,7 +134,7 @@ if [ "$what" = all ] || [ "$what" = native ]; then
   # for the agreement check (SF10 and SF100; both time out early on the large points)
   for sf in 10 100; do
     has_sf "$sf" || continue
-    step "native_baselines_sf${sf}" ${HARNESS} sweep-pairs --scale-factor "$sf" "${COMMON[@]}" --systems duckpgq_index duckpgq_recursive duckpgq_scalar --notes "native baselines SF${sf} ${NOTE}"
+    step "native_baselines_sf${sf}" ${HARNESS} sweep-pairs --scale-factor "$sf" "${COMMON[@]}" --systems duckpgq_index duckpgq_recursive duckpgq_scalar --expected-errors duckpgq_recursive --notes "native baselines SF${sf} ${NOTE}"
   done
 fi
 

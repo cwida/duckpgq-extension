@@ -11,6 +11,15 @@ machine. The scripts wrap `scripts/pathfinding_benchmark.py` (the harness) and `
 ./collect.sh    # paper/figures/*.pdf, paper/tables/*.tex, and the results archive in repro/results
 ```
 
+A step fails, and `run_all.sh` stops at it, when a measured row ends in an error (exit status 3 of
+`sweep-pairs`, `microbench` and `ldbc-queries`) or when two systems or configurations give different answers
+for a point (exit status 4); the step's log ends with the rows concerned and the result file is complete.
+Timeouts, budgets and the pair limit are outcomes and do not fail a step. Errors that are part of the result
+are named per step with `--expected-errors` (the recursive-CTE baseline runs out of memory at the larger pair
+counts; `no_grouped_batches` on graph500-24): those rows are listed and the step passes. In `microbench` the
+larger points of a shape are not run after an error and carry the status `skipped_after_error`
+(`timed_out_inferred` is for the points after a timeout only).
+
 `./collect.sh archive` renders the figures and tables from the committed CSVs in `repro/results` without
 measuring anything. `./environment.sh` prints the machine and version record; `ENVIRONMENT.txt` is the record
 of the paper machine.

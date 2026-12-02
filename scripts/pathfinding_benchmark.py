@@ -5864,6 +5864,48 @@ def sweep_pairs(args):
         print("DISAGREEMENTS:", disagreements)
     else:
         print(f"All {len(by_point)} points agree across the systems that completed them")
+    finish_measured_run(rows, disagreements, args)
+
+
+EXIT_ERROR_ROWS = 3
+EXIT_DISAGREEMENT = 4
+
+
+def finish_measured_run(rows, disagreements, args):
+    """The exit status of a measuring subcommand. A row whose status starts with "error" ends the run with status 3
+    and a disagreement between systems or configurations on a point with status 4, after every point has run and
+    the result file is written; the rows are listed last, so the end of a step's log says what went wrong. Until
+    2 Dec 2026 both were a row status and a printed line under exit 0: the flat explore variants of rc14 crashed
+    on 104 rows and the step was marked done. --expected-errors names the systems or configurations whose errors
+    are known (the recursive-CTE baseline runs out of memory): they are listed and do not fail the run. Timeouts,
+    budgets and the pair limit are outcomes, not errors."""
+    expected = set(getattr(args, "expected_errors", None) or [])
+    errors, tolerated = [], []
+    for row in rows:
+        if not str(row.get("status", "")).startswith("error"):
+            continue
+        names = {str(row.get("system", "")), str(row.get("system", "")).split("@")[0], str(row.get("config", ""))}
+        (tolerated if names & expected else errors).append(row)
+
+    def show(row):
+        where = " ".join(f"{key}={row[key]}" for key in ("system", "config", "shape", "query", "pairs", "sources",
+                                                         "param_index", "repeat") if row.get(key) not in (None, ""))
+        return f"   {where}: {' '.join(str(row['status']).split())[:160]}"
+
+    if tolerated:
+        print(f"EXPECTED ERRORS ({len(tolerated)} rows, --expected-errors {' '.join(sorted(expected))}):")
+        for row in tolerated:
+            print(show(row))
+    if errors:
+        print(f"ERROR ROWS ({len(errors)}):")
+        for row in errors:
+            print(show(row))
+    if disagreements:
+        print(f"FAILED: {len(disagreements)} points with different answers (exit {EXIT_DISAGREEMENT})")
+        raise SystemExit(EXIT_DISAGREEMENT)
+    if errors:
+        print(f"FAILED: {len(errors)} rows ended in an error (exit {EXIT_ERROR_ROWS})")
+        raise SystemExit(EXIT_ERROR_ROWS)
 
 
 def read_result_files(files):
@@ -6030,6 +6072,9 @@ MICROBENCH_CONFIGS["lane_per_pair"] = ({OPT + "source_group_ratio": 0}, None, Fa
 MICROBENCH_CONFIGS["no_shape_probe"] = ({OPT + "deep_graph_levels": 0}, None, False)
 # Sparse check (1 Dec, my-beans-yz5j): off, the check phase passes over every vertex after every level, as up to rc14
 MICROBENCH_CONFIGS["no_sparse_check"] = ({OPT + "sparse_check": "false"}, None, False)
+# Experiment of 2 Dec: a pairs query of more than the pairs limit chooses its kernel from a timed sample of its own
+# searches and one wave of lanes under a budget (experimental_path_finding_operator_pairs_trial)
+MICROBENCH_CONFIGS["pairs_trial"] = ({OPT + "pairs_trial": "true"}, None, False)
 MICROBENCH_GROUPS = {
     "crossover": ["single_source_kernel", "multi_source_dedup", "lane_per_pair"],
     "kernel": ["baseline", "no_grouped_batches", "dedupe_pairs", "threads_per_batch_4", "no_source_grouping",
@@ -6184,11 +6229,13 @@ def microbenchmarks(args):
                 settings_text = f"index WITH ({index_with}) {settings_text}".strip()
             if pair_mode:
                 settings_text = f"pair_mode {settings_text}".strip()
-            exceeded_shapes = set()
+            # The larger points of a shape are not run after a timeout (timed_out_inferred) or after an error
+            # (skipped_after_error: a crash or an out-of-memory kill would repeat, and the run fails at its end)
+            exceeded_shapes = {}
             for shape, table, pairs, sources in points:
                 if shape in exceeded_shapes:
                     writer.add({"system": system.name, "config": config, "settings": settings_text, "shape": shape,
-                                "pairs": pairs, "sources": sources, "repeat": 1, "status": "timed_out_inferred",
+                                "pairs": pairs, "sources": sources, "repeat": 1, "status": exceeded_shapes[shape],
                                 "query_s": "", "reachable_count": "", "total_len": "", "threads": args.threads,
                                 "timeout_s": args.timeout_s, "benchmark_notes": args.notes, "repo_commit": commit,
                                 "peak_rss_mib": "", "strategy": ""})
@@ -6212,7 +6259,7 @@ def microbenchmarks(args):
                     print(f"   {config:28s} {shape:12s} pairs={pairs!s:<7} sources={sources!s:<5} repeat {repeat}: "
                           f"{elapsed:8.3f}s {shown}")
                     if status != "ok":
-                        exceeded_shapes.add(shape)
+                        exceeded_shapes[shape] = "timed_out_inferred" if status == "timed_out" else "skipped_after_error"
                         break
     # Every configuration must return the same answer per point
     by_point = {}
@@ -6224,6 +6271,7 @@ def microbenchmarks(args):
     print(f"Wrote {path}")
     print("DISAGREEMENTS:" if disagreements else f"All {len(by_point)} points agree across configurations",
           disagreements if disagreements else "")
+    finish_measured_run(writer.rows, disagreements, args)
 
 
 def microbenchmarks_table(args):
@@ -6758,6 +6806,7 @@ def ldbc_queries(args):
         print("DISAGREEMENTS:", disagreements)
     else:
         print(f"All {len(by_point)} points agree across the systems that completed them")
+    finish_measured_run(writer.rows, disagreements, args)
 
 
 def ldbc_queries_table(args):
@@ -7203,6 +7252,9 @@ def main():
     sweep_pairs_parser.add_argument("--neo4j-runtime", default="parallel")
     sweep_pairs_parser.add_argument("--falkordb-host", default="localhost")
     sweep_pairs_parser.add_argument("--falkordb-port", type=int, default=6379)
+    sweep_pairs_parser.add_argument("--expected-errors", nargs="*", default=[],
+                                    help="systems or configurations whose error rows are known and do not fail the run (they are still "
+                                          "listed); every other error row ends the run with exit status 3")
     sweep_pairs_parser.add_argument("--notes", default="")
     sweep_pairs_parser.set_defaults(func=sweep_pairs)
 
@@ -7225,6 +7277,9 @@ def main():
     microbench_parser.add_argument("--set", action="append", default=[], dest="settings",
                                    help="a setting name=value under every configuration of the run (repeatable); a "
                                         "name without a prefix is an experimental_path_finding_operator_ setting")
+    microbench_parser.add_argument("--expected-errors", nargs="*", default=[],
+                                   help="systems or configurations whose error rows are known and do not fail the run (they are still "
+                                          "listed); every other error row ends the run with exit status 3")
     microbench_parser.add_argument("--notes", default="")
     microbench_parser.set_defaults(func=microbenchmarks)
 
@@ -7282,6 +7337,9 @@ def main():
     ldbc_parser.add_argument("--neo4j-runtime", default="parallel")
     ldbc_parser.add_argument("--falkordb-host", default="localhost")
     ldbc_parser.add_argument("--falkordb-port", type=int, default=6379)
+    ldbc_parser.add_argument("--expected-errors", nargs="*", default=[],
+                             help="systems or configurations whose error rows are known and do not fail the run (they are still "
+                                          "listed); every other error row ends the run with exit status 3")
     ldbc_parser.add_argument("--notes", default="")
     ldbc_parser.set_defaults(func=ldbc_queries)
 
