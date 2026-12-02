@@ -265,6 +265,106 @@ static bool PGQNormalizeStructExtract(unique_ptr<ParsedExpression> &expression,
 	return true;
 }
 
+// Rewrites the property reference <property name> to <element variable>.<column> when exactly one element variable
+// has a property of that name (SQL/PGQ 11.26). A property named after its own column is left to DuckDB's binder, as
+// is a name that no element variable has as a property.
+static void PGQResolveBarePropertyRef(vector<Identifier> &column_names,
+                                      const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map) {
+	const auto &property = column_names[0];
+	if (alias_map.count(property.GetIdentifierName())) {
+		// A bare element variable.
+		return;
+	}
+	vector<string> owners;
+	const Identifier *owner_column = nullptr;
+	bool renamed = false;
+	for (const auto &entry : alias_map) {
+		auto column = entry.second->FindPropertyColumn(property);
+		if (!column) {
+			continue;
+		}
+		owners.push_back(entry.first);
+		owner_column = column;
+		renamed = renamed || *column != property;
+	}
+	if (!renamed) {
+		return;
+	}
+	if (owners.size() > 1) {
+		std::sort(owners.begin(), owners.end());
+		throw BinderException("Property %s is ambiguous: it is a property of %s; qualify it with an element variable",
+		                      property.GetIdentifierName(), StringUtil::Join(owners, ", "));
+	}
+	column_names = {PGQIdentifier(owners[0]), *owner_column};
+}
+
+// Rewrites the property references in [expression], <element variable>.<property name> or a bare <property name>,
+// into references to the columns those properties expose (SQL/PGQ 11.26). Other references are left as they are.
+static void PGQResolvePropertyRefs(ParsedExpression &expression,
+                                   const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map) {
+	if (expression.GetExpressionClass() == ExpressionClass::COLUMN_REF) {
+		auto &column_names = expression.Cast<ColumnRefExpression>().ColumnNamesMutable();
+		if (column_names.size() == 1) {
+			PGQResolveBarePropertyRef(column_names, alias_map);
+			return;
+		}
+		if (column_names.size() != 2) {
+			return;
+		}
+		auto table = alias_map.find(column_names[0].GetIdentifierName());
+		if (table == alias_map.end()) {
+			return;
+		}
+		auto column = table->second->FindPropertyColumn(column_names[1]);
+		// A property named after its own column keeps the reference as written.
+		if (column && *column != column_names[1]) {
+			column_names[1] = *column;
+		}
+		return;
+	}
+	ParsedExpressionIterator::EnumerateChildren(
+	    expression, [&](ParsedExpression &child) { PGQResolvePropertyRefs(child, alias_map); });
+}
+
+// Resolves the property references in the element and subpath WHERE clauses of [path_list].
+static void PGQResolvePropertyRefs(vector<unique_ptr<PathReference>> &path_list,
+                                   const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map) {
+	for (auto &path_reference : path_list) {
+		if (path_reference->path_reference_type != PGQPathReferenceType::SUBPATH) {
+			continue;
+		}
+		auto &subpath = *reinterpret_cast<SubPath *>(path_reference.get());
+		if (subpath.where_clause) {
+			PGQResolvePropertyRefs(*subpath.where_clause, alias_map);
+		}
+		PGQResolvePropertyRefs(subpath.path_list, alias_map);
+	}
+}
+
+// Resolves every property reference of [ref], in the element and subpath WHERE clauses, the COLUMNS clause and the
+// graph-table WHERE clause, to the column it exposes. A selected property that is not given an output name with AS is
+// named after the property as written.
+static void PGQResolvePropertyRefs(MatchExpression &ref,
+                                   const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map) {
+	for (auto &path_pattern : ref.path_patterns) {
+		PGQResolvePropertyRefs(path_pattern->path_elements, alias_map);
+	}
+	for (auto &column : ref.column_list) {
+		if (column->GetExpressionClass() != ExpressionClass::COLUMN_REF || column->HasAlias()) {
+			PGQResolvePropertyRefs(*column, alias_map);
+			continue;
+		}
+		auto written_name = column->Cast<ColumnRefExpression>().ColumnNames().back();
+		PGQResolvePropertyRefs(*column, alias_map);
+		if (column->Cast<ColumnRefExpression>().ColumnNames().back() != written_name) {
+			column->SetAlias(written_name);
+		}
+	}
+	if (ref.where_clause) {
+		PGQResolvePropertyRefs(*ref.where_clause, alias_map);
+	}
+}
+
 namespace {
 
 // Get fully-qualified column names for the property graph [tbl], and insert
@@ -273,7 +373,8 @@ void PopulateFullyQualifiedColName(const vector<shared_ptr<PropertyGraphTable>> 
                                    const case_insensitive_map_t<vector<string>> &tbl_name_to_aliases,
                                    case_insensitive_set_t &col_names) {
 	for (const auto &cur_tbl : tbls) {
-		for (const auto &cur_col : cur_tbl->column_names) {
+		for (idx_t i = 0; i < cur_tbl->column_names.size(); i++) {
+			const auto &cur_col = cur_tbl->PropertyName(i);
 			// It's legal to query by `<col>` instead of `<table>.<col>`.
 			col_names.insert(cur_col.GetIdentifierName());
 
@@ -308,6 +409,20 @@ GetFullyQualifiedColFromPg(const CreatePropertyGraphInfo &pg,
 	return col_names;
 }
 
+// Appends a reference to the column of every property of [tbl], bound to [alias] and named after the property.
+void AppendPropertyColRefs(const PropertyGraphTable &tbl, const string &alias,
+                           vector<unique_ptr<ColumnRefExpression>> &col_refs) {
+	col_refs.reserve(col_refs.size() + tbl.column_names.size());
+	for (idx_t i = 0; i < tbl.column_names.size(); i++) {
+		auto col_ref = PGQColumnRef(alias, tbl.column_names[i], true);
+		const auto &property_name = tbl.PropertyName(i);
+		if (property_name != tbl.column_names[i]) {
+			col_ref->SetAlias(property_name);
+		}
+		col_refs.push_back(std::move(col_ref));
+	}
+}
+
 // Get all fully-qualified column names from the given property graph [pg] for
 // the given relation [alias], only vertex table is selected.
 //
@@ -318,10 +433,7 @@ GetColRefExprFromPg(const case_insensitive_map_t<shared_ptr<PropertyGraphTable>>
 	auto iter = alias_map.find(alias);
 	D_ASSERT(iter != alias_map.end());
 	const auto &tbl = iter->second;
-	registered_col_names.reserve(tbl->column_names.size());
-	for (const auto &cur_col : tbl->column_names) {
-		registered_col_names.emplace_back(PGQColumnRef(alias, cur_col, true));
-	}
+	AppendPropertyColRefs(*tbl, alias, registered_col_names);
 	return registered_col_names;
 }
 
@@ -340,11 +452,7 @@ GetColRefExprFromPg(const case_insensitive_map_t<shared_ptr<PropertyGraphTable>>
 		if (anonymous_aliases.count(alias)) {
 			continue;
 		}
-		// Skip edge table.
-		registered_col_names.reserve(registered_col_names.size() + tbl->column_names.size());
-		for (const auto &cur_col : tbl->column_names) {
-			registered_col_names.emplace_back(PGQColumnRef(alias, cur_col, true));
-		}
+		AppendPropertyColRefs(*tbl, alias, registered_col_names);
 	}
 	return registered_col_names;
 }
@@ -1373,44 +1481,6 @@ void PGQMatchFunction::AddOptionalSegment(vector<unique_ptr<PathReference>> &pat
 	optional_matches.segments.push_back(std::move(segment));
 }
 
-void PGQMatchFunction::PopulateGraphTableAliasMap(
-    const CreatePropertyGraphInfo &pg_table, const unique_ptr<PathReference> &path_reference,
-    case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_to_vertex_and_edge_tables) {
-	PathElement *path_elem = GetPathElement(path_reference);
-
-	// Populate binding from PathElement.
-	if (path_elem != nullptr) {
-		auto iter = pg_table.label_map.find(path_elem->label);
-		if (iter == pg_table.label_map.end()) {
-			throw BinderException("The label %s is not registered in property graph %s", path_elem->label,
-			                      pg_table.property_graph_name);
-		}
-		alias_to_vertex_and_edge_tables[path_elem->variable_binding] = iter->second;
-		return;
-	}
-
-	// Recursively populate binding from SubPath.
-	SubPath *sub_path = GetSubPath(path_reference);
-	D_ASSERT(sub_path != nullptr);
-	const auto &path_list = sub_path->path_list;
-	for (const auto &cur_path : path_list) {
-		PopulateGraphTableAliasMap(pg_table, cur_path, alias_to_vertex_and_edge_tables);
-	}
-}
-
-case_insensitive_map_t<shared_ptr<PropertyGraphTable>>
-PGQMatchFunction::PopulateGraphTableAliasMap(const CreatePropertyGraphInfo &pg_table,
-                                             const MatchExpression &match_expr) {
-	case_insensitive_map_t<shared_ptr<PropertyGraphTable>> alias_to_vertex_and_edge_tables;
-	for (idx_t idx_i = 0; idx_i < match_expr.path_patterns.size(); idx_i++) {
-		const auto &path_list = match_expr.path_patterns[idx_i]->path_elements;
-		for (const auto &cur_path : path_list) {
-			PopulateGraphTableAliasMap(pg_table, cur_path, alias_to_vertex_and_edge_tables);
-		}
-	}
-	return alias_to_vertex_and_edge_tables;
-}
-
 void PGQMatchFunction::CheckColumnBinding(
     const CreatePropertyGraphInfo &pg_table, const MatchExpression &ref,
     const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_to_vertex_and_edge_tables) {
@@ -1474,28 +1544,50 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 			PGQCountBindings(*path_reference, optional_matches.binding_counts);
 		}
 	}
-	for (idx_t idx_i = 0; idx_i < ref->path_patterns.size(); idx_i++) {
-		auto &path_pattern = ref->path_patterns[idx_i];
+	for (auto &path_pattern : ref->path_patterns) {
 		PGQResolveElementLabels(*path_pattern, *pg_table);
 		PGQCheckPathModeSupport(*path_pattern);
+	}
+
+	// Maps from graph element alias to table, including vertex and edge tables.
+	case_insensitive_map_t<shared_ptr<PropertyGraphTable>> alias_to_vertex_and_edge_tables;
+	bool all_labels_known = true;
+	for (auto &path_pattern : ref->path_patterns) {
+		vector<PathElement *> elements;
+		PGQFlattenPathElements(path_pattern->path_elements, elements);
+		for (auto *element : elements) {
+			auto table = pg_table->label_map.find(element->label);
+			if (table == pg_table->label_map.end()) {
+				all_labels_known = false;
+				continue;
+			}
+			alias_to_vertex_and_edge_tables[element->variable_binding] = table->second;
+		}
+	}
+
+	// Properties: check the selected ones against the property names, then resolve every property reference of the
+	// MATCH to its column. This happens before the path translation, which consumes the element WHERE clauses, so
+	// everything after this point sees column references only. An unknown label is reported by the path translation.
+	if (all_labels_known) {
+		for (auto &column : ref->column_list) {
+			PGQNormalizeGraphElementRefs(column, alias_to_vertex_and_edge_tables);
+		}
+		PGQNormalizeGraphElementRefs(ref->where_clause, alias_to_vertex_and_edge_tables);
+		CheckColumnBinding(*pg_table, *ref, alias_to_vertex_and_edge_tables);
+		PGQResolvePropertyRefs(*ref, alias_to_vertex_and_edge_tables);
+	}
+
+	for (idx_t idx_i = 0; idx_i < ref->path_patterns.size(); idx_i++) {
+		auto &path_pattern = ref->path_patterns[idx_i];
 		// Check if the element is PathElement or a Subpath with potentially many
 		// items
 		ProcessPathList(path_pattern->path_elements, conditions, final_select_node, alias_map, *pg_table,
 		                extra_alias_counter, *ref, vertex_joins, csrs, optional_matches);
 	}
 
-	// Maps from graph element alias to table, including vertex and edge tables.
-	auto alias_to_vertex_and_edge_tables = PopulateGraphTableAliasMap(*pg_table, *ref);
-
-	for (auto &column : ref->column_list) {
-		PGQNormalizeGraphElementRefs(column, alias_to_vertex_and_edge_tables);
-	}
 	if (ref->where_clause) {
-		PGQNormalizeGraphElementRefs(ref->where_clause, alias_to_vertex_and_edge_tables);
 		conditions.push_back(std::move(ref->where_clause));
 	}
-
-	CheckColumnBinding(*pg_table, *ref, alias_to_vertex_and_edge_tables);
 
 	// Vertex-join elimination: at this point every expression of the translated query is either in the column list
 	// or in conditions, so the planner can see all references to each vertex variable.

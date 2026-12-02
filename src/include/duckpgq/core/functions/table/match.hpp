@@ -205,16 +205,6 @@ public:
 	                                                              vector<Identifier> edge_keys,
 	                                                              const string &vertex_alias, const string &edge_alias);
 
-	// Populate all vertex and edge tables and their alias into
-	// [alias_to_vertex_and_edge_tables], from paths information from
-	// [path_reference].
-	static void
-	PopulateGraphTableAliasMap(const CreatePropertyGraphInfo &pg_table, const unique_ptr<PathReference> &path_reference,
-	                           case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_to_vertex_and_edge_tables);
-
-	static case_insensitive_map_t<shared_ptr<PropertyGraphTable>>
-	PopulateGraphTableAliasMap(const CreatePropertyGraphInfo &pg_table, const MatchExpression &match_expr);
-
 	static PathElement *GetPathElement(const unique_ptr<PathReference> &path_reference);
 
 	static SubPath *GetSubPath(const unique_ptr<PathReference> &path_reference);
