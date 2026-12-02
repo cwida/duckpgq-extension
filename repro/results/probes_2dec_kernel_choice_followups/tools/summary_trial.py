@@ -26,14 +26,18 @@ def ratio(new, old):
 
 for graph in ("sf10", "sf100", "sf300", "cit-Patents", "datagen-8_4-fb", "graph500-24", "osm-oberbayern"):
     times, answers, strategy, bad = defaultdict(list), defaultdict(set), {}, []
-    # A variant's files hold the trial only: the fixed rule and the per-source kernel come from the first run
+    # A variant's files come first; the configurations they lack (the per-source kernel, for most the fixed rule)
+    # come from the first run
     paths = glob.glob(f"{folder}/{tag}_{graph}_microbench_*.csv")
     if tag != "trial":
         paths += glob.glob(f"{folder}/trial_{graph}_microbench_*.csv")
+    own_configs = set()
     for path in paths:
         own = path.split("/")[-1].startswith(tag + "_")
         for r in csv.DictReader(open(path)):
-            if (r["config"] == "pairs_trial") != own and tag != "trial":
+            if own:
+                own_configs.add(r["config"])
+            elif r["config"] in own_configs:
                 continue
             point = int(r["pairs"])
             if r["status"] == "ok":
@@ -47,7 +51,7 @@ for graph in ("sf10", "sf100", "sf300", "cit-Patents", "datagen-8_4-fb", "graph5
         continue
     print(f"== {graph}")
     print("    pairs  fixed rule s  (kernel)      trial s  (choice)    per source s   trial against fixed rule"
-          "   against the faster   sample ms  budget ms  wave ms")
+          "   against the faster   sample ms  budget ms  wave ms (or: budget, wave in thread ms, wave ms)")
     for point in points:
         med = {c: statistics.median(times[(point, c)]) if times.get((point, c)) else None
                for c in ("baseline", "pairs_trial", "single_source_kernel")}
@@ -55,7 +59,11 @@ for graph in ("sf10", "sf100", "sf300", "cit-Patents", "datagen-8_4-fb", "graph5
         kernel = field(strategy.get((point, "baseline"), ""), "source_group_kernel")
         trial_strategy = strategy.get((point, "pairs_trial"), "")
         choice = field(trial_strategy, "pairs_trial_choice") or field(trial_strategy, "source_group_kernel")
+        # The first run's budget is wall time (pairs_trial_budget_us); later ones are thread time, with the wave's
         micros = [field(trial_strategy, f"pairs_trial_{k}_us") for k in ("sample", "budget", "wave")]
+        if field(trial_strategy, "pairs_trial_budget_thread_us"):
+            micros = [field(trial_strategy, f"pairs_trial_{k}_us")
+                      for k in ("sample", "budget_thread", "wave_thread", "wave")]
         shown = "  ".join(f"{int(m) / 1000:9.1f}" if m else "        -" for m in micros)
         same = "" if len(answers[point]) == 1 else "  ANSWERS DIFFER"
         mismatches += len(answers[point]) != 1

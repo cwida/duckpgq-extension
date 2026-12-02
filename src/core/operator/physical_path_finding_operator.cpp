@@ -416,11 +416,13 @@ public:
 			ExtractResults();
 			ReleaseWorkingSets();
 		}
+		auto phase_end_time = std::chrono::steady_clock::now();
+		auto time_ms = std::chrono::duration<double, std::milli>(phase_end_time - phase_start_time).count();
+		// From Start() to here on the search's workers (one when the searches of a round fill the threads)
+		thread_seconds = time_ms / 1000.0 * static_cast<double>(std::max<idx_t>(1, worker_count));
 		if (!benchmark_enabled) {
 			return;
 		}
-		auto phase_end_time = std::chrono::steady_clock::now();
-		auto time_ms = std::chrono::duration<double, std::milli>(phase_end_time - phase_start_time).count();
 		idx_t output_count = 0;
 		for (auto &chunk : output_chunks) {
 			output_count += chunk->size();
@@ -734,6 +736,8 @@ public:
 	//! Source groups scheduled together with this one (they share the threads), set by the scheduler
 	idx_t concurrent_groups = 1;
 	SourceGroupTargets targets;
+	//! Thread time of the search, set by Finished() (the pairs trial sums it over its sample)
+	double thread_seconds = 0;
 	//! Lane mode: the destinations still to find and the distances of those found
 	bool lane_mode = false;
 	vector<uint32_t> pending_targets;
@@ -1935,8 +1939,12 @@ public:
 
 private:
 	//! Groups of the pairs trial that run per source first
+	//! Rounded up to a multiple of the threads: the sample's wall time is the budget's measure, so its rounds have
+	//! to keep every thread busy (16 searches on 32 threads made the budget three times too large)
 	idx_t PairsTrialSample() const {
-		return NumericCast<idx_t>(std::max<int32_t>(1, GetPathFindingPairsTrialSample(context)));
+		auto wanted = NumericCast<idx_t>(std::max<int32_t>(1, GetPathFindingPairsTrialSample(context)));
+		auto threads = std::max<idx_t>(1, gstate.num_threads);
+		return (wanted + threads - 1) / threads * threads;
 	}
 
 	std::vector<shared_ptr<LocalCSR>> &SearchPartitionCSRs() const {
@@ -2043,11 +2051,21 @@ private:
 	void StartTrialWave(const shared_ptr<PairsTrial> &trial, PathFindingStageEvent &stage) {
 		auto now = std::chrono::steady_clock::now();
 		trial->sample_seconds = std::chrono::duration<double>(now - trial->stage_start).count();
+		// The budget is the wall time the per-source kernel would take for the wave's groups with the whole
+		// machine: that of the sample, which runs in full rounds of one search per thread (PairsTrialSample), scaled
+		// to the wave's group count. The wave has the whole machine as well. Thread times on both sides were tried
+		// and misjudge LDBC (IterativeLengthState::SetAbandonDeadline); they are reported
+		double sample_thread_seconds = 0;
+		for (auto &group : trial->sample) {
+			sample_thread_seconds += group->thread_seconds;
+		}
 		trial->budget_seconds = trial->sample_seconds * static_cast<double>(trial->wave_groups.size()) /
 		                        static_cast<double>(trial->sample.size()) *
 		                        static_cast<double>(GetPathFindingPairsTrialMarginPercent(context)) / 100.0;
 		RecordStrategy(context, "pairs_trial_sample_us",
 		               std::to_string(static_cast<int64_t>(trial->sample_seconds * 1e6)));
+		RecordStrategy(context, "pairs_trial_sample_thread_us",
+		               std::to_string(static_cast<int64_t>(sample_thread_seconds * 1e6)));
 		RecordStrategy(context, "pairs_trial_budget_us",
 		               std::to_string(static_cast<int64_t>(trial->budget_seconds * 1e6)));
 		trial->wave = MakeLaneWave(trial->wave_groups);
@@ -2068,6 +2086,8 @@ private:
 		    std::chrono::duration<double>(std::chrono::steady_clock::now() - trial->stage_start).count();
 		bool abandoned = trial->wave->Abandoned();
 		RecordStrategy(context, "pairs_trial_wave_us", std::to_string(static_cast<int64_t>(wave_seconds * 1e6)));
+		RecordStrategy(context, "pairs_trial_wave_thread_us",
+		               std::to_string(static_cast<int64_t>(trial->wave->BusyThreadSeconds() * 1e6)));
 		RecordStrategy(context, "pairs_trial_choice", abandoned ? "per_source" : "lane_waves");
 		vector<shared_ptr<Event>> batch_events;
 		if (!abandoned) {

@@ -1760,3 +1760,11 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   1024 to 2048 pairs (a fixed 20 to 220 ms: the sample and a wave running alone) and within 5% at 65,536; 1.43
   times slower on Oberbayern at 1024 and 1.04 times at 65,536. A sample of 16 misjudges (half the threads idle).
   Open: whether to enable it, and from which pair count.
+- 2 Dec, later (my-beans-1r1w): the two changes meant to precede switching the trial on. Kept: the trial wave
+  prepares its working set in pieces and can be abandoned there (graph500-24 at 1024 pairs 0.108 s against 0.168 s).
+  Rejected: a budget in thread time (with the wave judged by wall time the trial abandons the lanes on SF100 at
+  every count, 10.5 s against 1.94 s at 65,536 pairs; with the wave charged its thread time it is wrong on SF10 at
+  2048 and 4096 pairs, because a wave alone spends five times the thread time of a wave among 32). Wall time on
+  both sides and a sample of two full rounds (64) is right on all 35 points again; one round (32) misjudges
+  cit-Patents. In one session with the fixed rule the trial costs LDBC what it did: 1.8 to 2.6 times at 1024 pairs,
+  1.3 to 1.6 at 4096, 1.10 to 1.15 at 16,384, 1.03 to 1.06 at 65,536. The default stays false; the author decides.

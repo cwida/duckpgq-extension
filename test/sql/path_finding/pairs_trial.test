@@ -7,6 +7,10 @@ require duckpgq
 statement ok
 SET experimental_path_finding_operator = true;
 
+# The sample is rounded up to full rounds of one search per thread: 64 with 4 threads
+statement ok
+SET threads = 4;
+
 # 1190 vertices on a ring with chords
 statement ok
 CREATE TABLE pv AS SELECT range AS id FROM range(1190);

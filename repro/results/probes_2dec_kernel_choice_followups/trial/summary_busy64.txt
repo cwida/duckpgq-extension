@@ -1,0 +1,50 @@
+== sf10
+    pairs  fixed rule s  (kernel)      trial s  (choice)    per source s   trial against fixed rule   against the faster   sample ms  budget ms  wave ms (or: budget, wave in thread ms, wave ms)
+     1024      0.0180  lane_waves      0.0370  lane_waves      0.0290             2.06x slower         2.06x slower         4.2      213.2      183.8       11.7
+     2048      0.0250  lane_waves      0.0660  per_source      0.0490             2.64x slower         2.64x slower         3.1      162.2      164.5        9.6
+     4096      0.0440  lane_waves      0.1160  per_source      0.0930             2.64x slower         2.64x slower         4.1      135.1      139.7        8.2
+    16384      0.0870  lane_waves      0.1230  lane_waves      0.3630             1.41x slower         1.41x slower         4.8      195.3      169.3       10.6
+    65536      0.2550  lane_waves      0.2870  lane_waves      1.6620             1.13x slower         1.13x slower           -          -          -
+== sf100
+    pairs  fixed rule s  (kernel)      trial s  (choice)    per source s   trial against fixed rule   against the faster   sample ms  budget ms  wave ms (or: budget, wave in thread ms, wave ms)
+     1024      0.0830  lane_waves      0.1570  lane_waves      0.2040             1.89x slower         1.89x slower        30.3     1135.2     1078.0       58.9
+     2048      0.0820  lane_waves      0.1640  lane_waves      0.3830             2.00x slower         2.00x slower        22.7     1546.1      991.0       57.9
+     4096      0.1300  lane_waves      0.2260  lane_waves      0.7390             1.74x slower         1.74x slower        30.0     1545.9     1064.0       58.8
+    16384      0.5240  lane_waves      0.6450  lane_waves      2.9030             1.23x slower         1.23x slower        33.3     1861.7     1071.6       58.0
+    65536      1.9440  lane_waves      2.1750  lane_waves     11.4640             1.12x slower         1.12x slower        25.2     1368.1     1026.4       55.9
+== sf300
+    pairs  fixed rule s  (kernel)      trial s  (choice)    per source s   trial against fixed rule   against the faster   sample ms  budget ms  wave ms (or: budget, wave in thread ms, wave ms)
+     1024      0.1230  lane_waves      0.3710  lane_waves      0.8370             3.02x slower         3.02x slower       124.1     6664.0     2350.5      124.3
+     2048      0.1860  lane_waves      0.4200  lane_waves      1.5880             2.26x slower         2.26x slower       112.2     6583.8     2286.2      123.2
+     4096      0.4430  lane_waves      0.6710  lane_waves      3.1830             1.51x slower         1.51x slower       114.4     6597.5     2250.1      119.2
+    16384      1.6430  lane_waves      1.9850  lane_waves     12.2660             1.21x slower         1.21x slower       124.8     6646.2     2185.1      115.4
+    65536      5.3980  lane_waves      6.3490  lane_waves     48.4860             1.18x slower         1.18x slower       112.5     5416.4     2204.5      117.7
+== cit-Patents
+    pairs  fixed rule s  (kernel)      trial s  (choice)    per source s   trial against fixed rule   against the faster   sample ms  budget ms  wave ms (or: budget, wave in thread ms, wave ms)
+     1024      0.2000  lane_waves      0.0570  per_source      0.0170             3.51x faster         3.35x slower         2.2       46.4      203.7       31.1
+     2048      0.3740  lane_waves      0.0660  per_source      0.0290             5.67x faster         2.28x slower         2.3       49.3      197.3       29.2
+     4096      0.7000  lane_waves      0.0880  per_source      0.0530             7.95x faster         1.66x slower         2.5       42.5      185.2       26.5
+    16384      1.4110  lane_waves      0.2520  per_source      0.1730             5.60x faster         1.46x slower         2.7       56.8      201.0       28.9
+    65536      2.1730  lane_waves      0.9040  per_source      0.5390             2.40x faster         1.68x slower         1.3       43.5      203.5       31.0
+== datagen-8_4-fb
+    pairs  fixed rule s  (kernel)      trial s  (choice)    per source s   trial against fixed rule   against the faster   sample ms  budget ms  wave ms (or: budget, wave in thread ms, wave ms)
+     1024      0.9350  lane_waves      0.0920  per_source      0.0400            10.16x faster         2.30x slower         8.8      250.8      384.1       44.6
+     2048      1.9120  lane_waves      0.1190  per_source      0.0680            16.07x faster         1.75x slower         6.6      213.6      390.7       43.0
+     4096      3.7690  lane_waves      0.1760  per_source      0.1280            21.41x faster         1.38x slower         8.0      248.9      399.5       44.6
+    16384     14.1470  lane_waves      0.5200  per_source      0.4600            27.21x faster         1.13x slower         8.0      262.7      388.5       44.7
+    65536     52.3720  lane_waves      1.9300  per_source      1.7450            27.14x faster         1.11x slower         6.5      293.2      408.7       45.7
+== graph500-24
+    pairs  fixed rule s  (kernel)      trial s  (choice)    per source s   trial against fixed rule   against the faster   sample ms  budget ms  wave ms (or: budget, wave in thread ms, wave ms)
+     1024      3.1740  lane_waves      0.0730  per_source      0.0340            43.48x faster         2.15x slower         4.2       95.1      314.2       37.9
+     2048      5.9770  lane_waves      0.1040  per_source      0.0540            57.47x faster         1.93x slower         4.6       98.1      319.9       40.4
+     4096     11.4800  lane_waves      0.1570  per_source      0.1110            73.12x faster         1.41x slower         4.5       93.8      309.4       42.9
+    16384     41.0260  lane_waves      0.4860  per_source      0.4100            84.42x faster         1.19x slower         4.9      103.2      306.0       52.1
+    65536    153.6910  lane_waves      1.8650  per_source      1.2920            82.41x faster         1.44x slower         5.0      121.2      330.9       87.0
+== osm-oberbayern
+    pairs  fixed rule s  (kernel)      trial s  (choice)    per source s   trial against fixed rule   against the faster   sample ms  budget ms  wave ms (or: budget, wave in thread ms, wave ms)
+     1024      0.4440  per_source      0.7020  per_source      0.4460             1.58x slower         1.58x slower        47.5     4133.7     4149.5      194.9
+     2048      0.8390  per_source      1.2180  per_source      0.8250             1.45x slower         1.48x slower        58.8     4431.4     4448.3      206.9
+     4096      1.7130  per_source      2.1740  per_source      1.6870             1.27x slower         1.29x slower        55.9     4365.0     4383.1      207.1
+    16384      7.2130  per_source      8.5360  per_source      7.4170             1.18x slower         1.18x slower        62.3     4017.1     4041.3      194.6
+    65536     32.0080  per_source     37.9620  per_source     33.2120             1.19x slower         1.19x slower        63.2     4822.5     4855.5      222.5
+points with different answers: 0

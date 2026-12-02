@@ -15,7 +15,7 @@ Commits
 7031545d  item 1: the distances a source group found are a flat array; the order by source id is the order of the
           waves only
 f5d6c193  item 2: an error row or a disagreement fails the harness run; measurement storage/
-(this)    item 3: the pairs trial (settings pairs_trial, pairs_trial_sample, pairs_trial_margin_percent, default
+d81cf5ed  item 3: the pairs trial (settings pairs_trial, pairs_trial_sample, pairs_trial_margin_percent, default
           off), test pairs_trial.test, configuration pairs_trial, measurement trial/
 
 Item 1: why BI19 lost against rc13, and the order of the source groups
@@ -105,10 +105,53 @@ threefold: the trial chose the lanes on cit-Patents at 1024 to 4096 pairs (12 to
 and on Oberbayern at 65,536 pairs (1.63 times slower); the overhead on LDBC fell by 3 to 17% only. The sample has
 to fill the threads for whole rounds (64 = two rounds of 32), or the budget has to be computed in thread time.
 
+Second part (my-beans-1r1w): the two changes proposed before switching the trial on
+--------------------------------------------------------------------------------
+Author, 2 Dec: enable the trial after (a) the budget in thread time and (b) an interruptible preparation of the
+working set, which were expected to cut most of its cost. Four rounds, trial configuration only, the fixed rule
+and the per-source kernel from the first run unless stated (summary_trial.py <dir> <tag>).
+
+(b) kept. The trial wave prepares its slice in pieces of 64K vertices and checks the deadline between them.
+    Abandoned wave on graph500-24: 122 to 156 ms before, 43 to 67 ms now (budget 16 to 20 ms; the rest is the
+    allocation and release of the 1.7 GB working set); trial at 1024 pairs 0.108 s against 0.168 s. cit-Patents
+    1024 pairs 0.062 to 0.074 s against 0.065 s: no gain (the preparation is not what overshoots there).
+
+(a) rejected, in two forms.
+    thread64 / thread32: budget = thread time of the sample's searches x 256 / sample / threads, the wave still
+      judged by its wall time. The trial abandoned the lanes on SF100 at all five counts with a sample of 64 (65,536
+      pairs: 10.5 s against 1.94 s for the fixed rule, 5.4 times slower) and at four with 32, on SF10 at 1024 to
+      16,384 pairs, on SF300 at 65,536 pairs with a sample of 32 (44.5 s against 5.4 s). The wall time of two full
+      rounds had been 2 to 4 times the thread-time figure and that slack was what let the lanes pass.
+    busy64 / busy32: the wave charged its thread time as well (time inside its tasks and serial steps). Wrong on
+      SF10 at 2048 and 4096 pairs (sample 64) and on SF100 at 1024 pairs (sample 32). A wave alone on 32 threads
+      spends about five times the thread time of a wave among 32 (SF10: 140 to 184 ms against 32 ms per wave at
+      65,536 pairs), so one trial wave does not show what the lanes cost at scale in thread time.
+    Kept instead: wall time on both sides, each with the whole machine, and the sample rounded up to full rounds of
+    one search per thread (64 on 32 threads). The wave's thread time is recorded in the strategy.
+
+wall64 / wall32 (the kept form): a sample of 64 chose the faster kernel on all 35 points again; a sample of 32 (one
+    round, whose wall time is its slowest search) chose the lanes on cit-Patents at 1024 to 4096 pairs (13 to 14
+    times slower than per source). The sample stays at two rounds.
+
+final (fixed rule and trial in one session; the machine ran 12 to 18% slower than in the first run for both):
+                    trial against the fixed rule, 1024 / 2048 / 4096 / 16,384 / 65,536 pairs
+  SF10              2.06 / 1.56 / 1.29 / 1.15 / 1.06 times slower   (0.037 s against 0.018 s at 1024)
+  SF100             1.82 / 1.75 / 1.61 / 1.13 / 1.03 times slower   (0.166 s against 0.091 s at 1024)
+  SF300             2.62 / 1.64 / 1.32 / 1.10 / 1.05 times slower   (0.361 s against 0.138 s at 1024)
+  cit-Patents       3.50 / 5.08 / 6.97 / 5.58 / 2.50 times faster
+  OSM Oberbayern    1.39 / 1.28 / 1.08 times slower, level at 16,384, 1.04 times slower at 65,536
+  graph500-24 (wall64 against the first run's fixed rule): 29 / 45 / 67 / 84 / 87 times faster
+  datagen-8_4-fb (the same): 8 / 13 / 18 / 25 / 27 times faster
+  The same answers on every point of every round.
+Outcome: the cost on LDBC is what it was (the 64 searches of the sample and the first wave alone: 20 to 220 ms).
+The condition for switching the trial on was that the two changes remove most of that cost; they do not, so the
+default stays false and the decision returns to the author.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes
 the probe unnecessary for this shape, for a fixed cost of 20 to 220 ms that is 1.9 to 2.8 times at 1024 to 2048
-pairs on LDBC and under 5% at 65,536. It is off by default. Not done: budget in thread time; an interruptible
-working-set preparation (would cut the overshoot on the dense graphs); the trial below 576 groups (Germany's 100
-pairs, where the lanes are 3.5 times faster, stay with the limit); queries with several destinations per source.
+pairs on LDBC and about 5% at 65,536. It is off by default. The cost on LDBC is inherent in measuring: the sample
+runs the kernel that loses there. Not done: a lower bound on the pair count for the trial (from 16,384 pairs it
+costs LDBC 10 to 15% and less above); the trial below 576 groups (Germany's 100 pairs, where the lanes are 3.5
+times faster, stay with the limit); queries with several destinations per source.

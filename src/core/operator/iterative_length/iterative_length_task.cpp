@@ -475,9 +475,56 @@ void IterativeLengthState::BeginWave() {
 	phase = Phase::PREPARE;
 }
 
+namespace {
+thread_local std::chrono::steady_clock::time_point busy_start;
+} // namespace
+
+void IterativeLengthState::StartBusy() {
+	busy_start = std::chrono::steady_clock::now();
+}
+
+void IterativeLengthState::FlushBusy() {
+	auto now = std::chrono::steady_clock::now();
+	busy_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(now - busy_start).count(),
+	                  std::memory_order_relaxed);
+	busy_start = now;
+}
+
 void IterativeLengthState::RunPhase(idx_t worker_id) {
+	if (!has_abandon_deadline) {
+		RunPhaseBody(worker_id);
+		return;
+	}
+	StartBusy();
+	RunPhaseBody(worker_id);
+	FlushBusy();
+}
+
+bool IterativeLengthState::AdvancePhase() {
+	if (!has_abandon_deadline) {
+		return AdvancePhaseBody();
+	}
+	StartBusy();
+	auto continues = AdvancePhaseBody();
+	FlushBusy();
+	return continues;
+}
+
+void IterativeLengthState::RunPhaseBody(idx_t worker_id) {
 	if (phase == Phase::PREPARE) {
-		PrepareWorkingSetSlice(worker_id, worker_count);
+		if (!has_abandon_deadline) {
+			PrepareWorkingSetSlice(worker_id, worker_count);
+			return;
+		}
+		// A trial wave: the slice in pieces of 64K vertices (6 MB of lane words), the budget checked between them.
+		// On graph500-24 the preparation alone (1.7 GB) outlasted a budget of 11 to 29 ms five times over
+		static constexpr idx_t PIECE = idx_t(1) << 16;
+		idx_t begin;
+		idx_t end;
+		working_set->Slice(worker_id, worker_count, begin, end);
+		for (idx_t piece = begin; piece < end && !PastAbandonDeadline(); piece += PIECE) {
+			working_set->Prepare(piece, std::min<idx_t>(end, piece + PIECE), seen_mask);
+		}
 		return;
 	}
 	if (phase == Phase::COLLECT) {
@@ -684,12 +731,13 @@ void IterativeLengthState::RunFlatExplore(const std::bitset<LANE_LIMIT> *visit, 
 	}
 }
 
-bool IterativeLengthState::AdvancePhase() {
+bool IterativeLengthState::AdvancePhaseBody() {
 	if (phase == Phase::COLLECT) {
 		return false;
 	}
-	if (phase != Phase::PREPARE && PastAbandonDeadline()) {
-		// A trial wave over its budget: the level in progress is dropped, Finished() releases the working set
+	if (PastAbandonDeadline()) {
+		// A trial wave over its budget: the level in progress (or the preparation: a working set is prepared by
+		// whoever attaches it next) is dropped, Finished() releases the working set
 		return false;
 	}
 	if (phase == Phase::PREPARE) {
