@@ -59,14 +59,20 @@ struct CSRFunctionData : FunctionData {
 	const LogicalType weight_type;
 };
 
+//! SELECT query for the rows of [edge_table] (named [edge_binding]) that satisfy [filter], with their rowid as a
+//! column; empty when there is no filter. Passed as edge_query below, it builds the CSR over these edges only.
+string CSRFilteredEdgesSQL(const PropertyGraphTable &edge_table, const string &edge_binding, const string &filter);
+
 // CSR BindReplace functions. csr_id is the id passed to create_csr_vertex/create_csr_edge; a query that builds several
-// CSRs gives each its own id. The undirected CSR also adds an edges CTE to select_node, named per id.
+// CSRs gives each its own id. The undirected CSR also adds an edges CTE to select_node, named per id. A non-empty
+// edge_query (see CSRFilteredEdgesSQL) takes the place of the edge table.
 unique_ptr<CommonTableExpressionInfo> CreateUndirectedCSRCTE(const shared_ptr<PropertyGraphTable> &edge_table,
                                                              const unique_ptr<SelectNode> &select_node,
-                                                             int32_t csr_id = 0);
+                                                             int32_t csr_id = 0, const string &edge_query = "");
 unique_ptr<CommonTableExpressionInfo> CreateDirectedCSRCTE(const shared_ptr<PropertyGraphTable> &edge_table,
                                                            const string &prev_binding, const string &edge_binding,
-                                                           const string &next_binding, int32_t csr_id = 0);
+                                                           const string &next_binding, int32_t csr_id = 0,
+                                                           const string &edge_query = "");
 
 // Path-finding over an edge table between two different vertex tables numbers the vertices of both tables in one
 // range: a source vertex keeps its rowid, a destination vertex gets count(source table) + its rowid.
@@ -76,13 +82,16 @@ string PathFindingSourceCountSQL(const PropertyGraphTable &edge_table);
 string PathFindingVertexCountSQL(const PropertyGraphTable &edge_table);
 unique_ptr<CommonTableExpressionInfo>
 CreateDirectedHeterogeneousCSRCTE(const shared_ptr<PropertyGraphTable> &edge_table, const string &prev_binding,
-                                  const string &edge_binding, const string &next_binding, int32_t csr_id);
+                                  const string &edge_binding, const string &next_binding, int32_t csr_id,
+                                  const string &edge_query = "");
 unique_ptr<CommonTableExpressionInfo>
 CreateUndirectedHeterogeneousCSRCTE(const shared_ptr<PropertyGraphTable> &edge_table,
-                                    const unique_ptr<SelectNode> &select_node, int32_t csr_id);
+                                    const unique_ptr<SelectNode> &select_node, int32_t csr_id,
+                                    const string &edge_query = "");
 
 // Helper functions
-unique_ptr<CommonTableExpressionInfo> MakeEdgesCTE(const shared_ptr<PropertyGraphTable> &edge_table);
+unique_ptr<CommonTableExpressionInfo> MakeEdgesCTE(const shared_ptr<PropertyGraphTable> &edge_table,
+                                                   const string &edge_query = "");
 unique_ptr<SubqueryExpression> CreateDirectedCSRVertexSubquery(const shared_ptr<PropertyGraphTable> &edge_table,
                                                                const string &binding);
 unique_ptr<SubqueryExpression> CreateUndirectedCSRVertexSubquery(const shared_ptr<PropertyGraphTable> &edge_table,

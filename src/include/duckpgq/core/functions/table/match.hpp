@@ -140,6 +140,8 @@ private:
 struct PathFindingCSR {
 	shared_ptr<PropertyGraphTable> edge_table;
 	bool directed;
+	//! The WHERE of the quantified edge as SQL, empty without one; the CSR holds only the edges that satisfy it
+	string edge_filter;
 	//! Id passed to create_csr_* and iterativelength/shortestpath
 	int32_t csr_id;
 	//! CTE that builds the CSR (cte1, cte2, ...)
@@ -150,8 +152,8 @@ struct PathFindingCSR {
 	bool joined_in_main_query = false;
 };
 
-//! The CSRs of one MATCH. Quantified edges over the same edge table and direction share a CSR; every other quantified
-//! edge gets its own CSR id, CTE and count helper alias.
+//! The CSRs of one MATCH. Quantified edges over the same edge table and direction, with the same WHERE, share a CSR;
+//! every other quantified edge gets its own CSR id, CTE and count helper alias.
 struct PathFindingCSRs {
 	explicit PathFindingCSRs(DuckPGQState &state_p) : state(state_p) {
 	}
@@ -219,7 +221,7 @@ public:
 	static PathFindingCSR &GetPathFindingCSR(PathFindingCSRs &csrs, unique_ptr<SelectNode> &select_node,
 	                                         const shared_ptr<PropertyGraphTable> &edge_table, bool directed,
 	                                         const string &src_binding, const string &edge_binding,
-	                                         const string &dst_binding);
+	                                         const string &dst_binding, SubPath &edge_subpath);
 
 	static unique_ptr<ParsedExpression> CreateWhereClause(vector<unique_ptr<ParsedExpression>> &conditions);
 
