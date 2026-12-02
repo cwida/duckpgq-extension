@@ -745,3 +745,150 @@ query II
 EXECUTE q('Artist');
 ----
 3	11
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Without a COLUMNS clause and with COLUMNS (*) the column list holds the properties of the element variables; a vertex
+# whose properties are all key columns is still eliminated (cwida/duckpgq-extension#366)
+# ---------------------------------------------------------------------------------------------------------------------
+
+statement ok
+CREATE TABLE Node(id BIGINT PRIMARY KEY);
+
+statement ok
+CREATE TABLE link(src BIGINT NOT NULL, dst BIGINT NOT NULL);
+
+statement ok
+INSERT INTO Node VALUES (1), (2), (3);
+
+statement ok
+INSERT INTO link VALUES (1, 2), (2, 3), (3, 1), (1, 3);
+
+statement ok
+CREATE TABLE owns(personId BIGINT NOT NULL, nodeId BIGINT NOT NULL);
+
+statement ok
+INSERT INTO owns VALUES (1, 2), (2, 2), (3, 1);
+
+statement ok
+CREATE PROPERTY GRAPH key_only
+VERTEX TABLES (
+    Node LABEL Node,
+    Person LABEL Person
+    )
+EDGE TABLES (
+    link            SOURCE KEY (src) REFERENCES Node (id)
+                    DESTINATION KEY (dst) REFERENCES Node (id)
+                    LABEL link,
+    owns            SOURCE KEY (personId) REFERENCES Person (id)
+                    DESTINATION KEY (nodeId) REFERENCES Node (id)
+                    LABEL owns
+    );
+
+query II
+EXPLAIN SELECT count(*) FROM GRAPH_TABLE (key_only
+    MATCH (a:Node)-[l:link]->(b:Node));
+----
+physical_plan	<!REGEX>:.*main\.Node.*
+
+query II
+EXPLAIN SELECT count(*) FROM GRAPH_TABLE (key_only
+    MATCH (a:Node)-[l:link]->(b:Node)
+    COLUMNS (*));
+----
+physical_plan	<!REGEX>:.*main\.Node.*
+
+query II
+EXPLAIN SELECT * FROM GRAPH_TABLE (key_only
+    MATCH (a:Node)-[l:link]->(b:Node)
+    COLUMNS (a.*, b.*));
+----
+physical_plan	<!REGEX>:.*main\.Node.*
+
+query II
+SELECT * FROM GRAPH_TABLE (key_only
+    MATCH (a:Node)-[l:link]->(b:Node))
+ORDER BY ALL;
+----
+1	2
+1	3
+2	3
+3	1
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM GRAPH_TABLE (key_only
+    MATCH (a:Node)-[l:link]->(b:Node)));
+----
+id	BIGINT
+id_1	BIGINT
+
+# Person has a non-key property and keeps its join; the key-only Node is eliminated
+query II
+EXPLAIN SELECT count(*) FROM GRAPH_TABLE (key_only
+    MATCH (p:Person)-[o:owns]->(n:Node));
+----
+physical_plan	<!REGEX>:.*main\.Node.*
+
+query II
+EXPLAIN SELECT count(*) FROM GRAPH_TABLE (key_only
+    MATCH (p:Person)-[o:owns]->(n:Node));
+----
+physical_plan	<REGEX>:.*main\.Person.*
+
+# p.id and n.id are named id and id_1 in either order; p.id equals personId
+query III
+SELECT name, nodeId, id + id_1 - personId AS n_id FROM GRAPH_TABLE (key_only
+    MATCH (p:Person)-[o:owns]->(n:Node)
+    COLUMNS (*))
+ORDER BY ALL;
+----
+Alice	2	2
+Bob	2	2
+Carol	1	1
+
+# A property alias of a key column keeps its name
+statement ok
+CREATE PROPERTY GRAPH key_only_renamed
+VERTEX TABLES (
+    Node PROPERTIES (id AS nodeId) LABEL Node
+    )
+EDGE TABLES (
+    link            SOURCE KEY (src) REFERENCES Node (id)
+                    DESTINATION KEY (dst) REFERENCES Node (id)
+                    LABEL link
+    );
+
+query II
+EXPLAIN SELECT * FROM GRAPH_TABLE (key_only_renamed
+    MATCH (a:Node)-[l:link]->(b:Node));
+----
+physical_plan	<!REGEX>:.*main\.Node.*
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM GRAPH_TABLE (key_only_renamed
+    MATCH (a:Node)-[l:link]->(b:Node)));
+----
+nodeId	BIGINT
+nodeId_1	BIGINT
+
+# The vertex joins are kept when the elimination is disabled
+statement ok
+SET duckpgq_vertex_join_elimination = false;
+
+query II
+EXPLAIN SELECT count(*) FROM GRAPH_TABLE (key_only
+    MATCH (a:Node)-[l:link]->(b:Node));
+----
+physical_plan	<REGEX>:.*main\.Node.*
+
+query II
+SELECT * FROM GRAPH_TABLE (key_only
+    MATCH (a:Node)-[l:link]->(b:Node))
+ORDER BY ALL;
+----
+1	2
+1	3
+2	3
+3	1
+
+statement ok
+SET duckpgq_vertex_join_elimination = true;

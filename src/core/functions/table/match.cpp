@@ -1589,6 +1589,63 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 		conditions.push_back(std::move(ref->where_clause));
 	}
 
+	// Generated aliases of anonymous elements, which the unqualified COLUMNS (*) does not expand.
+	case_insensitive_set_t anonymous_aliases;
+	for (auto &path_pattern : ref->path_patterns) {
+		vector<PathElement *> elements;
+		PGQFlattenPathElements(path_pattern->path_elements, elements);
+		for (auto *element : elements) {
+			if (element->anonymous) {
+				anonymous_aliases.insert(element->variable_binding);
+			}
+		}
+	}
+	// COLUMNS (*) also skips edge variables that are not bound to an edge row.
+	auto unexpanded_aliases = anonymous_aliases;
+	for (auto &path_pattern : ref->path_patterns) {
+		PGQCollectUnboundEdgeAliases(path_pattern->path_elements, unexpanded_aliases);
+	}
+
+	// Expand the stars of the column list into a reference to every property of the element variables, so vertex-join
+	// elimination below judges each column like an explicit reference: a vertex whose properties are all key columns
+	// can still be left out. A star that cannot be expanded is kept and disqualifies the vertices it may cover.
+	vector<unique_ptr<ParsedExpression>> expanded_column_list;
+	for (auto &expression : ref->column_list) {
+		if (expression->GetExpressionClass() != ExpressionClass::STAR) {
+			expanded_column_list.push_back(std::move(expression));
+			continue;
+		}
+		auto &star_expression = expression->Cast<StarExpression>();
+		auto &relation_name = star_expression.RelationName();
+		if (!relation_name.empty()) {
+			auto tbl_iter = alias_to_vertex_and_edge_tables.find(relation_name.GetIdentifierName());
+			if (tbl_iter == alias_to_vertex_and_edge_tables.end()) {
+				continue;
+			}
+		}
+
+		auto selected_col_exprs =
+		    relation_name.empty()
+		        ? GetColRefExprFromPg(alias_to_vertex_and_edge_tables, unexpanded_aliases)
+		        : GetColRefExprFromPg(alias_to_vertex_and_edge_tables, relation_name.GetIdentifierName());
+
+		// Without element variables there is nothing to expand; falling back to the plain star would expose the
+		// columns of the anonymous elements.
+		if (selected_col_exprs.empty() && relation_name.empty() && !anonymous_aliases.empty()) {
+			throw BinderException("COLUMNS (*) has no element variable to expand: every element of the pattern is "
+			                      "anonymous");
+		}
+		// Fallback to star expression if cannot figure out the columns to query.
+		if (selected_col_exprs.empty()) {
+			expanded_column_list.push_back(std::move(expression));
+			continue;
+		}
+		for (auto &expr : selected_col_exprs) {
+			expanded_column_list.push_back(std::move(expr));
+		}
+	}
+	ref->column_list = std::move(expanded_column_list);
+
 	// Vertex-join elimination: at this point every expression of the translated query is either in the column list
 	// or in conditions, so the planner can see all references to each vertex variable.
 	// The conditions of optional segments end up in their LEFT JOIN, but may reference other vertices; let the planner
@@ -1625,23 +1682,6 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 	}
 
 	std::vector<unique_ptr<ParsedExpression>> final_column_list;
-
-	// Generated aliases of anonymous elements, which the unqualified COLUMNS (*) does not expand.
-	case_insensitive_set_t anonymous_aliases;
-	for (auto &path_pattern : ref->path_patterns) {
-		vector<PathElement *> elements;
-		PGQFlattenPathElements(path_pattern->path_elements, elements);
-		for (auto *element : elements) {
-			if (element->anonymous) {
-				anonymous_aliases.insert(element->variable_binding);
-			}
-		}
-	}
-	// COLUMNS (*) also skips edge variables that are not bound to an edge row.
-	auto unexpanded_aliases = anonymous_aliases;
-	for (auto &path_pattern : ref->path_patterns) {
-		PGQCollectUnboundEdgeAliases(path_pattern->path_elements, unexpanded_aliases);
-	}
 
 	for (auto &expression : ref->column_list) {
 		unordered_set<string> named_subpaths;
@@ -1681,41 +1721,6 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 				final_column_list.push_back(std::move(expression));
 			}
 
-			continue;
-		}
-
-		// Handle StarExpression.
-		auto *star_expression = dynamic_cast<StarExpression *>(expression.get());
-		if (star_expression != nullptr) {
-			auto &relation_name = star_expression->RelationName();
-			if (!relation_name.empty()) {
-				auto tbl_iter = alias_to_vertex_and_edge_tables.find(relation_name.GetIdentifierName());
-				if (tbl_iter == alias_to_vertex_and_edge_tables.end()) {
-					continue;
-				}
-			}
-
-			auto selected_col_exprs =
-			    relation_name.empty()
-			        ? GetColRefExprFromPg(alias_to_vertex_and_edge_tables, unexpanded_aliases)
-			        : GetColRefExprFromPg(alias_to_vertex_and_edge_tables, relation_name.GetIdentifierName());
-
-			// Without element variables there is nothing to expand; falling back to the plain star would expose the
-			// columns of the anonymous elements.
-			if (selected_col_exprs.empty() && relation_name.empty() && !anonymous_aliases.empty()) {
-				throw BinderException("COLUMNS (*) has no element variable to expand: every element of the pattern is "
-				                      "anonymous");
-			}
-			// Fallback to star expression if cannot figure out the columns to query.
-			if (selected_col_exprs.empty()) {
-				final_column_list.emplace_back(std::move(expression));
-				continue;
-			}
-
-			final_column_list.reserve(final_column_list.size() + selected_col_exprs.size());
-			for (auto &expr : selected_col_exprs) {
-				final_column_list.emplace_back(std::move(expr));
-			}
 			continue;
 		}
 
