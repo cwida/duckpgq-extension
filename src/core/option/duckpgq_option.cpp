@@ -128,6 +128,22 @@ const vector<DuckPGQSetting> &Settings() {
 	     "far more sources than for the other shapes (measurement A of 1 Dec: lanes faster from 256 "
 	     "to 1024 pairs on LDBC, at no count on the dense graphs). Applies when _few_sources_limit is -1",
 	     LogicalType::INTEGER, Value(512)},
+	    {"experimental_path_finding_operator_pairs_trial",
+	     "Experiment (2 Dec): a lengths query of more pairs than _few_sources_limit_pairs, every source "
+	     "group searched from both ends, chooses its kernel from what its own searches cost. A sample of groups "
+	     "spread over the sources run with the per-source kernel and are timed; one wave of lanes then "
+	     "runs with that time, scaled to its group count and multiplied by _pairs_trial_margin_percent, "
+	     "as its budget. A wave that ends within the budget sends the remaining groups to the lanes; a "
+	     "wave that exceeds it is abandoned and every unfinished group is searched per source. Replaces "
+	     "the deep-graph probe for this shape",
+	     LogicalType::BOOLEAN, Value(false)},
+	    {"experimental_path_finding_operator_pairs_trial_sample",
+	     "Source groups of the sample of _pairs_trial, spread over the sources in the order of the waves",
+	     LogicalType::INTEGER, Value(64)},
+	    {"experimental_path_finding_operator_pairs_trial_margin_percent",
+	     "The budget of the trial wave of _pairs_trial as a percentage of the per-source estimate for "
+	     "the wave's groups",
+	     LogicalType::INTEGER, Value(100)},
 	    {"experimental_path_finding_operator_few_sources_limit_lengths",
 	     "The few-sources limit of the other lengths queries (several destinations per source, or no "
 	     "search from both ends). Applies when _few_sources_limit is -1",
@@ -393,6 +409,18 @@ int32_t GetPathFindingFewSourcesLimit(ClientContext &context) {
 
 int32_t GetPathFindingFewSourcesLimitPairs(ClientContext &context) {
 	return GetSetting<int32_t>(context, "experimental_path_finding_operator_few_sources_limit_pairs");
+}
+
+bool GetPathFindingPairsTrial(ClientContext &context) {
+	return GetSetting<bool>(context, "experimental_path_finding_operator_pairs_trial");
+}
+
+int32_t GetPathFindingPairsTrialSample(ClientContext &context) {
+	return GetSetting<int32_t>(context, "experimental_path_finding_operator_pairs_trial_sample");
+}
+
+int32_t GetPathFindingPairsTrialMarginPercent(ClientContext &context) {
+	return GetSetting<int32_t>(context, "experimental_path_finding_operator_pairs_trial_margin_percent");
 }
 
 int32_t GetPathFindingFewSourcesLimitLengths(ClientContext &context) {

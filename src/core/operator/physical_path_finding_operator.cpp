@@ -161,6 +161,13 @@ public:
 		std::sort(entries.begin(), entries.end());
 		sealed = true;
 	}
+	const vector<std::pair<uint32_t, int32_t>> &Entries() const {
+		return entries;
+	}
+	void Clear() {
+		entries.clear();
+		sealed = false;
+	}
 	//! -1 when the destination was not found
 	int64_t Find(uint32_t target) const {
 		if (!sealed) {
@@ -685,6 +692,26 @@ public:
 	//! The lane's wave is over: the distances are complete
 	void SealTargetDistances() {
 		target_distance.Seal();
+	}
+	//! A group built as a lane becomes a search of the per-source kernel (pairs trial: the groups of the sample, and
+	//! every unfinished group when the trial wave was abandoned): its destinations, pending or found by an abandoned
+	//! wave, become the destination set of the search
+	void LeaveLaneMode() {
+		D_ASSERT(lane_mode);
+		lane_mode = false;
+		targets.Reserve(pending_targets.size() + target_distance.Entries().size(), NumericCast<idx_t>(v_size));
+		for (auto target : pending_targets) {
+			if (targets.Insert(target)) {
+				remaining_targets.fetch_add(1, std::memory_order_relaxed);
+			}
+		}
+		for (auto &entry : target_distance.Entries()) {
+			if (targets.Insert(entry.first)) {
+				remaining_targets.fetch_add(1, std::memory_order_relaxed);
+			}
+		}
+		vector<uint32_t>().swap(pending_targets);
+		target_distance.Clear();
 	}
 	//! Lane mode keeps its destinations as a list only (AddTarget): duplicates go before the wave starts. Sorted,
 	//! so the lane checks them in vertex order after every level
@@ -1310,8 +1337,12 @@ public:
 
 protected:
 	//! Must be called from FinishEvent: the batch events run after this event, the completion event after them.
-	void ScheduleBatchEvents(vector<shared_ptr<Event>> batch_events) {
-		auto complete_event = make_shared_ptr<PathFindingBatchesCompleteEvent>(*pipeline);
+	//! `after` replaces the completion event by a further scheduler event (a stage that decides what runs next).
+	void ScheduleBatchEvents(vector<shared_ptr<Event>> batch_events, shared_ptr<Event> after = nullptr) {
+		shared_ptr<Event> complete_event = after;
+		if (!complete_event) {
+			complete_event = make_shared_ptr<PathFindingBatchesCompleteEvent>(*pipeline);
+		}
 		for (auto &batch_event : batch_events) {
 			complete_event->AddDependency(*batch_event);
 		}
@@ -1321,6 +1352,26 @@ protected:
 			executor.AddEvent(std::move(batch_event));
 		}
 	}
+};
+
+//! A scheduler event whose work is given by its creator: a later stage of a schedule that depends on what the
+//! events before it measured (the pairs trial of SourceGroupedScheduleEvent)
+class PathFindingStageEvent : public PathFindingBatchSchedulerEvent {
+public:
+	PathFindingStageEvent(Pipeline &pipeline_p, std::function<void(PathFindingStageEvent &)> body_p)
+	    : PathFindingBatchSchedulerEvent(pipeline_p), body(std::move(body_p)) {
+	}
+
+	void FinishEvent() override {
+		body(*this);
+	}
+
+	void ScheduleNext(vector<shared_ptr<Event>> batch_events, shared_ptr<Event> after = nullptr) {
+		ScheduleBatchEvents(std::move(batch_events), std::move(after));
+	}
+
+private:
+	std::function<void(PathFindingStageEvent &)> body;
 };
 
 //! The grouped scheduler runs every MS-BFS query unless switched off (per-batch events, the microbenchmark
@@ -1778,10 +1829,15 @@ public:
 		}
 		bool lane_waves = lane_kernel && group_count > 1 &&
 		                  (few_sources_limit <= 0 || group_count > NumericCast<idx_t>(few_sources_limit));
-		if (lane_waves) {
+		// Pairs trial (experiment): the query's own searches decide, see SchedulePairsTrial; every group is built
+		// as a lane and the groups that run per source leave lane mode
+		bool pairs_trial = lane_waves && string(limit_shape) == "pairs" && GetPathFindingPairsTrial(context) &&
+		                   group_count >= PairsTrialSample() + 2 * LANE_LIMIT;
+		if (lane_waves && !pairs_trial) {
 			lane_waves = !ProbeDeepGraph(partition_csrs);
 		}
-		RecordStrategy(context, "source_group_kernel", lane_waves ? "lane_waves" : "per_source");
+		RecordStrategy(context, "source_group_kernel",
+		               pairs_trial ? "pairs_trial" : (lane_waves ? "lane_waves" : "per_source"));
 		if (reach) {
 			// The materialized reach result is bounded by memory_limit minus the working-set cap (ReachResultBudget)
 			gstate.reach_budget = make_shared_ptr<ReachResultBudget>(gstate.settings.reach_result_cap);
@@ -1854,58 +1910,195 @@ public:
 				gstate.source_group_output_refs.emplace_back(DConstants::INVALID_INDEX, chunk_idx);
 			}
 		}
+		// The groups in the order of the waves (by source id), or in their own order
+		auto &wave_order = gstate.source_group_wave_order;
+		D_ASSERT(wave_order.empty() || wave_order.size() == gstate.source_group_states.size());
+		vector<shared_ptr<SourceGroupedIterativeLengthState>> ordered_groups;
+		ordered_groups.reserve(gstate.source_group_states.size());
+		for (idx_t position = 0; position < gstate.source_group_states.size(); position++) {
+			ordered_groups.push_back(gstate.source_group_states[wave_order.empty() ? position : wave_order[position]]);
+		}
+		if (pairs_trial) {
+			SchedulePairsTrial(std::move(ordered_groups));
+			return;
+		}
 		if (!lane_waves) {
-			EnableBidirectionalSearches();
-			ScheduleSourceSearches(batch_events);
+			EnableBidirectionalSearches(gstate.source_group_states, "");
+			ScheduleSourceSearches(gstate.source_group_states, batch_events, "");
 		}
 		if (lane_waves) {
 			// Targets are registered now: pack the groups into waves of LANE_LIMIT lanes
-			vector<shared_ptr<IterativeLengthState>> waves;
-			auto &wave_order = gstate.source_group_wave_order;
-			D_ASSERT(wave_order.empty() || wave_order.size() == gstate.source_group_states.size());
-			for (idx_t begin = 0; begin < gstate.source_group_states.size(); begin += LANE_LIMIT) {
-				auto end = std::min<idx_t>(gstate.source_group_states.size(), begin + LANE_LIMIT);
-				vector<shared_ptr<SourceGroupedIterativeLengthState>> wave_groups;
-				wave_groups.reserve(end - begin);
-				for (idx_t position = begin; position < end; position++) {
-					// Position in the order of the waves (by source id), or the group's own number
-					wave_groups.push_back(
-					    gstate.source_group_states[wave_order.empty() ? position : wave_order[position]]);
-				}
-				shared_ptr<LaneWaveState> wave;
-				if (reach) {
-					wave = make_shared_ptr<ReachLaneWaveState>(std::move(wave_groups), partition_csrs, gstate.num_threads,
-					                                           context, GetPathFindingVSize(gstate), gstate.settings,
-					                                           gstate.reach_budget);
-				} else {
-					wave = make_shared_ptr<LaneWaveState>(std::move(wave_groups), partition_csrs, gstate.num_threads,
-					                                      context, GetPathFindingVSize(gstate), gstate.settings);
-				}
-				wave->delta_csrs = SearchDeltaCSRs(gstate);
-				wave->suppressed = SearchSuppressed(gstate);
-				wave->max_depth = gstate.max_depth;
-				gstate.bfs_states.push_back(wave);
-				waves.push_back(std::move(wave));
-			}
-			RecordStrategy(context, "lane_waves", std::to_string(waves.size()));
-			RecordStrategy(context, "lane_limit", std::to_string(LANE_LIMIT));
-			if (GetPathFindingGroupedBatches(context)) {
-				// The waves run as batches of the grouped scheduler: its window bounds how many working sets
-				// (96 B per vertex each at 256 lanes) are live and its workers per group the tasks, as for a pair
-				// list's batches
-				AppendGroupedKernelEvents(gstate, std::move(waves), partition_csrs.size(), *pipeline, op, context,
-				                          "wave_", batch_events);
-			} else {
-				// Microbenchmark baseline (grouped_batches off): one independent event per wave
-				for (auto &wave : waves) {
-					batch_events.push_back(make_shared_ptr<PhasedKernelEvent>(wave, *pipeline, op));
-				}
-			}
+			ScheduleLaneWaves(ordered_groups, batch_events, "");
 		}
 		ScheduleBatchEvents(std::move(batch_events));
 	}
 
 private:
+	//! Groups of the pairs trial that run per source first
+	idx_t PairsTrialSample() const {
+		return NumericCast<idx_t>(std::max<int32_t>(1, GetPathFindingPairsTrialSample(context)));
+	}
+
+	std::vector<shared_ptr<LocalCSR>> &SearchPartitionCSRs() const {
+		return gstate.search_orientation == PathFindingSearchOrientation::REVERSE
+		           ? gstate.local_csr_state->reverse_partition_csrs
+		           : gstate.local_csr_state->partition_csrs;
+	}
+
+	shared_ptr<LaneWaveState> MakeLaneWave(vector<shared_ptr<SourceGroupedIterativeLengthState>> wave_groups) const {
+		auto &partition_csrs = SearchPartitionCSRs();
+		shared_ptr<LaneWaveState> wave;
+		if (gstate.mode == PathFindingOperatorMode::REACH) {
+			wave = make_shared_ptr<ReachLaneWaveState>(std::move(wave_groups), partition_csrs, gstate.num_threads,
+			                                           context, GetPathFindingVSize(gstate), gstate.settings,
+			                                           gstate.reach_budget);
+		} else {
+			wave = make_shared_ptr<LaneWaveState>(std::move(wave_groups), partition_csrs, gstate.num_threads, context,
+			                                      GetPathFindingVSize(gstate), gstate.settings);
+		}
+		wave->delta_csrs = SearchDeltaCSRs(gstate);
+		wave->suppressed = SearchSuppressed(gstate);
+		wave->max_depth = gstate.max_depth;
+		gstate.bfs_states.push_back(wave);
+		return wave;
+	}
+
+	//! Events for the lanes: the groups, in the order given, packed into waves of LANE_LIMIT lanes
+	void ScheduleLaneWaves(const vector<shared_ptr<SourceGroupedIterativeLengthState>> &ordered_groups,
+	                       vector<shared_ptr<Event>> &batch_events, const string &label) const {
+		vector<shared_ptr<IterativeLengthState>> waves;
+		for (idx_t begin = 0; begin < ordered_groups.size(); begin += LANE_LIMIT) {
+			auto end = std::min<idx_t>(ordered_groups.size(), begin + LANE_LIMIT);
+			vector<shared_ptr<SourceGroupedIterativeLengthState>> wave_groups(ordered_groups.begin() + begin,
+			                                                                  ordered_groups.begin() + end);
+			waves.push_back(MakeLaneWave(std::move(wave_groups)));
+		}
+		RecordStrategy(context, label + "lane_waves", std::to_string(waves.size()));
+		RecordStrategy(context, label + "lane_limit", std::to_string(LANE_LIMIT));
+		if (waves.empty()) {
+			return;
+		}
+		if (GetPathFindingGroupedBatches(context)) {
+			// The waves run as batches of the grouped scheduler: its window bounds how many working sets
+			// (96 B per vertex each at 256 lanes) are live and its workers per group the tasks, as for a pair
+			// list's batches
+			AppendGroupedKernelEvents(gstate, std::move(waves), SearchPartitionCSRs().size(), *pipeline, op, context,
+			                          label + "wave_", batch_events);
+		} else {
+			// Microbenchmark baseline (grouped_batches off): one independent event per wave
+			for (auto &wave : waves) {
+				batch_events.push_back(make_shared_ptr<PhasedKernelEvent>(wave, *pipeline, op));
+			}
+		}
+	}
+
+	//! What the stages of the pairs trial share
+	struct PairsTrial {
+		vector<shared_ptr<SourceGroupedIterativeLengthState>> sample;
+		vector<shared_ptr<SourceGroupedIterativeLengthState>> wave_groups;
+		vector<shared_ptr<SourceGroupedIterativeLengthState>> rest;
+		shared_ptr<LaneWaveState> wave;
+		std::chrono::steady_clock::time_point stage_start;
+		double sample_seconds = 0;
+		double budget_seconds = 0;
+	};
+
+	//! The pairs trial (experimental_path_finding_operator_pairs_trial): no fixed pair count separates the graphs
+	//! on which a search from both ends beats a lane (the dense graphs, at every count measured) from those on
+	//! which the lanes win (LDBC from 256 to 1024 pairs), so the query measures both on its own pairs. Stage 1:
+	//! a sample of groups (_pairs_trial_sample), spread over the order of the waves, run per source. Stage 2: the first
+	//! LANE_LIMIT of the other groups run as one wave of lanes whose budget is the sample's time scaled to the
+	//! wave's group count. Stage 3: within the budget, the remaining groups run as lanes; over it, the wave was
+	//! abandoned and its unfinished groups and the remaining ones run per source. Nothing a stage finished is
+	//! searched twice; an abandoned wave costs at most its budget, the per-source time of its groups.
+	void SchedulePairsTrial(vector<shared_ptr<SourceGroupedIterativeLengthState>> ordered_groups) {
+		auto trial = make_shared_ptr<PairsTrial>();
+		auto count = ordered_groups.size();
+		auto sample_size = PairsTrialSample();
+		idx_t next_sample = 0;
+		for (idx_t position = 0; position < count; position++) {
+			if (next_sample < sample_size && position == next_sample * count / sample_size) {
+				trial->sample.push_back(std::move(ordered_groups[position]));
+				next_sample++;
+			} else if (trial->wave_groups.size() < LANE_LIMIT) {
+				trial->wave_groups.push_back(std::move(ordered_groups[position]));
+			} else {
+				trial->rest.push_back(std::move(ordered_groups[position]));
+			}
+		}
+		for (auto &group : trial->sample) {
+			group->LeaveLaneMode();
+		}
+		RecordStrategy(context, "pairs_trial_sample", std::to_string(trial->sample.size()));
+		vector<shared_ptr<Event>> sample_events;
+		EnableBidirectionalSearches(trial->sample, "pairs_trial_sample_");
+		ScheduleSourceSearches(trial->sample, sample_events, "pairs_trial_sample_");
+		auto self = shared_from_this();
+		auto wave_stage = make_shared_ptr<PathFindingStageEvent>(
+		    *pipeline, [this, self, trial](PathFindingStageEvent &stage) { StartTrialWave(trial, stage); });
+		trial->stage_start = std::chrono::steady_clock::now();
+		ScheduleBatchEvents(std::move(sample_events), wave_stage);
+	}
+
+	void StartTrialWave(const shared_ptr<PairsTrial> &trial, PathFindingStageEvent &stage) {
+		auto now = std::chrono::steady_clock::now();
+		trial->sample_seconds = std::chrono::duration<double>(now - trial->stage_start).count();
+		trial->budget_seconds = trial->sample_seconds * static_cast<double>(trial->wave_groups.size()) /
+		                        static_cast<double>(trial->sample.size()) *
+		                        static_cast<double>(GetPathFindingPairsTrialMarginPercent(context)) / 100.0;
+		RecordStrategy(context, "pairs_trial_sample_us",
+		               std::to_string(static_cast<int64_t>(trial->sample_seconds * 1e6)));
+		RecordStrategy(context, "pairs_trial_budget_us",
+		               std::to_string(static_cast<int64_t>(trial->budget_seconds * 1e6)));
+		trial->wave = MakeLaneWave(trial->wave_groups);
+		vector<shared_ptr<Event>> wave_events;
+		wave_events.push_back(make_shared_ptr<PhasedKernelEvent>(trial->wave, *pipeline, op));
+		auto self = shared_from_this();
+		auto choice_stage = make_shared_ptr<PathFindingStageEvent>(
+		    *pipeline, [this, self, trial](PathFindingStageEvent &next) { FinishPairsTrial(trial, next); });
+		trial->stage_start = std::chrono::steady_clock::now();
+		trial->wave->SetAbandonDeadline(
+		    trial->stage_start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+		                             std::chrono::duration<double>(trial->budget_seconds)));
+		stage.ScheduleNext(std::move(wave_events), choice_stage);
+	}
+
+	void FinishPairsTrial(const shared_ptr<PairsTrial> &trial, PathFindingStageEvent &stage) {
+		auto wave_seconds =
+		    std::chrono::duration<double>(std::chrono::steady_clock::now() - trial->stage_start).count();
+		bool abandoned = trial->wave->Abandoned();
+		RecordStrategy(context, "pairs_trial_wave_us", std::to_string(static_cast<int64_t>(wave_seconds * 1e6)));
+		RecordStrategy(context, "pairs_trial_choice", abandoned ? "per_source" : "lane_waves");
+		vector<shared_ptr<Event>> batch_events;
+		if (!abandoned) {
+			ScheduleLaneWaves(trial->rest, batch_events, "pairs_trial_");
+			stage.ScheduleNext(std::move(batch_events));
+			return;
+		}
+		// The lanes that found their destination before the wave was abandoned keep their result
+		vector<shared_ptr<SourceGroupedIterativeLengthState>> searches;
+		searches.reserve(trial->wave_groups.size() + trial->rest.size());
+		idx_t kept = 0;
+		for (auto &group : trial->wave_groups) {
+			if (group->PendingTargets().empty()) {
+				group->SealTargetDistances();
+				kept++;
+			} else {
+				searches.push_back(group);
+			}
+		}
+		RecordStrategy(context, "pairs_trial_wave_kept", std::to_string(kept));
+		for (auto &group : trial->rest) {
+			searches.push_back(group);
+		}
+		for (auto &group : searches) {
+			group->LeaveLaneMode();
+		}
+		EnableBidirectionalSearches(searches, "pairs_trial_");
+		ScheduleSourceSearches(searches, batch_events, "pairs_trial_");
+		stage.ScheduleNext(std::move(batch_events));
+	}
+
 	//! True when the graph around the sources is deep and sparse (GraphShapeProbe): lanes would run hundreds of
 	//! levels with a pass over all vertices each, so the sources are searched one by one
 	bool ProbeDeepGraph(const std::vector<shared_ptr<LocalCSR>> &partition_csrs) const {
@@ -1985,7 +2178,8 @@ private:
 	//! Groups with one destination are searched from both ends when the other direction of the graph is at hand:
 	//! the reverse side of the index (stored, or the forward partitions of an undirected one), or the forward
 	//! partitions when the search runs in reverse orientation
-	void EnableBidirectionalSearches() const {
+	void EnableBidirectionalSearches(const vector<shared_ptr<SourceGroupedIterativeLengthState>> &searches,
+	                                 const string &label) const {
 		if (!gstate.settings.bidirectional_pair || gstate.mode == PathFindingOperatorMode::REACH) {
 			return;
 		}
@@ -1999,17 +2193,17 @@ private:
 		}
 		idx_t enabled = 0;
 		if (!opposite.csrs.empty()) {
-			for (auto &state : gstate.source_group_states) {
+			for (auto &state : searches) {
 				enabled += state->TryEnableBidirectional(opposite);
 			}
 		}
-		RecordStrategy(context, "bidirectional_searches", std::to_string(enabled));
+		RecordStrategy(context, label + "bidirectional_searches", std::to_string(enabled));
 	}
 
 	//! Events for the per-source searches: in rounds bounded by the working-set cap (default), or every
 	//! search at once (the former behaviour, experimental_path_finding_operator_source_search_rounds = false)
-	void ScheduleSourceSearches(vector<shared_ptr<Event>> &batch_events) const {
-		auto &searches = gstate.source_group_states;
+	void ScheduleSourceSearches(const vector<shared_ptr<SourceGroupedIterativeLengthState>> &searches,
+	                            vector<shared_ptr<Event>> &batch_events, const string &label) const {
 		if (searches.empty()) {
 			return;
 		}
@@ -2017,11 +2211,11 @@ private:
 		bool paths = gstate.mode == PathFindingOperatorMode::SHORTEST_PATH;
 		auto bytes_per_search = static_cast<double>(GetPathFindingVSize(gstate)) *
 		                        static_cast<double>(SourceGroupedIterativeLengthState::BytesPerVertex(paths));
-		RecordStrategy(context, "source_search_mb",
+		RecordStrategy(context, label + "source_search_mb",
 		               std::to_string(static_cast<idx_t>(bytes_per_search / (1024 * 1024))));
 		bool rounds = GetPathFindingSourceSearchRounds(context) && searches.size() > 1;
 		if (!rounds) {
-			RecordStrategy(context, "source_search_rounds", "off");
+			RecordStrategy(context, label + "source_search_rounds", "off");
 			for (auto &state : searches) {
 				state->concurrent_groups = searches.size();
 				batch_events.push_back(make_shared_ptr<PhasedKernelEvent>(state, *pipeline, op));
@@ -2033,8 +2227,8 @@ private:
 		// The threads divided over the searches in flight, rounded up so that every core has a task (18 searches of
 		// one worker each left 14 of 32 cores idle: BI19 paths at SF300 took 63 s instead of 38 s)
 		auto workers = (threads + in_flight - 1) / in_flight;
-		RecordStrategy(context, "source_search_rounds", std::to_string(in_flight));
-		RecordStrategy(context, "source_search_workers", std::to_string(workers));
+		RecordStrategy(context, label + "source_search_rounds", std::to_string(in_flight));
+		RecordStrategy(context, label + "source_search_workers", std::to_string(workers));
 		for (auto &state : searches) {
 			state->concurrent_groups = std::max<idx_t>(1, threads / workers);
 		}
