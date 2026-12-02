@@ -163,14 +163,21 @@ public:
 	virtual void MarkUnreachable();
 
 	//! A trial wave (pairs trial of the source-grouped scheduler): the wave gives up once the deadline has passed,
-	//! checked before every explore task and between the phases. An abandoned wave leaves its lanes as they were
-	//! after the last completed level and reports nothing for the level in progress.
+	//! checked before every explore task, between the pieces of the preparation and between the phases. An
+	//! abandoned wave leaves its lanes as they were after the last completed level and reports nothing for the
+	//! level in progress. The deadline is wall time. Thread time was tried on 2 Dec (the time inside RunPhase summed
+	//! over the workers, against the thread time of the sample's searches) and misjudged SF10 and SF100: a wave
+	//! alone on 32 threads spends five times the thread time of a wave among 32 (SF10: 170 ms against 32 ms). The
+	//! thread time is still counted and reported (BusyThreadSeconds).
 	void SetAbandonDeadline(std::chrono::steady_clock::time_point deadline) {
 		abandon_deadline = deadline;
 		has_abandon_deadline = true;
 	}
 	bool Abandoned() const {
 		return abandoned.load(std::memory_order_relaxed);
+	}
+	double BusyThreadSeconds() const {
+		return static_cast<double>(busy_ns.load(std::memory_order_relaxed)) / 1e9;
 	}
 	bool PastAbandonDeadline() {
 		if (!has_abandon_deadline) {
@@ -185,9 +192,15 @@ public:
 		abandoned.store(true, std::memory_order_relaxed);
 		return true;
 	}
+	//! The calling thread starts running for this wave / adds what it ran since StartBusy or the last FlushBusy
+	void StartBusy();
+	void FlushBusy();
+	void RunPhaseBody(idx_t worker_id);
+	bool AdvancePhaseBody();
 	std::chrono::steady_clock::time_point abandon_deadline;
 	bool has_abandon_deadline = false;
 	std::atomic<bool> abandoned {false};
+	std::atomic<int64_t> busy_ns {0};
 
 	//! Whether pairs are left for another wave of this batch; false lets the finished batch skip the clear
 	virtual bool HasNextWave();
