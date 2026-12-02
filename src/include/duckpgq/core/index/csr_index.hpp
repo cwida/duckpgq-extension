@@ -17,7 +17,6 @@
 #include "duckpgq/common.hpp"
 #include "duckdb/common/unordered_map.hpp"
 #include "duckpgq/core/utils/compressed_sparse_row.hpp"
-#include "duckpgq/core/operator/graph_shape_probe.hpp"
 
 #include "duckdb/common/constants.hpp"
 #include "duckdb/execution/index/bound_index.hpp"
@@ -148,11 +147,6 @@ struct CSRIndexEpoch {
 	vector<idx_t> mirror_tombstone_positions;
 	//! The three position lists' bytes in the buffer pool; updated under the index lock when they change
 	MemoryReservation position_memory;
-	//! The shape of the epoch's graph (GraphShapeProbe::RunSpread over the forward partitions), computed when the
-	//! epoch is installed (CREATE INDEX, fold, load) and kept in memory only: the stored format does not hold it.
-	//! The kernel choice of a query over the index reads it instead of probing from the query's sources
-	//! (experimental_path_finding_operator_deep_graph_epoch_statistic)
-	GraphShapeStatistic shape;
 };
 
 //! An edge committed after the epoch was built (keys, since the vertex may be new) and its row id
@@ -315,8 +309,6 @@ public:
 
 	//! Installs an epoch built by the CREATE INDEX pipeline
 	void InstallEpoch(shared_ptr<CSRIndexEpoch> epoch);
-	//! Fills epoch.shape; called before an epoch becomes visible to readers
-	static void ComputeShapeStatistic(CSRIndexEpoch &epoch);
 
 	//! Builds an epoch from the edge lists of the build threads, in parallel
 	static shared_ptr<CSRIndexEpoch> BuildEpoch(ClientContext &context, vector<CSRIndexEdgeList> &lists,

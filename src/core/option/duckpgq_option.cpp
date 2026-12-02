@@ -121,13 +121,6 @@ const vector<DuckPGQSetting> &Settings() {
 	     "to the query's shape: _few_sources_limit_pairs, _few_sources_limit_lengths or "
 	     "_few_sources_limit_reach (16 for every shape up to rc14)",
 	     LogicalType::INTEGER, Value(-1)},
-	    {"experimental_path_finding_operator_deep_graph_epoch_statistic",
-	     "The deep-graph rule of a query over a CSR index reads the shape statistic the index keeps "
-	     "with its epoch (64 bounded searches from vertices spread over the vertex ids, run when the "
-	     "epoch is built or loaded) instead of probing from three of the query's sources; false "
-	     "probes per query, as the build route always does. Applies when _deep_graph_levels is 16, "
-	     "the limit the statistic is computed with",
-	     LogicalType::BOOLEAN, Value(true)},
 	    {"experimental_path_finding_operator_few_sources_limit_pairs",
 	     "The few-sources limit of a lengths query whose source groups can all be searched from both "
 	     "ends (one destination per source, the other direction of the graph at hand): a search from "
@@ -408,10 +401,6 @@ int32_t GetPathFindingFewSourcesLimitLengths(ClientContext &context) {
 
 int32_t GetPathFindingFewSourcesLimitReach(ClientContext &context) {
 	return GetSetting<int32_t>(context, "experimental_path_finding_operator_few_sources_limit_reach");
-}
-
-bool GetPathFindingDeepGraphEpochStatistic(ClientContext &context) {
-	return GetSetting<bool>(context, "experimental_path_finding_operator_deep_graph_epoch_statistic");
 }
 
 int32_t GetPathFindingDeepGraphLevels(ClientContext &context) {

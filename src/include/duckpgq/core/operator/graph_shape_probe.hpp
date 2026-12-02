@@ -29,21 +29,6 @@ struct GraphShapeProbeResult {
 	}
 };
 
-//! The shape of a whole graph as an index epoch keeps it (GraphShapeProbe::RunSpread): the outcomes of bounded
-//! searches from vertices spread over the vertex ids, the median of their level counts and what the run cost
-struct GraphShapeStatistic {
-	//! False until computed (an epoch without row lookup, or without a vertex that has an edge)
-	bool valid = false;
-	//! planned = probes: every search runs, none is cut short by a majority
-	GraphShapeProbeResult result;
-	//! Median of the levels the searches expanded (the level limit for a deep one)
-	idx_t median_levels = 0;
-	//! The level limit the searches ran with
-	idx_t level_limit = 0;
-	//! Wall time of the run
-	idx_t micros = 0;
-};
-
 //! Decides between the two kernels for many sources by the shape of the graph, not only by the source count.
 //!
 //! An MS-BFS wave of one lane per source pays for every level a pass over all vertices (the check phase and the
@@ -75,15 +60,6 @@ public:
 	//! the row lookup (SearchGraphSide::HasRowLookup)
 	static GraphShapeProbeResult Run(const SearchGraphSide &graph, idx_t v_size, const vector<int64_t> &sources,
 	                                 idx_t level_limit);
-
-	//! The statistic of an index epoch: SPREAD_PROBES searches from vertices spread evenly over the vertex ids (the
-	//! next vertex with an outgoing edge from each position, within SPREAD_SCAN ids), each to the end, with the
-	//! level limit SPREAD_LEVEL_LIMIT (the default of experimental_path_finding_operator_deep_graph_levels). Serial;
-	//! bounded by the budgets like Run, so it costs the same on every graph size.
-	static constexpr idx_t SPREAD_PROBES = 64;
-	static constexpr idx_t SPREAD_LEVEL_LIMIT = 16;
-	static constexpr idx_t SPREAD_SCAN = 256;
-	static GraphShapeStatistic RunSpread(const SearchGraphSide &graph, idx_t v_size);
 };
 
 } // namespace duckdb
