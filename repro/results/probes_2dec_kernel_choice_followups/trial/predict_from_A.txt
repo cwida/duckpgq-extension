@@ -1,0 +1,49 @@
+== A_cit-Patents: S(64) = 0.006, L(256) = 0.059
+        n   single-source       lanes   faster   cost rule   its loss   limit 512   its loss
+      256        0.0090      0.0590   single   single         1.00x   single         1.00x
+     1024        0.0170      0.2100   single   single         1.00x   lanes         12.35x
+     4096        0.0480      0.7660   single   single         1.00x   lanes         15.96x
+    16384        0.2120      1.8540   single   single         1.00x   lanes          8.75x
+    65536        0.7030      3.3320   single   single         1.00x   lanes          4.74x
+== A_datagen-8_4-fb: S(64) = 0.013, L(256) = 0.326
+        n   single-source       lanes   faster   cost rule   its loss   limit 512   its loss
+      256        0.0180      0.3260   single   single         1.00x   single         1.00x
+     1024        0.0380      0.9200   single   single         1.00x   lanes         24.21x
+     4096        0.1230      3.7270   single   single         1.00x   lanes         30.30x
+    16384        0.4580     13.7540   single   single         1.00x   lanes         30.03x
+    65536        1.6010     51.3250   single   single         1.00x   lanes         32.06x
+== A_graph500-24: S(64) = 0.009, L(256) = 0.855
+        n   single-source       lanes   faster   cost rule   its loss   limit 512   its loss
+      256        0.0150      0.8550   single   single         1.00x   single         1.00x
+     1024        0.0340      3.0060   single   single         1.00x   lanes         88.41x
+     4096        0.1070     10.6500   single   single         1.00x   lanes         99.53x
+    16384        0.3680     38.9210   single   single         1.00x   lanes        105.76x
+    65536        1.4880    144.8590   single   single         1.00x   lanes         97.35x
+== A_osm-oberbayern: S(64) = 0.057, L(256) = 1.338
+        n   single-source       lanes   faster   cost rule   its loss   limit 512   its loss
+      256        0.1360      1.3380   single   single         1.00x   single         1.00x
+     1024        0.4360      3.3260   single   single         1.00x   lanes          7.63x
+     4096        1.7800      9.3560   single   single         1.00x   lanes          5.26x
+    16384        7.4580     21.2420   single   single         1.00x   lanes          2.85x
+    65536       32.6970     76.4160   single   single         1.00x   lanes          2.34x
+== A_sf100: S(64) = 0.028, L(256) = 0.072
+        n   single-source       lanes   faster   cost rule   its loss   limit 512   its loss
+      256        0.0530      0.0720   single   lanes          1.36x   single         1.00x
+     1024        0.1830      0.0940   lanes    lanes          1.00x   lanes          1.00x
+     4096        0.6930      0.1760   lanes    lanes          1.00x   lanes          1.00x
+    16384        2.7270      0.6430   lanes    lanes          1.00x   lanes          1.00x
+    65536       10.8810      2.3290   lanes    lanes          1.00x   lanes          1.00x
+== A_sf10: S(64) = 0.006, L(256) = 0.018
+        n   single-source       lanes   faster   cost rule   its loss   limit 512   its loss
+      256        0.0100      0.0180   single   lanes          1.80x   single         1.00x
+     1024        0.0260      0.0200   lanes    lanes          1.00x   lanes          1.00x
+     4096        0.0950      0.0500   lanes    lanes          1.00x   lanes          1.00x
+    16384        0.3740      0.1230   lanes    lanes          1.00x   lanes          1.00x
+    65536        1.7100      0.3430   lanes    lanes          1.00x   lanes          1.00x
+== A_sf300: S(64) = 0.118, L(256) = 0.154
+        n   single-source       lanes   faster   cost rule   its loss   limit 512   its loss
+      256        0.2170      0.1540   lanes    lanes          1.00x   single         1.41x
+     1024        0.7650      0.1640   lanes    lanes          1.00x   lanes          1.00x
+     4096        3.0170      0.5410   lanes    lanes          1.00x   lanes          1.00x
+    16384       11.7270      1.9030   lanes    lanes          1.00x   lanes          1.00x
+    65536       46.6380      6.5520   lanes    lanes          1.00x   lanes          1.00x

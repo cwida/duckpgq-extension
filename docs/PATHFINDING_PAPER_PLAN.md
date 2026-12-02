@@ -1743,3 +1743,20 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   on Oberbayern the rule's single-source searches remain 1.45 to 4.5 times faster than the lanes with the sparse
   check. The gap to Umbra's navigational index on a road network (about 30 to 50 times on pairs) is not a goal of
   this index. Every DuckPGQ number of the rc14 sweep predates these two changes.
+- 2 Dec (follow-ups of the kernel-choice audit, my-beans-jwcx; branch kernel-choice-followups, not merged; numbers
+  and method in repro/results/probes_2dec_kernel_choice_followups/README.txt; desk machine, not matrix results).
+  (1) BI19's loss against rc13 (0.93 -> 1.24 s at SF300) was the per-group hash containers of destinations and
+  found distances (a node per destination, 4.5 M for BI19 at SF300), not the order of the source groups: flat
+  arrays (7031545d). BI19 1.78 times faster at SF100 and 2.46 times at SF300 against dd619a45 (sum of five sets
+  5.46 s -> 2.21 s), k sources x 200 destinations 1.07 to 1.38 times faster from 256 sources on LDBC, the other
+  points within 6%, the same answers on 37 points and 30 parameter sets. The order by source id stays for every
+  shape (random pairs 65,536 at SF300: 5.55 s against 8.77 s in arrival order). (2) The harness ends a run with
+  exit status 3 on an error row and 4 on a disagreement (f5d6c193); `--expected-errors` names the known ones in
+  run_all.sh; microbench labels the points after an error `skipped_after_error`. (3) Exploration, off by default
+  (`pairs_trial`): a pairs query above 512 pairs times 64 of its searches per source, runs one wave of lanes under
+  that time as budget, and continues on the kernel that won. Random pairs 1024 to 65,536 on seven graphs: the
+  faster kernel chosen on all 35 points, the same answers; against the fixed rule 19 to 91 times faster on
+  graph500-24, 8 to 27 times on datagen-8_4-fb, 2.5 to 6.7 times on cit-Patents; 1.9 to 2.8 times slower on LDBC at
+  1024 to 2048 pairs (a fixed 20 to 220 ms: the sample and a wave running alone) and within 5% at 65,536; 1.43
+  times slower on Oberbayern at 1024 and 1.04 times at 65,536. A sample of 16 misjudges (half the threads idle).
+  Open: whether to enable it, and from which pair count.

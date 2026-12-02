@@ -494,7 +494,7 @@ void IterativeLengthState::RunPhase(idx_t worker_id) {
 		auto task_count = static_cast<int64_t>(local_csrs.size() * sub_ranges);
 		while (true) {
 			auto task_idx = local_csr_counter.fetch_add(1);
-			if (task_idx >= task_count) {
+			if (task_idx >= task_count || PastAbandonDeadline()) {
 				break;
 			}
 			auto partition_idx = task_idx / static_cast<int64_t>(sub_ranges);
@@ -686,6 +686,10 @@ void IterativeLengthState::RunFlatExplore(const std::bitset<LANE_LIMIT> *visit, 
 
 bool IterativeLengthState::AdvancePhase() {
 	if (phase == Phase::COLLECT) {
+		return false;
+	}
+	if (phase != Phase::PREPARE && PastAbandonDeadline()) {
+		// A trial wave over its budget: the level in progress is dropped, Finished() releases the working set
 		return false;
 	}
 	if (phase == Phase::PREPARE) {

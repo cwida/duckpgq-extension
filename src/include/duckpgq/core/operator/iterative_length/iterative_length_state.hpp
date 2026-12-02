@@ -161,6 +161,34 @@ public:
 	virtual void DetectReached();
 	//! After a wave ends: lanes still active found nothing (within the bound)
 	virtual void MarkUnreachable();
+
+	//! A trial wave (pairs trial of the source-grouped scheduler): the wave gives up once the deadline has passed,
+	//! checked before every explore task and between the phases. An abandoned wave leaves its lanes as they were
+	//! after the last completed level and reports nothing for the level in progress.
+	void SetAbandonDeadline(std::chrono::steady_clock::time_point deadline) {
+		abandon_deadline = deadline;
+		has_abandon_deadline = true;
+	}
+	bool Abandoned() const {
+		return abandoned.load(std::memory_order_relaxed);
+	}
+	bool PastAbandonDeadline() {
+		if (!has_abandon_deadline) {
+			return false;
+		}
+		if (abandoned.load(std::memory_order_relaxed)) {
+			return true;
+		}
+		if (std::chrono::steady_clock::now() < abandon_deadline) {
+			return false;
+		}
+		abandoned.store(true, std::memory_order_relaxed);
+		return true;
+	}
+	std::chrono::steady_clock::time_point abandon_deadline;
+	bool has_abandon_deadline = false;
+	std::atomic<bool> abandoned {false};
+
 	//! Whether pairs are left for another wave of this batch; false lets the finished batch skip the clear
 	virtual bool HasNextWave();
 	//! Label of the batch timing row ("bfs_batch" or "bfs_batch_grouped")
