@@ -754,18 +754,47 @@ unique_ptr<SubqueryRef> PGQMatchFunction::CreateCountCTESubquery(const PathFindi
 	    "SELECT multiply(0, count(" + csr.cte_name + ".temp)) AS temp FROM " + csr.cte_name, csr.count_alias);
 }
 
+// Throws unless every column [expression] references is a column of the edge [edge_binding] (or unqualified).
+static void PGQCheckQuantifiedEdgeFilterRefs(ParsedExpression &expression, const string &edge_binding) {
+	if (expression.GetExpressionClass() == ExpressionClass::COLUMN_REF) {
+		auto &column_names = expression.Cast<ColumnRefExpression>().ColumnNames();
+		if (column_names.size() > 1 && !StringUtil::CIEquals(column_names[0].GetIdentifierName(), edge_binding)) {
+			throw NotImplementedException(
+			    "The WHERE clause of the quantified edge %s can only reference the properties "
+			    "of %s, not %s.",
+			    edge_binding, edge_binding, column_names[0].GetIdentifierName());
+		}
+		return;
+	}
+	ParsedExpressionIterator::EnumerateChildren(
+	    expression, [&](ParsedExpression &child) { PGQCheckQuantifiedEdgeFilterRefs(child, edge_binding); });
+}
+
+// The WHERE of a quantified edge, -[e WHERE ...]->*, holds for every edge of the walk, so the CSR the walk is searched
+// in is built from the edges that satisfy it. Returns that WHERE as SQL over [edge_binding], empty without one.
+static string PGQQuantifiedEdgeFilter(SubPath &edge_subpath, const string &edge_binding) {
+	if (!edge_subpath.where_clause) {
+		return string();
+	}
+	PGQCheckQuantifiedEdgeFilterRefs(*edge_subpath.where_clause, edge_binding);
+	return edge_subpath.where_clause->ToString();
+}
+
 PathFindingCSR &PGQMatchFunction::GetPathFindingCSR(PathFindingCSRs &csrs, unique_ptr<SelectNode> &select_node,
                                                     const shared_ptr<PropertyGraphTable> &edge_table, bool directed,
                                                     const string &src_binding, const string &edge_binding,
-                                                    const string &dst_binding) {
+                                                    const string &dst_binding, SubPath &edge_subpath) {
+	const auto edge_filter = PGQQuantifiedEdgeFilter(edge_subpath, edge_binding);
 	for (auto &csr : csrs.csrs) {
-		if (csr.edge_table == edge_table && csr.directed == directed) {
+		if (csr.edge_table == edge_table && csr.directed == directed && csr.edge_filter == edge_filter) {
 			return csr;
 		}
 	}
 	PathFindingCSR csr;
 	csr.edge_table = edge_table;
 	csr.directed = directed;
+	csr.edge_filter = edge_filter;
+	const auto edge_query = CSRFilteredEdgesSQL(*edge_table, edge_binding, edge_filter);
 	csr.csr_id = csrs.state.NextCSRId();
 	// The CTE and alias names are scoped to this MATCH, so they are numbered per MATCH.
 	const auto local_index = csrs.csrs.size();
@@ -774,14 +803,14 @@ PathFindingCSR &PGQMatchFunction::GetPathFindingCSR(PathFindingCSRs &csrs, uniqu
 	unique_ptr<CommonTableExpressionInfo> cte;
 	if (!IsSameGraphVertexReference(*edge_table)) {
 		// One vertex numbering over both vertex tables, see PathFindingVertexCountSQL.
-		cte = directed
-		          ? CreateDirectedHeterogeneousCSRCTE(edge_table, src_binding, edge_binding, dst_binding, csr.csr_id)
-		          : CreateUndirectedHeterogeneousCSRCTE(edge_table, select_node, csr.csr_id);
+		cte = directed ? CreateDirectedHeterogeneousCSRCTE(edge_table, src_binding, edge_binding, dst_binding,
+		                                                   csr.csr_id, edge_query)
+		               : CreateUndirectedHeterogeneousCSRCTE(edge_table, select_node, csr.csr_id, edge_query);
 	} else if (directed) {
-		cte = CreateDirectedCSRCTE(edge_table, src_binding, edge_binding, dst_binding, csr.csr_id);
+		cte = CreateDirectedCSRCTE(edge_table, src_binding, edge_binding, dst_binding, csr.csr_id, edge_query);
 	} else {
 		// Adds the edges CTE it reads from to select_node first, so that it precedes this CTE.
-		cte = CreateUndirectedCSRCTE(edge_table, select_node, csr.csr_id);
+		cte = CreateUndirectedCSRCTE(edge_table, select_node, csr.csr_id, edge_query);
 	}
 	select_node->cte_map.map[Identifier(csr.cte_name)] = std::move(cte);
 	csrs.csrs.push_back(std::move(csr));
@@ -1021,7 +1050,7 @@ PGQMatchFunction::CreatePathFindingFunction(vector<unique_ptr<PathReference>> &p
 				    GetPathFindingCSR(csrs, final_select_node, FindGraphTable(edge_element->label, pg_table),
 				                      edge_element->match_type == PGQMatchType::MATCH_EDGE_RIGHT,
 				                      previous_vertex_element->variable_binding, edge_element->variable_binding,
-				                      next_vertex_element->variable_binding);
+				                      next_vertex_element->variable_binding, *edge_subpath);
 				// Every quantified edge of the path gets its own shortest-path CTE; a second call for the same path
 				// (element_id and path_length of one path, say) reuses it.
 				auto shortest_path_entry = csrs.shortest_path_ctes.find(edge_element->variable_binding);
@@ -1196,7 +1225,7 @@ void PGQMatchFunction::AddPathFinding(unique_ptr<SelectNode> &select_node,
 	//! START
 	//! FROM (SELECT count(cte<n>.temp) * 0 as temp from cte<n>) __x<n>
 	auto &csr = GetPathFindingCSR(csrs, select_node, edge_table, edge_type != PGQMatchType::MATCH_EDGE_ANY, src_binding,
-	                              edge_binding, dst_binding);
+	                              edge_binding, dst_binding, *subpath);
 	if (csrs.shortest_path_ctes.find(edge_binding) != csrs.shortest_path_ctes.end()) {
 		// A shortest-path CTE of a named path already applies the quantifier to this edge.
 		return;
@@ -1364,8 +1393,10 @@ void PGQMatchFunction::ProcessPathList(vector<unique_ptr<PathReference>> &path_l
 		if (!edge_element) {
 			// We are dealing with a subpath
 			auto edge_subpath = reinterpret_cast<SubPath *>(path_list[idx_j].get());
-			// With zero iterations the edge pattern is never evaluated, so its WHERE does not apply.
-			if (edge_subpath->where_clause && edge_subpath->upper != 0) {
+			// With zero iterations the edge pattern is never evaluated, so its WHERE does not apply. With more than one
+			// iteration the edge variable is not bound in this query: the WHERE filters the edges of the CSR instead,
+			// see PGQQuantifiedEdgeFilter.
+			if (edge_subpath->where_clause && edge_subpath->upper == 1) {
 				conditions.push_back(std::move(edge_subpath->where_clause));
 			}
 			if (edge_subpath->path_list.size() > 1) {
