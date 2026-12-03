@@ -139,3 +139,7 @@ make tidy-check
   translation leave out vertex tables that a query only uses for their unique key, joining the incident edge
   tables to each other instead (`VertexEliminationPlanner` in `src/core/functions/table/match.cpp`). Disable the
   rewrite with `SET duckpgq_vertex_join_elimination = false;`.
+- Vertex-join elimination only applies when the referenced vertex key has a declared `PRIMARY KEY` or `UNIQUE`
+  constraint; uniqueness in the data alone is not enough, since nothing would stop later writes from breaking it.
+  Tables created with `CREATE TABLE ... AS` have no constraints and keep every vertex join. Declare the key, also
+  after the graph exists, with for example `ALTER TABLE person ADD PRIMARY KEY (id);`.
