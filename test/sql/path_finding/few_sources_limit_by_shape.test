@@ -47,10 +47,27 @@ SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::
 ----
 0
 
+# Above the limit the pairs choose their kernel by the cost rule (pairs_cost_rule.test); without it, the lanes
+query I
+SELECT s LIKE '%few_sources_shape=pairs%' AND s LIKE '%source_group_kernel=pairs_cost_rule%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+SET experimental_path_finding_operator_pairs_cost_rule = false;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 513) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
 query I
 SELECT s LIKE '%few_sources_shape=pairs%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
 ----
 true
+
+statement ok
+RESET experimental_path_finding_operator_pairs_cost_rule;
 
 # ---- The same pairs without the other direction at hand (no reverse side), or with the search from both ends
 # switched off: the limit of the other lengths queries, 8

@@ -6078,9 +6078,11 @@ MICROBENCH_CONFIGS["pairs_trial"] = ({OPT + "pairs_trial": "true"}, None, False)
 # Experiment of 3 Dec: a pairs query on the lanes searches every wave from both ends
 # (experimental_path_finding_operator_both_ends_lanes)
 MICROBENCH_CONFIGS["both_ends_lanes"] = ({OPT + "both_ends_lanes": "true"}, None, False)
-# Experiment of 3 Dec: a pairs query above the pairs limit chooses its kernel from what a sample of its searches read
-# and the size of the graph (experimental_path_finding_operator_pairs_cost_rule)
+# 3 Dec: the pairs of a query above the pairs limit choose their kernel from what a sample of their searches read and
+# the size of the graph (experimental_path_finding_operator_pairs_cost_rule, the default since then);
+# no_pairs_cost_rule is the fixed rule before it: lanes above the limit unless the probe finds a deep graph
 MICROBENCH_CONFIGS["pairs_cost_rule"] = ({OPT + "pairs_cost_rule": "true"}, None, False)
+MICROBENCH_CONFIGS["no_pairs_cost_rule"] = ({OPT + "pairs_cost_rule": "false"}, None, False)
 MICROBENCH_GROUPS = {
     "crossover": ["single_source_kernel", "multi_source_dedup", "lane_per_pair"],
     "kernel": ["baseline", "no_grouped_batches", "dedupe_pairs", "threads_per_batch_4", "no_source_grouping",

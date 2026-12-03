@@ -2242,6 +2242,19 @@ public:
 		}
 		bool lane_waves = lane_kernel && group_count > 1 &&
 		                  (few_sources_limit <= 0 || group_count > NumericCast<idx_t>(few_sources_limit));
+		// A lengths query with both kinds of source group, pairs (one destination, searched from both ends) and
+		// groups with several destinations, is split: each kind follows its own rule (ScheduleByGroupShape). Until
+		// 3 Dec one group with two destinations made the whole query a "lengths" query: dota-league, 65,536 random
+		// pairs over 61,170 sources, ran on the lanes in 2.15 s where the per-source kernel takes 0.31 s
+		bool by_group = false;
+		if (string(limit_shape) == "lengths" && lane_kernel && group_count > 1 &&
+		    gstate.mode == PathFindingOperatorMode::ITERATIVE_LENGTH && BothEndsAvailable()) {
+			auto pair_groups = PairGroupCount();
+			by_group = pair_groups > 0 && pair_groups < group_count;
+		}
+		if (by_group) {
+			lane_waves = true; // every group is built as a lane; those that run per source leave lane mode
+		}
 		// Lanes from both ends (experiment): the pairs shape on the lanes runs BothEndsLaneWave
 		bool both_ends = lane_waves && string(limit_shape) == "pairs" && GetPathFindingBothEndsLanes(context) &&
 		                 gstate.mode == PathFindingOperatorMode::ITERATIVE_LENGTH;
@@ -2252,14 +2265,16 @@ public:
 		// Pairs trial (experiment): the query's own searches and one wave decide, see SchedulePairsTrial
 		bool pairs_trial = lane_waves && !both_ends && !cost_rule && string(limit_shape) == "pairs" &&
 		                   GetPathFindingPairsTrial(context) && group_count >= PairsTrialSample() + 2 * LANE_LIMIT;
-		if (lane_waves && !pairs_trial && !both_ends && !cost_rule) {
+		if (lane_waves && !pairs_trial && !both_ends && !cost_rule && !by_group) {
 			lane_waves = !ProbeDeepGraph(partition_csrs);
 		}
 		RecordStrategy(context, "source_group_kernel",
-		               both_ends ? "both_ends_lanes"
-		                         : (cost_rule ? "pairs_cost_rule"
-		                                      : (pairs_trial ? "pairs_trial"
-		                                                     : (lane_waves ? "lane_waves" : "per_source"))));
+		               by_group ? "by_group_shape"
+		                        : (both_ends ? "both_ends_lanes"
+		                                     : (cost_rule ? "pairs_cost_rule"
+		                                                  : (pairs_trial ? "pairs_trial"
+		                                                                 : (lane_waves ? "lane_waves"
+		                                                                               : "per_source")))));
 		if (reach) {
 			// The materialized reach result is bounded by memory_limit minus the working-set cap (ReachResultBudget)
 			gstate.reach_budget = make_shared_ptr<ReachResultBudget>(gstate.settings.reach_result_cap);
@@ -2340,8 +2355,12 @@ public:
 		for (idx_t position = 0; position < gstate.source_group_states.size(); position++) {
 			ordered_groups.push_back(gstate.source_group_states[wave_order.empty() ? position : wave_order[position]]);
 		}
+		if (by_group) {
+			ScheduleByGroupShape(std::move(ordered_groups));
+			return;
+		}
 		if (cost_rule) {
-			SchedulePairsCostRule(std::move(ordered_groups));
+			SchedulePairsCostRule(std::move(ordered_groups), {}, {});
 			return;
 		}
 		if (pairs_trial) {
@@ -2484,7 +2503,74 @@ private:
 	//!     lanes:       (edges + vertices) x min(mean levels of a search, LANE_LIMIT) x ratio
 	//! and runs the remaining groups on the cheaper kernel. Counts only: no wave is run to decide and no clock is
 	//! read, so the choice does not depend on the threads or on the machine's load.
-	void SchedulePairsCostRule(vector<shared_ptr<SourceGroupedIterativeLengthState>> ordered_groups) {
+	//! The source groups of a query with pairs and with groups of several destinations, each kind by its own rule.
+	//! Pairs: per source up to _few_sources_limit_pairs; above it the cost rule when it is on and there are enough
+	//! of them for a sample and a wave, otherwise the lanes unless the probe finds a deep graph. The other groups:
+	//! per source up to _few_sources_limit_lengths, above it the lanes unless the probe finds a deep graph.
+	void ScheduleByGroupShape(vector<shared_ptr<SourceGroupedIterativeLengthState>> ordered_groups) {
+		auto &wave_order = gstate.source_group_wave_order;
+		vector<shared_ptr<SourceGroupedIterativeLengthState>> pairs;
+		vector<shared_ptr<SourceGroupedIterativeLengthState>> others;
+		for (idx_t position = 0; position < ordered_groups.size(); position++) {
+			auto group_idx = wave_order.empty() ? position : wave_order[position];
+			auto &list = gstate.source_group_row_counts[group_idx] == 1 ? pairs : others;
+			list.push_back(std::move(ordered_groups[position]));
+		}
+		auto pairs_limit = GetPathFindingFewSourcesLimitPairs(context);
+		auto others_limit = GetPathFindingFewSourcesLimitLengths(context);
+		bool pairs_above = pairs_limit <= 0 || pairs.size() > NumericCast<idx_t>(pairs_limit);
+		bool others_above = others_limit <= 0 || others.size() > NumericCast<idx_t>(others_limit);
+		bool cost_rule =
+		    pairs_above && GetPathFindingPairsCostRule(context) && pairs.size() >= PairsCostSample() + LANE_LIMIT;
+		// The probe is asked once, and only when some groups would run on the lanes by their count
+		bool deep = false;
+		if (others_above || (pairs_above && !cost_rule)) {
+			deep = ProbeDeepGraph(SearchPartitionCSRs());
+		}
+		bool others_lanes = others_above && !deep;
+		bool pairs_lanes = pairs_above && !cost_rule && !deep;
+		RecordStrategy(context, "pair_groups", std::to_string(pairs.size()));
+		RecordStrategy(context, "other_groups", std::to_string(others.size()));
+		RecordStrategy(context, "pair_groups_kernel",
+		               cost_rule ? "pairs_cost_rule" : (pairs_lanes ? "lane_waves" : "per_source"));
+		RecordStrategy(context, "other_groups_kernel", others_lanes ? "lane_waves" : "per_source");
+		vector<shared_ptr<SourceGroupedIterativeLengthState>> per_source;
+		vector<shared_ptr<SourceGroupedIterativeLengthState>> lanes;
+		auto &others_list = others_lanes ? lanes : per_source;
+		others_list.insert(others_list.end(), others.begin(), others.end());
+		if (cost_rule) {
+			SchedulePairsCostRule(std::move(pairs), std::move(per_source), std::move(lanes));
+			return;
+		}
+		auto &pairs_list = pairs_lanes ? lanes : per_source;
+		pairs_list.insert(pairs_list.end(), pairs.begin(), pairs.end());
+		vector<shared_ptr<Event>> batch_events;
+		ScheduleGroupLists(per_source, lanes, batch_events, "");
+		ScheduleBatchEvents(std::move(batch_events));
+	}
+
+	//! Events for groups built as lanes: `per_source` leave lane mode and run on the per-source kernel (from both
+	//! ends where a group has one destination), `lanes` run as waves
+	void ScheduleGroupLists(const vector<shared_ptr<SourceGroupedIterativeLengthState>> &per_source,
+	                        const vector<shared_ptr<SourceGroupedIterativeLengthState>> &lanes,
+	                        vector<shared_ptr<Event>> &batch_events, const string &label) const {
+		if (!per_source.empty()) {
+			for (auto &group : per_source) {
+				group->LeaveLaneMode();
+			}
+			EnableBidirectionalSearches(per_source, label);
+			ScheduleSourceSearches(per_source, batch_events, label);
+		}
+		if (!lanes.empty()) {
+			ScheduleLaneWaves(lanes, batch_events, label);
+		}
+	}
+
+	//! other_per_source, other_lanes: groups of the query the rule does not decide (ScheduleByGroupShape); they run
+	//! beside the sample, which is counted and not timed
+	void SchedulePairsCostRule(vector<shared_ptr<SourceGroupedIterativeLengthState>> ordered_groups,
+	                           vector<shared_ptr<SourceGroupedIterativeLengthState>> other_per_source,
+	                           vector<shared_ptr<SourceGroupedIterativeLengthState>> other_lanes) {
 		auto trial = make_shared_ptr<PairsTrial>();
 		auto count = ordered_groups.size();
 		auto sample_size = PairsCostSample();
@@ -2503,6 +2589,7 @@ private:
 		vector<shared_ptr<Event>> sample_events;
 		EnableBidirectionalSearches(trial->sample, "pairs_cost_sample_");
 		ScheduleSourceSearches(trial->sample, sample_events, "pairs_cost_sample_");
+		ScheduleGroupLists(other_per_source, other_lanes, sample_events, "other_groups_");
 		auto self = shared_from_this();
 		auto choice_stage = make_shared_ptr<PathFindingStageEvent>(
 		    *pipeline, [this, self, trial](PathFindingStageEvent &stage) { FinishPairsCostRule(trial, stage); });
@@ -2510,13 +2597,18 @@ private:
 	}
 
 	void FinishPairsCostRule(const shared_ptr<PairsTrial> &trial, PathFindingStageEvent &stage) {
+		// The mean is over the whole sample: a pair that needs no search (a source with itself, an endpoint outside
+		// the graph) costs the per-source kernel nothing and counts as that
 		double work = 0;
 		double levels = 0;
+		idx_t searched = 0;
 		for (auto &group : trial->sample) {
 			work += static_cast<double>(group->search_work);
 			levels += static_cast<double>(group->search_levels);
+			searched += group->search_work > 0;
 		}
 		auto sample = static_cast<double>(trial->sample.size());
+		RecordStrategy(context, "pairs_cost_sample_searched", std::to_string(searched));
 		double edges = 0;
 		auto &partition_csrs = SearchPartitionCSRs();
 		for (auto &csr : partition_csrs) {
@@ -2722,6 +2814,21 @@ private:
 	//! TryEnableBidirectional accept, asked before the groups' states exist (the states are built for one kernel).
 	//! One input row per group stands for one destination.
 	bool AllGroupsFromBothEnds() const {
+		return BothEndsAvailable() && PairGroupCount() == gstate.source_group_sources.size();
+	}
+
+	//! Source groups with one input row: one destination, a pair
+	idx_t PairGroupCount() const {
+		idx_t pairs = 0;
+		for (auto rows : gstate.source_group_row_counts) {
+			pairs += rows == 1;
+		}
+		return pairs;
+	}
+
+	//! Whether a group with one destination would be searched from both ends: the switches, the mode, and the other
+	//! direction of the graph at hand with row lookup on both sides
+	bool BothEndsAvailable() const {
 		if (!gstate.settings.bidirectional_pair || !gstate.settings.target_early_termination ||
 		    gstate.mode == PathFindingOperatorMode::REACH) {
 			return false;
@@ -2729,11 +2836,6 @@ private:
 		auto group_count = gstate.source_group_sources.size();
 		if (group_count == 0 || gstate.source_group_row_counts.size() != group_count) {
 			return false;
-		}
-		for (auto rows : gstate.source_group_row_counts) {
-			if (rows != 1) {
-				return false;
-			}
 		}
 		auto &csr_state = *gstate.local_csr_state;
 		bool reverse = gstate.search_orientation == PathFindingSearchOrientation::REVERSE;

@@ -137,15 +137,17 @@ const vector<DuckPGQSetting> &Settings() {
 	     "pairs trial are not run for such a query",
 	     LogicalType::BOOLEAN, Value(false)},
 	    {"experimental_path_finding_operator_pairs_cost_rule",
-	     "Experiment (3 Dec): a lengths query of more pairs than _few_sources_limit_pairs, every source "
-	     "group searched from both ends, chooses its kernel from two counts. A sample of its groups "
-	     "(_pairs_cost_sample, spread over the sources) runs per source; each search reports what it "
-	     "read (edges relaxed, row lookups, rows tested) and the levels it ran. The per-source kernel "
-	     "costs the mean of that per pair; a wave of 256 lanes costs the graph (edges + vertices) once "
-	     "per level a vertex is reached at, taken as the sample's mean level count (at most 256), "
-	     "times _pairs_cost_ratio_percent / 100. The remaining groups run on the cheaper kernel. No "
-	     "wave is run to decide and no time is measured. Replaces the deep-graph probe for this shape",
-	     LogicalType::BOOLEAN, Value(false)},
+	     "The source groups of a lengths query that have one destination and can be searched from both "
+	     "ends (its pairs), when there are more of them than _few_sources_limit_pairs, choose their "
+	     "kernel from two counts. A sample of them (_pairs_cost_sample, spread over the sources) runs "
+	     "per source; each search reports what it read (edges relaxed, row lookups, rows tested) and "
+	     "the levels it ran. The per-source kernel costs the mean of that per pair; a wave of 256 lanes "
+	     "costs the graph (edges + vertices) once per level a vertex is reached at, taken as the "
+	     "sample's mean level count (at most 256), times _pairs_cost_ratio_percent / 100. The remaining "
+	     "pairs run on the cheaper kernel. No wave is run to decide and no time is measured. Replaces "
+	     "the deep-graph probe for the pairs. false: lanes above the limit unless the probe finds a "
+	     "deep graph, as up to 3 Dec (microbenchmark no_pairs_cost_rule)",
+	     LogicalType::BOOLEAN, Value(true)},
 	    {"experimental_path_finding_operator_pairs_cost_sample",
 	     "Source groups of the sample of _pairs_cost_rule", LogicalType::INTEGER, Value(32)},
 	    {"experimental_path_finding_operator_pairs_cost_ratio_percent",

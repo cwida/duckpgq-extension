@@ -1,0 +1,52 @@
+graph             pairs   default s   pairs ran on         per source s     lanes s   default against the faster
+cit-Patents        1024      0.0200   per_source               0.0175      0.2150    1.14x slower
+cit-Patents        4096      0.0590   per_source               0.0510      0.7180    1.16x slower
+cit-Patents       16384      0.2190   per_source               0.1735      1.4570    1.26x slower
+cit-Patents       65536      0.6590   per_source               0.6085      2.2680    1.08x slower
+datagen-7_7-zf     1024      0.1820   per_source               0.1720      1.4440    1.06x slower
+datagen-7_7-zf     4096      0.4900   per_source               0.4470      5.5480    1.10x slower
+datagen-7_7-zf    16384      1.6740   per_source               1.6040     16.7350    1.04x slower
+datagen-7_7-zf    65536      6.2710   per_source               6.1400     59.8740    1.02x slower
+datagen-8_4-fb     1024      0.0490   per_source               0.0405      0.9350    1.21x slower
+datagen-8_4-fb     4096      0.1370   per_source               0.1255      3.7690    1.09x slower
+datagen-8_4-fb    16384      0.4970   per_source               0.4700     14.1470    1.06x slower
+datagen-8_4-fb    65536      1.9350   per_source               1.6990     52.3720    1.14x slower
+dota-league       16384      0.1030   per_source               0.0930      0.6100    1.11x slower
+dota-league       65536      0.5210   per_source (split)       0.3150      2.1645    1.65x slower
+graph500-22        1024      0.0190   per_source               0.0170      0.3905    1.12x slower
+graph500-22        4096      0.0490   per_source               0.0460      1.7105    1.07x slower
+graph500-22       16384      0.1750   per_source               0.1640      6.1080    1.07x slower
+graph500-22       65536      0.6900   per_source               0.5810     22.4590    1.19x slower
+graph500-24        1024      0.0360   per_source               0.0355      3.1740    1.01x slower
+graph500-24        4096      0.1120   per_source               0.1090     11.4800    1.03x slower
+graph500-24       16384      0.4290   per_source               0.4165     41.0260    1.03x slower
+graph500-24       65536      1.5840   per_source               1.3405    153.6910    1.18x slower
+kgs                1024      0.0120   per_source               0.0110      0.1405    1.09x slower
+kgs                4096      0.0330   per_source               0.0290      0.3995    1.14x slower
+kgs               16384      0.1150   per_source               0.0970      1.6420    1.19x slower
+kgs               65536      0.4360   per_source               0.3850      6.2120    1.13x slower
+osm-oberbayern     1024      0.4720   per_source               0.4540      3.3260    1.04x slower
+osm-oberbayern     4096      1.7930   per_source               1.7800      9.3560    1.01x slower
+osm-oberbayern    16384      7.8080   per_source               7.4970     21.2420    1.04x slower
+osm-oberbayern    65536     35.3650   per_source              33.9190     76.4160    1.04x slower
+sf10               1024      0.0220   lane_waves               0.0280      0.0180    1.22x slower
+sf10               4096      0.0490   lane_waves               0.1000      0.0440    1.11x slower
+sf10              16384      0.0980   lane_waves               0.3755      0.1020    1.04x faster
+sf10              65536      0.3010   lane_waves (split)       1.7360      0.2830    1.06x slower
+sf100              1024      0.1090   lane_waves               0.2145      0.0850    1.28x slower
+sf100              4096      0.1820   lane_waves               0.7595      0.1510    1.21x slower
+sf100             16384      0.5720   lane_waves               3.0105      0.5850    1.02x faster
+sf100             65536      1.9410   lane_waves              11.7930      2.1180    1.09x faster
+sf30               1024      0.0470   lane_waves               0.0730      0.0340    1.38x slower
+sf30               4096      0.0850   lane_waves               0.2660      0.0760    1.12x slower
+sf30              16384      0.2160   lane_waves               1.0720      0.2090    1.03x slower
+sf30              65536      0.7990   lane_waves               4.1290      0.8030    1.01x faster
+sf300              1024      0.2820   lane_waves               0.8605      0.1370    2.06x slower
+sf300              4096      0.5760   lane_waves               3.3110      0.4930    1.17x slower
+sf300             16384      1.7490   lane_waves              12.9125      1.8330    1.05x faster
+sf300             65536      5.5760   lane_waves              50.8145      6.2090    1.11x faster
+wiki-Talk          1024      0.0170   per_source               0.0160      0.1070    1.06x slower
+wiki-Talk          4096      0.0470   per_source               0.0390      0.6515    1.21x slower
+wiki-Talk         16384      0.1500   per_source               0.1560      1.9155    1.04x faster
+wiki-Talk         65536      0.5620   per_source               0.6180      5.4410    1.10x faster
+points where the pairs ran on the slower kernel: 0

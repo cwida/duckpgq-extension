@@ -241,6 +241,48 @@ Limits seen:
   - Not measured: other thread counts (the rule reads counts, so the choice does not change; the times do), the
     build route, updates in the delta.
 
+Fifth part (3 Dec): the cost rule as the default, and when it applies
+--------------------------------------------------------------------
+Author, 3 Dec: the rule becomes the default for pairs; when and how it applies has to be firm.
+
+Changes
+  - experimental_path_finding_operator_pairs_cost_rule defaults to true (configuration no_pairs_cost_rule is the
+    fixed rule before it).
+  - The shape is decided per source group, not per query. A lengths query with both kinds of group is split
+    (ScheduleByGroupShape, strategy source_group_kernel=by_group_shape, pair_groups, other_groups and a kernel for
+    each): the groups with one destination follow the pairs rules (per source up to few_sources_limit_pairs, the
+    cost rule above when there are at least sample + 256 of them, otherwise the lanes unless the probe finds a deep
+    graph), the groups with several destinations the rule they had (per source up to few_sources_limit_lengths,
+    the lanes above unless the probe finds a deep graph). Before, one group with two destinations made the whole
+    query a "lengths" query.
+  - An explicit few_sources_limit still fixes the kernel for every group; the rule does not run then. Reach and
+    path queries, and graphs without the other direction at hand, are as before.
+  - The sample's mean is over all sampled pairs; a pair that needs no search counts as no work; the strategy
+    reports how many of the sample searched (pairs_cost_sample_searched).
+  - Tests: pairs_cost_rule.test (the default, both choices, three mixed queries), few_sources_limit_by_shape.test
+    (513 pairs with and without the rule); both_ends_lanes.test and pairs_trial.test switch the rule off.
+
+The default on 13 graphs (trial/summary_default.txt, tools/summary_default.py; random pairs 1024, 4096, 16,384,
+65,536; per-source and lane times from the earlier runs): 50 points, the pairs on the faster kernel on all 50, the
+same answers.
+  per source chosen (9 graphs)   level to 1.26 times slower than the per-source kernel at every count; against the
+                                 fixed rule before it up to 97 times faster (graph500-24, 65,536 pairs: 1.58 s
+                                 against 153.7 s; datagen-8_4-fb 1.94 s against 52.4 s)
+  lanes chosen (SF10, SF30, SF100, SF300)   against the lanes without the sample: 1.22 to 2.06 times slower at 1024
+                                 pairs (SF300: 0.282 s against 0.137 s), 1.11 to 1.21 at 4096, level from 16,384
+  dota-league, 65,536 pairs (56,804 pairs and 4,366 groups with several destinations): 0.52 s, before 2.12 s; the
+                                 per-source kernel for every group takes 0.30 s. The 4,366 groups run 18 waves by
+                                 the lengths limit of 8, a fixed limit of the kind the pairs no longer have.
+IC13, BI19, BI20 at SF100 and SF300 (default/summary_ldbc.txt against storage/ of 2 Dec): within 6%, the same
+answers on 30 parameter sets. Suite: 8765 assertions in 125 test cases.
+
+Sample size (trial/summary_sample_size.txt, 13 graphs at 1024 and 16,384 pairs):
+  8    wrong on SF100 at 1024 pairs: the eight searches were cheap ones, R 0.07 where 16 and 32 give 2.2, the query
+       ran per source in 0.232 s against 0.109 s. The work of a search on LDBC varies widely from pair to pair.
+  16   the choices of 32 on all 26 points; SF300 at 1024 pairs 0.216 s against 0.282 s, elsewhere within noise.
+  32   kept: the saving of 16 is 0.07 s on one point, and half the sample is half the margin against what 8 showed.
+R is the same in every repeat of a point: the sample is taken at fixed positions of the source order.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes

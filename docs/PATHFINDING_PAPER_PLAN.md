@@ -1787,3 +1787,14 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   where the lanes win: the sample, 1.4 to 1.6 times at 1024 to 2048 pairs on LDBC, 1.02 to 1.09 at 65,536. Lanes
   are faster for pairs on LDBC only; the fixed rule is wrong on every other graph above 512 pairs. Open: default
   on or not; sources with a few destinations (dota-league at 65,536 pairs falls to the lanes, 7 times slower).
+- 3 Dec, evening (author: the cost rule is the default for pairs, its trigger made firm; README of
+  probes_2dec_kernel_choice_followups, fifth part). `pairs_cost_rule` defaults to true. The shape is decided per
+  source group: a lengths query with pairs and with groups of several destinations is split, each kind by its own
+  rule (before, one group with two destinations sent the whole query to the lanes above 8 sources). On 13 graphs,
+  50 points: the pairs on the faster kernel on all 50, the same answers; up to 97 times faster than the fixed rule
+  where per source wins (graph500-24, 65,536 pairs: 1.58 s against 153.7 s), 1.2 to 2.1 times slower than the
+  lanes alone at 1024 pairs on LDBC (the sample), level from 16,384. dota-league at 65,536 pairs 0.52 s against
+  2.12 s. IC13, BI19, BI20 unchanged. A sample of 8 misjudges SF100 at 1024 pairs; 16 agrees with 32; 32 kept.
+  Consequence for the evaluation: every DuckPGQ pairs number of the rc14 sweep above 512 pairs on a non-LDBC
+  graph predates this (graph500-24, datagen-8_4-fb, cit-Patents ran on the lanes there). Open: the lengths limit
+  of 8 for groups with several destinations is still a fixed threshold.

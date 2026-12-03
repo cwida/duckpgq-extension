@@ -11,6 +11,10 @@ SET experimental_path_finding_operator = true;
 statement ok
 SET threads = 4;
 
+# The fixed rule for pairs above the limit: the cost rule (default since 3 Dec) is another test
+statement ok
+SET experimental_path_finding_operator_pairs_cost_rule = false;
+
 # 1190 vertices on a ring with chords
 statement ok
 CREATE TABLE pv AS SELECT range AS id FROM range(1190);
