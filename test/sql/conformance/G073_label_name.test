@@ -92,3 +92,22 @@ FROM GRAPH_TABLE (pg MATCH (o:Organisation)<-[w:intern]-?(p:Person) COLUMNS (o.n
 CWI	Tavneet
 UvA	NULL
 VU	NULL
+
+# A disjunction of sublabels on an edge pattern with a WHERE matches an edge that has any of them. The new edge has
+# neither sublabel.
+statement ok
+INSERT INTO worksAt VALUES (1, 10, 4, 2023);
+
+query II
+FROM GRAPH_TABLE (pg MATCH (p:Person)-[w:intern|employee WHERE w.since > 2020]->(o:Organisation) COLUMNS (p.name, o.name)) ORDER BY 1, 2;
+----
+Gabor	VU
+Tavneet	CWI
+
+# With the main label among them, every edge of the table qualifies.
+query II
+FROM GRAPH_TABLE (pg MATCH (p:Person)-[w:worksAt|intern WHERE w.since > 2020]->(o:Organisation) COLUMNS (p.name, o.name)) ORDER BY 1, 2;
+----
+Daniel	VU
+Gabor	VU
+Tavneet	CWI

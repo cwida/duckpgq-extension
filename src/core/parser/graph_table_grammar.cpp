@@ -102,8 +102,18 @@ unique_ptr<PathReference> TransformElement(PEGTransformer &transformer, ParseRes
 	}
 	auto &label = list.Child<OptionalParseResult>(2);
 	if (label.HasResult()) {
+		// (':' / 'IS') ColId DuckPGQLabelAlternative*
 		auto &label_list = label.GetResult().Cast<ListParseResult>();
 		element->label = transformer.Transform<Identifier>(label_list.GetChild(1)).GetIdentifierName();
+		auto &alternatives = label_list.Child<OptionalParseResult>(2);
+		if (alternatives.HasResult()) {
+			element->label_disjunction.push_back(element->label);
+			for (auto &alternative : alternatives.GetResult().Cast<RepeatParseResult>().GetChildren()) {
+				auto &alternative_list = alternative.get().Cast<ListParseResult>();
+				element->label_disjunction.push_back(
+				    transformer.Transform<Identifier>(alternative_list.GetChild(1)).GetIdentifierName());
+			}
+		}
 	}
 	auto &where_clause = list.Child<OptionalParseResult>(3);
 	if (!where_clause.HasResult()) {

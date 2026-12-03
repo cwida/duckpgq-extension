@@ -43,7 +43,7 @@ grammar, rejected by the binder with a clear error), **no**.
 | G043 | Complete full edge patterns `<-[]->`, `~[]~`, `<~[]~`, `~[]~>` | partial | `<-[]->` only, and not with a quantifier |
 | G044, G045 | Abbreviated edge patterns `->`, `<-`, `-`, `<->` | yes | Anonymous edges; `~` undirected spellings are not accepted (no undirected edge tables) |
 | G046, G047 | Relaxed topological consistency | no | |
-| **G070** | Label disjunction `\|` | no | mandatory |
+| **G070** | Label disjunction `\|` | partial | Not on a quantified edge, nor on an edge quantified with `?` or the vertex after it. A variable used twice repeats the same disjunction |
 | G071, G072, G074, G075 | Label `&`, `!`, `%`, parentheses | no | |
 | **G073** | Individual label name | yes | Sublabels via `LABEL x IN column (a, b)`; a sublabel also applies on an edge pattern with a `WHERE` or a quantifier |
 | **G090** | Property reference | yes | Checked in every expression of `COLUMNS`, `WHERE` and element-local `WHERE`. A qualifier that is not an element variable is left to DuckDB, so a lateral `GRAPH_TABLE` can reference an outer table. Referencing a whole element (`COLUMNS (a)`) yields the row as a struct including unexported columns |
@@ -84,5 +84,6 @@ Most recent first. Each entry names the commit's scope and the feature IDs it to
 - Property references are checked wherever they occur, not only as a bare column in `COLUMNS`: inside functions and aggregates, in `WHERE` and in element-local `WHERE`. The error names the properties the element exports (6.5, G090; issue #198). Adds `G090_property_reference.test`.
 - Left-pointing edges under a quantifier in a path with a path variable, `p = ANY SHORTEST (a)<-[e]-*(b)`: searched along the edge direction, with the element list reversed so it reads from `a` to `b` (4.7.2). Adds `G042_edge_direction.test`.
 - Abbreviated edge patterns `->`, `<-`, `-` and `<->`, with quantifiers (10.6, G044, G045). Adds `G044_abbreviated_edges.test`.
+- Label disjunction `(a:A|B)`, `-[e:A|B]->` (10.8, G070; issue #168). Labels of one table become an `OR` of discriminator checks; labels of several tables translate the MATCH once per combination of tables, unioned `BY NAME`, leaving out combinations no edge table connects. A property of only some tables is NULL for the others. Adds `G070_label_disjunction.test`.
 - Anonymous vertex and edge patterns `()`, `(:L)`, `-[]->`, `-[:L]->` (10.6, G040, G042; issue #195). The label of an anonymous element is inferred when exactly one table fits; otherwise the binder names the candidates. Adds `G040_anonymous_elements.test`.
 - Added this document and the `test/sql/conformance/` layout.
