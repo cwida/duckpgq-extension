@@ -1,0 +1,25 @@
+Ensuring graphalytics_wiki_Talk benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_wiki_Talk in 0.17s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_4096 exists
+Prepared benchmark_pairs_4096 for graphalytics_wiki_Talk in 0.19s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_wiki_Talk in 0.25s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_wiki_Talk in 0.54s
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     random_pairs pairs=1024    sources=      repeat 1:    0.019s 1017/3541
+   baseline                     random_pairs pairs=4096    sources=      repeat 1:    0.047s 4068/14204
+   baseline                     random_pairs pairs=16384   sources=      repeat 1:    0.172s 16164/59057
+   baseline                     random_pairs pairs=65536   sources=      repeat 1:    0.678s 62847/244030
+== duckpgq_index [no_pairs_cost_rule] loaded in 0.1s (index pathfinding_benchmark_csr)
+   no_pairs_cost_rule           random_pairs pairs=1024    sources=      repeat 1:    0.119s 1017/3541
+   no_pairs_cost_rule           random_pairs pairs=4096    sources=      repeat 1:    0.649s 4068/14204
+   no_pairs_cost_rule           random_pairs pairs=16384   sources=      repeat 1:    1.848s 16164/59057
+   no_pairs_cost_rule           random_pairs pairs=65536   sources=      repeat 1:    5.474s 62847/244030
+== duckpgq_index [single_source_kernel] loaded in 0.1s (index pathfinding_benchmark_csr)
+   single_source_kernel         random_pairs pairs=1024    sources=      repeat 1:    0.016s 1017/3541
+   single_source_kernel         random_pairs pairs=4096    sources=      repeat 1:    0.037s 4068/14204
+   single_source_kernel         random_pairs pairs=16384   sources=      repeat 1:    0.154s 16164/59057
+   single_source_kernel         random_pairs pairs=65536   sources=      repeat 1:    0.471s 62847/244030
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_wiki_Talk/microbench_graphalytics_wiki_Talk_threads32_1796310215220808817.csv
+All 4 points agree across configurations 

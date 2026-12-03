@@ -1798,3 +1798,12 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   Consequence for the evaluation: every DuckPGQ pairs number of the rc14 sweep above 512 pairs on a non-LDBC
   graph predates this (graph500-24, datagen-8_4-fb, cit-Patents ran on the lanes there). Open: the lengths limit
   of 8 for groups with several destinations is still a fixed threshold.
+- 3 Dec, night (the next sweep; author: needed, without rerunning the other systems where their numbers exist, and
+  with the new graphs; README of probes_2dec_kernel_choice_followups, sixth part). `REUSE_BASELINES=1` now covers
+  the pair sweeps (DuckPGQ only on LDBC, the three Graphalytics graphs and the road network); new subset
+  `validation` (wiki-Talk, kgs, dota-league, datagen-7_7-zf, every system); `microbench_pairs_rule_*` on every graph;
+  the merged tables fail when systems disagree. 115 steps with reuse. Dry run of wiki-Talk with every system on the
+  desk: a timed-out Memgraph query whose thread still held the session broke the close (crash, then a hang); fixed
+  in the harness; third attempt passed. Preview only: Neo4j level with the index route on wiki-Talk pairs at 65,536.
+  Not tagged, not started; the rule is frozen as it stands (ratio 1, sample 32) before the validation graphs are
+  measured with the other systems.

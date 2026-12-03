@@ -283,6 +283,38 @@ Sample size (trial/summary_sample_size.txt, 13 graphs at 1024 and 16,384 pairs):
   32   kept: the saving of 16 is 0.07 s on one point, and half the sample is half the margin against what 8 showed.
 R is the same in every repeat of a point: the sample is taken at fixed positions of the source order.
 
+Sixth part (3 Dec): the next sweep
+---------------------------------
+Author, 3 Dec: another sweep is needed; the other systems are not run again on the graphs their numbers exist for;
+the four graphs of this investigation that are not variants of graphs in the matrix are added.
+
+repro/run_all.sh
+  - REUSE_BASELINES=1 covers the pair sweeps as well: LDBC, cit-Patents, graph500-24, datagen-8_4-fb and the road
+    network run DuckPGQ only (steps *_duckpgq), the baseline-only steps are skipped. 115 steps with reuse (rc14: 95),
+    19 of them DuckPGQ-only reruns.
+  - subset validation: wiki-Talk, kgs, dota-league, datagen-7_7-zf (VALIDATION_DATASETS in common.sh, prepared by
+    prepare.sh), every system: fixed costs, the sweep, the 32-client pass, the kernel of the pairs.
+  - microbench_pairs_rule_* on every graph with pairs: the default (the cost rule), no_pairs_cost_rule (the fixed
+    rule before it), single_source_kernel.
+  - sweep-pairs-table and ldbc-queries-table fail (exit status 4) when the systems of a point of the merged files
+    disagree: with reused baselines the rows of a point come from different runs.
+
+Dry run of the validation steps for wiki-Talk on the desk (tools/dry_run_validation.sh; every system, one repeat,
+60 s timeout; dryrun/, the two failed attempts in dryrun/first and dryrun/second). Not a measurement.
+  attempt 1  sweep_pairs failed: Memgraph's first sources x all query timed out, and closing its session raised
+             BufferError in the driver; FalkorDB and Neo4j did not run.
+  attempt 2  with the close guarded by try/except: the close did not return (16 minutes at one core, Memgraph idle).
+  cause      the cancelled query's thread still held the session when the main thread closed it.
+  fix        run_with_timeout records the thread when it outlives the minute after the cancel; close_bolt waits for
+             it (up to 300 s) and leaves the connection alone when it still runs; a failing close is reported and
+             does not end the run.
+  attempt 3  every step passed: sweep 1298 s (seven systems, 11 points agree), 32-client pass 814 s, kernel of the
+             pairs 24 s; fixed costs 342 s (attempts 1 and 2).
+  Seen in it (one repeat, 60 s timeout): on random pairs Neo4j is level with the index route at 65,536 pairs (630 ms
+  against 666 ms) and 2 to 6 times behind below; Kuzu, Memgraph, FalkorDB and Neo4j GDS exceed 60 s from 1024 pairs.
+  A per-source search sets up two bitmaps over all 2.4 M vertices for about a thousand edges read; not measured how
+  much of the 666 ms that is.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes

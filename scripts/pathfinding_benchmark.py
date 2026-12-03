@@ -4528,6 +4528,32 @@ def run_partitioned(system, items, call, client_threads):
     return sum(r[0] for r in results), sum(r[1] for r in results)
 
 
+STUCK_QUERY_WAIT_S = 300
+
+
+def close_bolt(name, session, driver, stuck_thread=None):
+    """Closes a Bolt session and its driver once the system's measurements are complete. A query that was cancelled
+    after a timeout may still hold the session on its worker thread (run_with_timeout: stuck_thread). Closing the
+    session under it broke the driver: BufferError from session.close() after Memgraph's first timed-out sources x
+    all query on wiki-Talk, 3 Dec, and on the second attempt a close that never returned; either way the remaining
+    systems of the step were lost. So the close waits for that thread, up to STUCK_QUERY_WAIT_S; when it still runs,
+    the connection is left to the end of the process and not touched. Any other failure of the close is reported and
+    does not end the run."""
+    if stuck_thread is not None and stuck_thread.is_alive():
+        print(f"   {name}: a cancelled query still holds the connection; waiting up to {STUCK_QUERY_WAIT_S} s for it")
+        stuck_thread.join(STUCK_QUERY_WAIT_S)
+        if stuck_thread.is_alive():
+            print(f"   {name}: the cancelled query has not ended; its connection is left open until the process exits")
+            return
+    for what, closing in (("session", session), ("driver", driver)):
+        if closing is None:
+            continue
+        try:
+            closing.close()
+        except Exception as ex:  # noqa: BLE001
+            print(f"   {name}: closing the {what} failed after the measurements ({type(ex).__name__}: {str(ex)[:120]})")
+
+
 class MemgraphSystem(GraphDBSystem):
     name = "memgraph"
     partitionable = True  # one thread per query; concurrency across Bolt sessions
@@ -4642,8 +4668,7 @@ class MemgraphSystem(GraphDBSystem):
                     other.run(f'TERMINATE TRANSACTIONS "{row["transaction_id"]}"').consume()
 
     def close(self):
-        self.session.close()
-        self.driver.close()
+        close_bolt(self.name, self.session, self.driver, getattr(self, "stuck_thread", None))
 
 
 class FalkorDBSystem(GraphDBSystem):
@@ -4988,9 +5013,7 @@ class Neo4jSystem(GraphDBSystem):
                 other.run(f'TERMINATE TRANSACTIONS "{row["transactionId"]}"').consume()
 
     def close(self):
-        if self.session:
-            self.session.close()
-        self.driver.close()
+        close_bolt(self.name, self.session, self.driver, getattr(self, "stuck_thread", None))
 
 
 class Neo4jGDSSystem(Neo4jSystem):
@@ -5720,6 +5743,10 @@ def run_with_timeout(system, fn, timeout_s):
         except Exception as ex:  # noqa: BLE001
             print(f"   cancel failed: {str(ex)[:120]}")
         thread.join(60)
+        if thread.is_alive():
+            # The query did not end within a minute of the cancel: its thread still holds the system's connection
+            # (close_bolt waits for it before it touches the session)
+            system.stuck_thread = thread
         return None, time.perf_counter() - started, "timed_out"
     elapsed = time.perf_counter() - started
     if "error" in outcome:
@@ -5926,9 +5953,35 @@ def read_result_files(files):
     return result
 
 
+def merged_disagreements(rows, point_fields):
+    """Points of merged result files (read_result_files) on which the systems that finished gave different answers.
+    A run checks its own systems; rows that come from different runs (reused baselines) are checked here."""
+    answers = {}
+    for row in rows:
+        if row.get("status") == "ok":
+            point = tuple(row.get(field, "") for field in point_fields)
+            answers.setdefault(point, {}).setdefault((row["reachable_count"], row["total_len"]), set()).add(row["system"])
+    return {point: found for point, found in answers.items() if len(found) > 1}
+
+
+def fail_on_merged_disagreements(rows, point_fields):
+    disagreements = merged_disagreements(rows, point_fields)
+    if disagreements:
+        print(f"\nDISAGREEMENTS between the systems of the merged files ({len(disagreements)} points):")
+        for point, found in sorted(disagreements.items()):
+            print("  ", dict(zip(point_fields, point)), {answer: sorted(systems) for answer, systems in found.items()})
+        raise SystemExit(EXIT_DISAGREEMENT)
+
+
 def sweep_pairs_table(args):
     """Prints the sweep as one table per shape: systems x pair counts, median seconds of the repeats or the timeout
-    status (medians since 29 Oct: a baseline's first repeat is often cold)."""
+    status (medians since 29 Oct: a baseline's first repeat is often cold). Exit status 4 when the systems of a point
+    disagree on the answer."""
+    sweep_pairs_table_body(args)
+    fail_on_merged_disagreements(read_result_files(args.files), ("scale_factor", "shape", "pairs", "sources"))
+
+
+def sweep_pairs_table_body(args):
     rows = read_result_files(args.files)
     for shape, column in (("random_pairs", "pairs"), ("multi_source", "sources")):
         shape_rows = [r for r in rows if r["shape"] == shape]
@@ -6818,7 +6871,13 @@ def ldbc_queries(args):
 
 
 def ldbc_queries_table(args):
-    """systems x queries: mean over the parameter sets of the median of each set's repeats, or the timeout status"""
+    """systems x queries: mean over the parameter sets of the median of each set's repeats, or the timeout status.
+    Exit status 4 when the systems of a parameter set disagree on the answer."""
+    ldbc_queries_table_body(args)
+    fail_on_merged_disagreements(read_result_files(args.files), ("scale_factor", "query", "param_index"))
+
+
+def ldbc_queries_table_body(args):
     rows = read_result_files(args.files)
     queries = [q for q in LDBC_QUERIES if any(r["query"] == q for r in rows)]
     systems = []

@@ -7,9 +7,18 @@ machine. The scripts wrap `scripts/pathfinding_benchmark.py` (the harness) and `
 ```
 ./setup.sh      # toolchain check, Python clients, DuckPGQ build, LDBC generator build, baseline containers
 ./prepare.sh    # LDBC SNB data at SF10, SF100, SF300, the DuckDB databases, the three Graphalytics graphs and the road network (see below for its edge list)
-./run_all.sh    # the full matrix (resumable; ~3.5 days on the paper machine), or: fixed | sweep | graphalytics | road | ldbc | client | native | microbench | updates
+./run_all.sh    # the full matrix (resumable; ~3.5 days on the paper machine), or: fixed | sweep | graphalytics | road | validation | ldbc | client | native | microbench | updates
 ./collect.sh    # paper/figures/*.pdf, paper/tables/*.tex, and the results archive in repro/results
 ```
+
+`REUSE_BASELINES=1 ./run_all.sh` does not run the other systems again on the graphs they were measured on (LDBC,
+the three Graphalytics graphs, the road network): their software, data, pair and source samples and parameter sets
+are those of the earlier run, so only DuckPGQ's numbers can differ. The steps with baselines run DuckPGQ only, under
+names ending in `_duckpgq`, the baseline-only steps are skipped, and the tables take the newest rows per system, so
+the baselines' earlier rows stand; `sweep-pairs-table` and `ldbc-queries-table` exit with status 4 when the systems of
+a point then disagree on the answer. The `validation` subset is four Graphalytics graphs that no rule, limit or
+constant of the operator was set on (wiki-Talk, kgs, dota-league, datagen-7_7-zf; `VALIDATION_DATASETS`); they
+entered the matrix on 3 Dec, after the kernel choice for pairs was fixed, and always run every system.
 
 A step fails, and `run_all.sh` stops at it, when a measured row ends in an error (exit status 3 of
 `sweep-pairs`, `microbench` and `ldbc-queries`) or when two systems or configurations give different answers

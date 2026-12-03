@@ -1,0 +1,71 @@
+Ensuring graphalytics_wiki_Talk benchmark_pairs_1 exists
+Prepared benchmark_pairs_1 for graphalytics_wiki_Talk in 0.15s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_16 exists
+Prepared benchmark_pairs_16 for graphalytics_wiki_Talk in 0.15s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_128 exists
+Prepared benchmark_pairs_128 for graphalytics_wiki_Talk in 0.16s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_wiki_Talk in 0.16s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for graphalytics_wiki_Talk in 0.17s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_wiki_Talk in 0.26s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_wiki_Talk in 0.53s
+== Graphalytics wiki-Talk: 2394385 vertices, 5021410 edges, 147602 vertices with an outgoing edge (6.2%), 2369181 with an incoming edge (98.9%); sources are sampled from the former, destinations from the latter
+== duckpgq_build: loading graphalytics_wiki_Talk
+   loaded in 0.0s, 5021410 edges
+   duckpgq_build  random_pairs pairs=1       sources=      repeat 1:    0.080s 0/0 (0.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16      sources=      repeat 1:    0.113s 14/51 (87.5% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=128     sources=      repeat 1:    0.122s 125/434 (97.7% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=1024    sources=      repeat 1:    0.175s 1017/3541 (99.3% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=2048    sources=      repeat 1:    0.328s 2036/7014 (99.4% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16384   sources=      repeat 1:    1.847s 16164/59057 (98.7% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=65536   sources=      repeat 1:    5.190s 62847/244030 (95.9% of the pairs reachable)
+   duckpgq_build  multi_source pairs=        sources=1     repeat 1:    0.118s 2354316/9305490 (98.3% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=16    repeat 1:    0.225s 37669057/153339613 (98.3% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=128   repeat 1:    0.503s 275455013/1117462799 (89.9% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=1024  repeat 1:    1.498s 2144782306/8595209256 (87.5% of the vertices reached per source)
+== duckpgq_index: loading graphalytics_wiki_Talk
+   loaded in 0.1s, 5021410 edges
+   duckpgq_index  random_pairs pairs=1       sources=      repeat 1:    0.002s 0/0 (0.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16      sources=      repeat 1:    0.004s 14/51 (87.5% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=128     sources=      repeat 1:    0.006s 125/434 (97.7% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=1024    sources=      repeat 1:    0.018s 1017/3541 (99.3% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=2048    sources=      repeat 1:    0.026s 2036/7014 (99.4% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16384   sources=      repeat 1:    0.150s 16164/59057 (98.7% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=65536   sources=      repeat 1:    0.656s 62847/244030 (95.9% of the pairs reachable)
+   duckpgq_index  multi_source pairs=        sources=1     repeat 1:    0.055s 2354316/9305490 (98.3% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=16    repeat 1:    0.167s 37669057/153339613 (98.3% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=128   repeat 1:    0.504s 275455013/1117462799 (89.9% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=1024  repeat 1:    1.663s 2144782306/8595209256 (87.5% of the vertices reached per source)
+== kuzu: loading graphalytics_wiki_Talk
+Ensuring graphalytics_wiki_Talk benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_wiki_Talk in 0.17s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for graphalytics_wiki_Talk in 0.22s
+   loaded in 0.5s, 5021410 edges
+   kuzu           random_pairs pairs=1       sources=      repeat 1:    0.035s 0/0 (0.0% of the pairs reachable)
+   kuzu           random_pairs pairs=16      sources=      repeat 1:    1.310s 14/51 (87.5% of the pairs reachable)
+   kuzu           random_pairs pairs=128     sources=      repeat 1:   11.347s 125/434 (97.7% of the pairs reachable)
+   kuzu           random_pairs pairs=1024    sources=      repeat 1:   60.040s timed_out
+   kuzu           random_pairs pairs=2048    sources=      repeat 1:    0.000s timed_out_inferred
+   kuzu           random_pairs pairs=16384   sources=      repeat 1:    0.000s timed_out_inferred
+   kuzu           random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   kuzu           multi_source pairs=        sources=1     repeat 1:    0.050s 2354316/9305490 (98.3% of the vertices reached per source)
+   kuzu           multi_source pairs=        sources=16    repeat 1:    1.003s 37669057/153339613 (98.3% of the vertices reached per source)
+   kuzu           multi_source pairs=        sources=128   repeat 1:    6.442s 275455013/1117462799 (89.9% of the vertices reached per source)
+   kuzu           multi_source pairs=        sources=1024  repeat 1:   51.049s 2144782306/8595209256 (87.5% of the vertices reached per source)
+== memgraph: loading graphalytics_wiki_Talk
+   loaded in 30.2s, 5021410 edges
+   memgraph       random_pairs pairs=1       sources=      repeat 1:    0.009s 0/0 (0.0% of the pairs reachable)
+   memgraph       random_pairs pairs=16      sources=      repeat 1:   33.454s 14/51 (87.5% of the pairs reachable)
+   memgraph       random_pairs pairs=128     sources=      repeat 1:  120.020s timed_out
+   memgraph       random_pairs pairs=1024    sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=2048    sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=16384   sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       multi_source pairs=        sources=1     repeat 1:  120.004s timed_out
+   memgraph       multi_source pairs=        sources=16    repeat 1:    0.000s timed_out_inferred
+   memgraph       multi_source pairs=        sources=128   repeat 1:    0.000s timed_out_inferred
+   memgraph       multi_source pairs=        sources=1024  repeat 1:    0.000s timed_out_inferred

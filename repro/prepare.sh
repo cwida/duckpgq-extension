@@ -14,3 +14,4 @@ step "prepare_sf$(echo ${SCALE_FACTORS} | tr ' ' '_')" ${HARNESS} prepare --scal
 step "prepare_graphalytics" ${HARNESS} prepare --graphalytics-datasets ${GRAPHALYTICS_DATASETS} --threads "${THREADS}"
 # shellcheck disable=SC2086
 step "prepare_road" ${HARNESS} prepare --graphalytics-datasets ${ROAD_DATASETS} --threads "${THREADS}"
+step "prepare_validation" ${HARNESS} prepare --graphalytics-datasets ${VALIDATION_DATASETS} --threads "${THREADS}"

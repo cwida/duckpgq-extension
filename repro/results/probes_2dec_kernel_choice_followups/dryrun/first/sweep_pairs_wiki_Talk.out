@@ -1,0 +1,119 @@
+Ensuring graphalytics_wiki_Talk benchmark_pairs_1 exists
+Prepared benchmark_pairs_1 for graphalytics_wiki_Talk in 0.15s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_16 exists
+Prepared benchmark_pairs_16 for graphalytics_wiki_Talk in 0.16s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_128 exists
+Prepared benchmark_pairs_128 for graphalytics_wiki_Talk in 0.15s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_wiki_Talk in 0.17s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for graphalytics_wiki_Talk in 0.16s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_wiki_Talk in 0.25s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_wiki_Talk in 0.52s
+Exporting graphalytics_wiki_Talk tables for the graph databases
+== Graphalytics wiki-Talk: 2394385 vertices, 5021410 edges, 147602 vertices with an outgoing edge (6.2%), 2369181 with an incoming edge (98.9%); sources are sampled from the former, destinations from the latter
+== duckpgq_build: loading graphalytics_wiki_Talk
+   loaded in 0.0s, 5021410 edges
+   duckpgq_build  random_pairs pairs=1       sources=      repeat 1:    0.076s 0/0 (0.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16      sources=      repeat 1:    0.110s 14/51 (87.5% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=128     sources=      repeat 1:    0.122s 125/434 (97.7% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=1024    sources=      repeat 1:    0.175s 1017/3541 (99.3% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=2048    sources=      repeat 1:    0.314s 2036/7014 (99.4% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16384   sources=      repeat 1:    1.829s 16164/59057 (98.7% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=65536   sources=      repeat 1:    5.230s 62847/244030 (95.9% of the pairs reachable)
+   duckpgq_build  multi_source pairs=        sources=1     repeat 1:    0.117s 2354316/9305490 (98.3% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=16    repeat 1:    0.231s 37669057/153339613 (98.3% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=128   repeat 1:    0.511s 275455013/1117462799 (89.9% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=1024  repeat 1:    1.557s 2144782306/8595209256 (87.5% of the vertices reached per source)
+== duckpgq_index: loading graphalytics_wiki_Talk
+   loaded in 0.1s, 5021410 edges
+   duckpgq_index  random_pairs pairs=1       sources=      repeat 1:    0.002s 0/0 (0.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16      sources=      repeat 1:    0.004s 14/51 (87.5% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=128     sources=      repeat 1:    0.006s 125/434 (97.7% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=1024    sources=      repeat 1:    0.017s 1017/3541 (99.3% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=2048    sources=      repeat 1:    0.027s 2036/7014 (99.4% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16384   sources=      repeat 1:    0.145s 16164/59057 (98.7% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=65536   sources=      repeat 1:    0.659s 62847/244030 (95.9% of the pairs reachable)
+   duckpgq_index  multi_source pairs=        sources=1     repeat 1:    0.051s 2354316/9305490 (98.3% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=16    repeat 1:    0.140s 37669057/153339613 (98.3% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=128   repeat 1:    0.495s 275455013/1117462799 (89.9% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=1024  repeat 1:    1.674s 2144782306/8595209256 (87.5% of the vertices reached per source)
+== kuzu: loading graphalytics_wiki_Talk
+Ensuring graphalytics_wiki_Talk benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_wiki_Talk in 0.17s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for graphalytics_wiki_Talk in 0.23s
+   loaded in 0.5s, 5021410 edges
+   kuzu           random_pairs pairs=1       sources=      repeat 1:    0.036s 0/0 (0.0% of the pairs reachable)
+   kuzu           random_pairs pairs=16      sources=      repeat 1:    1.301s 14/51 (87.5% of the pairs reachable)
+   kuzu           random_pairs pairs=128     sources=      repeat 1:   11.325s 125/434 (97.7% of the pairs reachable)
+   kuzu           random_pairs pairs=1024    sources=      repeat 1:   60.012s timed_out
+   kuzu           random_pairs pairs=2048    sources=      repeat 1:    0.000s timed_out_inferred
+   kuzu           random_pairs pairs=16384   sources=      repeat 1:    0.000s timed_out_inferred
+   kuzu           random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   kuzu           multi_source pairs=        sources=1     repeat 1:    0.054s 2354316/9305490 (98.3% of the vertices reached per source)
+   kuzu           multi_source pairs=        sources=16    repeat 1:    0.988s 37669057/153339613 (98.3% of the vertices reached per source)
+   kuzu           multi_source pairs=        sources=128   repeat 1:    6.457s 275455013/1117462799 (89.9% of the vertices reached per source)
+   kuzu           multi_source pairs=        sources=1024  repeat 1:   51.175s 2144782306/8595209256 (87.5% of the vertices reached per source)
+== memgraph: loading graphalytics_wiki_Talk
+   loaded in 30.7s, 5021410 edges
+   memgraph       random_pairs pairs=1       sources=      repeat 1:    0.008s 0/0 (0.0% of the pairs reachable)
+   memgraph       random_pairs pairs=16      sources=      repeat 1:   33.343s 14/51 (87.5% of the pairs reachable)
+   memgraph       random_pairs pairs=128     sources=      repeat 1:  120.047s timed_out
+   memgraph       random_pairs pairs=1024    sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=2048    sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=16384   sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       multi_source pairs=        sources=1     repeat 1:  120.003s timed_out
+   memgraph       multi_source pairs=        sources=16    repeat 1:    0.000s timed_out_inferred
+   memgraph       multi_source pairs=        sources=128   repeat 1:    0.000s timed_out_inferred
+   memgraph       multi_source pairs=        sources=1024  repeat 1:    0.000s timed_out_inferred
+Traceback (most recent call last):
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/work/session.py", line 228, in close
+    self._connection.fetch_all()
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/io/_bolt.py", line 873, in fetch_all
+    detail_delta, summary_delta = self.fetch_message()
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/io/_bolt.py", line 855, in fetch_message
+    tag, fields = self.inbox.pop(
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/io/_common.py", line 77, in pop
+    self._buffer_one_chunk()
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/io/_common.py", line 59, in _buffer_one_chunk
+    receive_into_buffer(
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/io/_common.py", line 351, in receive_into_buffer
+    buffer.data += bytearray(end - len(buffer.data))
+BufferError: Existing exports of data: object cannot be re-sized
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/scripts/pathfinding_benchmark.py", line 7395, in <module>
+    main()
+  File "/local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/scripts/pathfinding_benchmark.py", line 7391, in main
+    args.func(args)
+  File "/local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/scripts/pathfinding_benchmark.py", line 5853, in sweep_pairs
+    system.close()
+  File "/local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/scripts/pathfinding_benchmark.py", line 4645, in close
+    self.session.close()
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/work/session.py", line 238, in close
+    self._disconnect()
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/work/session.py", line 142, in _disconnect
+    return super()._disconnect(sync=sync)
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/work/workspace.py", line 298, in _disconnect
+    self._pool.release(self._connection)
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/io/_pool.py", line 504, in release
+    connection.reset()
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/io/_bolt5.py", line 442, in reset
+    self.fetch_all()
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/io/_bolt.py", line 873, in fetch_all
+    detail_delta, summary_delta = self.fetch_message()
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/io/_bolt.py", line 855, in fetch_message
+    tag, fields = self.inbox.pop(
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/io/_common.py", line 77, in pop
+    self._buffer_one_chunk()
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/io/_common.py", line 59, in _buffer_one_chunk
+    receive_into_buffer(
+  File "/home/dwolde/.local/lib/python3.9/site-packages/neo4j/_sync/io/_common.py", line 351, in receive_into_buffer
+    buffer.data += bytearray(end - len(buffer.data))
+BufferError: Existing exports of data: object cannot be re-sized

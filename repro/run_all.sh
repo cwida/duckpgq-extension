@@ -4,7 +4,7 @@
 # machine was roughly 3.5 days, dominated by the baselines at SF300 (10 minute timeouts) and the
 # FalkorDB/Neo4j update workloads (about 30 minutes each).
 #
-# Subsets:  ./run_all.sh fixed | sweep | graphalytics | road | ldbc | client | native | microbench | throughput | updates | all   (default all)
+# Subsets:  ./run_all.sh fixed | sweep | graphalytics | road | validation | ldbc | client | native | microbench | throughput | updates | all   (default all)
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 cd "${REPO_ROOT}"
@@ -13,15 +13,18 @@ COMMON=(--threads "${THREADS}" --repeats "${REPEATS}" --timeout-s "${TIMEOUT_S}"
 NOTE="repro $(git rev-parse --short HEAD) $(hostname)"
 # Steps written for one scale factor run only when SCALE_FACTORS lists it (SCALE_FACTORS=10 is the dry run of the matrix)
 has_sf() { [[ " ${SCALE_FACTORS} " == *" $1 "* ]]; }
-# REUSE_BASELINES=1: the steps whose baseline inputs did not change (fixed costs: the loads; LDBC queries: fixed
-# parameter sets) run DuckPGQ only, under step names with a _duckpgq suffix, and the baseline-only client step of the
-# LDBC queries is skipped; the table printers take the newest file per system and shape, so the baselines' earlier
-# rows stand. The pair sweeps are never reused: their pair and source samples changed on 29 Oct (edge-aware sampling).
+# REUSE_BASELINES=1: the other systems are not run again on the graphs they were measured on. Their software, data,
+# pair and source samples and parameter sets are those of the earlier run (the samples are tables of the databases,
+# unchanged since 29 Oct), so only DuckPGQ's numbers can differ. The steps with baselines run DuckPGQ only, under
+# step names with a _duckpgq suffix; the baseline-only steps (the client-thread passes) are skipped; the table
+# printers take the newest file per system and shape, so the baselines' earlier rows stand, and they fail when the
+# systems of a point then disagree on the answer. The validation graphs are new and always run every system.
 REUSE_BASELINES="${REUSE_BASELINES:-}"
 if [ -n "${REUSE_BASELINES}" ]; then
   FIXED_SYSTEMS=(--systems none); LDBC_SYSTEMS=(--systems duckpgq_build duckpgq_index); REUSE_SUFFIX="_duckpgq"
+  SWEEP_SYSTEMS=(--systems duckpgq_build duckpgq_index)
 else
-  FIXED_SYSTEMS=(); LDBC_SYSTEMS=(); REUSE_SUFFIX=""
+  FIXED_SYSTEMS=(); LDBC_SYSTEMS=(); REUSE_SUFFIX=""; SWEEP_SYSTEMS=()
 fi
 
 # Stored CSR indexes in the format of this build, before anything is measured (every subset): an index stored by
@@ -41,6 +44,11 @@ if [ "$what" = all ] || [ "$what" = road ]; then
     step "refresh_indexes_${ds//-/_}" ${HARNESS} refresh-indexes --dataset "$ds" --threads "${THREADS}"
   done
 fi
+if [ "$what" = all ] || [ "$what" = validation ]; then
+  for ds in ${VALIDATION_DATASETS}; do
+    step "refresh_indexes_${ds//-/_}" ${HARNESS} refresh-indexes --dataset "$ds" --threads "${THREADS}"
+  done
+fi
 
 if [ "$what" = all ] || [ "$what" = fixed ]; then
   # Fixed costs: database size, CSR index build time and bytes per edge, every baseline's fresh load and store size
@@ -53,7 +61,7 @@ if [ "$what" = all ] || [ "$what" = sweep ]; then
   # W27: random pairs 1..65536 and sources x all persons (1, 16, 128, 1024) on every system.
   # Baselines run one client thread here; Kuzu/Memgraph/FalkorDB get the 32-client pass below.
   for sf in ${SCALE_FACTORS}; do
-    step "sweep_pairs_sf${sf}" ${HARNESS} sweep-pairs --scale-factor "$sf" "${COMMON[@]}" --notes "W27 sweep SF${sf} ${NOTE}"
+    step "sweep_pairs_sf${sf}${REUSE_SUFFIX}" ${HARNESS} sweep-pairs --scale-factor "$sf" "${COMMON[@]}" "${SWEEP_SYSTEMS[@]}" --notes "W27 sweep SF${sf} ${NOTE}"
   done
 fi
 
@@ -62,16 +70,24 @@ if [ "$what" = all ] || [ "$what" = graphalytics ]; then
   # levels) is small enough for every baseline; graph500-24 (8.9M, 260M, heavy hubs) and datagen-8_4-fb (3.8M, 269M,
   # dense LDBC family) run DuckPGQ and Kuzu only. Pairs and sources are sampled from vertices with edges; the Cypher
   # systems run without the ..30 hop bound and Kuzu with var_length_extend_max_depth raised.
-  step "fixed_costs_cit_patents" ${HARNESS} fixed-costs --dataset cit-Patents --threads "${THREADS}" --repeats "${REPEATS}" --notes "fixed costs cit-Patents ${NOTE}"
+  step "fixed_costs_cit_patents${REUSE_SUFFIX}" ${HARNESS} fixed-costs --dataset cit-Patents --threads "${THREADS}" --repeats "${REPEATS}" "${FIXED_SYSTEMS[@]}" --notes "fixed costs cit-Patents ${NOTE}"
   # cit-Patents runs sources x all only (4 Nov): a random pair on the citation DAG is unreachable by construction, so
   # random pairs would measure each system's cost of finding no path, at hours of baseline timeouts
-  step "sweep_pairs_cit_patents" ${HARNESS} sweep-pairs --dataset cit-Patents "${COMMON[@]}" --pair-counts --notes "W30 sweep cit-Patents ${NOTE}"
-  step "sweep_pairs_cit_patents_client${CLIENT_THREADS}" ${HARNESS} sweep-pairs --dataset cit-Patents "${COMMON[@]}" --pair-counts \
+  step "sweep_pairs_cit_patents${REUSE_SUFFIX}" ${HARNESS} sweep-pairs --dataset cit-Patents "${COMMON[@]}" --pair-counts "${SWEEP_SYSTEMS[@]}" --notes "W30 sweep cit-Patents ${NOTE}"
+  [ -n "${REUSE_BASELINES}" ] || step "sweep_pairs_cit_patents_client${CLIENT_THREADS}" ${HARNESS} sweep-pairs --dataset cit-Patents "${COMMON[@]}" --pair-counts \
     --client-threads "${CLIENT_THREADS}" --systems memgraph falkordb kuzu --notes "W30 cit-Patents client threads ${CLIENT_THREADS} ${NOTE}"
   for ds in graph500-24 datagen-8_4-fb; do
     name="${ds//-/_}"
-    step "fixed_costs_${name}" ${HARNESS} fixed-costs --dataset "$ds" --threads "${THREADS}" --repeats "${REPEATS}" --systems kuzu --notes "fixed costs ${ds} ${NOTE}"
-    step "sweep_pairs_${name}" ${HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" --systems duckpgq_build duckpgq_index kuzu --notes "W30 sweep ${ds} ${NOTE}"
+    if [ -n "${REUSE_BASELINES}" ]; then
+      step "fixed_costs_${name}${REUSE_SUFFIX}" ${HARNESS} fixed-costs --dataset "$ds" --threads "${THREADS}" --repeats "${REPEATS}" --systems none --notes "fixed costs ${ds} ${NOTE}"
+      step "sweep_pairs_${name}${REUSE_SUFFIX}" ${HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" --systems duckpgq_build duckpgq_index --notes "W30 sweep ${ds} ${NOTE}"
+    else
+      step "fixed_costs_${name}" ${HARNESS} fixed-costs --dataset "$ds" --threads "${THREADS}" --repeats "${REPEATS}" --systems kuzu --notes "fixed costs ${ds} ${NOTE}"
+      step "sweep_pairs_${name}" ${HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" --systems duckpgq_build duckpgq_index kuzu --notes "W30 sweep ${ds} ${NOTE}"
+    fi
+    # The kernel of the pairs (3 Dec): the default (the cost rule), the fixed rule before it (the lanes above 512
+    # pairs: 150 s per query at 65,536 pairs on graph500-24), the per-source kernel at every count. Index route.
+    step "microbench_pairs_rule_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule ${ds} ${NOTE}"
   done
   # The batch scheduler on a graph whose multi-source working set (192 B per vertex, 1.7 GB per wave) exceeds the
   # 512 MiB budget: the memory-bound regime of the adaptive scheduler, index route
@@ -98,15 +114,42 @@ if [ "$what" = all ] || [ "$what" = road ]; then
   # (DUCKPGQ_UMBRA_ROOT, see README.md).
   for ds in ${ROAD_DATASETS}; do
     name="${ds//-/_}"
-    step "fixed_costs_${name}" ${HARNESS} fixed-costs --dataset "$ds" --threads "${THREADS}" --repeats "${REPEATS}" \
-      --systems kuzu memgraph falkordb neo4j umbra_navindex --notes "fixed costs ${ds} ${NOTE}"
-    step "sweep_pairs_${name}" ${HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" \
-      --systems duckpgq_build duckpgq_index umbra umbra_navindex kuzu memgraph falkordb neo4j neo4j_gds --notes "road sweep ${ds} ${NOTE}"
-    step "sweep_pairs_${name}_client${CLIENT_THREADS}" ${HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" \
-      --client-threads "${CLIENT_THREADS}" --systems memgraph falkordb kuzu --notes "road ${ds} client threads ${CLIENT_THREADS} ${NOTE}"
+    if [ -n "${REUSE_BASELINES}" ]; then
+      step "fixed_costs_${name}${REUSE_SUFFIX}" ${HARNESS} fixed-costs --dataset "$ds" --threads "${THREADS}" --repeats "${REPEATS}" \
+        --systems none --notes "fixed costs ${ds} ${NOTE}"
+      step "sweep_pairs_${name}${REUSE_SUFFIX}" ${HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" \
+        --systems duckpgq_build duckpgq_index --notes "road sweep ${ds} ${NOTE}"
+    else
+      step "fixed_costs_${name}" ${HARNESS} fixed-costs --dataset "$ds" --threads "${THREADS}" --repeats "${REPEATS}" \
+        --systems kuzu memgraph falkordb neo4j umbra_navindex --notes "fixed costs ${ds} ${NOTE}"
+      step "sweep_pairs_${name}" ${HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" \
+        --systems duckpgq_build duckpgq_index umbra umbra_navindex kuzu memgraph falkordb neo4j neo4j_gds --notes "road sweep ${ds} ${NOTE}"
+      step "sweep_pairs_${name}_client${CLIENT_THREADS}" ${HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" \
+        --client-threads "${CLIENT_THREADS}" --systems memgraph falkordb kuzu --notes "road ${ds} client threads ${CLIENT_THREADS} ${NOTE}"
+    fi
+    # The kernel of the pairs (3 Dec): the default (the cost rule), the fixed rule before it, the per-source kernel
+    # at every count. Index route.
+    step "microbench_pairs_rule_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule ${ds} ${NOTE}"
     # The deep-graph rule (graph shape probe, 19 Nov): many sources on a deep, sparse graph run one single-source
     # search each instead of MS-BFS lanes; no_shape_probe switches the rule off. Index route.
     step "microbench_shape_probe_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_shape_probe --routes index --shapes random --pair-counts 128 1024 2048 --notes "deep-graph rule ${ds} ${NOTE}"
+  done
+fi
+
+if [ "$what" = all ] || [ "$what" = validation ]; then
+  # Validation graphs (3 Dec): four Graphalytics graphs that nothing in the operator was set on (VALIDATION_DATASETS
+  # in common.sh), the same points as on LDBC, random pairs 1..65536 and sources x all (1, 16, 128, 1024), on every
+  # system, never with reused baselines: fixed costs, the sweep with one client thread, the 32-client pass of the
+  # per-query baselines, and the kernel of the pairs (the cost rule, the fixed rule before it, the per-source kernel
+  # at every count). The Cypher systems run without the ..30 hop bound and Kuzu with its depth cap raised, as on the
+  # other Graphalytics graphs.
+  for ds in ${VALIDATION_DATASETS}; do
+    name="${ds//-/_}"
+    step "fixed_costs_${name}" ${HARNESS} fixed-costs --dataset "$ds" --threads "${THREADS}" --repeats "${REPEATS}" --notes "fixed costs ${ds} ${NOTE}"
+    step "sweep_pairs_${name}" ${HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" --notes "validation sweep ${ds} ${NOTE}"
+    step "sweep_pairs_${name}_client${CLIENT_THREADS}" ${HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" \
+      --client-threads "${CLIENT_THREADS}" --systems memgraph falkordb kuzu --notes "validation ${ds} client threads ${CLIENT_THREADS} ${NOTE}"
+    step "microbench_pairs_rule_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule ${ds} ${NOTE}"
   done
 fi
 
@@ -121,9 +164,9 @@ if [ "$what" = all ] || [ "$what" = client ]; then
   # Client-side concurrency for the per-query baselines (SF10 and SF100 only; SF300 times out).
   for sf in 10 100; do
     has_sf "$sf" || continue
+    [ -n "${REUSE_BASELINES}" ] && continue
     step "sweep_pairs_sf${sf}_client${CLIENT_THREADS}" ${HARNESS} sweep-pairs --scale-factor "$sf" "${COMMON[@]}" \
       --client-threads "${CLIENT_THREADS}" --systems memgraph falkordb kuzu --notes "W27 SF${sf} client threads ${CLIENT_THREADS} ${NOTE}"
-    [ -n "${REUSE_BASELINES}" ] && continue
     step "ldbc_queries_sf${sf}_client${CLIENT_THREADS}" ${HARNESS} ldbc-queries --scale-factor "$sf" "${COMMON[@]}" \
       --client-threads "${CLIENT_THREADS}" --systems memgraph falkordb kuzu --notes "W17 SF${sf} client threads ${CLIENT_THREADS} ${NOTE}"
   done
@@ -134,7 +177,12 @@ if [ "$what" = all ] || [ "$what" = native ]; then
   # for the agreement check (SF10 and SF100; both time out early on the large points)
   for sf in 10 100; do
     has_sf "$sf" || continue
-    step "native_baselines_sf${sf}" ${HARNESS} sweep-pairs --scale-factor "$sf" "${COMMON[@]}" --systems duckpgq_index duckpgq_recursive duckpgq_scalar --expected-errors duckpgq_recursive --notes "native baselines SF${sf} ${NOTE}"
+    # The recursive CTE is DuckDB's and the scalar route's code did not change: with reused baselines only the index route
+    if [ -n "${REUSE_BASELINES}" ]; then
+      step "native_baselines_sf${sf}${REUSE_SUFFIX}" ${HARNESS} sweep-pairs --scale-factor "$sf" "${COMMON[@]}" --systems duckpgq_index --notes "native baselines SF${sf} ${NOTE}"
+    else
+      step "native_baselines_sf${sf}" ${HARNESS} sweep-pairs --scale-factor "$sf" "${COMMON[@]}" --systems duckpgq_index duckpgq_recursive duckpgq_scalar --expected-errors duckpgq_recursive --notes "native baselines SF${sf} ${NOTE}"
+    fi
   done
 fi
 
@@ -145,6 +193,7 @@ if [ "$what" = all ] || [ "$what" = microbench ]; then
     step "microbench_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" --configs all --notes "W19 microbenchmark SF${sf} ${NOTE}"
     step "microbench_memory_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" --configs memory --shapes random --pair-counts 2048 16384 65536 --notes "W31 explore memory traffic SF${sf} ${NOTE}"
     step "microbench_partitions_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" --configs partitions --shapes random multi_source --pair-counts 128 2048 16384 65536 --source-counts 1 1024 --notes "W32 partition geometry SF${sf} ${NOTE}"
+    step "microbench_pairs_rule_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule SF${sf} ${NOTE}"
     step "microbench_scheduling_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" --configs scheduling --shapes random --pair-counts 2048 16384 65536 --notes "W31 scheduling SF${sf} ${NOTE}"
   done
   # Section 3 of the paper: one pair on the lane kernel vs the per-source kernel (1 pair, no_source_grouping),
@@ -170,6 +219,7 @@ if [ "$what" = all ] || [ "$what" = microbench ]; then
     step "microbench_explore_variants_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" --configs explore_variants --routes index --shapes random --pair-counts 65536 --notes "CSR ablation variants SF${sf} ${NOTE}"
   done
   # The scheduling crossover figure needs SF300 as well; index route only
+  has_sf 300 && step "microbench_pairs_rule_sf300" ${HARNESS} microbench --scale-factor 300 "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule SF300 ${NOTE}"
   has_sf 300 && step "microbench_scheduling_sf300" ${HARNESS} microbench --scale-factor 300 "${COMMON[@]}" --configs scheduling --shapes random --pair-counts 2048 16384 65536 --routes index --notes "W31 scheduling SF300 ${NOTE}"
 fi
 
