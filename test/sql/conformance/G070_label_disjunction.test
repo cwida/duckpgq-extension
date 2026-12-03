@@ -1,0 +1,304 @@
+# name: test/sql/conformance/G070_label_disjunction.test
+# description: 10.8 <label expression>: a label disjunction A|B matches the elements of every label (G070)
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE Person(id BIGINT, name VARCHAR);
+
+statement ok
+CREATE TABLE Movie(id BIGINT, title VARCHAR);
+
+statement ok
+CREATE TABLE Studio(id BIGINT, name VARCHAR, city VARCHAR);
+
+statement ok
+CREATE TABLE acted_in(person_id BIGINT, movie_id BIGINT, role VARCHAR);
+
+statement ok
+CREATE TABLE directed(person_id BIGINT, movie_id BIGINT);
+
+statement ok
+CREATE TABLE works_for(person_id BIGINT, studio_id BIGINT);
+
+statement ok
+INSERT INTO Person VALUES (1, 'Oliver'), (2, 'Charlie'), (3, 'Michael');
+
+statement ok
+INSERT INTO Movie VALUES (10, 'Wall Street'), (11, 'The American President');
+
+statement ok
+INSERT INTO Studio VALUES (20, 'Fox', 'Los Angeles');
+
+statement ok
+INSERT INTO acted_in VALUES (2, 10, 'Bud Fox'), (3, 10, 'Gordon Gekko'), (3, 11, 'President');
+
+statement ok
+INSERT INTO directed VALUES (1, 10);
+
+statement ok
+INSERT INTO works_for VALUES (1, 20);
+
+statement ok
+CREATE TABLE knows(person1_id BIGINT, person2_id BIGINT);
+
+statement ok
+INSERT INTO knows VALUES (1, 2), (2, 3);
+
+statement ok
+CREATE PROPERTY GRAPH movies
+VERTEX TABLES (Person, Movie, Studio)
+EDGE TABLES (
+    acted_in SOURCE KEY (person_id) REFERENCES Person (id)
+             DESTINATION KEY (movie_id) REFERENCES Movie (id) LABEL ActedIn,
+    directed SOURCE KEY (person_id) REFERENCES Person (id)
+             DESTINATION KEY (movie_id) REFERENCES Movie (id) LABEL Directed,
+    works_for SOURCE KEY (person_id) REFERENCES Person (id)
+              DESTINATION KEY (studio_id) REFERENCES Studio (id) LABEL WorksFor,
+    knows SOURCE KEY (person1_id) REFERENCES Person (id)
+          DESTINATION KEY (person2_id) REFERENCES Person (id) LABEL Knows
+);
+
+# The Cypher pattern (wallstreet {title: 'Wall Street'})<-[:ACTED_IN|DIRECTED]-(person).
+query I rowsort
+FROM GRAPH_TABLE (movies
+    MATCH (m:Movie WHERE m.title = 'Wall Street')<-[r:ActedIn|Directed]-(p:Person)
+    COLUMNS (p.name)
+)
+----
+Charlie
+Michael
+Oliver
+
+# A property of only some of the tables is NULL for the others.
+query II rowsort
+FROM GRAPH_TABLE (movies
+    MATCH (p:Person)-[r:ActedIn|Directed]->(m:Movie WHERE m.id = 10)
+    COLUMNS (p.name, r.role)
+)
+----
+Charlie	Bud Fox
+Michael	Gordon Gekko
+Oliver	NULL
+
+query II rowsort
+FROM GRAPH_TABLE (movies
+    MATCH (p:Person)-[r:ActedIn|Directed]->(m:Movie)
+    WHERE r.role IS NULL OR r.role = 'President'
+    COLUMNS (p.name, r.role AS role)
+)
+----
+Michael	President
+Oliver	NULL
+
+query I rowsort
+FROM GRAPH_TABLE (movies
+    MATCH (p:Person)-[r:ActedIn|Directed WHERE r.role LIKE 'G%']->(m:Movie)
+    COLUMNS (p.name)
+)
+----
+Michael
+
+# IS spelling, undirected edges and a disjunction listing one table twice.
+query II rowsort
+FROM GRAPH_TABLE (movies
+    MATCH (m IS Movie)-[r IS Directed|ActedIn|Directed]-(p IS Person)
+    COLUMNS (m.title, p.name)
+)
+----
+The American President	Michael
+Wall Street	Charlie
+Wall Street	Michael
+Wall Street	Oliver
+
+# Vertex disjunctions: combinations that no edge table connects match nothing.
+query II rowsort
+FROM GRAPH_TABLE (movies
+    MATCH (p:Person)-[r:Directed|WorksFor]->(x:Movie|Studio)
+    COLUMNS (p.name, x.id)
+)
+----
+Oliver	10
+Oliver	20
+
+# Columns of different tables are aligned by name, duplicate names by position.
+query IIII rowsort
+FROM GRAPH_TABLE (movies
+    MATCH (p:Person WHERE p.id = 1)-[r:Directed|WorksFor]->(x:Movie|Studio)
+    COLUMNS (x.*)
+)
+----
+10	Wall Street	NULL	NULL
+20	NULL	Los Angeles	Fox
+
+query II rowsort
+FROM GRAPH_TABLE (movies
+    MATCH (p:Person WHERE p.id = 1)-[r:Directed|WorksFor]->(x:Movie|Studio)
+    COLUMNS (p.id, x.id)
+)
+----
+1	10
+1	20
+
+# Without COLUMNS, the columns of all tables are aligned by name.
+query IIIIII rowsort
+FROM GRAPH_TABLE (movies
+    MATCH (p:Person WHERE p.id = 1)-[r:Directed|WorksFor]->(x:Movie|Studio)
+)
+----
+1	Oliver	10	Wall Street	NULL	NULL
+1	Oliver	20	NULL	Los Angeles	Fox
+
+query I
+SELECT column_name FROM (DESCRIBE FROM GRAPH_TABLE (movies
+    MATCH (p:Person WHERE p.id = 1)-[r:Directed|WorksFor]->(x:Movie|Studio)
+))
+----
+id
+name
+id_1
+title
+city
+name_1
+
+# A variable used twice repeats its disjunction.
+query II rowsort
+FROM GRAPH_TABLE (movies
+    MATCH (p:Person)-[r:ActedIn]->(m:Movie|Studio), (q:Person)-[s:Directed]->(m:Movie|Studio)
+    COLUMNS (p.name, q.name)
+)
+----
+Charlie	Oliver
+Michael	Oliver
+
+# A path pattern with a path variable.
+query II rowsort
+FROM GRAPH_TABLE (movies
+    MATCH path = (p:Person)-[r:ActedIn|Directed]->(m:Movie WHERE m.id = 11)
+    COLUMNS (p.name, m.title)
+)
+----
+Michael	The American President
+
+# Path-finding with a vertex disjunction.
+query III rowsort
+FROM GRAPH_TABLE (movies
+    MATCH p = ANY SHORTEST (a:Person|Movie WHERE a.id = 1)-[k:Knows]->+(b:Person)
+    COLUMNS (a.id, b.id AS b_id, path_length(p) AS hops)
+)
+----
+1	2	1
+1	3	2
+
+statement ok
+PREPARE directors AS FROM GRAPH_TABLE (movies
+    MATCH (p:Person)-[r:ActedIn|Directed]->(m:Movie WHERE m.id = $1)
+    COLUMNS (p.name)
+);
+
+query I rowsort
+EXECUTE directors(11);
+----
+Michael
+
+statement error
+FROM GRAPH_TABLE (movies
+    MATCH (p:Person)-[r:ActedIn|Unknown]->(m:Movie)
+    COLUMNS (p.name)
+)
+----
+The label Unknown is not registered in property graph movies
+
+statement error
+FROM GRAPH_TABLE (movies
+    MATCH (p:Person)-[r:WorksFor]->(m:Movie|Person)
+    COLUMNS (p.name)
+)
+----
+No combination of the labels of the label disjunctions in the pattern is connected by the edge tables of property graph movies
+
+statement error
+FROM GRAPH_TABLE (movies
+    MATCH (p:Person)-[r:ActedIn|Directed]->(m:Movie)
+    COLUMNS (r.salary)
+)
+----
+Property r.salary is never registered!
+
+statement error
+FROM GRAPH_TABLE (movies
+    MATCH (p:Person)-[r:ActedIn|Directed]->+(m:Movie)
+    COLUMNS (p.name)
+)
+----
+Label disjunction on the quantified edge -[r:ActedIn|Directed]-> is not supported yet
+
+statement error
+FROM GRAPH_TABLE (movies
+    MATCH (p:Person)-[r:WorksFor]->?(x:Movie|Studio)
+    COLUMNS (p.name)
+)
+----
+Label disjunction on the vertex (x:Movie|Studio) after an edge quantified with ? is not supported yet
+
+statement error
+FROM GRAPH_TABLE (movies
+    MATCH (p:Person)-[r:ActedIn]->(m:Movie|Studio), (q:Person)-[s:Directed]->(m:Movie)
+    COLUMNS (p.name)
+)
+----
+Element variable m is used with different label expressions
+
+# Labels of one table with a discriminator: one translation, any of the sublabels.
+statement ok
+CREATE TABLE Organisation(name VARCHAR, id BIGINT, mask BIGINT);
+
+statement ok
+CREATE TABLE member_of(person_id BIGINT, organisation_id BIGINT);
+
+statement ok
+INSERT INTO Organisation VALUES ('VU', 0, 1), ('EY', 1, 2), ('CWI', 2, 4), ('UvA', 3, 1);
+
+statement ok
+INSERT INTO member_of VALUES (1, 0), (1, 1), (2, 2), (3, 3);
+
+statement ok
+CREATE PROPERTY GRAPH orgs
+VERTEX TABLES (
+    Person,
+    Organisation LABEL Organisation IN mask(University, Company, Institute)
+)
+EDGE TABLES (
+    member_of SOURCE KEY (person_id) REFERENCES Person (id)
+              DESTINATION KEY (organisation_id) REFERENCES Organisation (id) LABEL memberOf
+);
+
+query II rowsort
+FROM GRAPH_TABLE (orgs
+    MATCH (p:Person)-[m:memberOf]->(o:Company|Institute)
+    COLUMNS (p.name, o.name)
+)
+----
+Charlie	CWI
+Oliver	EY
+
+query I
+FROM GRAPH_TABLE (orgs
+    MATCH (p:Person)-[m:memberOf]->(o:University|Organisation)
+    COLUMNS (count(*))
+)
+----
+4
+
+query II rowsort
+FROM GRAPH_TABLE (orgs
+    MATCH (p:Person)-[m:memberOf]->(o:University|Person)
+    COLUMNS (p.name, o.id)
+)
+----
+Michael	3
+Oliver	0

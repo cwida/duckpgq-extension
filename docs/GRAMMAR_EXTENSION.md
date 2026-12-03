@@ -98,6 +98,9 @@ ALTER PROPERTY GRAPH g ALTER {VERTEX | EDGE} TABLE t ALTER LABEL l DROP PROPERTI
   `bind_info` and rejects the `CREATE VIEW` at commit. The view's reader also needs the grammar active.
 - Path patterns with vertex and edge elements, `:label` or `IS label`, element-local and pattern-level `WHERE`, and
   an optional `COLUMNS (...)`. Without `COLUMNS`, every vertex binding's columns are exposed.
+- Label disjunctions `:A|B|...` on vertices and edges. `PathElement::label_disjunction` keeps the labels; the match
+  rewrite (`PGQExpandLabelDisjunctions`) checks labels of one table together and translates the MATCH once per
+  combination of the tables of several, as a `UNION ALL BY NAME`.
 - Edge directions `-[e]->`, `<-[e]-`, `-[e]-`, and the spaced spellings the old parser accepted.
 - Quantifiers `*`, `+`, `?`, `{n}`, `{m,n}`, `{m,}`, `{,n}`, including the forms the tokenizer fuses with the arrow
   (`->*`, `->?`, `-*`, `-?`).

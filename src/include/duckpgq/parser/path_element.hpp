@@ -22,6 +22,10 @@ public:
 
 	std::string label;
 
+	//! The labels of a label disjunction A|B|..., in the order written; label holds the first. Empty for a single
+	//! label.
+	vector<string> label_disjunction;
+
 	std::string variable_binding;
 
 	//! True for () and -[]->: the variable name is generated and the element is not exposed by COLUMNS.

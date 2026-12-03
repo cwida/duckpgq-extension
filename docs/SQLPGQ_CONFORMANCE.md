@@ -43,7 +43,7 @@ grammar, rejected by the binder with a clear error), **no**.
 | G043 | Complete full edge patterns `<-[]->`, `~[]~`, `<~[]~`, `~[]~>` | partial | `<-[]->` only |
 | G044, G045 | Abbreviated edge patterns `->`, `<-`, `-`, `<->` | no | |
 | G046, G047 | Relaxed topological consistency | no | |
-| **G070** | Label disjunction `\|` | no | mandatory |
+| **G070** | Label disjunction `\|` | partial | Not on a quantified edge, nor on an edge quantified with `?` or the vertex after it. A variable used twice repeats the same disjunction |
 | G071, G072, G074, G075 | Label `&`, `!`, `%`, parentheses | no | |
 | **G073** | Individual label name | yes | Sublabels via `LABEL x IN column (a, b)` |
 | **G090** | Property reference | partial | Only bare column references are validated |
@@ -79,5 +79,6 @@ grammar, rejected by the binder with a clear error), **no**.
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
 
+- Label disjunction `(a:A|B)`, `-[e:A|B]->` (10.8, G070; issue #168). Labels of one table become an `OR` of discriminator checks; labels of several tables translate the MATCH once per combination of tables, unioned `BY NAME`, leaving out combinations no edge table connects. A property of only some tables is NULL for the others. Adds `G070_label_disjunction.test`.
 - Anonymous vertex and edge patterns `()`, `(:L)`, `-[]->`, `-[:L]->` (10.6, G040, G042; issue #195). The label of an anonymous element is inferred when exactly one table fits; otherwise the binder names the candidates. Adds `G040_anonymous_elements.test`.
 - Added this document and the `test/sql/conformance/` layout.

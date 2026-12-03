@@ -32,4 +32,6 @@ DuckPGQRangeQuantifier <- '{' NumberLiteral? ',' NumberLiteral? '}'
 # the label and the element-local WHERE. An element without a variable is anonymous.
 DuckPGQVertex <- '(' Identifier? DuckPGQElementLabel? WhereClause? ')'
 DuckPGQEdgeBody <- '[' Identifier? DuckPGQElementLabel? WhereClause? ']'
-DuckPGQElementLabel <- (':' / 'IS') ColId
+# A label or a label disjunction A|B|... (10.8 <label disjunction>).
+DuckPGQElementLabel <- (':' / 'IS') ColId DuckPGQLabelAlternative*
+DuckPGQLabelAlternative <- '|' ColId
