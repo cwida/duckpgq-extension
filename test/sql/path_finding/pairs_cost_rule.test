@@ -1,5 +1,5 @@
 # name: test/sql/path_finding/pairs_cost_rule.test
-# description: the pairs cost rule (experimental_path_finding_operator_pairs_cost_rule, an experiment, off by default): a lengths query of more pairs than the pairs limit runs a sample of its source groups per source, compares what those searches read with the size of the graph, and runs the remaining groups on the cheaper kernel; the answers are those of the fixed rule whichever kernel it chooses
+# description: the pairs cost rule (experimental_path_finding_operator_pairs_cost_rule, default true): the source groups of a lengths query that have one destination, when there are more of them than the pairs limit, run a sample per source, compare what those searches read with the size of the graph, and run the rest on the cheaper kernel; a query that also has groups with several destinations is split, each kind of group by its own rule; the answers are those of the per-source kernel whichever kernels are chosen
 # group: [path_finding]
 
 require duckpgq
@@ -32,8 +32,11 @@ SELECT count(*), count(len) FROM expected;
 ----
 1200	1024
 
-statement ok
-SET experimental_path_finding_operator_pairs_cost_rule = true;
+# The rule is on by default
+query I
+SELECT current_setting('experimental_path_finding_operator_pairs_cost_rule');
+----
+true
 
 # ---- A lane wave counted as free: the rule chooses the lanes; 1168 groups remain after the sample of 32, five waves
 statement ok
@@ -91,5 +94,99 @@ SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::
 
 query I
 SELECT s LIKE '%source_group_kernel=per_source%' AND s NOT LIKE '%pairs_cost%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# ---- A query with pairs and with sources of several destinations is split by group
+# Three of the 1200 sources get a second destination: 1197 pairs by the cost rule, the three per source (at most 8)
+statement ok
+CREATE TABLE mixed AS SELECT k, src, dst FROM pairs UNION ALL SELECT 2000 + k, src, (dst + 17) % 1190 FROM pairs WHERE k IN (10, 500, 900);
+
+statement ok
+SET experimental_path_finding_operator_few_sources_limit = 1000000;
+
+statement ok
+CREATE TABLE mixed_expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed;
+
+query I
+SELECT s LIKE '%few_sources_shape=explicit%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+statement ok
+RESET experimental_path_finding_operator_few_sources_limit;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed) got JOIN mixed_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_group_kernel=by_group_shape%' AND s LIKE '%pair_groups=1197;%' AND s LIKE '%other_groups=3;%' AND s LIKE '%pair_groups_kernel=pairs_cost_rule;%' AND s LIKE '%other_groups_kernel=per_source;%' AND s LIKE '%pairs_cost_sample=32;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# Both choices of the rule beside the other groups
+statement ok
+SET experimental_path_finding_operator_pairs_cost_ratio_percent = 0;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed) got JOIN mixed_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%pairs_cost_choice=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+statement ok
+RESET experimental_path_finding_operator_pairs_cost_ratio_percent;
+
+# 300 sources with three destinations each beside 900 pairs: the 300 on the lanes (more than 8), the pairs by the rule
+statement ok
+CREATE TABLE mixed_many AS SELECT k, src, dst FROM pairs UNION ALL SELECT 2000 + k, src, (dst + 17) % 1190 FROM pairs WHERE k < 300 UNION ALL SELECT 4000 + k, src, (dst + 101) % 1190 FROM pairs WHERE k < 300;
+
+statement ok
+SET experimental_path_finding_operator_few_sources_limit = 1000000;
+
+statement ok
+CREATE TABLE mixed_many_expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed_many;
+
+statement ok
+RESET experimental_path_finding_operator_few_sources_limit;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed_many) got JOIN mixed_many_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_many_expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_group_kernel=by_group_shape%' AND s LIKE '%pair_groups=900;%' AND s LIKE '%other_groups=300;%' AND s LIKE '%pair_groups_kernel=pairs_cost_rule;%' AND s LIKE '%other_groups_kernel=lane_waves;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# 400 pairs (at most the pairs limit: per source) beside the 300 on the lanes
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed_many WHERE k % 2000 < 700) got JOIN mixed_many_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_many_expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%pair_groups=400;%' AND s LIKE '%other_groups=300;%' AND s LIKE '%pair_groups_kernel=per_source;%' AND s LIKE '%other_groups_kernel=lane_waves;%' AND s NOT LIKE '%pairs_cost_sample%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# The rule switched off: the 900 pairs on the lanes with the others, the same answers
+statement ok
+SET experimental_path_finding_operator_pairs_cost_rule = false;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed_many) got JOIN mixed_many_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_many_expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%pair_groups_kernel=lane_waves;%' AND s LIKE '%other_groups_kernel=lane_waves;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
 ----
 true

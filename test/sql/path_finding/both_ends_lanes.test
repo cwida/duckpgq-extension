@@ -10,6 +10,10 @@ SET experimental_path_finding_operator = true;
 statement ok
 SET threads = 4;
 
+# The fixed rule for pairs above the limit: the cost rule (default since 3 Dec) is another test
+statement ok
+SET experimental_path_finding_operator_pairs_cost_rule = false;
+
 # The source count alone decides between the kernels of the default route
 statement ok
 SET experimental_path_finding_operator_deep_graph_levels = 0;
