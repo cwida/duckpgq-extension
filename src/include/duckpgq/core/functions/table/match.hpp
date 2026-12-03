@@ -262,6 +262,10 @@ public:
 
 	static unique_ptr<TableRef> MatchBindReplace(ClientContext &context, TableFunctionBindInput &input);
 
+	//! Translates a MATCH whose elements each bind to one element table into a SELECT; consumes ref.
+	static unique_ptr<SelectNode> TranslateMatch(ClientContext &context, DuckPGQState &duckpgq_state,
+	                                             MatchExpression &ref, CreatePropertyGraphInfo &pg_table);
+
 	static unique_ptr<SubqueryRef> GenerateSubpathPatternSubquery(unique_ptr<PathPattern> &path_pattern,
 	                                                              CreatePropertyGraphInfo *pg_table,
 	                                                              vector<unique_ptr<ParsedExpression>> &column_list,

@@ -30,6 +30,7 @@
 #include "duckdb/main/config.hpp"
 
 #include "duckdb/parser/query_node/select_node.hpp"
+#include "duckdb/parser/query_node/set_operation_node.hpp"
 #include "duckdb/common/enums/subquery_type.hpp"
 #include "duckdb/common/enums/joinref_type.hpp"
 #include "duckpgq/core/utils/compressed_sparse_row.hpp"
@@ -666,24 +667,36 @@ shared_ptr<PropertyGraphTable> PGQMatchFunction::FindGraphTable(const string &la
 
 void PGQMatchFunction::CheckInheritance(const shared_ptr<PropertyGraphTable> &tableref, PathElement *element,
                                         vector<unique_ptr<ParsedExpression>> &conditions) {
-	if (tableref->main_label == element->label) {
-		return;
+	// A label disjunction reaches this point with the labels that name this table only, see PGQExpandLabelDisjunctions;
+	// the element matches a row that has any of them.
+	vector<string> labels = element->label_disjunction;
+	if (labels.empty()) {
+		labels.push_back(element->label);
 	}
-	if (tableref->discriminator.empty()) {
-		throw BinderException("Label %s is not a sublabel of %s", element->label,
-		                      tableref->main_label.GetIdentifierName());
+	for (auto &label : labels) {
+		if (tableref->main_label == label) {
+			return;
+		}
 	}
-	const auto itr = std::find(tableref->sub_labels.begin(), tableref->sub_labels.end(), element->label);
-	if (itr == tableref->sub_labels.end()) {
-		throw BinderException("Label %s is not a sublabel of %s", element->label,
-		                      tableref->main_label.GetIdentifierName());
+	vector<string> label_conditions;
+	for (auto &label : labels) {
+		if (tableref->discriminator.empty()) {
+			throw BinderException("Label %s is not a sublabel of %s", label, tableref->main_label.GetIdentifierName());
+		}
+		const auto itr = std::find(tableref->sub_labels.begin(), tableref->sub_labels.end(), label);
+		if (itr == tableref->sub_labels.end()) {
+			throw BinderException("Label %s is not a sublabel of %s", label, tableref->main_label.GetIdentifierName());
+		}
+		const auto idx_of_label = std::distance(tableref->sub_labels.begin(), itr);
+		std::ostringstream condition;
+		condition << "(" << DuckPGQSQL::Column(tableref->discriminator, element->variable_binding)
+		          << " & CAST(power(2, " << idx_of_label
+		          << ") AS INTEGER)) = " << static_cast<int32_t>(std::pow(2, idx_of_label));
+		label_conditions.push_back(condition.str());
 	}
-
-	const auto idx_of_label = std::distance(tableref->sub_labels.begin(), itr);
-	std::ostringstream condition;
-	condition << "(" << DuckPGQSQL::Column(tableref->discriminator, element->variable_binding) << " & CAST(power(2, "
-	          << idx_of_label << ") AS INTEGER)) = " << static_cast<int32_t>(std::pow(2, idx_of_label));
-	conditions.push_back(DuckPGQSQL::ParseExpression(condition.str()));
+	auto condition =
+	    label_conditions.size() == 1 ? label_conditions[0] : "(" + StringUtil::Join(label_conditions, " OR ") + ")";
+	conditions.push_back(DuckPGQSQL::ParseExpression(condition));
 }
 
 void PGQMatchFunction::CheckEdgeTableConstraints(const Identifier &src_reference, const Identifier &dst_reference,
@@ -1548,6 +1561,323 @@ void PGQMatchFunction::CheckColumnBinding(
 	}
 }
 
+//------------------------------------------------------------------------------
+// Label disjunctions
+//------------------------------------------------------------------------------
+namespace {
+
+// The labels of a label disjunction that name one element table, in the order written.
+struct PGQLabelGroup {
+	shared_ptr<PropertyGraphTable> table;
+	vector<string> labels;
+};
+
+// An element variable with a label disjunction A|B|...: the label expression as written and its labels grouped by
+// element table.
+struct PGQDisjunctionVariable {
+	vector<string> label_disjunction;
+	vector<PGQLabelGroup> groups;
+};
+
+// The most combinations of element tables a MATCH with label disjunctions is translated into.
+constexpr idx_t PGQ_MAX_LABEL_COMBINATIONS = 1024;
+
+void PGQSetLabels(PathElement &element, const PGQLabelGroup &group) {
+	element.label = group.labels[0];
+	element.label_disjunction.clear();
+	if (group.labels.size() > 1) {
+		element.label_disjunction = group.labels;
+	}
+}
+
+void PGQCheckNoDisjunction(PathReference &path_reference, const string &message) {
+	if (path_reference.path_reference_type == PGQPathReferenceType::SUBPATH) {
+		for (auto &child : reinterpret_cast<SubPath &>(path_reference).path_list) {
+			PGQCheckNoDisjunction(*child, message);
+		}
+		return;
+	}
+	auto &element = reinterpret_cast<PathElement &>(path_reference);
+	if (!element.label_disjunction.empty()) {
+		throw NotImplementedException(message, element.ToString());
+	}
+}
+
+// A label disjunction that names several element tables is translated as one MATCH per table, so it cannot occur
+// where the rows of the element are not independent of each other: on a quantified edge, whose path may mix edges of
+// the tables, and on an edge quantified with ? and the vertex after it, which are LEFT JOINed.
+void PGQCheckDisjunctionPositions(vector<unique_ptr<PathReference>> &path_list) {
+	for (idx_t i = 0; i < path_list.size(); i++) {
+		if (path_list[i]->path_reference_type != PGQPathReferenceType::SUBPATH) {
+			continue;
+		}
+		auto &subpath = reinterpret_cast<SubPath &>(*path_list[i]);
+		bool quantified = subpath.lower != 1 || subpath.upper != 1 || subpath.optional;
+		if (!quantified) {
+			PGQCheckDisjunctionPositions(subpath.path_list);
+			continue;
+		}
+		PGQCheckNoDisjunction(subpath, "Label disjunction on the quantified edge %s is not supported yet");
+		if (subpath.optional && i + 1 < path_list.size()) {
+			PGQCheckNoDisjunction(
+			    *path_list[i + 1],
+			    "Label disjunction on the vertex %s after an edge quantified with ? is not supported yet");
+		}
+	}
+}
+
+// Whether every edge of the branch can connect the tables its endpoint vertices are bound to. A combination of element
+// tables that no edge table connects matches no rows.
+bool PGQBranchConnects(MatchExpression &branch, const CreatePropertyGraphInfo &pg_table) {
+	for (auto &path_pattern : branch.path_patterns) {
+		vector<PathElement *> elements;
+		PGQFlattenPathElements(path_pattern->path_elements, elements);
+		for (idx_t i = 1; i + 1 < elements.size(); i++) {
+			auto &edge = *elements[i];
+			auto &prev_vertex = *elements[i - 1];
+			auto &next_vertex = *elements[i + 1];
+			if (edge.match_type == PGQMatchType::MATCH_VERTEX || prev_vertex.match_type != PGQMatchType::MATCH_VERTEX ||
+			    next_vertex.match_type != PGQMatchType::MATCH_VERTEX) {
+				continue;
+			}
+			auto prev_entry = pg_table.label_map.find(prev_vertex.label);
+			auto next_entry = pg_table.label_map.find(next_vertex.label);
+			if (prev_entry == pg_table.label_map.end() || next_entry == pg_table.label_map.end()) {
+				// Unlabeled or unknown: left to the translation.
+				continue;
+			}
+			auto edge_label =
+			    edge.label.empty() && PGQVariableIsLabel(edge, pg_table) ? edge.variable_binding : edge.label;
+			vector<shared_ptr<PropertyGraphTable>> edge_tables;
+			if (edge_label.empty()) {
+				edge_tables = pg_table.edge_tables;
+			} else {
+				auto edge_entry = pg_table.label_map.find(edge_label);
+				if (edge_entry == pg_table.label_map.end()) {
+					continue;
+				}
+				edge_tables.push_back(edge_entry->second);
+			}
+			bool connects = false;
+			for (auto &edge_table : edge_tables) {
+				if (edge.match_type == PGQMatchType::MATCH_EDGE_LEFT_RIGHT) {
+					connects = PGQEdgeTableConnects(*edge_table, PGQMatchType::MATCH_EDGE_RIGHT, prev_entry->second,
+					                                next_entry->second) &&
+					           PGQEdgeTableConnects(*edge_table, PGQMatchType::MATCH_EDGE_LEFT, prev_entry->second,
+					                                next_entry->second);
+				} else {
+					connects =
+					    PGQEdgeTableConnects(*edge_table, edge.match_type, prev_entry->second, next_entry->second);
+				}
+				if (connects) {
+					break;
+				}
+			}
+			if (!connects) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+// In one branch, a property reference <variable>.<property> whose variable is bound to a table without that property,
+// while another table of its label disjunction has it, is the null value (SQL/PGQ 11.26).
+void PGQNullMissingProperties(unique_ptr<ParsedExpression> &expression,
+                              const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &branch_tables,
+                              const case_insensitive_map_t<PGQDisjunctionVariable> &variables, bool selected) {
+	if (!expression) {
+		return;
+	}
+	if (expression->GetExpressionClass() == ExpressionClass::COLUMN_REF) {
+		auto &column_names = expression->Cast<ColumnRefExpression>().ColumnNames();
+		if (column_names.size() != 2) {
+			return;
+		}
+		auto variable = column_names[0].GetIdentifierName();
+		auto branch_table = branch_tables.find(variable);
+		if (branch_table == branch_tables.end() || branch_table->second->FindPropertyColumn(column_names[1])) {
+			return;
+		}
+		bool known = false;
+		for (auto &group : variables.at(variable).groups) {
+			known = known || group.table->FindPropertyColumn(column_names[1]);
+		}
+		if (!known) {
+			return;
+		}
+		auto alias = expression->HasAlias() ? expression->GetAlias() : column_names[1];
+		expression = ConstantExpression::Null();
+		if (selected) {
+			expression->SetAlias(alias);
+		}
+		return;
+	}
+	ParsedExpressionIterator::EnumerateChildren(*expression, [&](unique_ptr<ParsedExpression> &child) {
+		PGQNullMissingProperties(child, branch_tables, variables, false);
+	});
+}
+
+void PGQNullMissingProperties(vector<unique_ptr<PathReference>> &path_list,
+                              const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &branch_tables,
+                              const case_insensitive_map_t<PGQDisjunctionVariable> &variables) {
+	for (auto &path_reference : path_list) {
+		if (path_reference->path_reference_type != PGQPathReferenceType::SUBPATH) {
+			continue;
+		}
+		auto &subpath = reinterpret_cast<SubPath &>(*path_reference);
+		PGQNullMissingProperties(subpath.where_clause, branch_tables, variables, false);
+		PGQNullMissingProperties(subpath.path_list, branch_tables, variables);
+	}
+}
+
+// UNION BY NAME rejects duplicate names, such as the id of two element variables. Name the later ones name_1,
+// name_2, ... as DuckDB names the columns of a subquery, so that the branches still align.
+void PGQMakeOutputNamesUnique(SelectNode &node) {
+	case_insensitive_set_t names;
+	for (auto &expression : node.select_list) {
+		if (expression->GetExpressionClass() == ExpressionClass::STAR) {
+			return;
+		}
+		names.insert(expression->GetName().GetIdentifierName());
+	}
+	case_insensitive_set_t seen;
+	for (auto &expression : node.select_list) {
+		auto name = expression->GetName().GetIdentifierName();
+		if (seen.insert(name).second) {
+			continue;
+		}
+		string unique_name;
+		for (idx_t suffix = 1;; suffix++) {
+			unique_name = name + "_" + std::to_string(suffix);
+			if (!names.count(unique_name) && !seen.count(unique_name)) {
+				break;
+			}
+		}
+		seen.insert(unique_name);
+		SetExpressionAlias(*expression, unique_name);
+	}
+}
+
+} // namespace
+
+// Label disjunctions (10.8 <label disjunction>, `(a:A|B)`): an element matches the rows of every element table one of
+// its labels names. Labels of one table stay together on the element and are checked by CheckInheritance. When the
+// labels of an element variable name several tables, the MATCH is copied once per combination of tables of these
+// variables and returned as branches, whose translations are unioned. Combinations that no edge table connects are
+// left out. Returns no branches when every element binds to one table; ref is then updated in place.
+static vector<unique_ptr<MatchExpression>> PGQExpandLabelDisjunctions(MatchExpression &ref,
+                                                                      CreatePropertyGraphInfo &pg_table) {
+	vector<PathElement *> elements;
+	for (auto &path_pattern : ref.path_patterns) {
+		PGQFlattenPathElements(path_pattern->path_elements, elements);
+	}
+	case_insensitive_map_t<PGQDisjunctionVariable> variables;
+	vector<string> variable_order;
+	for (auto *element : elements) {
+		if (element->label_disjunction.empty()) {
+			continue;
+		}
+		auto entry = variables.find(element->variable_binding);
+		if (entry != variables.end()) {
+			if (entry->second.label_disjunction != element->label_disjunction) {
+				throw NotImplementedException("Element variable %s is used with different label expressions; repeat "
+				                              "the same label disjunction",
+				                              element->variable_binding);
+			}
+			continue;
+		}
+		PGQDisjunctionVariable variable;
+		variable.label_disjunction = element->label_disjunction;
+		for (auto &label : element->label_disjunction) {
+			auto table = PGQMatchFunction::FindGraphTable(label, pg_table);
+			auto group = std::find_if(variable.groups.begin(), variable.groups.end(),
+			                          [&](const PGQLabelGroup &candidate) { return candidate.table == table; });
+			if (group == variable.groups.end()) {
+				variable.groups.push_back(PGQLabelGroup {table, {label}});
+			} else if (std::find(group->labels.begin(), group->labels.end(), label) == group->labels.end()) {
+				group->labels.push_back(label);
+			}
+		}
+		variables[element->variable_binding] = std::move(variable);
+		variable_order.push_back(element->variable_binding);
+	}
+	if (variables.empty()) {
+		return {};
+	}
+	for (auto *element : elements) {
+		if (element->label_disjunction.empty() && !element->label.empty() &&
+		    variables.count(element->variable_binding)) {
+			throw NotImplementedException("Element variable %s is used with different label expressions; repeat the "
+			                              "same label disjunction",
+			                              element->variable_binding);
+		}
+	}
+	for (auto &path_pattern : ref.path_patterns) {
+		PGQCheckDisjunctionPositions(path_pattern->path_elements);
+	}
+
+	idx_t combination_count = 1;
+	for (auto &variable : variable_order) {
+		combination_count *= variables[variable].groups.size();
+		if (combination_count > PGQ_MAX_LABEL_COMBINATIONS) {
+			throw NotImplementedException("The label disjunctions of the pattern combine more than %llu element tables",
+			                              PGQ_MAX_LABEL_COMBINATIONS);
+		}
+	}
+	if (combination_count == 1) {
+		for (auto *element : elements) {
+			auto entry = variables.find(element->variable_binding);
+			if (entry != variables.end()) {
+				PGQSetLabels(*element, entry->second.groups[0]);
+			}
+		}
+		return {};
+	}
+
+	vector<unique_ptr<MatchExpression>> branches;
+	for (idx_t combination = 0; combination < combination_count; combination++) {
+		case_insensitive_map_t<shared_ptr<PropertyGraphTable>> branch_tables;
+		case_insensitive_map_t<const PGQLabelGroup *> branch_groups;
+		auto remainder = combination;
+		for (auto &variable_name : variable_order) {
+			auto &groups = variables[variable_name].groups;
+			auto &group = groups[remainder % groups.size()];
+			remainder /= groups.size();
+			branch_tables[variable_name] = group.table;
+			branch_groups[variable_name] = &group;
+		}
+		auto branch = unique_ptr_cast<ParsedExpression, MatchExpression>(ref.Copy());
+		vector<PathElement *> branch_elements;
+		for (auto &path_pattern : branch->path_patterns) {
+			PGQFlattenPathElements(path_pattern->path_elements, branch_elements);
+		}
+		for (auto *element : branch_elements) {
+			auto group = branch_groups.find(element->variable_binding);
+			if (group != branch_groups.end()) {
+				PGQSetLabels(*element, *group->second);
+			}
+		}
+		if (!PGQBranchConnects(*branch, pg_table)) {
+			continue;
+		}
+		for (auto &path_pattern : branch->path_patterns) {
+			PGQNullMissingProperties(path_pattern->path_elements, branch_tables, variables);
+		}
+		for (auto &column : branch->column_list) {
+			PGQNullMissingProperties(column, branch_tables, variables, true);
+		}
+		PGQNullMissingProperties(branch->where_clause, branch_tables, variables, false);
+		branches.push_back(std::move(branch));
+	}
+	if (branches.empty()) {
+		throw BinderException("No combination of the labels of the label disjunctions in the pattern is connected by "
+		                      "the edge tables of property graph %s",
+		                      pg_table.property_graph_name);
+	}
+	return branches;
+}
+
 unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, TableFunctionBindInput &bind_input) {
 	auto duckpgq_state = GetDuckPGQState(context);
 
@@ -1561,6 +1891,37 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 	QualifiedName graph_name(Identifier(ref->pg_catalog), Identifier(ref->pg_schema), Identifier(ref->pg_name));
 	auto *pg_table = duckpgq_state->GetPropertyGraph(context, graph_name);
 
+	auto branches = PGQExpandLabelDisjunctions(*ref, *pg_table);
+	unique_ptr<QueryNode> node;
+	if (branches.empty()) {
+		node = TranslateMatch(context, *duckpgq_state, *ref, *pg_table);
+	} else if (branches.size() == 1) {
+		node = TranslateMatch(context, *duckpgq_state, *branches[0], *pg_table);
+	} else {
+		// One translation per combination of element tables, matched rows are the union of their rows. BY NAME
+		// aligns the columns of element variables whose tables have different properties, filling in NULL.
+		auto union_node = make_uniq<SetOperationNode>();
+		union_node->setop_type = SetOperationType::UNION_BY_NAME;
+		union_node->setop_all = true;
+		for (auto &branch : branches) {
+			auto branch_node = TranslateMatch(context, *duckpgq_state, *branch, *pg_table);
+			PGQMakeOutputNamesUnique(*branch_node);
+			union_node->children.push_back(std::move(branch_node));
+		}
+		node = std::move(union_node);
+	}
+
+	auto subquery = make_uniq<SelectStatement>();
+	subquery->node = std::move(node);
+	auto result = make_uniq<SubqueryRef>(std::move(subquery), PGQIdentifier(ref->alias));
+	return std::move(result);
+}
+
+unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, DuckPGQState &duckpgq_state,
+                                                        MatchExpression &match_ref,
+                                                        CreatePropertyGraphInfo &pg_table_ref) {
+	auto *ref = &match_ref;
+	auto *pg_table = &pg_table_ref;
 	vector<unique_ptr<ParsedExpression>> conditions;
 
 	auto final_select_node = make_uniq<SelectNode>();
@@ -1568,7 +1929,7 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 	VertexJoinMap vertex_joins;
 
 	int32_t extra_alias_counter = 0;
-	PathFindingCSRs csrs(*duckpgq_state);
+	PathFindingCSRs csrs(duckpgq_state);
 	OptionalMatches optional_matches;
 	for (auto &path_pattern : ref->path_patterns) {
 		for (auto &path_reference : path_pattern->path_elements) {
@@ -1761,11 +2122,7 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 
 	final_select_node->where_clause = CreateWhereClause(conditions);
 	final_select_node->select_list = std::move(final_column_list);
-
-	auto subquery = make_uniq<SelectStatement>();
-	subquery->node = std::move(final_select_node);
-	auto result = make_uniq<SubqueryRef>(std::move(subquery), PGQIdentifier(ref->alias));
-	return std::move(result);
+	return final_select_node;
 }
 
 //------------------------------------------------------------------------------
