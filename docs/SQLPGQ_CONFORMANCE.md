@@ -45,7 +45,7 @@ grammar, rejected by the binder with a clear error), **no**.
 | G046, G047 | Relaxed topological consistency | no | |
 | **G070** | Label disjunction `\|` | no | mandatory |
 | G071, G072, G074, G075 | Label `&`, `!`, `%`, parentheses | no | |
-| **G073** | Individual label name | yes | Sublabels via `LABEL x IN column (a, b)` |
+| **G073** | Individual label name | yes | Sublabels via `LABEL x IN column (a, b)`; a sublabel also applies on an edge pattern with a `WHERE` or a quantifier |
 | **G090** | Property reference | yes | Checked in every expression of `COLUMNS`, `WHERE` and element-local `WHERE`. A qualifier that is not an element variable is left to DuckDB, so a lateral `GRAPH_TABLE` can reference an outer table. Referencing a whole element (`COLUMNS (a)`) yields the row as a struct including unexported columns |
 | G004 | Path variables | yes | |
 | G005 | Path search prefix in a path pattern | partial | See selectors |
@@ -79,6 +79,7 @@ grammar, rejected by the binder with a clear error), **no**.
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
 
+- A sublabel on an edge pattern with a `WHERE` or a quantifier, `-[w:intern WHERE ...]->` and `-[k:colleague]->{1,2}`, was ignored and matched every edge of the table. It is now part of the element-local `WHERE`, so under a quantifier it restricts the edges of the walk (G073). Adds `G073_label_name.test`.
 - Property references are checked wherever they occur, not only as a bare column in `COLUMNS`: inside functions and aggregates, in `WHERE` and in element-local `WHERE`. The error names the properties the element exports (6.5, G090; issue #198). Adds `G090_property_reference.test`.
 - Left-pointing edges under a quantifier in a path with a path variable, `p = ANY SHORTEST (a)<-[e]-*(b)`: searched along the edge direction, with the element list reversed so it reads from `a` to `b` (4.7.2). Adds `G042_edge_direction.test`.
 - Abbreviated edge patterns `->`, `<-`, `-` and `<->`, with quantifiers (10.6, G044, G045). Adds `G044_abbreviated_edges.test`.

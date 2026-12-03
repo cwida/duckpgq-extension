@@ -687,6 +687,58 @@ static string PGQResolveEdgeLabel(const PathElement &edge, const PathElement &pr
 	return candidates[0]->main_label.GetIdentifierName();
 }
 
+// The rows of its table that the sublabel of the edge pattern [element] selects, as SQL over the edge variable; empty
+// when the label is the table's main label.
+static string PGQSublabelFilter(const PathElement &element, const PropertyGraphTable &table) {
+	if (table.main_label == element.label || table.discriminator.empty()) {
+		// A label that is neither the main label nor a sublabel is reported by the path translation.
+		return string();
+	}
+	for (idx_t i = 0; i < table.sub_labels.size(); i++) {
+		if (table.sub_labels[i] == element.label) {
+			auto bit = std::to_string(static_cast<int64_t>(std::pow(2, i)));
+			return "(" + DuckPGQSQL::Column(table.discriminator, element.variable_binding) + " & " + bit + ") = " + bit;
+		}
+	}
+	return string();
+}
+
+// The path translation applies a sublabel through CheckInheritance: for every vertex, for a bare edge and for an edge
+// quantified with ?. It does not for an edge pattern with a WHERE or another quantifier, which is a single-element
+// subpath, so there the sublabel was ignored. Its filter is added to the WHERE of that subpath instead, which makes
+// it a join condition for a single edge and restricts the edges of the CSR under a quantifier.
+static void PGQApplyEdgeSublabelFilters(vector<unique_ptr<PathReference>> &path_list,
+                                        CreatePropertyGraphInfo &pg_table) {
+	for (auto &path_reference : path_list) {
+		if (path_reference->path_reference_type != PGQPathReferenceType::SUBPATH) {
+			continue;
+		}
+		auto &subpath = path_reference->Cast<SubPath>();
+		bool single_element = subpath.path_list.size() == 1 &&
+		                      subpath.path_list[0]->path_reference_type == PGQPathReferenceType::PATH_ELEMENT;
+		if (!single_element) {
+			PGQApplyEdgeSublabelFilters(subpath.path_list, pg_table);
+			continue;
+		}
+		auto &element = subpath.path_list[0]->Cast<PathElement>();
+		auto table = pg_table.label_map.find(element.label);
+		if (element.match_type == PGQMatchType::MATCH_VERTEX || subpath.optional || table == pg_table.label_map.end()) {
+			continue;
+		}
+		auto filter = PGQSublabelFilter(element, *table->second);
+		if (filter.empty()) {
+			continue;
+		}
+		auto condition = DuckPGQSQL::ParseExpression(filter);
+		if (subpath.where_clause) {
+			subpath.where_clause = make_uniq<ConjunctionExpression>(
+			    ExpressionType::CONJUNCTION_AND, std::move(subpath.where_clause), std::move(condition));
+		} else {
+			subpath.where_clause = std::move(condition);
+		}
+	}
+}
+
 // Resolve element patterns without a label (10.6: the label is optional in the <element pattern filler>).
 // Every element binds to exactly one table, so a pattern that could bind to more than one is ambiguous.
 // Vertices are resolved first, because an unlabeled edge is resolved from the tables of its endpoints.
@@ -1681,6 +1733,12 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 		PGQCheckPropertyRefs(*ref, alias_to_vertex_and_edge_tables);
 		CheckColumnBinding(*pg_table, *ref, alias_to_vertex_and_edge_tables);
 		PGQResolvePropertyRefs(*ref, alias_to_vertex_and_edge_tables);
+	}
+
+	// After the property references are resolved: a sublabel filter references the discriminator column, which need
+	// not be a property.
+	for (auto &path_pattern : ref->path_patterns) {
+		PGQApplyEdgeSublabelFilters(path_pattern->path_elements, *pg_table);
 	}
 
 	for (idx_t idx_i = 0; idx_i < ref->path_patterns.size(); idx_i++) {
