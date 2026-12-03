@@ -15,6 +15,27 @@ struct SearchGraphSide {
 	bool HasRowLookup() const;
 };
 
+//! The seen bitmaps of one running search from both ends: one bit per vertex and side. A query of many pairs runs
+//! one search after another on each thread; with a pool the bitmaps pass from search to search, and a search clears
+//! the bits it set when it ends instead of every search allocating and zeroing two bitmaps over all vertices
+//! (wiki-Talk, 2.4 M vertices, 65,536 pairs of about a thousand edges read each: a quarter of the CPU time was that
+//! zeroing, and a third of the query's time the kernel's work for the fresh pages; 3 Dec).
+struct PairSearchScratch {
+	vector<atomic<uint64_t>> seen[2];
+};
+
+class PairSearchScratchPool {
+public:
+	//! Bitmaps of `words` words each, all zero
+	unique_ptr<PairSearchScratch> Acquire(idx_t words);
+	//! The bitmaps must be all zero again
+	void Release(unique_ptr<PairSearchScratch> scratch);
+
+private:
+	mutex lock;
+	vector<unique_ptr<PairSearchScratch>> free;
+};
+
 //! Shortest path between one source and one destination by a search from both ends (meet in the middle).
 //!
 //! The forward side explores the edges from the source, the backward side the reverse edges from the destination.
@@ -37,9 +58,14 @@ class BidirectionalPairSearch {
 public:
 	static constexpr uint64_t INVALID_EDGE = NumericLimits<uint64_t>::Maximum();
 
-	//! max_depth: longest path to report in edges (0 = unbounded); sparse_frontier_divisor: 0 always sweeps
-	BidirectionalPairSearch(SearchGraphSide forward, SearchGraphSide backward, idx_t v_size, bool track_parents,
-	                        idx_t max_depth, idx_t sparse_frontier_divisor);
+	//! max_depth: longest path to report in edges (0 = unbounded); sparse_frontier_divisor: 0 always sweeps.
+	//! The graph sides are shared by the searches of a query (a copy per search was a fifth of the CPU time on
+	//! wiki-Talk: two lists of partitions with their overlays, a reference count each). pool: null, the search owns
+	//! its bitmaps
+	BidirectionalPairSearch(shared_ptr<SearchGraphSide> forward, shared_ptr<SearchGraphSide> backward, idx_t v_size,
+	                        bool track_parents, idx_t max_depth, idx_t sparse_frontier_divisor,
+	                        shared_ptr<PairSearchScratchPool> pool = nullptr);
+	~BidirectionalPairSearch();
 
 	//! Serial; false when the search is over at once (same vertex, or a vertex outside the graph)
 	bool Start(int64_t source, int64_t target, idx_t worker_count);
@@ -81,9 +107,12 @@ private:
 	};
 
 	struct Side {
-		SearchGraphSide graph;
-		//! One bit per vertex
-		vector<atomic<uint64_t>> seen;
+		const SearchGraphSide *graph = nullptr;
+		//! One bit per vertex: the search's own bitmap, or the pool's
+		atomic<uint64_t> *seen = nullptr;
+		vector<atomic<uint64_t>> own_seen;
+		//! With a pool: every vertex whose bit this side set, for the clearing at the end
+		vector<uint32_t> touched;
 		vector<uint32_t> frontier;
 		vector<vector<uint32_t>> next_lists;
 		//! Paths: the discoveries of each worker
@@ -136,7 +165,13 @@ private:
 	//! Row id of an edge from -> to of `graph`; false when there is none with a row id
 	static bool FindEdgeRowId(const SearchGraphSide &graph, uint32_t from, uint32_t to, row_t &row);
 
+	//! Clears the bits this search set in the pool's bitmaps and hands them back
+	void ReleaseScratch();
+
 	Side sides[2];
+	shared_ptr<SearchGraphSide> graphs[2];
+	shared_ptr<PairSearchScratchPool> pool;
+	unique_ptr<PairSearchScratch> scratch;
 	idx_t v_size;
 	bool track_parents;
 	idx_t max_depth;

@@ -19,13 +19,66 @@ bool SearchGraphSide::HasRowLookup() const {
 	return true;
 }
 
-BidirectionalPairSearch::BidirectionalPairSearch(SearchGraphSide forward, SearchGraphSide backward, idx_t v_size_p,
+unique_ptr<PairSearchScratch> PairSearchScratchPool::Acquire(idx_t words) {
+	{
+		lock_guard<mutex> guard(lock);
+		if (!free.empty()) {
+			auto scratch = std::move(free.back());
+			free.pop_back();
+			return scratch;
+		}
+	}
+	auto scratch = make_uniq<PairSearchScratch>();
+	for (auto &seen : scratch->seen) {
+		vector<atomic<uint64_t>>(words).swap(seen);
+	}
+	return scratch;
+}
+
+void PairSearchScratchPool::Release(unique_ptr<PairSearchScratch> scratch) {
+	lock_guard<mutex> guard(lock);
+	free.push_back(std::move(scratch));
+}
+
+BidirectionalPairSearch::BidirectionalPairSearch(shared_ptr<SearchGraphSide> forward,
+                                                 shared_ptr<SearchGraphSide> backward, idx_t v_size_p,
                                                  bool track_parents_p, idx_t max_depth_p,
-                                                 idx_t sparse_frontier_divisor_p)
-    : v_size(v_size_p), track_parents(track_parents_p), max_depth(max_depth_p),
+                                                 idx_t sparse_frontier_divisor_p,
+                                                 shared_ptr<PairSearchScratchPool> pool_p)
+    : pool(std::move(pool_p)), v_size(v_size_p), track_parents(track_parents_p), max_depth(max_depth_p),
       sparse_frontier_divisor(sparse_frontier_divisor_p) {
-	sides[0].graph = std::move(forward);
-	sides[1].graph = std::move(backward);
+	graphs[0] = std::move(forward);
+	graphs[1] = std::move(backward);
+	sides[0].graph = graphs[0].get();
+	sides[1].graph = graphs[1].get();
+}
+
+BidirectionalPairSearch::~BidirectionalPairSearch() {
+	ReleaseScratch();
+}
+
+void BidirectionalPairSearch::ReleaseScratch() {
+	if (!scratch) {
+		return;
+	}
+	auto words = (v_size + 63) / 64;
+	for (auto &side : sides) {
+		// A level that did not finish (the query was interrupted) left its discoveries in the workers' lists
+		for (auto &next : side.next_lists) {
+			side.touched.insert(side.touched.end(), next.begin(), next.end());
+		}
+		if (side.touched.size() * 8 >= words) {
+			for (idx_t word = 0; word < words; word++) {
+				side.seen[word].store(0, std::memory_order_relaxed);
+			}
+		} else {
+			for (auto vertex : side.touched) {
+				side.seen[vertex >> 6].store(0, std::memory_order_relaxed);
+			}
+		}
+		side.seen = nullptr;
+	}
+	pool->Release(std::move(scratch));
 }
 
 bool BidirectionalPairSearch::Start(int64_t source, int64_t target, idx_t worker_count_p) {
@@ -40,8 +93,19 @@ bool BidirectionalPairSearch::Start(int64_t source, int64_t target, idx_t worker
 		return false;
 	}
 	worker_count = std::max<idx_t>(1, worker_count_p);
-	for (auto &side : sides) {
-		vector<atomic<uint64_t>>((v_size + 63) / 64).swap(side.seen);
+	if (pool) {
+		scratch = pool->Acquire((v_size + 63) / 64);
+		sides[0].touched.push_back(source_vertex);
+		sides[1].touched.push_back(target_vertex);
+	}
+	for (idx_t side_idx = 0; side_idx < 2; side_idx++) {
+		auto &side = sides[side_idx];
+		if (scratch) {
+			side.seen = scratch->seen[side_idx].data();
+		} else {
+			vector<atomic<uint64_t>>((v_size + 63) / 64).swap(side.own_seen);
+			side.seen = side.own_seen.data();
+		}
 		side.next_lists.assign(worker_count, {});
 		if (track_parents) {
 			side.discoveries.assign(worker_count, {});
@@ -73,7 +137,7 @@ bool BidirectionalPairSearch::PrepareLevel(bool run_small_levels) {
 			for (auto vertex : side.frontier) {
 				side.in_frontier[vertex >> 6] |= uint64_t(1) << (vertex & 63);
 			}
-			auto partitions = std::max<idx_t>(1, side.graph.csrs.size());
+			auto partitions = std::max<idx_t>(1, side.graph->csrs.size());
 			sweep_sub_ranges = std::min<idx_t>(
 			    SWEEP_MAX_SUB_RANGES,
 			    std::max<idx_t>(1, (worker_count * SWEEP_TASKS_PER_WORKER + partitions - 1) / partitions));
@@ -114,7 +178,7 @@ void BidirectionalPairSearch::RunLevel(idx_t worker_id) {
 	auto &next = side.next_lists[worker_id];
 	auto log = track_parents ? &side.discoveries[worker_id] : nullptr;
 	if (sweep) {
-		auto &graph = side.graph;
+		auto &graph = *side.graph;
 		auto task_count = graph.csrs.size() * sweep_sub_ranges;
 		while (meet_vertex.load(std::memory_order_relaxed) == NO_VERTEX) {
 			auto task_idx = sweep_cursor.fetch_add(1);
@@ -162,6 +226,9 @@ bool BidirectionalPairSearch::FinishLevel() {
 	side.frontier.clear();
 	for (auto &next : side.next_lists) {
 		discovered += next.size();
+		if (scratch) {
+			side.touched.insert(side.touched.end(), next.begin(), next.end());
+		}
 		if (side.frontier.empty()) {
 			side.frontier.swap(next);
 		} else {
@@ -192,13 +259,14 @@ bool BidirectionalPairSearch::RelaxRow(Side &side, const Side &other, const Loca
 		if (log) {
 			log->push_back({NumericCast<uint32_t>(target), from, PackEdge(partition_idx, offset, is_delta)});
 		}
+		// Listed before the meeting is tested: the list is also what clears the pool's bitmaps
+		next.push_back(NumericCast<uint32_t>(target));
 		// The other side is not expanded during this level, so its seen bits are stable
 		if (other.Seen(target)) {
 			uint32_t none = NO_VERTEX;
 			meet_vertex.compare_exchange_strong(none, NumericCast<uint32_t>(target), std::memory_order_relaxed);
 			return false;
 		}
-		next.push_back(NumericCast<uint32_t>(target));
 	}
 	return true;
 }
@@ -240,7 +308,7 @@ bool BidirectionalPairSearch::ExplorePartition(Side &side, const Side &other, co
 
 bool BidirectionalPairSearch::ExpandVertex(Side &side, const Side &other, uint32_t vertex, vector<uint32_t> &next,
                                            vector<Discovery> *log) {
-	auto &graph = side.graph;
+	auto &graph = *side.graph;
 	level_work += graph.csrs.size();
 	for (idx_t partition_idx = 0; partition_idx < graph.csrs.size(); partition_idx++) {
 		auto &csr = *graph.csrs[partition_idx];
@@ -348,7 +416,7 @@ void BidirectionalPairSearch::AppendPath(vector<int64_t> &values, vector<bool> &
 	while (current != source_vertex) {
 		auto &discovery = sides[0].DiscoveryOf(current);
 		row_t row = 0;
-		bool has_row = EdgeRowId(sides[0].graph, discovery.edge, row);
+		bool has_row = EdgeRowId(*sides[0].graph, discovery.edge, row);
 		reversed.push_back(has_row ? row : 0);
 		reversed_valid.push_back(has_row);
 		current = discovery.parent;
@@ -368,8 +436,8 @@ void BidirectionalPairSearch::AppendPath(vector<int64_t> &values, vector<bool> &
 		auto &discovery = sides[1].DiscoveryOf(current);
 		auto next = discovery.parent;
 		row_t row = 0;
-		bool has_row = EdgeRowId(sides[1].graph, discovery.edge, row) ||
-		               FindEdgeRowId(sides[0].graph, current, next, row);
+		bool has_row = EdgeRowId(*sides[1].graph, discovery.edge, row) ||
+		               FindEdgeRowId(*sides[0].graph, current, next, row);
 		values.push_back(has_row ? row : 0);
 		valid.push_back(has_row);
 		values.push_back(next);
