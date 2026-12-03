@@ -36,22 +36,18 @@ static void IterativeLengthFunction(DataChunk &args, ExpressionState &state, Vec
 	auto &info = func_expr.BindInfo()->Cast<IterativeLengthFunctionData>();
 	auto duckpgq_state = GetDuckPGQState(info.context);
 
-	D_ASSERT(duckpgq_state->csr_list[info.csr_id]);
-
-	if (info.csr_id + 1 > duckpgq_state->csr_list.size()) {
-		throw ConstraintException("Invalid ID");
-	}
+	// CSR ids are not dense: an id is handed out at transform time, and the CSR of a pruned pattern is never built
 	auto csr_entry = duckpgq_state->csr_list.find(info.csr_id);
 	if (csr_entry == duckpgq_state->csr_list.end()) {
 		throw ConstraintException("Need to initialize CSR before doing shortest path");
 	}
-
-	if (!csr_entry->second->initialized_v) {
+	auto &csr = csr_entry->second;
+	if (!csr->initialized_v) {
 		throw ConstraintException("Need to initialize CSR before doing shortest path");
 	}
 	int64_t v_size = args.data[1].GetValue(0).GetValue<int64_t>();
-	int64_t *v = reinterpret_cast<int64_t *>(duckpgq_state->csr_list[info.csr_id]->v);
-	vector<int64_t> &e = duckpgq_state->csr_list[info.csr_id]->e;
+	int64_t *v = reinterpret_cast<int64_t *>(csr->v);
+	vector<int64_t> &e = csr->e;
 
 	// get src and dst vectors for searches
 	auto &src = args.data[2];
