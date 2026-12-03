@@ -326,6 +326,72 @@ static void PGQResolvePropertyRefs(ParsedExpression &expression,
 	    expression, [&](ParsedExpression &child) { PGQResolvePropertyRefs(child, alias_map); });
 }
 
+static string PGQExportedProperties(const PropertyGraphTable &table) {
+	if (table.column_names.empty()) {
+		return "no properties";
+	}
+	vector<string> properties;
+	for (idx_t i = 0; i < table.column_names.size(); i++) {
+		properties.push_back(table.PropertyName(i).GetIdentifierName());
+	}
+	return "properties " + StringUtil::Join(properties, ", ");
+}
+
+// 6.5 <property reference>: in <element variable>.<property name>, the name must be a property of the element's
+// table, wherever in [expression] the reference occurs. A qualifier that is not an element variable is left to
+// DuckDB's binder: it can be an outer table of a lateral GRAPH_TABLE.
+static void PGQCheckPropertyRefs(const ParsedExpression &expression,
+                                 const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map) {
+	if (expression.GetExpressionClass() != ExpressionClass::COLUMN_REF) {
+		ParsedExpressionIterator::EnumerateChildren(
+		    expression, [&](const ParsedExpression &child) { PGQCheckPropertyRefs(child, alias_map); });
+		return;
+	}
+	auto &column_names = expression.Cast<ColumnRefExpression>().ColumnNames();
+	if (column_names.size() < 2) {
+		return;
+	}
+	auto table = alias_map.find(column_names[0].GetIdentifierName());
+	// 'rowid' is a column duckdb binds automatically; it is the element identity.
+	if (table == alias_map.end() || column_names[1] == "rowid" || table->second->FindPropertyColumn(column_names[1])) {
+		return;
+	}
+	throw BinderException("Property %s is never registered! Element %s (label %s) exports %s",
+	                      StringUtil::Join(IdentifiersToStrings(column_names), "."),
+	                      column_names[0].GetIdentifierName(), table->second->main_label.GetIdentifierName(),
+	                      PGQExportedProperties(*table->second));
+}
+
+// Checks the property references in the element and subpath WHERE clauses of [path_list].
+static void PGQCheckPropertyRefs(const vector<unique_ptr<PathReference>> &path_list,
+                                 const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map) {
+	for (auto &path_reference : path_list) {
+		if (path_reference->path_reference_type != PGQPathReferenceType::SUBPATH) {
+			continue;
+		}
+		auto &subpath = path_reference->Cast<SubPath>();
+		if (subpath.where_clause) {
+			PGQCheckPropertyRefs(*subpath.where_clause, alias_map);
+		}
+		PGQCheckPropertyRefs(subpath.path_list, alias_map);
+	}
+}
+
+// Checks every property reference of [ref]: in the element and subpath WHERE clauses, in every expression of the
+// COLUMNS clause and in the graph-table WHERE clause.
+static void PGQCheckPropertyRefs(const MatchExpression &ref,
+                                 const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map) {
+	for (auto &path_pattern : ref.path_patterns) {
+		PGQCheckPropertyRefs(path_pattern->path_elements, alias_map);
+	}
+	for (auto &column : ref.column_list) {
+		PGQCheckPropertyRefs(*column, alias_map);
+	}
+	if (ref.where_clause) {
+		PGQCheckPropertyRefs(*ref.where_clause, alias_map);
+	}
+}
+
 // Resolves the property references in the element and subpath WHERE clauses of [path_list].
 static void PGQResolvePropertyRefs(vector<unique_ptr<PathReference>> &path_list,
                                    const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map) {
@@ -1612,6 +1678,7 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 			PGQNormalizeGraphElementRefs(column, alias_to_vertex_and_edge_tables);
 		}
 		PGQNormalizeGraphElementRefs(ref->where_clause, alias_to_vertex_and_edge_tables);
+		PGQCheckPropertyRefs(*ref, alias_to_vertex_and_edge_tables);
 		CheckColumnBinding(*pg_table, *ref, alias_to_vertex_and_edge_tables);
 		PGQResolvePropertyRefs(*ref, alias_to_vertex_and_edge_tables);
 	}
