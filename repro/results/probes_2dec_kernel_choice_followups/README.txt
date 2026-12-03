@@ -147,6 +147,49 @@ Outcome: the cost on LDBC is what it was (the 64 searches of the sample and the 
 The condition for switching the trial on was that the two changes remove most of that cost; they do not, so the
 default stays false and the decision returns to the author.
 
+Third part (3 Dec): lanes searched from both ends
+-------------------------------------------------
+Question (author, 3 Dec): are the trial and the limits fitted to the seven graphs, where the design should remove
+the reason for choosing? Hypothesis: the per-source kernel wins on the dense graphs because it searches a pair from
+both ends and a lane does not; lanes from both ends would bring the two kernels within a small factor.
+
+The kernel in the tree that does this (BidirectionalIterativeLengthState, legacy global-CSR route, 6 x 32 B per
+vertex per batch) on datagen-8_4-fb: about 63 ms more per wave of 256 pairs against 229 ms for the lanes of the same
+route and 7 ms for 256 per-source searches. Its phase log: every step sweeps every partition and passes over every
+vertex (explore 52% of the thread time, check 24%, clears 20%), and a wave runs five steps with frontiers of 256,
+41,063, 38,778, 2,729,634 (72% of the vertices) and 10,357 vertices.
+
+Prototype (experimental_path_finding_operator_both_ends_lanes, default false; test both_ends_lanes.test;
+configuration both_ends_lanes): a wave of 256 pairs is two ordinary lane waves (BothEndsSideState: the sparse and
+dense levels and the sparse check of the lane kernel unchanged), one from the sources over the forward side, one
+from the destinations over the other side; a level at a time on the side with the smaller frontier; after a level
+the vertices it newly reached are compared with what the other side has seen, a lane that meets is answered with
+the number of levels run, a lane that reached nothing new has no path. Two working sets (192 B per vertex) per
+running wave, as many waves side by side as fit the working-set cap, the sets reused from wave to wave.
+
+trial/summary_bothends.txt (tools/summary_configs.py; random pairs 1024 to 65,536; fixed rule and per-source kernel
+in the same session except the fixed rule on the two dense graphs). The same answers on all 35 points.
+                    against the lanes of the fixed rule     against the per-source kernel      peak RSS at 65,536
+  SF10              1.02 to 1.28 times slower               1.2 to 6.3 times faster            624 MiB (625)
+  SF100             1.31 to 1.77 times slower               1.8 to 4.4 times faster            4,970 MiB (3,161)
+  SF300             1.40 to 2.21 times slower               3.2 to 6.1 times faster            10,613 MiB (6,038)
+  cit-Patents       1.78 to 1.87 times slower               6.2 to 28.8 times slower           22,941 MiB (11,860)
+  datagen-8_4-fb    1.06 to 2.08 times faster               14.8 to 24.9 times slower          36,684 MiB (22,681)
+  graph500-24       1.03 to 1.85 times faster               55 to 97 times slower              43,544 MiB (39,510)
+  OSM Oberbayern    1.50 to 3.86 times slower (the fixed rule runs per source there)           4,903 MiB (312)
+  (in brackets: the fixed rule's peak)
+
+The hypothesis is wrong. From both ends the lanes gain at most a factor of two on the dense graphs and stay 15 to
+97 times behind the per-source kernel; elsewhere they lose 1.3 to 2.2 times against one-directional lanes and take
+up to twice the memory. The difference between the kernels is not the direction. A lane wave is level-synchronous
+for all its lanes: it runs every level in full, including the one that reaches most of the graph (on datagen-8_4-fb
+2.7 M vertices), so a wave costs a pass over the graph however near the pairs are. A per-source search from both
+ends stops inside a level, at the first vertex the two sides share, and costs what that one pair touches (graph500-24:
+0.19 thread-seconds for 256 pairs against 10 for a both-ends wave). The two kernels follow different cost laws,
+wave count x graph size against pair count x search size, and which is smaller depends on the graph and the count.
+A choice between them is therefore part of the design; what can be asked of it is that it rest on those two
+quantities and not on thresholds read from these seven graphs.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes

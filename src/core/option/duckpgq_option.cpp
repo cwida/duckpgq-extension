@@ -128,6 +128,14 @@ const vector<DuckPGQSetting> &Settings() {
 	     "far more sources than for the other shapes (measurement A of 1 Dec: lanes faster from 256 "
 	     "to 1024 pairs on LDBC, at no count on the dense graphs). Applies when _few_sources_limit is -1",
 	     LogicalType::INTEGER, Value(512)},
+	    {"experimental_path_finding_operator_both_ends_lanes",
+	     "Experiment (3 Dec): a lengths query whose source groups are all searched from both ends and "
+	     "that runs on the lanes (more groups than _few_sources_limit_pairs) runs waves of two lane "
+	     "sets, one from the sources over the forward side and one from the destinations over the "
+	     "other side, a level at a time on the side with the smaller frontier; a pair is answered when "
+	     "its two sides first touch. Two working sets per running wave. The deep-graph probe and the "
+	     "pairs trial are not run for such a query",
+	     LogicalType::BOOLEAN, Value(false)},
 	    {"experimental_path_finding_operator_pairs_trial",
 	     "Experiment (2 Dec): a lengths query of more pairs than _few_sources_limit_pairs, every source "
 	     "group searched from both ends, chooses its kernel from what its own searches cost. A sample of groups "
@@ -409,6 +417,10 @@ int32_t GetPathFindingFewSourcesLimit(ClientContext &context) {
 
 int32_t GetPathFindingFewSourcesLimitPairs(ClientContext &context) {
 	return GetSetting<int32_t>(context, "experimental_path_finding_operator_few_sources_limit_pairs");
+}
+
+bool GetPathFindingBothEndsLanes(ClientContext &context) {
+	return GetSetting<bool>(context, "experimental_path_finding_operator_both_ends_lanes");
 }
 
 bool GetPathFindingPairsTrial(ClientContext &context) {

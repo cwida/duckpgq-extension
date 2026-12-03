@@ -1768,3 +1768,12 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   both sides and a sample of two full rounds (64) is right on all 35 points again; one round (32) misjudges
   cit-Patents. In one session with the fixed rule the trial costs LDBC what it did: 1.8 to 2.6 times at 1024 pairs,
   1.3 to 1.6 at 4096, 1.10 to 1.15 at 16,384, 1.03 to 1.06 at 65,536. The default stays false; the author decides.
+- 3 Dec (lanes searched from both ends, after the author's question whether the trial and the limits are fitted to
+  the evaluation graphs; README of probes_2dec_kernel_choice_followups, third part). Prototype behind
+  `both_ends_lanes` (default false): a wave is two lane waves, from the sources and from the destinations, a level
+  at a time on the smaller side. Same answers on 35 points. Against today's lanes 1.03 to 2.08 times faster on
+  graph500-24 and datagen-8_4-fb, 1.3 to 2.2 times slower on LDBC, 1.8 times on cit-Patents; against the per-source
+  kernel still 15 to 97 times slower on the dense graphs; up to twice the memory. Not the direction but the
+  level-synchronous wave is what costs: a wave runs every level in full, a per-source search stops at the first
+  shared vertex. The kernels follow different cost laws (waves x graph size against pairs x search size), so a
+  choice stays; it should rest on those two quantities. Not kept as a default; the code stays as an experiment.

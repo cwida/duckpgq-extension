@@ -6075,6 +6075,9 @@ MICROBENCH_CONFIGS["no_sparse_check"] = ({OPT + "sparse_check": "false"}, None, 
 # Experiment of 2 Dec: a pairs query of more than the pairs limit chooses its kernel from a timed sample of its own
 # searches and one wave of lanes under a budget (experimental_path_finding_operator_pairs_trial)
 MICROBENCH_CONFIGS["pairs_trial"] = ({OPT + "pairs_trial": "true"}, None, False)
+# Experiment of 3 Dec: a pairs query on the lanes searches every wave from both ends
+# (experimental_path_finding_operator_both_ends_lanes)
+MICROBENCH_CONFIGS["both_ends_lanes"] = ({OPT + "both_ends_lanes": "true"}, None, False)
 MICROBENCH_GROUPS = {
     "crossover": ["single_source_kernel", "multi_source_dedup", "lane_per_pair"],
     "kernel": ["baseline", "no_grouped_batches", "dedupe_pairs", "threads_per_batch_4", "no_source_grouping",

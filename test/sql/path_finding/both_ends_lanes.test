@@ -1,0 +1,130 @@
+# name: test/sql/path_finding/both_ends_lanes.test
+# description: lanes searched from both ends (experimental_path_finding_operator_both_ends_lanes, an experiment, off by default): a pairs query on the lanes runs waves of two lane sets, one from the sources and one from the destinations over the other direction of the graph; the lengths are those of the default kernels, also for pairs without a path, a source with itself, and with one working set pair only
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET experimental_path_finding_operator = true;
+
+statement ok
+SET threads = 4;
+
+# The source count alone decides between the kernels of the default route
+statement ok
+SET experimental_path_finding_operator_deep_graph_levels = 0;
+
+# A directed ring with chords on 0..1189; 1190..1199 only have edges into the ring (they reach it and nothing reaches
+# them); 1200..1209 only have edges from the ring (they are reached and reach nothing)
+statement ok
+CREATE TABLE pv AS SELECT range AS id FROM range(1210);
+
+statement ok
+CREATE TABLE pe AS SELECT id AS src, (id + 1) % 1190 AS dst FROM pv WHERE id < 1190 UNION ALL SELECT id, (id + 13) % 1190 FROM pv WHERE id < 1190 UNION ALL SELECT id, (id + 211) % 1190 FROM pv WHERE id < 1190 UNION ALL SELECT id, (id - 1190) * 97 FROM pv WHERE id >= 1190 AND id < 1200 UNION ALL SELECT (id - 1200) * 53, id FROM pv WHERE id >= 1200;
+
+statement ok
+CREATE INDEX pe_rev ON pe USING CSR (src, dst) WITH (reverse = true);
+
+# 1200 distinct sources with one destination each: every 50th pair a source with itself, every 7th pair ends in a
+# vertex nothing reaches, every 11th in a vertex that is only reached; the sources include the ten that reach nothing
+statement ok
+CREATE TABLE pairs AS SELECT range AS k, (range * 13) % 1210 AS src, CASE WHEN range % 50 = 7 THEN (range * 13) % 1210 WHEN range % 7 = 3 THEN 1190 + range % 10 WHEN range % 11 = 5 THEN 1200 + range % 10 ELSE (range * 37 + 5) % 1190 END AS dst FROM range(1200);
+
+statement ok
+CREATE TABLE expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs;
+
+query I
+SELECT s LIKE '%few_sources_shape=pairs%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# Both kinds of answer are in the data
+query III
+SELECT count(*), count(len) > 600, count(*) - count(len) > 100 FROM expected;
+----
+1200	true	true
+
+# The per-source kernel agrees with the lanes
+statement ok
+SET experimental_path_finding_operator_few_sources_limit = 1000000;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+statement ok
+RESET experimental_path_finding_operator_few_sources_limit;
+
+statement ok
+SET experimental_path_finding_operator_both_ends_lanes = true;
+
+# ---- 1200 pairs: five waves from both ends
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_group_kernel=both_ends_lanes%' AND s LIKE '%both_ends_waves=5;%' AND s NOT LIKE '%shape_probe%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# ---- Every source count on the lanes: 2 pairs, 300 pairs (two waves, the second partly filled)
+statement ok
+SET experimental_path_finding_operator_few_sources_limit_pairs = 0;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 300) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_group_kernel=both_ends_lanes%' AND s LIKE '%both_ends_waves=2;%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k IN (3, 12)) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+# ---- One pair of working sets at a time (a working-set cap below two pairs): the waves run one after another
+statement ok
+SET experimental_path_finding_operator_max_concurrent_batches = 1;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+statement ok
+RESET experimental_path_finding_operator_max_concurrent_batches;
+
+# ---- Every level by the pass over all vertices (no sparse levels) and every level sparse: the same lengths
+statement ok
+SET experimental_path_finding_operator_sparse_level_divisor = 0;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+statement ok
+SET experimental_path_finding_operator_sparse_level_divisor = 1;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+statement ok
+RESET experimental_path_finding_operator_sparse_level_divisor;
+
+statement ok
+SET experimental_path_finding_operator_sparse_check = false;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0

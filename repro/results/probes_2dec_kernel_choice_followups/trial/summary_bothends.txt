@@ -1,0 +1,50 @@
+== sf10
+    pairs  fixed rule s  per source s   both_ends_lanes s   against the fixed rule   against per source   peak RSS MiB: fixed rule / per source / both_ends_lanes
+     1024      0.0180        0.0280        0.0230             1.28x slower         1.22x faster        144 /     115 /     144
+     2048      0.0260        0.0530        0.0330             1.27x slower         1.61x faster        195 /     115 /     291
+     4096      0.0440        0.1070        0.0530             1.20x slower         2.02x faster        297 /     118 /     489
+    16384      0.1020        0.3960        0.1250             1.23x slower         3.17x faster        526 /     157 /     915
+    65536      0.2860        1.8250        0.2910             1.02x slower         6.27x faster        625 /     346 /     624
+== sf100
+    pairs  fixed rule s  per source s   both_ends_lanes s   against the fixed rule   against per source   peak RSS MiB: fixed rule / per source / both_ends_lanes
+     1024      0.0820        0.2240        0.1280             1.56x slower         1.75x faster        665 /     558 /    1000
+     2048      0.1000        0.4160        0.1770             1.77x slower         2.35x faster       1004 /     560 /    1679
+     4096      0.1640        0.8090        0.2910             1.77x slower         2.78x faster       1683 /     559 /    2775
+    16384      0.5850        3.1960        0.9490             1.62x slower         3.37x faster       2841 /     559 /    4575
+    65536      2.1180       12.1820        2.7830             1.31x slower         4.38x faster       3161 /     616 /    4970
+== sf300
+    pairs  fixed rule s  per source s   both_ends_lanes s   against the fixed rule   against per source   peak RSS MiB: fixed rule / per source / both_ends_lanes
+     1024      0.1370        0.9090        0.2600             1.90x slower         3.50x faster       1699 /    1576 /    2546
+     2048      0.2330        1.7640        0.4290             1.84x slower         4.11x faster       2547 /    1576 /    3618
+     4096      0.4930        3.4840        1.0890             2.21x slower         3.20x faster       3626 /    1576 /    5232
+    16384      1.8330       13.5920        2.9570             1.61x slower         4.60x faster       5666 /    1578 /    9236
+    65536      6.2170       53.2790        8.6870             1.40x slower         6.13x faster       6038 /    1578 /   10613
+== cit-Patents
+    pairs  fixed rule s  per source s   both_ends_lanes s   against the fixed rule   against per source   peak RSS MiB: fixed rule / per source / both_ends_lanes
+     1024      0.2160        0.0180        0.3920             1.81x slower        21.78x slower       1869 /     855 /    3255
+     2048      0.4010        0.0270        0.7150             1.78x slower        26.48x slower       3264 /     860 /    6034
+     4096      0.7330        0.0470        1.3540             1.85x slower        28.81x slower       6042 /     860 /   11583
+    16384      1.4640        0.2020        2.7430             1.87x slower        13.58x slower      11631 /     857 /   22711
+    65536      2.2680        0.6670        4.1360             1.82x slower         6.20x slower      11860 /    1194 /   22941
+== datagen-8_4-fb (fixed rule from the first run)
+    pairs  fixed rule s  per source s   both_ends_lanes s   against the fixed rule   against per source   peak RSS MiB: fixed rule / per source / both_ends_lanes
+     1024      0.9350        0.0410        0.8820             1.06x faster        21.51x slower      15391 /   15391 /   15392
+     2048      1.9120        0.0680        1.6940             1.13x faster        24.91x slower      15391 /   15392 /   15391
+     4096      3.7690        0.1230        3.0490             1.24x faster        24.79x slower      15392 /   15391 /   19443
+    16384     14.1470        0.4850        9.1070             1.55x faster        18.78x slower      19862 /   15392 /   31978
+    65536     52.3720        1.6960       25.1580             2.08x faster        14.83x slower      22681 /   15395 /   36684
+== graph500-24 (fixed rule from the first run)
+    pairs  fixed rule s  per source s   both_ends_lanes s   against the fixed rule   against per source   peak RSS MiB: fixed rule / per source / both_ends_lanes
+     1024      3.1740        0.0380        2.2330             1.42x faster        58.76x slower      17277 /   17278 /   17278
+     2048      5.9770        0.0600        5.7990             1.03x faster        96.65x slower      17278 /   17279 /   22278
+     4096     11.4800        0.1070        9.9200             1.16x faster        92.71x slower      22276 /   17278 /   33957
+    16384     41.0260        0.4210       23.6110             1.74x faster        56.08x slower      35493 /   17345 /   35874
+    65536    153.6910        1.5100       83.1520             1.85x faster        55.07x slower      39510 /   17280 /   43544
+== osm-oberbayern
+    pairs  fixed rule s  per source s   both_ends_lanes s   against the fixed rule   against per source   peak RSS MiB: fixed rule / per source / both_ends_lanes
+     1024      0.4640        0.5120        1.7920             3.86x slower         3.50x slower        108 /     108 /     834
+     2048      0.8690        0.9840        2.6670             3.07x slower         2.71x slower        112 /     112 /    1572
+     4096      1.8420        1.9920        5.1510             2.80x slower         2.59x slower        119 /     117 /    2768
+    16384      8.3210        8.7350       16.1470             1.94x slower         1.85x slower        165 /     161 /    3150
+    65536     37.8060       36.7070       56.5720             1.50x slower         1.54x slower        312 /     308 /    4903
+points with different answers: 0
