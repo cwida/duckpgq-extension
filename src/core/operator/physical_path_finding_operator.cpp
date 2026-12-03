@@ -1723,6 +1723,409 @@ vector<shared_ptr<Event>> CreatePathFindingBatchEvents(PathFindingGlobalSinkStat
 //! when its current one ends, so at most `in_flight` searches hold their per-vertex arrays, chosen so that the
 //! arrays fit the working-set cap (at least one search, at most one per thread); the threads are divided
 //! over the searches in flight (SourceGroupedIterativeLengthState::concurrent_groups).
+class BothEndsLaneWave;
+
+//! One side of a wave of lanes searched from both ends: an ordinary lane wave (sparse and dense levels, sparse check)
+//! whose lane i starts at starts[i], the source of pair i on the forward side and its destination on the other.
+//! What a lane looks for is not a destination list but the other side's reached set: after every level the wave
+//! compares what this side newly reached with what the other side has seen (BothEndsLaneWave::AfterLevel).
+class BothEndsSideState : public IterativeLengthState {
+public:
+	BothEndsSideState(vector<int64_t> starts_p, std::vector<shared_ptr<LocalCSR>> &local_csrs_p, idx_t num_threads_p,
+	                  ClientContext &context_p, int64_t vsize_p, const PathFindingSettings &settings,
+	                  BothEndsLaneWave &wave_p)
+	    : IterativeLengthState(MakeBatch(starts_p, context_p), local_csrs_p, num_threads_p, context_p, vsize_p,
+	                           settings),
+	      starts(std::move(starts_p)), wave(wave_p) {
+		SetTimingLabel("bfs_both_ends_side");
+	}
+
+	void AssignLanes() override {
+		seen_mask.set();
+		active = 0;
+		for (idx_t lane = 0; lane < LANE_LIMIT; lane++) {
+			lane_to_num[lane] = -1;
+			lane_active[lane] = false;
+		}
+		for (idx_t lane = 0; lane < starts.size() && lane < LANE_LIMIT; lane++) {
+			if (starts[lane] < 0) {
+				continue; // a pair that needs no search
+			}
+			lane_to_num[lane] = NumericCast<int64_t>(lane);
+			lane_active[lane] = true;
+			active++;
+			seen_mask[lane] = false;
+		}
+		started_searches = pairs->size();
+	}
+
+	void MarkLaneSources() override {
+		for (idx_t lane = 0; lane < starts.size() && lane < LANE_LIMIT; lane++) {
+			if (!lane_active[lane]) {
+				continue;
+			}
+			auto start = starts[lane];
+			visit1[start][lane] = true;
+			// The other side meets this one at its start vertex as well
+			seen[start][lane] = true;
+			if (active_bitmap) {
+				active_bitmap[start >> 6] |= uint64_t(1) << (start & 63);
+			}
+		}
+	}
+
+	void DetectReached() override;
+
+	void MarkUnreachable() override {
+	}
+
+	bool HasNextWave() override {
+		return false;
+	}
+
+	//! A lane is done on both sides (met, or one side has nothing new for it)
+	void StopLane(idx_t lane) {
+		if (lane_active[lane]) {
+			lane_active[lane] = false;
+			lane_to_num[lane] = -1;
+			active--;
+		}
+	}
+
+	//! Calls fn(vertex, lanes) for every vertex of the frontier the last check phase produced: next[v] holds the
+	//! active lanes that newly reached v. Serial, between the phases.
+	template <class FN>
+	void ForEachNewVertex(FN &&fn) {
+		auto next = iter & 1 ? visit2 : visit1;
+		if (frontier_lists_valid) {
+			for (auto &list : task_frontier) {
+				for (auto vertex : list) {
+					fn(vertex, next[vertex]);
+				}
+			}
+			return;
+		}
+		auto vertices = NumericCast<idx_t>(v_size);
+		if (active_bitmap && use_frontier_bitmap) {
+			auto words = (vertices + 63) / 64;
+			for (idx_t word_idx = 0; word_idx < words; word_idx++) {
+				auto word = active_bitmap[word_idx];
+				while (word) {
+					auto vertex = word_idx * 64 + NumericCast<idx_t>(__builtin_ctzll(word));
+					word &= word - 1;
+					if (vertex < vertices && next[vertex].any()) {
+						fn(vertex, next[vertex]);
+					}
+				}
+			}
+			return;
+		}
+		for (idx_t vertex = 0; vertex < vertices; vertex++) {
+			if (next[vertex].any()) {
+				fn(vertex, next[vertex]);
+			}
+		}
+	}
+
+	const std::bitset<LANE_LIMIT> &SeenAt(idx_t vertex) const {
+		return seen[vertex];
+	}
+	const std::bitset<LANE_LIMIT> &ActiveLanes() const {
+		return lane_active;
+	}
+	//! The wave is over: this side stops after the level it just checked
+	void EndWave() {
+		change = false;
+	}
+
+	//! Vertices of the frontier this side expands next
+	idx_t frontier_size = 0;
+
+private:
+	static shared_ptr<PathFindingBatch> MakeBatch(const vector<int64_t> &starts, ClientContext &context) {
+		auto chunk = make_shared_ptr<DataChunk>();
+		chunk->Initialize(context, {LogicalType::BIGINT, LogicalType::BIGINT});
+		auto src = FlatVector::GetDataMutable<int64_t>(chunk->data[0]);
+		auto dst = FlatVector::GetDataMutable<int64_t>(chunk->data[1]);
+		for (idx_t i = 0; i < starts.size(); i++) {
+			src[i] = starts[i];
+			dst[i] = starts[i];
+		}
+		chunk->SetCardinality(starts.size());
+		return make_shared_ptr<PathFindingBatch>(chunk, chunk, 0);
+	}
+
+	vector<int64_t> starts;
+	BothEndsLaneWave &wave;
+};
+
+//! A wave of up to LANE_LIMIT pairs searched from both ends on the lane kernel (experiment of 3 Dec,
+//! experimental_path_finding_operator_both_ends_lanes). Lane i of the forward side starts at the source of pair i,
+//! lane i of the backward side at its destination, over the other direction of the graph. One level at a time, on
+//! the side whose frontier is smaller. After a level of side s, a lane whose newly reached vertices include one the
+//! other side has seen is answered: the length is the number of levels both sides have run. (A vertex reached at
+//! depth a by s and seen by the other side lies at the other side's current depth b exactly: at a smaller depth,
+//! its parent on side s would have been seen by both sides before this level and the lane answered then. So every
+//! meeting of a level has length a + b, the levels run, and no shorter path was missed.) A lane for which the level
+//! reached nothing new has no path. One-directional lanes run to the destination's depth and sweep most of a dense
+//! graph two or three times per wave; from both ends the last, largest level of either side is not run.
+//! Two working sets (2 x 96 B per vertex at 256 lanes) per running wave.
+class BothEndsLaneWave : public PhasedKernel {
+public:
+	BothEndsLaneWave(vector<shared_ptr<SourceGroupedIterativeLengthState>> groups_p, SearchGraphSide forward_side_p,
+	                 SearchGraphSide backward_side_p, idx_t num_threads_p, ClientContext &context_p, int64_t v_size_p,
+	                 const PathFindingSettings &settings_p, idx_t max_depth_p)
+	    : groups(std::move(groups_p)), forward_side(std::move(forward_side_p)),
+	      backward_side(std::move(backward_side_p)), num_threads(num_threads_p), context(context_p),
+	      v_size(v_size_p), settings(settings_p), max_depth(max_depth_p) {
+	}
+
+	//! Workers of each side's phases, and the working sets of an earlier wave to reuse (set before Start)
+	idx_t workers = 0;
+	shared_ptr<BFSWorkingSet> forward_set;
+	shared_ptr<BFSWorkingSet> backward_set;
+
+	bool Start() override {
+		vector<int64_t> sources(groups.size(), -1);
+		vector<int64_t> destinations(groups.size(), -1);
+		targets.assign(groups.size(), 0);
+		idx_t searching = 0;
+		for (idx_t lane = 0; lane < groups.size(); lane++) {
+			auto &group = *groups[lane];
+			group.DeduplicatePendingTargets();
+			auto &pending = group.PendingTargets();
+			if (pending.size() != 1 || group.source < 0 || group.source >= v_size) {
+				// No destination in the graph, or a source outside it: nothing to find (Distance() answers -1)
+				continue;
+			}
+			targets[lane] = pending[0];
+			if (NumericCast<int64_t>(pending[0]) == group.source) {
+				group.SetTargetDistance(pending[0], 0);
+				continue;
+			}
+			sources[lane] = group.source;
+			destinations[lane] = NumericCast<int64_t>(pending[0]);
+			searching++;
+		}
+		if (searching == 0) {
+			return false;
+		}
+		forward = MakeSide(std::move(sources), forward_side, forward_set);
+		backward = MakeSide(std::move(destinations), backward_side, backward_set);
+		if (!forward->Start() || !backward->Start()) {
+			return false;
+		}
+		forward->frontier_size = searching;
+		backward->frontier_size = searching;
+		preparing = true;
+		return true;
+	}
+
+	idx_t WorkerCount() const override {
+		if (preparing) {
+			return std::max(forward->WorkerCount(), backward->WorkerCount());
+		}
+		return current->WorkerCount();
+	}
+
+	void RunPhase(idx_t worker_id) override {
+		if (!preparing) {
+			current->RunPhase(worker_id);
+			return;
+		}
+		if (worker_id < forward->WorkerCount()) {
+			forward->RunPhase(worker_id);
+		}
+		if (worker_id < backward->WorkerCount()) {
+			backward->RunPhase(worker_id);
+		}
+	}
+
+	bool AdvancePhase() override {
+		if (preparing) {
+			// Both sides leave their PREPARE phase with the first level ready to explore
+			forward->AdvancePhase();
+			backward->AdvancePhase();
+			preparing = false;
+			current = forward.get();
+			checking = false;
+			return true;
+		}
+		if (!current->AdvancePhase()) {
+			return false; // AfterLevel ended the wave, or the side reached nothing new for any lane
+		}
+		if (!checking) {
+			checking = true; // the level's check phase follows on the same side
+			return true;
+		}
+		checking = false;
+		current = backward->frontier_size < forward->frontier_size ? backward.get() : forward.get();
+		return true;
+	}
+
+	void Finished() override {
+		if (forward) {
+			forward->Finished();
+		}
+		if (backward) {
+			backward->Finished();
+		}
+		for (auto &group : groups) {
+			group->SealTargetDistances();
+		}
+		if (levels_run > 0) {
+			levels_total.fetch_add(levels_run, std::memory_order_relaxed);
+		}
+	}
+
+	//! Called by a side after the check phase of its level (serial)
+	void AfterLevel(BothEndsSideState &side) {
+		auto &other = &side == forward.get() ? *backward : *forward;
+		levels_run++;
+		std::bitset<LANE_LIMIT> alive;
+		std::bitset<LANE_LIMIT> met;
+		idx_t frontier = 0;
+		side.ForEachNewVertex([&](idx_t vertex, const std::bitset<LANE_LIMIT> &lanes) {
+			frontier++;
+			alive |= lanes;
+			met |= lanes & other.SeenAt(vertex);
+		});
+		side.frontier_size = frontier;
+		auto active_lanes = side.ActiveLanes();
+		bool bound = max_depth > 0 && levels_run >= max_depth;
+		for (idx_t lane = 0; lane < groups.size(); lane++) {
+			if (!active_lanes[lane]) {
+				continue;
+			}
+			if (met[lane]) {
+				groups[lane]->SetTargetDistance(targets[lane], NumericCast<int64_t>(levels_run));
+			} else if (alive[lane] && !bound) {
+				continue;
+			}
+			// Answered, exhausted on this side (no path), or the depth bound is reached
+			forward->StopLane(lane);
+			backward->StopLane(lane);
+		}
+		if (side.ActiveLanes().none()) {
+			side.EndWave();
+		}
+	}
+
+	//! Levels of every wave of the process's last queries (the strategy reports the query's sum)
+	static std::atomic<idx_t> levels_total;
+
+private:
+	unique_ptr<BothEndsSideState> MakeSide(vector<int64_t> starts, SearchGraphSide &graph,
+	                                       shared_ptr<BFSWorkingSet> &set) {
+		auto side = make_uniq<BothEndsSideState>(std::move(starts), graph.csrs, num_threads, context, v_size, settings,
+		                                         *this);
+		side->delta_csrs = graph.delta_csrs;
+		side->suppressed = graph.suppressed;
+		if (workers > 0) {
+			side->SetWorkerCount(workers);
+		}
+		if (set) {
+			side->AttachWorkingSet(set);
+		}
+		return side;
+	}
+
+	vector<shared_ptr<SourceGroupedIterativeLengthState>> groups;
+	SearchGraphSide forward_side;
+	SearchGraphSide backward_side;
+	idx_t num_threads;
+	ClientContext &context;
+	int64_t v_size;
+	const PathFindingSettings &settings;
+	idx_t max_depth;
+	vector<uint32_t> targets;
+	unique_ptr<BothEndsSideState> forward;
+	unique_ptr<BothEndsSideState> backward;
+	BothEndsSideState *current = nullptr;
+	bool preparing = false;
+	bool checking = false;
+	idx_t levels_run = 0;
+};
+
+std::atomic<idx_t> BothEndsLaneWave::levels_total {0};
+
+void BothEndsSideState::DetectReached() {
+	wave.AfterLevel(*this);
+	iter++;
+}
+
+//! The waves of a both-ends query, claimed one at a time by the round kernels
+struct BothEndsWaveQueue {
+	vector<shared_ptr<BothEndsLaneWave>> waves;
+	atomic<idx_t> next {0};
+	idx_t workers = 1;
+	ClientContext *context = nullptr;
+	idx_t v_size = 0;
+	shared_ptr<BothEndsLaneWave> Claim() {
+		auto idx = next.fetch_add(1);
+		return idx < waves.size() ? waves[idx] : nullptr;
+	}
+};
+
+//! Runs the waves of a both-ends query one after another on one pair of working sets: as many of these kernels run
+//! side by side as pairs of working sets fit the working-set cap, at most one per thread
+class BothEndsRoundKernel : public PhasedKernel {
+public:
+	explicit BothEndsRoundKernel(shared_ptr<BothEndsWaveQueue> queue_p) : queue(std::move(queue_p)) {
+	}
+
+	bool Start() override {
+		forward_set = make_shared_ptr<BFSWorkingSet>(*queue->context, queue->v_size);
+		backward_set = make_shared_ptr<BFSWorkingSet>(*queue->context, queue->v_size);
+		return StartNextWave();
+	}
+	idx_t WorkerCount() const override {
+		return current ? current->WorkerCount() : 1;
+	}
+	void RunPhase(idx_t worker_id) override {
+		current->RunPhase(worker_id);
+	}
+	bool AdvancePhase() override {
+		if (current->AdvancePhase()) {
+			return true;
+		}
+		current->Finished();
+		current.reset();
+		return StartNextWave();
+	}
+	void Finished() override {
+		if (current) {
+			current->Finished();
+			current.reset();
+		}
+		forward_set.reset();
+		backward_set.reset();
+	}
+
+private:
+	bool StartNextWave() {
+		while (true) {
+			current = queue->Claim();
+			if (!current) {
+				return false;
+			}
+			current->workers = queue->workers;
+			current->forward_set = forward_set;
+			current->backward_set = backward_set;
+			if (current->Start()) {
+				return true;
+			}
+			current->Finished();
+			current.reset();
+		}
+	}
+
+	shared_ptr<BothEndsWaveQueue> queue;
+	shared_ptr<BothEndsLaneWave> current;
+	shared_ptr<BFSWorkingSet> forward_set;
+	shared_ptr<BFSWorkingSet> backward_set;
+};
+
 struct SourceSearchQueue {
 	explicit SourceSearchQueue(vector<shared_ptr<SourceGroupedIterativeLengthState>> searches_p)
 	    : searches(std::move(searches_p)) {
@@ -1833,15 +2236,19 @@ public:
 		}
 		bool lane_waves = lane_kernel && group_count > 1 &&
 		                  (few_sources_limit <= 0 || group_count > NumericCast<idx_t>(few_sources_limit));
+		// Lanes from both ends (experiment): the pairs shape on the lanes runs BothEndsLaneWave
+		bool both_ends = lane_waves && string(limit_shape) == "pairs" && GetPathFindingBothEndsLanes(context) &&
+		                 gstate.mode == PathFindingOperatorMode::ITERATIVE_LENGTH;
 		// Pairs trial (experiment): the query's own searches decide, see SchedulePairsTrial; every group is built
 		// as a lane and the groups that run per source leave lane mode
-		bool pairs_trial = lane_waves && string(limit_shape) == "pairs" && GetPathFindingPairsTrial(context) &&
-		                   group_count >= PairsTrialSample() + 2 * LANE_LIMIT;
-		if (lane_waves && !pairs_trial) {
+		bool pairs_trial = lane_waves && !both_ends && string(limit_shape) == "pairs" &&
+		                   GetPathFindingPairsTrial(context) && group_count >= PairsTrialSample() + 2 * LANE_LIMIT;
+		if (lane_waves && !pairs_trial && !both_ends) {
 			lane_waves = !ProbeDeepGraph(partition_csrs);
 		}
 		RecordStrategy(context, "source_group_kernel",
-		               pairs_trial ? "pairs_trial" : (lane_waves ? "lane_waves" : "per_source"));
+		               both_ends ? "both_ends_lanes"
+		                         : (pairs_trial ? "pairs_trial" : (lane_waves ? "lane_waves" : "per_source")));
 		if (reach) {
 			// The materialized reach result is bounded by memory_limit minus the working-set cap (ReachResultBudget)
 			gstate.reach_budget = make_shared_ptr<ReachResultBudget>(gstate.settings.reach_result_cap);
@@ -1926,6 +2333,11 @@ public:
 			SchedulePairsTrial(std::move(ordered_groups));
 			return;
 		}
+		if (both_ends) {
+			ScheduleBothEndsWaves(ordered_groups, batch_events);
+			ScheduleBatchEvents(std::move(batch_events));
+			return;
+		}
 		if (!lane_waves) {
 			EnableBidirectionalSearches(gstate.source_group_states, "");
 			ScheduleSourceSearches(gstate.source_group_states, batch_events, "");
@@ -1997,6 +2409,47 @@ private:
 			for (auto &wave : waves) {
 				batch_events.push_back(make_shared_ptr<PhasedKernelEvent>(wave, *pipeline, op));
 			}
+		}
+	}
+
+	//! The other direction of the graph, as the per-source kernel's search from both ends takes it
+	SearchGraphSide OppositeSide() const {
+		auto &csr_state = *gstate.local_csr_state;
+		if (gstate.search_orientation == PathFindingSearchOrientation::REVERSE) {
+			return {csr_state.partition_csrs, csr_state.partition_delta_csrs, csr_state.partition_suppressed};
+		}
+		return {csr_state.reverse_partition_csrs, csr_state.reverse_partition_delta_csrs,
+		        csr_state.reverse_partition_suppressed};
+	}
+
+	//! Events for the lanes from both ends: the groups, in the order given, in waves of LANE_LIMIT pairs; as many
+	//! waves side by side as pairs of working sets fit the working-set cap
+	void ScheduleBothEndsWaves(const vector<shared_ptr<SourceGroupedIterativeLengthState>> &ordered_groups,
+	                           vector<shared_ptr<Event>> &batch_events) const {
+		auto queue = make_shared_ptr<BothEndsWaveQueue>();
+		SearchGraphSide forward_side {SearchPartitionCSRs(), SearchDeltaCSRs(gstate), SearchSuppressed(gstate)};
+		auto backward_side = OppositeSide();
+		for (idx_t begin = 0; begin < ordered_groups.size(); begin += LANE_LIMIT) {
+			auto end = std::min<idx_t>(ordered_groups.size(), begin + LANE_LIMIT);
+			vector<shared_ptr<SourceGroupedIterativeLengthState>> wave_groups(ordered_groups.begin() + begin,
+			                                                                  ordered_groups.begin() + end);
+			queue->waves.push_back(make_shared_ptr<BothEndsLaneWave>(
+			    std::move(wave_groups), forward_side, backward_side, gstate.num_threads, context,
+			    GetPathFindingVSize(gstate), gstate.settings, gstate.max_depth));
+		}
+		auto threads = std::max<idx_t>(1, gstate.num_threads);
+		auto bytes_per_wave = 2.0 * static_cast<double>(BFSWorkingSet::BytesFor(GetPathFindingVSize(gstate)));
+		auto in_flight = gstate.settings.CappedCount(bytes_per_wave, std::min<idx_t>(threads, queue->waves.size()));
+		queue->workers = (threads + in_flight - 1) / in_flight;
+		queue->context = &context;
+		queue->v_size = NumericCast<idx_t>(GetPathFindingVSize(gstate));
+		RecordStrategy(context, "both_ends_waves", std::to_string(queue->waves.size()));
+		RecordStrategy(context, "both_ends_in_flight", std::to_string(in_flight));
+		RecordStrategy(context, "both_ends_workers", std::to_string(queue->workers));
+		RecordStrategy(context, "both_ends_wave_mb", std::to_string(static_cast<idx_t>(bytes_per_wave / (1024 * 1024))));
+		for (idx_t i = 0; i < in_flight; i++) {
+			batch_events.push_back(
+			    make_shared_ptr<PhasedKernelEvent>(make_shared_ptr<BothEndsRoundKernel>(queue), *pipeline, op));
 		}
 	}
 

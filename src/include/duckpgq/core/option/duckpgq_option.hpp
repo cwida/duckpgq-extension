@@ -42,6 +42,7 @@ bool GetPathFindingBidirectionalPair(ClientContext &context);
 int32_t GetPathFindingSparseFrontierDivisor(ClientContext &context);
 int32_t GetPathFindingFewSourcesLimit(ClientContext &context);
 int32_t GetPathFindingFewSourcesLimitPairs(ClientContext &context);
+bool GetPathFindingBothEndsLanes(ClientContext &context);
 bool GetPathFindingPairsTrial(ClientContext &context);
 int32_t GetPathFindingPairsTrialSample(ClientContext &context);
 int32_t GetPathFindingPairsTrialMarginPercent(ClientContext &context);
