@@ -190,6 +190,57 @@ wave count x graph size against pair count x search size, and which is smaller d
 A choice between them is therefore part of the design; what can be asked of it is that it rest on those two
 quantities and not on thresholds read from these seven graphs.
 
+Fourth part (3 Dec): the pairs cost rule, and graphs nothing was set on
+----------------------------------------------------------------------
+From the third part: per source costs pairs x what a search reads, the lanes cost waves x the graph. The rule
+(experimental_path_finding_operator_pairs_cost_rule, default false; settings pairs_cost_sample 32 and
+pairs_cost_ratio_percent 100; test pairs_cost_rule.test; configuration pairs_cost_rule) for a pairs query above the
+pairs limit: a sample of 32 groups spread over the sources runs per source, results kept; every search counts what
+it read (edges relaxed, row lookups, rows tested by a sweep: BidirectionalPairSearch::Work) and its levels. For one
+wave's worth of pairs,
+    per source = 256 x mean work            lanes = (edges + vertices) x min(mean levels, 256) x ratio
+and the remaining groups run on the cheaper kernel. No wave is run to decide, no clock is read. The ratio was set
+to 1 before any measurement and has not been changed.
+
+R = per source / lanes at ratio 1 (the rule runs the lanes when R > 1), and T = measured time per source / lanes.
+
+The seven graphs of the earlier parts (trial/summary_cost_known.txt, tools/cost_quantities.py): 13 points.
+  per source faster (T 0.01 to 0.44)   R 0.0008 to 0.0028 on graph500-24, datagen-8_4-fb, cit-Patents; 0.64 to
+                                       0.68 on OSM Oberbayern (275 levels per search)
+  lanes faster (T 2.0 to 8.8)          R 3.5 to 6.2 on SF10, SF100, SF300
+  The rule chose the faster kernel on all 13.
+
+Graphs no limit, probe or constant was set on (heldout/summary.txt, tools/run_heldout.sh: index created, then the
+fixed rule, the per-source kernel and the lanes at every count, and the rule; 1024, 4096, 16,384, 65,536 pairs).
+                    R                 rule         per source against the lanes      rule against the faster kernel
+  wiki-Talk         0.007 to 0.013    per source   6.7 to 16.7 times faster          1.06 to 1.28 times slower
+  kgs               0.002 to 0.003    per source   12.8 to 16.1 times faster         1.09 to 1.14 times slower
+  dota-league       0.002             per source   4.9 to 6.7 times faster           level to 1.12 times slower
+  datagen-7_7-zf    0.029 to 0.036    per source   8.4 to 12.4 times faster          1.04 to 1.13 times slower
+  graph500-22       0.002 to 0.003    per source   23 to 39 times faster             1.04 to 1.19 times slower
+  LDBC SF30         3.7 to 4.8        lanes        2.2 to 5.1 times slower           1.02 to 1.41 times slower
+  The rule chose the faster kernel on all 23 points; the same answers in every configuration. The fixed rule (lanes
+  above 512 pairs) is wrong on the 19 points of the five Graphalytics graphs. Between the largest R where per source
+  is faster (0.68, Oberbayern) and the smallest where the lanes are (3.5, SF300) lies a factor of five, with the
+  ratio of 1 inside it.
+
+What the rule costs: the sample runs per source also where the lanes win. LDBC, rule against the lanes: SF30 1.41
+times slower at 1024 pairs (0.048 s against 0.034 s) and 1.02 at 65,536; SF100 1.35 at 2048 and 1.06 at 65,536;
+SF300 1.63 at 2048 (0.347 s against 0.213 s) and 1.09 at 65,536. Where per source wins it costs the staging: 4 to
+28% (wiki-Talk at 1024 pairs: 0.017 s against 0.016 s).
+
+Limits seen:
+  - Lanes are faster for pairs on LDBC only: 4 of 13 graphs. There a search reads 0.4 to 11 M edges, a sizeable part
+    of the graph, over 8 to 10 levels, and half the random pairs have no path; whether the pairs without a path
+    carry that cost has not been separated.
+  - The shape test is all or nothing. dota-league at 65,536 pairs has 61,170 sources, some with two destinations:
+    not the pairs shape, so the lengths limit of 8 sends it to the lanes (2.15 s) where per source takes 0.31 s.
+    The cost law holds for a few destinations per source as well; the rule does not reach them.
+  - R on Oberbayern is 0.64 to 0.68 with a measured T of 0.44: the level factor (mean levels of a search, at most
+    256) is the crudest part of the lanes' side.
+  - Not measured: other thread counts (the rule reads counts, so the choice does not change; the times do), the
+    build route, updates in the delta.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes

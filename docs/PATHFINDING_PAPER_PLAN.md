@@ -1777,3 +1777,13 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   level-synchronous wave is what costs: a wave runs every level in full, a per-source search stops at the first
   shared vertex. The kernels follow different cost laws (waves x graph size against pairs x search size), so a
   choice stays; it should rest on those two quantities. Not kept as a default; the code stays as an experiment.
+- 3 Dec, later (pairs cost rule; README of probes_2dec_kernel_choice_followups, fourth part). `pairs_cost_rule`
+  (default false): a pairs query above the pairs limit runs 32 of its groups per source, each search counting what
+  it read and its levels, and compares 256 x mean work with (edges + vertices) x min(mean levels, 256); no wave is
+  run to decide and no time is measured; the ratio between the two sides was fixed at 1 beforehand. Faster kernel
+  chosen on all 13 points of the seven known graphs and on all 23 points of six graphs nothing was set on
+  (wiki-Talk, kgs, dota-league, datagen-7_7-zf, graph500-22: per source, 5 to 39 times faster than the lanes; LDBC
+  SF30: lanes, 2.2 to 5.1 times faster). The two classes are a factor of five apart in the rule's quantity. Cost
+  where the lanes win: the sample, 1.4 to 1.6 times at 1024 to 2048 pairs on LDBC, 1.02 to 1.09 at 65,536. Lanes
+  are faster for pairs on LDBC only; the fixed rule is wrong on every other graph above 512 pairs. Open: default
+  on or not; sources with a few destinations (dota-league at 65,536 pairs falls to the lanes, 7 times slower).

@@ -473,6 +473,8 @@ public:
 		if (pair_search) {
 			// The search from both ends has one destination: its length and path are the group's results
 			auto length = pair_search->Length();
+			search_work = pair_search->Work();
+			search_levels = pair_search->Levels();
 			if (concurrent_groups <= 1) {
 				// A query of one search reports what it did: levels of both sides, vertices discovered, sweeps
 				RecordStrategy(context, "bidirectional_levels", std::to_string(pair_search->Levels()));
@@ -738,6 +740,10 @@ public:
 	SourceGroupTargets targets;
 	//! Thread time of the search, set by Finished() (the pairs trial sums it over its sample)
 	double thread_seconds = 0;
+	//! What a search from both ends read and the levels it ran (BidirectionalPairSearch::Work, Levels), set by
+	//! ExtractResults(): the sample of the pairs cost rule
+	idx_t search_work = 0;
+	idx_t search_levels = 0;
 	//! Lane mode: the destinations still to find and the distances of those found
 	bool lane_mode = false;
 	vector<uint32_t> pending_targets;
@@ -2239,16 +2245,21 @@ public:
 		// Lanes from both ends (experiment): the pairs shape on the lanes runs BothEndsLaneWave
 		bool both_ends = lane_waves && string(limit_shape) == "pairs" && GetPathFindingBothEndsLanes(context) &&
 		                 gstate.mode == PathFindingOperatorMode::ITERATIVE_LENGTH;
-		// Pairs trial (experiment): the query's own searches decide, see SchedulePairsTrial; every group is built
-		// as a lane and the groups that run per source leave lane mode
-		bool pairs_trial = lane_waves && !both_ends && string(limit_shape) == "pairs" &&
+		// Pairs cost rule (experiment): what a sample of the query's searches read decides, see
+		// SchedulePairsCostRule; every group is built as a lane and the groups that run per source leave lane mode
+		bool cost_rule = lane_waves && !both_ends && string(limit_shape) == "pairs" &&
+		                 GetPathFindingPairsCostRule(context) && group_count >= PairsCostSample() + LANE_LIMIT;
+		// Pairs trial (experiment): the query's own searches and one wave decide, see SchedulePairsTrial
+		bool pairs_trial = lane_waves && !both_ends && !cost_rule && string(limit_shape) == "pairs" &&
 		                   GetPathFindingPairsTrial(context) && group_count >= PairsTrialSample() + 2 * LANE_LIMIT;
-		if (lane_waves && !pairs_trial && !both_ends) {
+		if (lane_waves && !pairs_trial && !both_ends && !cost_rule) {
 			lane_waves = !ProbeDeepGraph(partition_csrs);
 		}
 		RecordStrategy(context, "source_group_kernel",
 		               both_ends ? "both_ends_lanes"
-		                         : (pairs_trial ? "pairs_trial" : (lane_waves ? "lane_waves" : "per_source")));
+		                         : (cost_rule ? "pairs_cost_rule"
+		                                      : (pairs_trial ? "pairs_trial"
+		                                                     : (lane_waves ? "lane_waves" : "per_source"))));
 		if (reach) {
 			// The materialized reach result is bounded by memory_limit minus the working-set cap (ReachResultBudget)
 			gstate.reach_budget = make_shared_ptr<ReachResultBudget>(gstate.settings.reach_result_cap);
@@ -2328,6 +2339,10 @@ public:
 		ordered_groups.reserve(gstate.source_group_states.size());
 		for (idx_t position = 0; position < gstate.source_group_states.size(); position++) {
 			ordered_groups.push_back(gstate.source_group_states[wave_order.empty() ? position : wave_order[position]]);
+		}
+		if (cost_rule) {
+			SchedulePairsCostRule(std::move(ordered_groups));
+			return;
 		}
 		if (pairs_trial) {
 			SchedulePairsTrial(std::move(ordered_groups));
@@ -2451,6 +2466,92 @@ private:
 			batch_events.push_back(
 			    make_shared_ptr<PhasedKernelEvent>(make_shared_ptr<BothEndsRoundKernel>(queue), *pipeline, op));
 		}
+	}
+
+	struct PairsTrial;
+
+	idx_t PairsCostSample() const {
+		return NumericCast<idx_t>(std::max<int32_t>(1, GetPathFindingPairsCostSample(context)));
+	}
+
+	//! The pairs cost rule (experimental_path_finding_operator_pairs_cost_rule). The two kernels follow different
+	//! cost laws. A per-source search from both ends stops at the first vertex its sides share: it costs what the
+	//! pair's two neighbourhoods hold, whatever the size of the graph. A wave of lanes runs every level in full
+	//! for all its lanes: it costs the graph, once for every level at which vertices are reached, whatever the
+	//! distance of the pairs. Stage 1 runs a sample of the groups per source and keeps their results; each search
+	//! counts what it read and its levels. Stage 2 compares, for one wave's worth of pairs,
+	//!     per source:  LANE_LIMIT x mean work of a search
+	//!     lanes:       (edges + vertices) x min(mean levels of a search, LANE_LIMIT) x ratio
+	//! and runs the remaining groups on the cheaper kernel. Counts only: no wave is run to decide and no clock is
+	//! read, so the choice does not depend on the threads or on the machine's load.
+	void SchedulePairsCostRule(vector<shared_ptr<SourceGroupedIterativeLengthState>> ordered_groups) {
+		auto trial = make_shared_ptr<PairsTrial>();
+		auto count = ordered_groups.size();
+		auto sample_size = PairsCostSample();
+		idx_t next_sample = 0;
+		for (idx_t position = 0; position < count; position++) {
+			if (next_sample < sample_size && position == next_sample * count / sample_size) {
+				trial->sample.push_back(std::move(ordered_groups[position]));
+				next_sample++;
+			} else {
+				trial->rest.push_back(std::move(ordered_groups[position]));
+			}
+		}
+		for (auto &group : trial->sample) {
+			group->LeaveLaneMode();
+		}
+		vector<shared_ptr<Event>> sample_events;
+		EnableBidirectionalSearches(trial->sample, "pairs_cost_sample_");
+		ScheduleSourceSearches(trial->sample, sample_events, "pairs_cost_sample_");
+		auto self = shared_from_this();
+		auto choice_stage = make_shared_ptr<PathFindingStageEvent>(
+		    *pipeline, [this, self, trial](PathFindingStageEvent &stage) { FinishPairsCostRule(trial, stage); });
+		ScheduleBatchEvents(std::move(sample_events), choice_stage);
+	}
+
+	void FinishPairsCostRule(const shared_ptr<PairsTrial> &trial, PathFindingStageEvent &stage) {
+		double work = 0;
+		double levels = 0;
+		for (auto &group : trial->sample) {
+			work += static_cast<double>(group->search_work);
+			levels += static_cast<double>(group->search_levels);
+		}
+		auto sample = static_cast<double>(trial->sample.size());
+		double edges = 0;
+		auto &partition_csrs = SearchPartitionCSRs();
+		for (auto &csr : partition_csrs) {
+			edges += static_cast<double>(csr->GetEdgeSize());
+		}
+		for (auto &delta : SearchDeltaCSRs(gstate)) {
+			if (delta) {
+				edges += static_cast<double>(delta->GetEdgeSize());
+			}
+		}
+		auto vertices = static_cast<double>(GetPathFindingVSize(gstate));
+		auto wave_levels = std::max(1.0, std::min(static_cast<double>(LANE_LIMIT), levels / sample));
+		auto per_source_work = static_cast<double>(LANE_LIMIT) * work / sample;
+		auto lane_work = (edges + vertices) * wave_levels *
+		                 static_cast<double>(GetPathFindingPairsCostRatioPercent(context)) / 100.0;
+		bool lanes = lane_work < per_source_work;
+		RecordStrategy(context, "pairs_cost_sample", std::to_string(trial->sample.size()));
+		RecordStrategy(context, "pairs_cost_sample_work", std::to_string(static_cast<idx_t>(work)));
+		RecordStrategy(context, "pairs_cost_sample_levels", std::to_string(static_cast<idx_t>(levels)));
+		RecordStrategy(context, "pairs_cost_edges", std::to_string(static_cast<idx_t>(edges)));
+		RecordStrategy(context, "pairs_cost_vertices", std::to_string(static_cast<idx_t>(vertices)));
+		RecordStrategy(context, "pairs_cost_per_source_work", std::to_string(static_cast<idx_t>(per_source_work)));
+		RecordStrategy(context, "pairs_cost_lane_work", std::to_string(static_cast<idx_t>(lane_work)));
+		RecordStrategy(context, "pairs_cost_choice", lanes ? "lane_waves" : "per_source");
+		vector<shared_ptr<Event>> batch_events;
+		if (lanes) {
+			ScheduleLaneWaves(trial->rest, batch_events, "pairs_cost_");
+		} else {
+			for (auto &group : trial->rest) {
+				group->LeaveLaneMode();
+			}
+			EnableBidirectionalSearches(trial->rest, "pairs_cost_");
+			ScheduleSourceSearches(trial->rest, batch_events, "pairs_cost_");
+		}
+		stage.ScheduleNext(std::move(batch_events));
 	}
 
 	//! What the stages of the pairs trial share
