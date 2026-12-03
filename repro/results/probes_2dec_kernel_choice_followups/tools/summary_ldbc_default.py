@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """IC13, BI19 and BI20 with the cost rule as the default (default/ldbc_sf*.csv) against the build before it
 (storage/storage_ldbc_sf*_after_*.csv, 2 Dec): sum over the parameter sets of the per-set medians, and the answers.
-Usage: summary_ldbc_default.py <probe dir>"""
+Usage: summary_ldbc_default.py <probe dir> [file prefix]"""
 import csv
 import glob
 import statistics
@@ -9,11 +9,12 @@ import sys
 from collections import defaultdict
 
 folder = sys.argv[1]
+prefix = sys.argv[2] if len(sys.argv) > 2 else ""  # "setup_": the files of the build with the setup fix
 mismatches = 0
 for sf in (100, 300):
     times, answers = defaultdict(list), defaultdict(set)
     for side, pattern in (("before", f"{folder}/storage/storage_ldbc_sf{sf}_after_ldbc_queries_*.csv"),
-                          ("default", f"{folder}/default/ldbc_sf{sf}_ldbc_queries_*.csv")):
+                          ("default", f"{folder}/default/{prefix}ldbc_sf{sf}_ldbc_queries_*.csv")):
         for path in glob.glob(pattern):
             for r in csv.DictReader(open(path)):
                 if r["status"] == "ok":

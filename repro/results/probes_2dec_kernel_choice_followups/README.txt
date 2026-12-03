@@ -315,6 +315,48 @@ Dry run of the validation steps for wiki-Talk on the desk (tools/dry_run_validat
   A per-source search sets up two bitmaps over all 2.4 M vertices for about a thousand edges read; not measured how
   much of the 666 ms that is.
 
+Seventh part (3 Dec): what a per-source search costs to set up, and other thread counts
+-----------------------------------------------------------------------------------------
+With the cost rule the per-source kernel runs the pairs on 9 of the 13 graphs, so its cost per search matters where
+it did not. Profile of 65,536 random pairs on wiki-Talk (2.4 M vertices, about a thousand edges read per search;
+perf, user call chains): the search itself (RelaxRow, ExpandVertex) 22% of the CPU time; zeroing the two seen
+bitmaps of every search 24%; copying the lists of partitions per search and per group 21%; allocator and locks
+about 12%; a third of the query's time in the kernel for fresh pages.
+
+Changes
+  - The seen bitmaps come from a pool of the query (PairSearchScratchPool): a search takes a pair, lists the
+    vertices whose bit it sets, clears those bits when it ends (the whole bitmap when it set more than an eighth of
+    the words) and hands the pair back.
+  - The two graph sides of a search (partitions with the snapshot's overlay) are one object per query, shared by
+    its searches, and the three lists a group state holds are references into the same object: no list of
+    reference-counted partitions is copied per search or per group.
+  wiki-Talk, 65,536 pairs: 0.67 s -> 0.36 s (bitmaps and the search's sides) -> 0.30 s (the groups' lists); the
+  search itself is then 60% of the CPU time.
+
+trial/summary_setup.txt (tools/compare_tags.py; the default at 32 threads on 13 graphs, 50 points, against the run
+of the fifth part; the same answers on all 50):
+  cit-Patents                               1.7 to 3.0 times faster (65,536 pairs: 0.66 s -> 0.27 s)
+  wiki-Talk, graph500-22, graph500-24       1.3 to 2.0 times faster from 4096 pairs (graph500-24, 65,536 pairs:
+                                            1.58 s -> 0.81 s; rc14 sweep 158.5 s); graph500-24 at 1024 pairs 0.036 s
+                                            -> 0.040 s
+  kgs, dota-league, datagen-7_7-zf          1.2 to 1.6 times faster
+  datagen-8_4-fb                            1.04 to 1.23 times faster (about 20,000 edges read per search)
+  SF10, SF30, SF100, SF300 (lanes)          level
+  OSM Oberbayern                            level at 65,536 pairs, 2 to 7% slower below (a search reaches a large
+                                            part of the graph; the list of bits to clear costs more than it saves)
+IC13, BI19, BI20 at SF100 and SF300 (default/summary_ldbc_setup.txt): within 3% of 2 Dec, the same answers on 30
+parameter sets. Suite: 8765 assertions in 125 test cases.
+
+Thread counts (trial/summary_threads.txt, tools/run_threads.sh, summary_threads.py): 4, 8 and 16 threads; the
+default, the fixed rule before it and the per-source kernel at every count; 1024 and 16,384 random pairs on SF100,
+SF300, graph500-22, wiki-Talk, cit-Patents. 30 points, the same answers; the default ran the pairs on the faster
+kernel on all 30, with the choices of 32 threads.
+  where per source wins   default level to 1.12 times slower than the per-source kernel; against the fixed rule up to
+                          109 times faster (graph500-22, 16,384 pairs, 4 threads: 0.34 s against 37.5 s)
+  where the lanes win     default against the lanes alone at 1024 pairs: SF100 1.05 / 1.21 / 1.35 times slower at
+                          4 / 8 / 16 threads, SF300 1.45 / 1.38 / 1.75; at 16,384 pairs 1.00 to 1.06. The lanes
+                          gain from threads, the 32 sampled searches do not.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes

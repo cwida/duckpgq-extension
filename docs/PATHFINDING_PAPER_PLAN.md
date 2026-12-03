@@ -1807,3 +1807,12 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   in the harness; third attempt passed. Preview only: Neo4j level with the index route on wiki-Talk pairs at 65,536.
   Not tagged, not started; the rule is frozen as it stands (ratio 1, sample 32) before the validation graphs are
   measured with the other systems.
+- 3 Dec, late (the per-source kernel's setup, and thread counts; README of probes_2dec_kernel_choice_followups,
+  seventh part). With the cost rule the per-source kernel runs the pairs on most graphs; on wiki-Talk only 22% of
+  its CPU time was the search, the rest zeroing two seen bitmaps per search, copying the lists of partitions per
+  search and per group, and the allocator. Now the bitmaps come from a pool and a search clears the bits it set,
+  and the graph sides are one object per query. 13 graphs, 50 points, same answers: cit-Patents 1.7 to 3.0 times
+  faster, wiki-Talk and the graph500 graphs 1.3 to 2.0 times, kgs, dota-league and datagen-7_7-zf 1.2 to 1.6
+  times, LDBC level, Oberbayern 2 to 7% slower below 65,536 pairs. graph500-24 at 65,536 pairs: 0.81 s (rc14 sweep
+  158.5 s). LDBC queries unchanged. Thread counts 4, 8, 16: the same choices as at 32 on 30 points, all on the
+  faster kernel; the sample costs 1.05 to 1.75 times on LDBC at 1024 pairs and at most 6% at 16,384.

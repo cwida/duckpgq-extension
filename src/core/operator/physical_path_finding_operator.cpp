@@ -275,10 +275,14 @@ class SourceGroupedIterativeLengthState : public PhasedKernel {
 public:
 	//! lane_mode: the group is one lane of a LaneWaveState (an MS-BFS wave of up to LANE_LIMIT source groups); it
 	//! keeps only its destination list and their distances, none of the per-vertex arrays
-	SourceGroupedIterativeLengthState(ClientContext &context_p, int64_t source_p,
-	                                  std::vector<shared_ptr<LocalCSR>> &local_csrs_p, idx_t num_threads_p,
-	                                  int64_t v_size_p, const PathFindingSettings &settings, bool lane_mode_p = false)
-	    : context(context_p), source(source_p), local_csrs(local_csrs_p), num_threads(num_threads_p), v_size(v_size_p),
+	//! graph_p: the partitions of the search direction with the snapshot's overlay, one object for all groups of the
+	//! query (a copy of the three lists per group, each entry a reference count shared by every thread building
+	//! groups, was 15% of the CPU time of 65,536 pairs on wiki-Talk; 3 Dec)
+	SourceGroupedIterativeLengthState(ClientContext &context_p, int64_t source_p, shared_ptr<SearchGraphSide> graph_p,
+	                                  idx_t num_threads_p, int64_t v_size_p, const PathFindingSettings &settings,
+	                                  bool lane_mode_p = false)
+	    : context(context_p), source(source_p), graph(std::move(graph_p)), local_csrs(graph->csrs),
+	      delta_csrs(graph->delta_csrs), suppressed(graph->suppressed), num_threads(num_threads_p), v_size(v_size_p),
 	      iter(1), change(false), lane_mode(lane_mode_p) {
 		// The per-vertex arrays are allocated in Start() and freed in Finished(), once the results of the group's
 		// pairs have been extracted (29 Oct: a many-source path query held every search's arrays from the scheduler's
@@ -303,9 +307,9 @@ public:
 		if (bidirectional) {
 			int64_t target = -1;
 			targets.ForEach([&](uint32_t value) { target = value; });
-			pair_search = make_uniq<BidirectionalPairSearch>(SearchGraphSide {local_csrs, delta_csrs, suppressed},
-			                                                 std::move(opposite_side), NumericCast<idx_t>(v_size),
-			                                                 track_parents, max_depth, sparse_frontier_divisor);
+			pair_search = make_uniq<BidirectionalPairSearch>(own_side, opposite_side, NumericCast<idx_t>(v_size),
+			                                                 track_parents, max_depth, sparse_frontier_divisor,
+			                                                 pair_scratch_pool);
 			return pair_search->Start(source, target, worker_count);
 		}
 		next_lists.assign(worker_count, {});
@@ -348,13 +352,17 @@ public:
 	//! is searched from both ends over `opposite`, the partitions of the other direction (BidirectionalPairSearch).
 	//! False when the group keeps the search from its source: several destinations, a search that must not stop at
 	//! the destination, or partitions without row lookup.
-	bool TryEnableBidirectional(const SearchGraphSide &opposite) {
+	//! own, opposite: the two directions of the graph, shared by the searches of the query and checked for row lookup
+	//! by the scheduler; pool: the seen bitmaps the query's searches pass on
+	bool TryEnableBidirectional(const shared_ptr<SearchGraphSide> &own, const shared_ptr<SearchGraphSide> &opposite,
+	                            const shared_ptr<PairSearchScratchPool> &pool) {
 		if (lane_mode || reach_mode || !target_early_termination ||
-		    remaining_targets.load(std::memory_order_relaxed) != 1 || !opposite.HasRowLookup() ||
-		    !SearchGraphSide {local_csrs, delta_csrs, suppressed}.HasRowLookup()) {
+		    remaining_targets.load(std::memory_order_relaxed) != 1) {
 			return false;
 		}
+		own_side = own;
 		opposite_side = opposite;
+		pair_scratch_pool = pool;
 		bidirectional = true;
 		return true;
 	}
@@ -726,10 +734,12 @@ public:
 
 	ClientContext &context;
 	int64_t source;
-	std::vector<shared_ptr<LocalCSR>> local_csrs;
+	//! The graph side shared by the groups of the query; the three lists below are its members
+	shared_ptr<SearchGraphSide> graph;
+	const std::vector<shared_ptr<LocalCSR>> &local_csrs;
 	//! Index snapshot overlay aligned with local_csrs (empty for a plain CSR), see BFSState
-	std::vector<shared_ptr<LocalCSR>> delta_csrs;
-	std::vector<shared_ptr<vector<uint64_t>>> suppressed;
+	const std::vector<shared_ptr<LocalCSR>> &delta_csrs;
+	const std::vector<shared_ptr<vector<uint64_t>>> &suppressed;
 	idx_t num_threads;
 	int64_t v_size;
 	vector<int64_t> distances;
@@ -755,7 +765,9 @@ public:
 	//! The group's one destination is searched from both ends (TryEnableBidirectional); the search exists from
 	//! Start() to ExtractResults() and replaces the per-vertex arrays below
 	bool bidirectional = false;
-	SearchGraphSide opposite_side;
+	shared_ptr<SearchGraphSide> own_side;
+	shared_ptr<SearchGraphSide> opposite_side;
+	shared_ptr<PairSearchScratchPool> pair_scratch_pool;
 	unique_ptr<BidirectionalPairSearch> pair_search;
 	//! REACH: the group emits every reached vertex (set by the scheduler)
 	bool reach_mode = false;
@@ -2284,13 +2296,14 @@ public:
 		// The per-group arrays (distances, seen, frontier stamps, parents) are sized by the vertex count; with
 		// many groups their allocation is spread over the threads
 		vector<shared_ptr<SourceGroupedIterativeLengthState>> states(group_count);
+		pair_own_side = make_shared_ptr<SearchGraphSide>(
+		    SearchGraphSide {partition_csrs, SearchDeltaCSRs(gstate), SearchSuppressed(gstate)});
+		auto &group_side = pair_own_side;
 		ParallelFor(group_count, gstate.num_threads, [&](idx_t begin, idx_t end, idx_t) {
 			for (idx_t group_idx = begin; group_idx < end; group_idx++) {
 				auto state = make_shared_ptr<SourceGroupedIterativeLengthState>(
-				    context, gstate.source_group_sources[group_idx], partition_csrs, gstate.num_threads,
+				    context, gstate.source_group_sources[group_idx], group_side, gstate.num_threads,
 				    GetPathFindingVSize(gstate), gstate.settings, lane_waves);
-				state->delta_csrs = SearchDeltaCSRs(gstate);
-				state->suppressed = SearchSuppressed(gstate);
 				state->max_depth = gstate.max_depth;
 				state->reach_mode = reach;
 				state->reach_budget = gstate.reach_budget;
@@ -2859,18 +2872,21 @@ private:
 		if (!gstate.settings.bidirectional_pair || gstate.mode == PathFindingOperatorMode::REACH) {
 			return;
 		}
-		auto &csr_state = *gstate.local_csr_state;
-		SearchGraphSide opposite;
-		if (gstate.search_orientation == PathFindingSearchOrientation::REVERSE) {
-			opposite = {csr_state.partition_csrs, csr_state.partition_delta_csrs, csr_state.partition_suppressed};
-		} else {
-			opposite = {csr_state.reverse_partition_csrs, csr_state.reverse_partition_delta_csrs,
-			            csr_state.reverse_partition_suppressed};
+		// One copy of each direction and one pool of seen bitmaps for all searches of the query
+		if (!pair_opposite_side) {
+			if (!pair_own_side) {
+				pair_own_side = make_shared_ptr<SearchGraphSide>(
+				    SearchGraphSide {SearchPartitionCSRs(), SearchDeltaCSRs(gstate), SearchSuppressed(gstate)});
+			}
+			pair_opposite_side = make_shared_ptr<SearchGraphSide>(OppositeSide());
+			pair_scratch_pool = make_shared_ptr<PairSearchScratchPool>();
+			pair_sides_usable = !pair_opposite_side->csrs.empty() && pair_opposite_side->HasRowLookup() &&
+			                    pair_own_side->HasRowLookup();
 		}
 		idx_t enabled = 0;
-		if (!opposite.csrs.empty()) {
+		if (pair_sides_usable) {
 			for (auto &state : searches) {
-				enabled += state->TryEnableBidirectional(opposite);
+				enabled += state->TryEnableBidirectional(pair_own_side, pair_opposite_side, pair_scratch_pool);
 			}
 		}
 		RecordStrategy(context, label + "bidirectional_searches", std::to_string(enabled));
@@ -2935,6 +2951,11 @@ private:
 	PathFindingGlobalSinkState &gstate;
 	const PhysicalPathFinding &op;
 	ClientContext &context;
+	//! What the searches from both ends of this query share (EnableBidirectionalSearches)
+	mutable shared_ptr<SearchGraphSide> pair_own_side;
+	mutable shared_ptr<SearchGraphSide> pair_opposite_side;
+	mutable shared_ptr<PairSearchScratchPool> pair_scratch_pool;
+	mutable bool pair_sides_usable = false;
 };
 
 class PathFindingScheduleEvent : public PathFindingBatchSchedulerEvent {

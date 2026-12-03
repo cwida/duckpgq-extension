@@ -4,6 +4,8 @@
 # worktree's build in one session per graph. Configurations: baseline (the rule in the code: per source to 512
 # pairs, lanes above unless the probe finds a deep graph), pairs_trial, single_source_kernel (few_sources_limit =
 # 1000000). The lanes at every count are the baseline's rows wherever its strategy says lane_waves.
+# TRIAL_CONFIGS, TRIAL_COUNTS, TRIAL_TAG, TRIAL_SET, TRIAL_THREADS (32) and TRIAL_TIMEOUT (600) vary the run for the
+# later parts (the files of a run carry its tag).
 # Usage, from the worktree root: tools/run_trial.sh [graph ...]
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,7 +24,7 @@ for graph in ${*:-sf10 sf100 sf300 cit-Patents datagen-8_4-fb graph500-24 osm-ob
     echo "$(date -u +%FT%TZ) ${TAG} ${graph} start commit=$(git rev-parse --short HEAD) extension=$(sha256sum "${EXTENSION}" | cut -c1-16) load=$(cut -d' ' -f1-3 /proc/loadavg)" >> "${LOG}"
     before=$(ls data/ldbc-pathfinding/results/*/microbench_*.csv 2>/dev/null | sort)
     # shellcheck disable=SC2086
-    DUCKPGQ_EXTENSION="${EXTENSION}" $H microbench ${target} --threads 32 --repeats 3 --timeout-s 600 --routes index \
+    DUCKPGQ_EXTENSION="${EXTENSION}" $H microbench ${target} --threads ${TRIAL_THREADS:-32} --repeats 3 --timeout-s ${TRIAL_TIMEOUT:-600} --routes index \
         --configs ${CONFIGS} --shapes random --pair-counts ${COUNTS} ${TRIAL_SET:-} \
         --notes "followups item 3, pairs trial, ${graph} ${TAG}" > "${HERE}/logs/${TAG}_${graph}.out" 2>&1
     status=$?

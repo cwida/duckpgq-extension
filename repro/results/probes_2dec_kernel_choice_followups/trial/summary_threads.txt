@@ -1,0 +1,37 @@
+== 4 threads
+  graph             pairs   default s  ran on        fixed rule s  (kernel)     per source s   default against the faster of the two
+  cit-Patents        1024      0.0100  per_source       0.3410  lane_waves      0.0100    1.00x slower
+  cit-Patents       16384      0.1040  per_source       0.6770  lane_waves      0.0950    1.09x slower
+  graph500-22        1024      0.0240  per_source       2.4700  lane_waves      0.0220    1.09x slower
+  graph500-22       16384      0.3440  per_source      37.5010  lane_waves      0.3230    1.07x slower
+  sf100              1024      0.3220  lane_waves       0.3080  lane_waves      1.7220    1.05x slower
+  sf100             16384      4.3130  lane_waves       4.2190  lane_waves     28.0620    1.02x slower
+  sf300              1024      0.9980  lane_waves       0.6870  lane_waves      7.5770    1.45x slower
+  sf300             16384      9.6050  lane_waves       9.5500  lane_waves    108.6080    1.01x slower
+  wiki-Talk          1024      0.0110  per_source       0.5180  lane_waves      0.0110    1.00x slower
+  wiki-Talk         16384      0.1290  per_source       6.3230  lane_waves      0.1370    1.06x faster
+== 8 threads
+  graph             pairs   default s  ran on        fixed rule s  (kernel)     per source s   default against the faster of the two
+  cit-Patents        1024      0.0100  per_source       0.2430  lane_waves      0.0090    1.11x slower
+  cit-Patents       16384      0.0770  per_source       0.6970  lane_waves      0.0690    1.12x slower
+  graph500-22        1024      0.0170  per_source       1.2760  lane_waves      0.0170    1.00x slower
+  graph500-22       16384      0.2080  per_source      19.4020  lane_waves      0.2090    1.00x faster
+  sf100              1024      0.1870  lane_waves       0.1540  lane_waves      0.8790    1.21x slower
+  sf100             16384      1.8720  lane_waves       1.8660  lane_waves     13.6020    1.00x slower
+  sf300              1024      0.5150  lane_waves       0.3740  lane_waves      3.5550    1.38x slower
+  sf300             16384      4.6650  lane_waves       4.6020  lane_waves     55.5070    1.01x slower
+  wiki-Talk          1024      0.0090  per_source       0.2770  lane_waves      0.0090    1.00x slower
+  wiki-Talk         16384      0.0930  per_source       3.3840  lane_waves      0.0950    1.02x faster
+== 16 threads
+  graph             pairs   default s  ran on        fixed rule s  (kernel)     per source s   default against the faster of the two
+  cit-Patents        1024      0.0100  per_source       0.2070  lane_waves      0.0100    1.00x slower
+  cit-Patents       16384      0.0670  per_source       0.9580  lane_waves      0.0650    1.03x slower
+  graph500-22        1024      0.0160  per_source       0.6390  lane_waves      0.0150    1.07x slower
+  graph500-22       16384      0.1380  per_source       9.6530  lane_waves      0.1350    1.02x slower
+  sf100              1024      0.1160  lane_waves       0.0860  lane_waves      0.4460    1.35x slower
+  sf100             16384      0.9030  lane_waves       0.8500  lane_waves      6.9470    1.06x slower
+  sf300              1024      0.3460  lane_waves       0.1980  lane_waves      1.8510    1.75x slower
+  sf300             16384      2.6460  lane_waves       2.4920  lane_waves     28.4880    1.06x slower
+  wiki-Talk          1024      0.0100  per_source       0.1540  lane_waves      0.0090    1.11x slower
+  wiki-Talk         16384      0.0790  per_source       2.0810  lane_waves      0.0720    1.10x slower
+points with both kernels measured: 30; the default ran the pairs on the slower one: 0
