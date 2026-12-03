@@ -1,0 +1,95 @@
+# name: test/sql/path_finding/pairs_cost_rule.test
+# description: the pairs cost rule (experimental_path_finding_operator_pairs_cost_rule, an experiment, off by default): a lengths query of more pairs than the pairs limit runs a sample of its source groups per source, compares what those searches read with the size of the graph, and runs the remaining groups on the cheaper kernel; the answers are those of the fixed rule whichever kernel it chooses
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET experimental_path_finding_operator = true;
+
+statement ok
+SET threads = 4;
+
+# A directed ring with chords on 0..1189; 1190..1199 only have edges into the ring, 1200..1209 only from it
+statement ok
+CREATE TABLE pv AS SELECT range AS id FROM range(1210);
+
+statement ok
+CREATE TABLE pe AS SELECT id AS src, (id + 1) % 1190 AS dst FROM pv WHERE id < 1190 UNION ALL SELECT id, (id + 13) % 1190 FROM pv WHERE id < 1190 UNION ALL SELECT id, (id + 211) % 1190 FROM pv WHERE id < 1190 UNION ALL SELECT id, (id - 1190) * 97 FROM pv WHERE id >= 1190 AND id < 1200 UNION ALL SELECT (id - 1200) * 53, id FROM pv WHERE id >= 1200;
+
+statement ok
+CREATE INDEX pe_rev ON pe USING CSR (src, dst) WITH (reverse = true);
+
+# 1200 distinct sources with one destination each; some pairs have no path, some are a source with itself
+statement ok
+CREATE TABLE pairs AS SELECT range AS k, (range * 13) % 1210 AS src, CASE WHEN range % 50 = 7 THEN (range * 13) % 1210 WHEN range % 7 = 3 THEN 1190 + range % 10 WHEN range % 11 = 5 THEN 1200 + range % 10 ELSE (range * 37 + 5) % 1190 END AS dst FROM range(1200);
+
+statement ok
+CREATE TABLE expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs;
+
+query II
+SELECT count(*), count(len) FROM expected;
+----
+1200	1024
+
+statement ok
+SET experimental_path_finding_operator_pairs_cost_rule = true;
+
+# ---- A lane wave counted as free: the rule chooses the lanes; 1168 groups remain after the sample of 32, five waves
+statement ok
+SET experimental_path_finding_operator_pairs_cost_ratio_percent = 0;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_group_kernel=pairs_cost_rule%' AND s LIKE '%pairs_cost_sample_bidirectional_searches=32;%' AND s LIKE '%pairs_cost_sample=32;%' AND s LIKE '%pairs_cost_edges=3590;%' AND s LIKE '%pairs_cost_choice=lane_waves%' AND s LIKE '%pairs_cost_lane_waves=5;%' AND s NOT LIKE '%shape_probe%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# ---- A lane wave counted a million times over: the rule chooses the per-source kernel for the other 1168 groups
+statement ok
+SET experimental_path_finding_operator_pairs_cost_ratio_percent = 100000000;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%pairs_cost_choice=per_source%' AND s LIKE '%pairs_cost_bidirectional_searches=1168;%' AND s NOT LIKE '%pairs_cost_lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# ---- The default ratio and another sample size: the same answers whichever kernel is chosen
+statement ok
+RESET experimental_path_finding_operator_pairs_cost_ratio_percent;
+
+statement ok
+SET experimental_path_finding_operator_pairs_cost_sample = 7;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%pairs_cost_sample=7;%' AND s LIKE '%pairs_cost_per_source_work=%' AND s LIKE '%pairs_cost_lane_work=%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+statement ok
+RESET experimental_path_finding_operator_pairs_cost_sample;
+
+# ---- At or below the pairs limit the per-source kernel runs as before: no sample, no rule
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 500) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_group_kernel=per_source%' AND s NOT LIKE '%pairs_cost%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true

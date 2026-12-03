@@ -136,6 +136,22 @@ const vector<DuckPGQSetting> &Settings() {
 	     "its two sides first touch. Two working sets per running wave. The deep-graph probe and the "
 	     "pairs trial are not run for such a query",
 	     LogicalType::BOOLEAN, Value(false)},
+	    {"experimental_path_finding_operator_pairs_cost_rule",
+	     "Experiment (3 Dec): a lengths query of more pairs than _few_sources_limit_pairs, every source "
+	     "group searched from both ends, chooses its kernel from two counts. A sample of its groups "
+	     "(_pairs_cost_sample, spread over the sources) runs per source; each search reports what it "
+	     "read (edges relaxed, row lookups, rows tested) and the levels it ran. The per-source kernel "
+	     "costs the mean of that per pair; a wave of 256 lanes costs the graph (edges + vertices) once "
+	     "per level a vertex is reached at, taken as the sample's mean level count (at most 256), "
+	     "times _pairs_cost_ratio_percent / 100. The remaining groups run on the cheaper kernel. No "
+	     "wave is run to decide and no time is measured. Replaces the deep-graph probe for this shape",
+	     LogicalType::BOOLEAN, Value(false)},
+	    {"experimental_path_finding_operator_pairs_cost_sample",
+	     "Source groups of the sample of _pairs_cost_rule", LogicalType::INTEGER, Value(32)},
+	    {"experimental_path_finding_operator_pairs_cost_ratio_percent",
+	     "The cost of one unit of a lane wave's work (an edge or vertex of the graph, once per level) "
+	     "against one unit of a per-source search's work, in percent (_pairs_cost_rule)",
+	     LogicalType::INTEGER, Value(100)},
 	    {"experimental_path_finding_operator_pairs_trial",
 	     "Experiment (2 Dec): a lengths query of more pairs than _few_sources_limit_pairs, every source "
 	     "group searched from both ends, chooses its kernel from what its own searches cost. A sample of groups "
@@ -421,6 +437,18 @@ int32_t GetPathFindingFewSourcesLimitPairs(ClientContext &context) {
 
 bool GetPathFindingBothEndsLanes(ClientContext &context) {
 	return GetSetting<bool>(context, "experimental_path_finding_operator_both_ends_lanes");
+}
+
+bool GetPathFindingPairsCostRule(ClientContext &context) {
+	return GetSetting<bool>(context, "experimental_path_finding_operator_pairs_cost_rule");
+}
+
+int32_t GetPathFindingPairsCostSample(ClientContext &context) {
+	return GetSetting<int32_t>(context, "experimental_path_finding_operator_pairs_cost_sample");
+}
+
+int32_t GetPathFindingPairsCostRatioPercent(ClientContext &context) {
+	return GetSetting<int32_t>(context, "experimental_path_finding_operator_pairs_cost_ratio_percent");
 }
 
 bool GetPathFindingPairsTrial(ClientContext &context) {

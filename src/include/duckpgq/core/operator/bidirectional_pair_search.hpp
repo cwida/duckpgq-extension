@@ -66,6 +66,11 @@ public:
 	idx_t Sweeps() const {
 		return sweeps;
 	}
+	//! What the search read: edges relaxed, row lookups (one per partition for every vertex expanded) and rows
+	//! tested by a sweep. A count, so it does not depend on the threads or on what else the machine runs
+	idx_t Work() const {
+		return work.load(std::memory_order_relaxed);
+	}
 
 private:
 	//! A vertex with the vertex and the packed edge it was discovered through
@@ -156,6 +161,7 @@ private:
 	uint32_t target_vertex = NO_VERTEX;
 	int64_t length = -1;
 	idx_t discovered = 0;
+	atomic<idx_t> work {0};
 };
 
 } // namespace duckdb
