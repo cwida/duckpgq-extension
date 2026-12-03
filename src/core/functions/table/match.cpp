@@ -739,26 +739,77 @@ static void PGQApplyEdgeSublabelFilters(vector<unique_ptr<PathReference>> &path_
 	}
 }
 
+// The label each variable of the MATCH is declared with. A variable that occurs more than once denotes the same
+// element (4.7.4), so an occurrence without a label takes the label of a labelled occurrence, and the labels of all
+// occurrences must belong to one table.
+static case_insensitive_map_t<string> PGQDeclaredLabels(vector<unique_ptr<PathPattern>> &path_patterns,
+                                                        CreatePropertyGraphInfo &pg_table) {
+	case_insensitive_map_t<string> declared;
+	for (auto &path_pattern : path_patterns) {
+		vector<PathElement *> elements;
+		PGQFlattenPathElements(path_pattern->path_elements, elements);
+		for (auto element : elements) {
+			if (element->anonymous || element->label.empty()) {
+				continue;
+			}
+			auto existing = declared.find(element->variable_binding);
+			if (existing == declared.end()) {
+				declared[element->variable_binding] = element->label;
+				continue;
+			}
+			auto previous = pg_table.label_map.find(existing->second);
+			auto current = pg_table.label_map.find(element->label);
+			// An unknown label is reported by the path translation.
+			if (previous != pg_table.label_map.end() && current != pg_table.label_map.end() &&
+			    !previous->second->SameTableIdentity(*current->second)) {
+				throw BinderException("Variable %s is declared with labels %s and %s, which belong to different tables",
+				                      element->variable_binding, existing->second, element->label);
+			}
+		}
+	}
+	return declared;
+}
+
+// Whether [element] got its label from another occurrence of its variable or, in the historical DuckPGQ reading
+// (a) == (a:a), from its variable name.
+static bool PGQTakeDeclaredLabel(PathElement &element, const case_insensitive_map_t<string> &declared_labels,
+                                 const CreatePropertyGraphInfo &pg_table) {
+	if (element.anonymous) {
+		return false;
+	}
+	auto declared = declared_labels.find(element.variable_binding);
+	if (declared != declared_labels.end()) {
+		element.label = declared->second;
+		return true;
+	}
+	if (PGQVariableIsLabel(element, pg_table)) {
+		element.label = element.variable_binding;
+		return true;
+	}
+	return false;
+}
+
 // Resolve element patterns without a label (10.6: the label is optional in the <element pattern filler>).
 // Every element binds to exactly one table, so a pattern that could bind to more than one is ambiguous.
 // Vertices are resolved first, because an unlabeled edge is resolved from the tables of its endpoints.
-static void PGQResolveElementLabels(PathPattern &path_pattern, CreatePropertyGraphInfo &pg_table) {
+static void PGQResolveElementLabels(PathPattern &path_pattern, CreatePropertyGraphInfo &pg_table,
+                                    const case_insensitive_map_t<string> &declared_labels) {
 	vector<PathElement *> elements;
 	PGQFlattenPathElements(path_pattern.path_elements, elements);
 	for (auto element : elements) {
 		if (element->match_type != PGQMatchType::MATCH_VERTEX || !element->label.empty()) {
 			continue;
 		}
-		element->label = PGQVariableIsLabel(*element, pg_table) ? element->variable_binding
-		                                                        : PGQResolveVertexLabel(*element, pg_table);
+		if (!PGQTakeDeclaredLabel(*element, declared_labels, pg_table)) {
+			element->label = PGQResolveVertexLabel(*element, pg_table);
+		}
 	}
 	for (idx_t i = 0; i < elements.size(); i++) {
 		auto element = elements[i];
 		if (element->match_type == PGQMatchType::MATCH_VERTEX || !element->label.empty()) {
 			continue;
 		}
-		if (PGQVariableIsLabel(*element, pg_table)) {
-			element->label = element->variable_binding;
+		if (PGQTakeDeclaredLabel(*element, declared_labels, pg_table)) {
 			continue;
 		}
 		bool between_vertices = i > 0 && i + 1 < elements.size() &&
@@ -1701,8 +1752,9 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 			PGQCountBindings(*path_reference, optional_matches.binding_counts);
 		}
 	}
+	const auto declared_labels = PGQDeclaredLabels(ref->path_patterns, *pg_table);
 	for (auto &path_pattern : ref->path_patterns) {
-		PGQResolveElementLabels(*path_pattern, *pg_table);
+		PGQResolveElementLabels(*path_pattern, *pg_table, declared_labels);
 		PGQCheckPathModeSupport(*path_pattern);
 	}
 

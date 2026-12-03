@@ -14,7 +14,7 @@ feature IDs they exercise. Each test file states the clause it is derived from.
 |---|---|
 | Default match mode (ID022) | `REPEATABLE ELEMENTS`. Vertices and edges may repeat within a match. |
 | Element identity | A graph element is a row of one vertex or edge table; `rowid` is its identity. Every element pattern therefore binds to exactly one table. |
-| Element pattern without a label | Standard: matches any element. DuckPGQ: a named element whose variable is a registered label uses that label (historical reading, `(a)` is `(a:a)`); otherwise the table is inferred when exactly one vertex table, or exactly one edge table connecting the endpoint tables in the pattern's direction, exists. Anything else is a binder error. |
+| Element pattern without a label | Standard: matches any element. DuckPGQ: an occurrence of a variable that is labelled elsewhere in the `MATCH` takes that label (4.7.4); otherwise a named element whose variable is a registered label uses that label (historical reading, `(a)` is `(a:a)`); otherwise the table is inferred when exactly one vertex table, or exactly one edge table connecting the endpoint tables in the pattern's direction, exists. Anything else is a binder error. |
 | Tie-breaking in `ANY SHORTEST` | Whichever path the breadth-first search reaches first; not stable across runs. |
 | Edge tables with a `source` equal to the `destination` table | Undirected patterns `-[e]-` match each edge in both directions. |
 
@@ -79,6 +79,7 @@ grammar, rejected by the binder with a clear error), **no**.
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
 
+- A variable declared more than once denotes the same element (4.7.4): an occurrence without a label takes the label declared elsewhere in the `MATCH`, and labels of different tables for one variable are a binder error instead of an empty result. Adds `G000_repeated_variables.test`.
 - A sublabel on an edge pattern with a `WHERE` or a quantifier, `-[w:intern WHERE ...]->` and `-[k:colleague]->{1,2}`, was ignored and matched every edge of the table. It is now part of the element-local `WHERE`, so under a quantifier it restricts the edges of the walk (G073). Adds `G073_label_name.test`.
 - Property references are checked wherever they occur, not only as a bare column in `COLUMNS`: inside functions and aggregates, in `WHERE` and in element-local `WHERE`. The error names the properties the element exports (6.5, G090; issue #198). Adds `G090_property_reference.test`.
 - Left-pointing edges under a quantifier in a path with a path variable, `p = ANY SHORTEST (a)<-[e]-*(b)`: searched along the edge direction, with the element list reversed so it reads from `a` to `b` (4.7.2). Adds `G042_edge_direction.test`.
