@@ -383,6 +383,32 @@ times below; datagen-7_7-zf ahead: 0.94 s against 1.1 s at 16,384 pairs, 3.0 s a
 graph (13 M vertices, many partitions) a per-source search looks every vertex it expands up in every partition;
 not measured how much of its time that is.
 
+Ninth part (4 Dec): the whole step list, dry
+---------------------------------------------
+tools/dry_run_full.sh: REUSE_BASELINES=1, SCALE_FACTORS=10, one repeat, 60 s timeout, on the desk; the 20 steps of
+the validation graphs (passed in the eighth part) skipped by their markers. Not a measurement. dryrun/full/.
+All 56 remaining steps ran and none failed; no step reported error rows or disagreements; 2 h 40 min, of which the
+update workloads of the other systems 66 min (FalkorDB 1913 s and 271 s, Memgraph 97 s and 996 s) and the CSR
+ablation on graph500-24 40 min. The update steps run the cost rule on an index with a delta.
+
+What it showed
+  - The ablations of the lane kernel no longer ran on the lanes. graph500-24, 2048 random pairs: every explore
+    variant 0.054 to 0.056 s and every scheduling variant 0.051 to 0.055 s (rc14: partitioned 6.14 s, flat 12.1 to
+    28.7 s), because the pairs run per source by the cost rule; their sources x all rows still separate the
+    variants (4.4 s against 5.2 to 24.8 s at 256 sources). On LDBC the variants run on the lanes with the rule's
+    sample in each. run_all.sh: the nine steps that ablate the lane kernel (explore variants and scaling,
+    scheduling, memory, partitions) pass --set pairs_cost_rule=false (LANE_ABLATION), the kernel choice they had
+    up to rc14. Checked at SF10: the scheduling variants run on lane_waves with it. The mechanism step
+    (microbench_sf*), the crossover and the kernel of the pairs stay on the default.
+  - The merged tables (tools/check_merged_tables.sh: the rc14 archive with this run's DuckPGQ rows after it,
+    dryrun/full/tables/): the pair sweeps of SF10, cit-Patents, graph500-24, datagen-8_4-fb and OSM Oberbayern pass;
+    ldbc-queries-table for SF10 exits with status 4, 8 parameter sets with different answers. Not a wrong answer:
+    the archive's rc14 rows are from the sweep machine and this run's from the desk, and the two machines generated
+    their own LDBC data and parameter sets (IC13 set 1: persons 21990232555526 and 26388279074060 there,
+    10995116277761 and 1879 here). The printer now says so when the rows of a point carry different parameters. On
+    the sweep machine the reused rows and the new ones share the data; the check runs there when the tables are
+    built.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes

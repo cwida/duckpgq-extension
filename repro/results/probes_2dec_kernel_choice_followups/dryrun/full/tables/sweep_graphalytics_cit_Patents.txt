@@ -1,0 +1,25 @@
+
+## random_pairs: median seconds per query, SFcit-Patents, 32 threads, timeout 600.0 s
+
+| system | pairs=1 | pairs=16 | pairs=128 | pairs=1024 | pairs=2048 | pairs=16384 | pairs=65536 |
+|---|---|---|---|---|---|---|---|
+| duckpgq_build | 137 ms | 193 ms | 199 ms | 303 ms | 475 ms | 1.8 s | 3.2 s |
+| duckpgq_index | 23 ms | 63 ms | 56 ms | 188 ms | 351 ms | 1.7 s | 3.3 s |
+| kuzu | 39 ms | 623 ms | 5.0 s | 39.7 s | 79.3 s |  |  |
+| reachable pairs | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+
+## multi_source: median seconds per query, SFcit-Patents, 32 threads, timeout 600.0 s
+
+| system | sources=1 | sources=16 | sources=128 | sources=1024 |
+|---|---|---|---|---|
+| kuzu | 9 ms | 69 ms | 385 ms | 3.3 s |
+| memgraph | 5 ms | 62 ms | 399 ms | 3.5 s |
+| falkordb | > 600.0 s | > 600.0 s | > 600.0 s | > 600.0 s |
+| neo4j | 33.8 s | 381.4 s | > 600.0 s | > 600.0 s |
+| neo4j_gds | 68 ms | 953 ms | 7.2 s | 59.8 s |
+| memgraph@32 | 4 ms | 46 ms | 125 ms | 514 ms |
+| falkordb@32 | > 600.0 s | > 600.0 s | > 600.0 s | > 600.0 s |
+| kuzu@32 | 7 ms | 119 ms | 303 ms | 1.6 s |
+| duckpgq_build | 145 ms | 208 ms | 232 ms | 420 ms |
+| duckpgq_index | 32 ms | 64 ms | 89 ms | 305 ms |
+| vertices reached per source | 2194 | 3125 | 2640 | 2757 |

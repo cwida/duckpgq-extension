@@ -1,0 +1,24 @@
+Ensuring graphalytics_graph500_24 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_graph500_24 in 1.87s
+Ensuring graphalytics_graph500_24 benchmark_pairs_4096 exists
+Prepared benchmark_pairs_4096 for graphalytics_graph500_24 in 2.65s
+Ensuring graphalytics_graph500_24 benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_graph500_24 in 5.62s
+Ensuring graphalytics_graph500_24 benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_graph500_24 in 17.50s
+== duckpgq_index [baseline] loaded in 0.2s (index pathfinding_benchmark_csr)
+   baseline                     random_pairs pairs=1024    sources=      repeat 1:    0.042s 1020/3493
+   baseline                     random_pairs pairs=4096    sources=      repeat 1:    0.079s 4090/13949
+   baseline                     random_pairs pairs=16384   sources=      repeat 1:    0.224s 16359/55740
+   baseline                     random_pairs pairs=65536   sources=      repeat 1:    0.826s 65448/222899
+== duckpgq_index [no_pairs_cost_rule] loaded in 0.2s (index pathfinding_benchmark_csr)
+   no_pairs_cost_rule           random_pairs pairs=1024    sources=      repeat 1:    3.043s 1020/3493
+   no_pairs_cost_rule           random_pairs pairs=4096    sources=      repeat 1:   10.917s 4090/13949
+   no_pairs_cost_rule           random_pairs pairs=16384   sources=      repeat 1:   60.000s timed_out
+== duckpgq_index [single_source_kernel] loaded in 0.2s (index pathfinding_benchmark_csr)
+   single_source_kernel         random_pairs pairs=1024    sources=      repeat 1:    0.039s 1020/3493
+   single_source_kernel         random_pairs pairs=4096    sources=      repeat 1:    0.077s 4090/13949
+   single_source_kernel         random_pairs pairs=16384   sources=      repeat 1:    0.212s 16359/55740
+   single_source_kernel         random_pairs pairs=65536   sources=      repeat 1:    0.834s 65448/222899
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_graph500_24/microbench_graphalytics_graph500_24_threads32_1796344792934990198.csv
+All 4 points agree across configurations 

@@ -1,0 +1,12 @@
+system,scale_factor,shape,pairs,sources,repeat,status,query_s,reachable_count,total_len,threads,client_threads,timeout_s,benchmark_notes,repo_commit,peak_rss_mib
+duckpgq_index,10,random_pairs,1,,1,ok,0.002000,1,4,32,1,60.0,native baselines SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,112.6
+duckpgq_index,10,random_pairs,16,,1,ok,0.005000,7,23,32,1,60.0,native baselines SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,113.3
+duckpgq_index,10,random_pairs,128,,1,ok,0.009000,62,214,32,1,60.0,native baselines SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,112.6
+duckpgq_index,10,random_pairs,1024,,1,ok,0.022000,472,1655,32,1,60.0,native baselines SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,148.5
+duckpgq_index,10,random_pairs,2048,,1,ok,0.029000,954,3333,32,1,60.0,native baselines SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,196.8
+duckpgq_index,10,random_pairs,16384,,1,ok,0.091000,7506,26570,32,1,60.0,native baselines SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,516.8
+duckpgq_index,10,random_pairs,65536,,1,ok,0.273000,29178,103926,32,1,60.0,native baselines SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,774.1
+duckpgq_index,10,multi_source,,1,1,ok,0.004000,9158,36249,32,1,60.0,native baselines SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,111.8
+duckpgq_index,10,multi_source,,16,1,ok,0.015000,385149,1380649,32,1,60.0,native baselines SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,113.0
+duckpgq_index,10,multi_source,,128,1,ok,0.027000,3328389,11948238,32,1,60.0,native baselines SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,127.3
+duckpgq_index,10,multi_source,,1024,1,ok,0.064000,26510202,94224650,32,1,60.0,native baselines SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,269.8

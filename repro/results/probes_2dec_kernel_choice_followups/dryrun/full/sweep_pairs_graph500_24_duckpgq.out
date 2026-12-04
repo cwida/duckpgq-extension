@@ -1,0 +1,43 @@
+Ensuring graphalytics_graph500_24 benchmark_pairs_1 exists
+Prepared benchmark_pairs_1 for graphalytics_graph500_24 in 1.71s
+Ensuring graphalytics_graph500_24 benchmark_pairs_16 exists
+Prepared benchmark_pairs_16 for graphalytics_graph500_24 in 1.62s
+Ensuring graphalytics_graph500_24 benchmark_pairs_128 exists
+Prepared benchmark_pairs_128 for graphalytics_graph500_24 in 1.68s
+Ensuring graphalytics_graph500_24 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_graph500_24 in 1.91s
+Ensuring graphalytics_graph500_24 benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for graphalytics_graph500_24 in 2.15s
+Ensuring graphalytics_graph500_24 benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_graph500_24 in 5.62s
+Ensuring graphalytics_graph500_24 benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_graph500_24 in 17.48s
+== Graphalytics graph500-24: 8870942 vertices, 520759040 edges, 8870942 vertices with an outgoing edge (100.0%), 8870942 with an incoming edge (100.0%); sources are sampled from the former, destinations from the latter
+== duckpgq_build: loading graphalytics_graph500_24
+   loaded in 0.1s, 520759040 edges
+   duckpgq_build  random_pairs pairs=1       sources=      repeat 1:    2.709s 1/3 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16      sources=      repeat 1:    3.763s 16/55 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=128     sources=      repeat 1:    3.953s 128/438 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=1024    sources=      repeat 1:    6.336s 1020/3493 (99.6% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=2048    sources=      repeat 1:    9.460s 2043/6991 (99.8% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16384   sources=      repeat 1:   60.000s timed_out
+   duckpgq_build  random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   duckpgq_build  multi_source pairs=        sources=1     repeat 1:    2.909s 8865133/30391967 (99.9% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=16    repeat 1:    4.401s 141842128/486112198 (99.9% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=128   repeat 1:    5.797s 1134737024/3869486690 (99.9% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=1024  repeat 1:   11.501s 9077896192/30909151351 (99.9% of the vertices reached per source)
+== duckpgq_index: loading graphalytics_graph500_24
+   loaded in 0.2s, 520759040 edges
+   duckpgq_index  random_pairs pairs=1       sources=      repeat 1:    0.003s 1/3 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16      sources=      repeat 1:    0.007s 16/55 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=128     sources=      repeat 1:    0.016s 128/438 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=1024    sources=      repeat 1:    0.040s 1020/3493 (99.6% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=2048    sources=      repeat 1:    0.057s 2043/6991 (99.8% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16384   sources=      repeat 1:    0.234s 16359/55740 (99.8% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=65536   sources=      repeat 1:    0.809s 65448/222899 (99.9% of the pairs reachable)
+   duckpgq_index  multi_source pairs=        sources=1     repeat 1:    0.341s 8865133/30391967 (99.9% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=16    repeat 1:    1.043s 141842128/486112198 (99.9% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=128   repeat 1:    2.621s 1134737024/3869486690 (99.9% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=1024  repeat 1:    9.012s 9077896192/30909151351 (99.9% of the vertices reached per source)
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_graph500_24/sweep_pairs_graphalytics_graph500_24_threads32_1796344545813123876.csv
+All 11 points agree across the systems that completed them

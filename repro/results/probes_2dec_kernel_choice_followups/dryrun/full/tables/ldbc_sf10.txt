@@ -1,0 +1,27 @@
+
+## LDBC queries (hop-count variants, undirected knows): seconds per query (median of the repeats per parameter set, mean over the sets), SF10, 32 threads, timeout 600.0 s
+
+| system | ic13 | bi19 | bi20 |
+|---|---|---|---|
+| ladybug | 23 ms | 4.7 s | 19.7 s |
+| kuzu | 6 ms | 1.6 s | 6.8 s |
+| memgraph | 422 ms | 1.5 s | 320 ms |
+| falkordb | 10 ms | 69.7 s | 10.4 s |
+| neo4j | 5 ms | 46 ms | 36 ms |
+| neo4j_gds | 39 ms | 10.1 s | 48.7 s |
+| memgraph@32 | 411 ms | 145 ms | 80 ms |
+| falkordb@32 | 10 ms | 15.4 s | 2.3 s |
+| kuzu@32 | 6 ms | 566 ms | 1.1 s |
+| duckpgq_build | 36 ms | 47 ms | 39 ms |
+| duckpgq_index | 2 ms | 11 ms | 5 ms |
+
+DISAGREEMENTS between the systems of the merged files (8 points):
+   {'scale_factor': '10', 'query': 'bi20', 'param_index': '1'} {('1263', '5057'): ['duckpgq_build', 'duckpgq_index', 'ladybug'], ('1263', '3278'): ['falkordb', 'falkordb@32', 'kuzu', 'kuzu@32', 'memgraph', 'memgraph@32', 'neo4j', 'neo4j_gds']}
+   {'scale_factor': '10', 'query': 'bi20', 'param_index': '2'} {('1262', '3872'): ['duckpgq_build', 'duckpgq_index', 'ladybug'], ('1262', '4283'): ['falkordb', 'falkordb@32', 'kuzu', 'kuzu@32', 'memgraph', 'memgraph@32', 'neo4j', 'neo4j_gds']}
+   {'scale_factor': '10', 'query': 'bi20', 'param_index': '3'} {('1232', '3821'): ['duckpgq_build', 'duckpgq_index', 'ladybug'], ('1232', '4169'): ['falkordb', 'falkordb@32', 'kuzu', 'kuzu@32', 'memgraph', 'memgraph@32', 'neo4j', 'neo4j_gds']}
+   {'scale_factor': '10', 'query': 'bi20', 'param_index': '4'} {('1213', '4514'): ['duckpgq_build', 'duckpgq_index', 'ladybug'], ('1213', '3690'): ['falkordb', 'falkordb@32', 'kuzu', 'kuzu@32', 'memgraph', 'memgraph@32', 'neo4j', 'neo4j_gds']}
+   {'scale_factor': '10', 'query': 'bi20', 'param_index': '5'} {('1216', '3553'): ['duckpgq_build', 'duckpgq_index', 'ladybug'], ('1216', '3646'): ['falkordb', 'falkordb@32', 'kuzu', 'kuzu@32', 'memgraph', 'memgraph@32', 'neo4j', 'neo4j_gds']}
+   {'scale_factor': '10', 'query': 'ic13', 'param_index': '1'} {('1', '4'): ['duckpgq_build', 'duckpgq_index', 'ladybug'], ('1', '3'): ['falkordb', 'falkordb@32', 'kuzu', 'kuzu@32', 'memgraph', 'memgraph@32', 'neo4j', 'neo4j_gds']}
+   {'scale_factor': '10', 'query': 'ic13', 'param_index': '2'} {('1', '4'): ['duckpgq_build', 'duckpgq_index', 'ladybug'], ('1', '3'): ['falkordb', 'falkordb@32', 'kuzu', 'kuzu@32', 'memgraph', 'memgraph@32', 'neo4j', 'neo4j_gds']}
+   {'scale_factor': '10', 'query': 'ic13', 'param_index': '4'} {('1', '4'): ['duckpgq_build', 'duckpgq_index', 'ladybug'], ('1', '3'): ['falkordb', 'falkordb@32', 'kuzu', 'kuzu@32', 'memgraph', 'memgraph@32', 'neo4j', 'neo4j_gds']}
+8 of these points have rows with different parameters: the merged files were measured on different data and cannot share a table

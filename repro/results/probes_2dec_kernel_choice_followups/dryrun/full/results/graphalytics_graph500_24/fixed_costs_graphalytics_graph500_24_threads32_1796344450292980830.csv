@@ -1,0 +1,3 @@
+system,scale_factor,measure,seconds,bytes,edges,bytes_per_edge,threads,benchmark_notes,repo_commit
+duckdb,graph500-24,database_file,,10336874496,520759040,19.85,32,fixed costs graph500-24 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4
+duckpgq_index,graph500-24,index_build_repeat1,60.298,9255709288,520759040,17.77,32,fixed costs graph500-24 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4

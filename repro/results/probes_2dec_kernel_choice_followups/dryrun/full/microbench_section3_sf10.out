@@ -1,0 +1,50 @@
+Ensuring sf10 benchmark_pairs_1 exists
+Prepared benchmark_pairs_1 for sf10 in 0.09s
+Ensuring sf10 benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for sf10 in 0.10s
+Ensuring sf10 benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for sf10 in 0.83s
+Ensuring sf10 benchmark_pairs_all_pairs_s20_t200 exists
+Prepared benchmark_pairs_all_pairs_s20_t200 for sf10 in 0.11s
+== duckpgq_build [baseline] loaded in 0.0s
+   baseline                     random_pairs pairs=1       sources=      repeat 1:    0.024s 1/4
+   baseline                     random_pairs pairs=2048    sources=      repeat 1:    0.051s 954/3333
+   baseline                     random_pairs pairs=65536   sources=      repeat 1:    0.453s 29178/103926
+   baseline                     all_pairs    pairs=4000    sources=20    repeat 1:    0.035s 1638/5810
+== duckpgq_build [no_source_grouping] loaded in 0.0s
+   no_source_grouping           random_pairs pairs=1       sources=      repeat 1:    0.028s 1/4
+   no_source_grouping           random_pairs pairs=2048    sources=      repeat 1:    0.121s 954/3333
+   no_source_grouping           random_pairs pairs=65536   sources=      repeat 1:    0.407s 29178/103926
+   no_source_grouping           all_pairs    pairs=4000    sources=20    repeat 1:    0.058s 1638/5810
+== duckpgq_build [no_lane_waves] loaded in 0.0s
+   no_lane_waves                random_pairs pairs=1       sources=      repeat 1:    0.025s 1/4
+   no_lane_waves                random_pairs pairs=2048    sources=      repeat 1:    0.217s 954/3333
+   no_lane_waves                random_pairs pairs=65536   sources=      repeat 1:    5.348s 29178/103926
+   no_lane_waves                all_pairs    pairs=4000    sources=20    repeat 1:    0.037s 1638/5810
+== duckpgq_build [paths] loaded in 0.0s
+   paths                        random_pairs pairs=1       sources=      repeat 1:    0.033s 1/4
+   paths                        random_pairs pairs=2048    sources=      repeat 1:    0.236s 954/3333
+   paths                        random_pairs pairs=65536   sources=      repeat 1:    5.526s 29178/103926
+   paths                        all_pairs    pairs=4000    sources=20    repeat 1:    0.045s 1638/5810
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     random_pairs pairs=1       sources=      repeat 1:    0.002s 1/4
+   baseline                     random_pairs pairs=2048    sources=      repeat 1:    0.029s 954/3333
+   baseline                     random_pairs pairs=65536   sources=      repeat 1:    0.285s 29178/103926
+   baseline                     all_pairs    pairs=4000    sources=20    repeat 1:    0.013s 1638/5810
+== duckpgq_index [no_source_grouping] loaded in 0.1s (index pathfinding_benchmark_csr)
+   no_source_grouping           random_pairs pairs=1       sources=      repeat 1:    0.003s 1/4
+   no_source_grouping           random_pairs pairs=2048    sources=      repeat 1:    0.097s 954/3333
+   no_source_grouping           random_pairs pairs=65536   sources=      repeat 1:    0.294s 29178/103926
+   no_source_grouping           all_pairs    pairs=4000    sources=20    repeat 1:    0.040s 1638/5810
+== duckpgq_index [no_lane_waves] loaded in 0.1s (index pathfinding_benchmark_csr)
+   no_lane_waves                random_pairs pairs=1       sources=      repeat 1:    0.001s 1/4
+   no_lane_waves                random_pairs pairs=2048    sources=      repeat 1:    0.051s 954/3333
+   no_lane_waves                random_pairs pairs=65536   sources=      repeat 1:    1.800s 29178/103926
+   no_lane_waves                all_pairs    pairs=4000    sources=20    repeat 1:    0.013s 1638/5810
+== duckpgq_index [paths] loaded in 0.1s (index pathfinding_benchmark_csr)
+   paths                        random_pairs pairs=1       sources=      repeat 1:    0.002s 1/4
+   paths                        random_pairs pairs=2048    sources=      repeat 1:    0.055s 954/3333
+   paths                        random_pairs pairs=65536   sources=      repeat 1:    1.884s 29178/103926
+   paths                        all_pairs    pairs=4000    sources=20    repeat 1:    0.017s 1638/5810
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/microbench_sf10_threads32_1796348887594910780.csv
+All 4 points agree across configurations 

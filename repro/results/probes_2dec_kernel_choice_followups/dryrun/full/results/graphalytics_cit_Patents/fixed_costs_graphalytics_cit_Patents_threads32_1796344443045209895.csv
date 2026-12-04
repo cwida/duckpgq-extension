@@ -1,0 +1,3 @@
+system,scale_factor,measure,seconds,bytes,edges,bytes_per_edge,threads,benchmark_notes,repo_commit
+duckdb,cit-Patents,database_file,,458240000,16518947,27.74,32,fixed costs cit-Patents repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4
+duckpgq_index,cit-Patents,index_build_repeat1,1.794,428930180,16518947,25.97,32,fixed costs cit-Patents repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4

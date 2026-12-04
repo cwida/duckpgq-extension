@@ -1,0 +1,25 @@
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_datagen_8_4_fb in 1.64s
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_4096 exists
+Prepared benchmark_pairs_4096 for graphalytics_datagen_8_4_fb in 1.92s
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_datagen_8_4_fb in 3.22s
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_datagen_8_4_fb in 8.48s
+== duckpgq_index [baseline] loaded in 0.2s (index pathfinding_benchmark_csr)
+   baseline                     random_pairs pairs=1024    sources=      repeat 1:    0.047s 1024/3444
+   baseline                     random_pairs pairs=4096    sources=      repeat 1:    0.116s 4096/13773
+   baseline                     random_pairs pairs=16384   sources=      repeat 1:    0.403s 16384/55470
+   baseline                     random_pairs pairs=65536   sources=      repeat 1:    1.538s 65536/221733
+== duckpgq_index [no_pairs_cost_rule] loaded in 0.2s (index pathfinding_benchmark_csr)
+   no_pairs_cost_rule           random_pairs pairs=1024    sources=      repeat 1:    0.935s 1024/3444
+   no_pairs_cost_rule           random_pairs pairs=4096    sources=      repeat 1:    3.707s 4096/13773
+   no_pairs_cost_rule           random_pairs pairs=16384   sources=      repeat 1:   14.011s 16384/55470
+   no_pairs_cost_rule           random_pairs pairs=65536   sources=      repeat 1:   60.000s timed_out
+== duckpgq_index [single_source_kernel] loaded in 0.2s (index pathfinding_benchmark_csr)
+   single_source_kernel         random_pairs pairs=1024    sources=      repeat 1:    0.046s 1024/3444
+   single_source_kernel         random_pairs pairs=4096    sources=      repeat 1:    0.113s 4096/13773
+   single_source_kernel         random_pairs pairs=16384   sources=      repeat 1:    0.394s 16384/55470
+   single_source_kernel         random_pairs pairs=65536   sources=      repeat 1:    1.560s 65536/221733
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_datagen_8_4_fb/microbench_graphalytics_datagen_8_4_fb_threads32_1796345224958997522.csv
+All 4 points agree across configurations 

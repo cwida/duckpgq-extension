@@ -1,0 +1,18 @@
+
+## random_pairs: median seconds per query, SFdatagen-8_4-fb, 32 threads, timeout 600.0 s
+
+| system | pairs=1 | pairs=16 | pairs=128 | pairs=1024 | pairs=2048 | pairs=16384 | pairs=65536 |
+|---|---|---|---|---|---|---|---|
+| kuzu | 105 ms | 2.5 s | 20.4 s | 163.5 s | 322.4 s | > 600.0 s | > 600.0 s |
+| duckpgq_build | 2.7 s | 2.9 s | 3.0 s | 3.6 s | 4.6 s | 16.7 s | > 60.0 s |
+| duckpgq_index | 3 ms | 8 ms | 16 ms | 48 ms | 68 ms | 396 ms | 1.6 s |
+| reachable pairs | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
+
+## multi_source: median seconds per query, SFdatagen-8_4-fb, 32 threads, timeout 600.0 s
+
+| system | sources=1 | sources=16 | sources=128 | sources=1024 |
+|---|---|---|---|---|
+| kuzu | 211 ms | 3.3 s | 26.5 s | 211.5 s |
+| duckpgq_build | 2.8 s | 3.2 s | 3.9 s | 7.0 s |
+| duckpgq_index | 174 ms | 459 ms | 1.2 s | 4.1 s |
+| vertices reached per source | 3809084 | 3809084 | 3809084 | 3809084 |

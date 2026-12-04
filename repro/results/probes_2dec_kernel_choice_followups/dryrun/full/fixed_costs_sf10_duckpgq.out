@@ -1,0 +1,3 @@
+   duckdb           database_file                     s      474230784 B   257.82 B/edge
+   duckpgq_index    index_build_repeat1         0.142 s       26952284 B    14.65 B/edge
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/fixed_costs_sf10_threads32_1796344435514513726.csv

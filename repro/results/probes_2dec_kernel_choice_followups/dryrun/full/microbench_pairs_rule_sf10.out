@@ -1,0 +1,25 @@
+Ensuring sf10 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for sf10 in 0.09s
+Ensuring sf10 benchmark_pairs_4096 exists
+Prepared benchmark_pairs_4096 for sf10 in 0.10s
+Ensuring sf10 benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for sf10 in 0.15s
+Ensuring sf10 benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for sf10 in 0.81s
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     random_pairs pairs=1024    sources=      repeat 1:    0.022s 472/1655
+   baseline                     random_pairs pairs=4096    sources=      repeat 1:    0.047s 1857/6540
+   baseline                     random_pairs pairs=16384   sources=      repeat 1:    0.087s 7506/26570
+   baseline                     random_pairs pairs=65536   sources=      repeat 1:    0.276s 29178/103926
+== duckpgq_index [no_pairs_cost_rule] loaded in 0.1s (index pathfinding_benchmark_csr)
+   no_pairs_cost_rule           random_pairs pairs=1024    sources=      repeat 1:    0.017s 472/1655
+   no_pairs_cost_rule           random_pairs pairs=4096    sources=      repeat 1:    0.039s 1857/6540
+   no_pairs_cost_rule           random_pairs pairs=16384   sources=      repeat 1:    0.091s 7506/26570
+   no_pairs_cost_rule           random_pairs pairs=65536   sources=      repeat 1:    0.243s 29178/103926
+== duckpgq_index [single_source_kernel] loaded in 0.1s (index pathfinding_benchmark_csr)
+   single_source_kernel         random_pairs pairs=1024    sources=      repeat 1:    0.028s 472/1655
+   single_source_kernel         random_pairs pairs=4096    sources=      repeat 1:    0.100s 1857/6540
+   single_source_kernel         random_pairs pairs=16384   sources=      repeat 1:    0.385s 7506/26570
+   single_source_kernel         random_pairs pairs=65536   sources=      repeat 1:    1.783s 29178/103926
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/microbench_sf10_threads32_1796348810809762334.csv
+All 4 points agree across configurations 

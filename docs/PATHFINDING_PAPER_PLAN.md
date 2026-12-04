@@ -1816,3 +1816,14 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   times, LDBC level, Oberbayern 2 to 7% slower below 65,536 pairs. graph500-24 at 65,536 pairs: 0.81 s (rc14 sweep
   158.5 s). LDBC queries unchanged. Thread counts 4, 8, 16: the same choices as at 32 on 30 points, all on the
   faster kernel; the sample costs 1.05 to 1.75 times on LDBC at 1024 pairs and at most 6% at 16,384.
+- 4 Dec (dry runs before the freeze; README of probes_2dec_kernel_choice_followups, eighth and ninth part). The
+  validation steps of kgs, dota-league and datagen-7_7-zf with every system, and the whole reuse step list at SF10
+  (56 steps besides them): all passed. Harness: FalkorDB and Neo4j keep a loaded graph (FalkorDB loads 21,000
+  edges per second and every step reloaded: 27, 75 and 56 minutes on the three graphs), and a Bolt close gets 30 s
+  (a third form of the cancelled-Memgraph-query problem blocked a step for half an hour). Sweep script: the nine
+  ablation steps of the lane kernel switch the cost rule off, because with it the pairs of graph500-24 run per
+  source and every variant measured 0.055 s. The merged tables of reused baselines and new DuckPGQ rows pass for
+  the pair sweeps; for the LDBC queries the check fails on the desk, correctly: desk and sweep machine have their
+  own LDBC data and parameter sets, so reuse is valid only on the machine the baselines ran on. Seen in the dry
+  runs, to be confirmed by the sweep: Neo4j is the one system near the index route on random pairs of the new
+  graphs and ahead on datagen-7_7-zf from 16,384 pairs (3.0 s against 4.3 s at 65,536).

@@ -1,0 +1,43 @@
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_1 exists
+Prepared benchmark_pairs_1 for graphalytics_datagen_8_4_fb in 1.60s
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_16 exists
+Prepared benchmark_pairs_16 for graphalytics_datagen_8_4_fb in 1.57s
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_128 exists
+Prepared benchmark_pairs_128 for graphalytics_datagen_8_4_fb in 1.50s
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_datagen_8_4_fb in 1.59s
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for graphalytics_datagen_8_4_fb in 1.76s
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_datagen_8_4_fb in 3.29s
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_datagen_8_4_fb in 8.62s
+== Graphalytics datagen-8_4-fb: 3809084 vertices, 538958354 edges, 3809084 vertices with an outgoing edge (100.0%), 3809084 with an incoming edge (100.0%); sources are sampled from the former, destinations from the latter
+== duckpgq_build: loading graphalytics_datagen_8_4_fb
+   loaded in 0.1s, 538958354 edges
+   duckpgq_build  random_pairs pairs=1       sources=      repeat 1:    2.654s 1/3 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16      sources=      repeat 1:    2.873s 16/54 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=128     sources=      repeat 1:    3.004s 128/429 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=1024    sources=      repeat 1:    3.650s 1024/3444 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=2048    sources=      repeat 1:    4.577s 2048/6882 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16384   sources=      repeat 1:   16.683s 16384/55470 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=65536   sources=      repeat 1:   60.000s timed_out
+   duckpgq_build  multi_source pairs=        sources=1     repeat 1:    2.796s 3809084/12739887 (100.0% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=16    repeat 1:    3.203s 60945344/210929955 (100.0% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=128   repeat 1:    3.851s 487562752/1681190599 (100.0% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=1024  repeat 1:    6.955s 3900502016/13282775204 (100.0% of the vertices reached per source)
+== duckpgq_index: loading graphalytics_datagen_8_4_fb
+   loaded in 0.2s, 538958354 edges
+   duckpgq_index  random_pairs pairs=1       sources=      repeat 1:    0.003s 1/3 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16      sources=      repeat 1:    0.008s 16/54 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=128     sources=      repeat 1:    0.016s 128/429 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=1024    sources=      repeat 1:    0.048s 1024/3444 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=2048    sources=      repeat 1:    0.068s 2048/6882 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16384   sources=      repeat 1:    0.396s 16384/55470 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=65536   sources=      repeat 1:    1.570s 65536/221733 (100.0% of the pairs reachable)
+   duckpgq_index  multi_source pairs=        sources=1     repeat 1:    0.174s 3809084/12739887 (100.0% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=16    repeat 1:    0.459s 60945344/210929955 (100.0% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=128   repeat 1:    1.203s 487562752/1681190599 (100.0% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=1024  repeat 1:    4.098s 3900502016/13282775204 (100.0% of the vertices reached per source)
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_datagen_8_4_fb/sweep_pairs_graphalytics_datagen_8_4_fb_threads32_1796345002954607640.csv
+All 11 points agree across the systems that completed them

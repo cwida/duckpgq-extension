@@ -1,0 +1,15 @@
+Ensuring sf10 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for sf10 in 0.09s
+   index  clients=1      603.95 q/s  median    1.389 ms  p99    2.870 ms  (12079 queries, 0 errors, peak 137.1 MiB)
+   index  clients=2     1200.60 q/s  median    1.406 ms  p99    2.901 ms  (24012 queries, 0 errors, peak 149.4 MiB)
+   index  clients=4     2269.75 q/s  median    1.518 ms  p99    3.195 ms  (45395 queries, 0 errors, peak 166.7 MiB)
+   index  clients=8     3841.90 q/s  median    1.780 ms  p99    4.357 ms  (76838 queries, 0 errors, peak 188.6 MiB)
+   index  clients=16    6163.80 q/s  median    2.065 ms  p99    6.972 ms  (123276 queries, 0 errors, peak 207.7 MiB)
+   index  clients=32    9109.50 q/s  median    2.771 ms  p99   11.965 ms  (182190 queries, 0 errors, peak 264.8 MiB)
+   build  clients=1       54.25 q/s  median   18.328 ms  p99   21.156 ms  (1085 queries, 0 errors, peak 524.5 MiB)
+   build  clients=2      106.35 q/s  median   18.691 ms  p99   21.925 ms  (2127 queries, 0 errors, peak 619.6 MiB)
+   build  clients=4      169.85 q/s  median   23.365 ms  p99   31.047 ms  (3397 queries, 0 errors, peak 746.6 MiB)
+   build  clients=8      189.90 q/s  median   41.442 ms  p99   65.984 ms  (3798 queries, 0 errors, peak 1000.7 MiB)
+   build  clients=16     190.20 q/s  median   82.248 ms  p99  143.706 ms  (3804 queries, 0 errors, peak 1303.9 MiB)
+   build  clients=32     184.80 q/s  median  173.386 ms  p99  308.547 ms  (3696 queries, 0 errors, peak 1960.5 MiB)
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/throughput_sf10_threads32_1796349039857298168.csv

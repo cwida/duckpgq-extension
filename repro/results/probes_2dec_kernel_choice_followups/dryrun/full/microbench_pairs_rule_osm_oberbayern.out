@@ -1,0 +1,25 @@
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_osm_oberbayern in 0.15s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_4096 exists
+Prepared benchmark_pairs_4096 for graphalytics_osm_oberbayern in 0.18s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_osm_oberbayern in 0.35s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_osm_oberbayern in 1.06s
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     random_pairs pairs=1024    sources=      repeat 1:    0.493s 989/245141
+   baseline                     random_pairs pairs=4096    sources=      repeat 1:    1.827s 3935/984119
+   baseline                     random_pairs pairs=16384   sources=      repeat 1:    7.692s 15602/4101580
+   baseline                     random_pairs pairs=65536   sources=      repeat 1:   60.000s timed_out
+== duckpgq_index [no_pairs_cost_rule] loaded in 0.1s (index pathfinding_benchmark_csr)
+   no_pairs_cost_rule           random_pairs pairs=1024    sources=      repeat 1:    0.506s 989/245141
+   no_pairs_cost_rule           random_pairs pairs=4096    sources=      repeat 1:    1.845s 3935/984119
+   no_pairs_cost_rule           random_pairs pairs=16384   sources=      repeat 1:    8.077s 15602/4101580
+   no_pairs_cost_rule           random_pairs pairs=65536   sources=      repeat 1:   60.000s timed_out
+== duckpgq_index [single_source_kernel] loaded in 0.1s (index pathfinding_benchmark_csr)
+   single_source_kernel         random_pairs pairs=1024    sources=      repeat 1:    0.489s 989/245141
+   single_source_kernel         random_pairs pairs=4096    sources=      repeat 1:    1.817s 3935/984119
+   single_source_kernel         random_pairs pairs=16384   sources=      repeat 1:    7.944s 15602/4101580
+   single_source_kernel         random_pairs pairs=65536   sources=      repeat 1:   60.000s timed_out
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_osm_oberbayern/microbench_graphalytics_osm_oberbayern_threads32_1796348104579528680.csv
+All 3 points agree across configurations 

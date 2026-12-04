@@ -6032,9 +6032,19 @@ def merged_disagreements(rows, point_fields):
 def fail_on_merged_disagreements(rows, point_fields):
     disagreements = merged_disagreements(rows, point_fields)
     if disagreements:
+        # LDBC queries: the rows of a parameter set carry its parameters. When those differ the files come from
+        # different data (each machine generates its own LDBC data and parameter sets), not from a wrong answer
+        inputs = {}
+        for row in rows:
+            if row.get("status") == "ok" and row.get("params"):
+                inputs.setdefault(tuple(row.get(field, "") for field in point_fields), set()).add(row["params"])
+        different_inputs = sum(1 for point in disagreements if len(inputs.get(point, ())) > 1)
         print(f"\nDISAGREEMENTS between the systems of the merged files ({len(disagreements)} points):")
         for point, found in sorted(disagreements.items()):
             print("  ", dict(zip(point_fields, point)), {answer: sorted(systems) for answer, systems in found.items()})
+        if different_inputs:
+            print(f"{different_inputs} of these points have rows with different parameters: the merged files were "
+                  f"measured on different data and cannot share a table")
         raise SystemExit(EXIT_DISAGREEMENT)
 
 

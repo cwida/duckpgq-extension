@@ -1,0 +1,16 @@
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_128 exists
+Prepared benchmark_pairs_128 for graphalytics_osm_oberbayern in 0.13s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_osm_oberbayern in 0.14s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for graphalytics_osm_oberbayern in 0.16s
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     random_pairs pairs=128     sources=      repeat 1:    0.085s 124/31681
+   baseline                     random_pairs pairs=1024    sources=      repeat 1:    0.479s 989/245141
+   baseline                     random_pairs pairs=2048    sources=      repeat 1:    0.922s 1981/484495
+== duckpgq_index [no_shape_probe] loaded in 0.1s (index pathfinding_benchmark_csr)
+   no_shape_probe               random_pairs pairs=128     sources=      repeat 1:    0.097s 124/31681
+   no_shape_probe               random_pairs pairs=1024    sources=      repeat 1:    0.507s 989/245141
+   no_shape_probe               random_pairs pairs=2048    sources=      repeat 1:    0.916s 1981/484495
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_osm_oberbayern/microbench_graphalytics_osm_oberbayern_threads32_1796348348094590258.csv
+All 3 points agree across configurations 

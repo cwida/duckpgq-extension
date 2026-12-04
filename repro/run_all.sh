@@ -27,6 +27,13 @@ else
   FIXED_SYSTEMS=(); LDBC_SYSTEMS=(); REUSE_SUFFIX=""; SWEEP_SYSTEMS=()
 fi
 
+# The ablations of the lane kernel itself (explore variants and scaling, scheduling, memory traffic, partition
+# geometry) compare variants of the lanes on random pairs. Since 3 Dec the pairs of a query above the pairs limit
+# choose their kernel by the cost rule: on graph500-24 they run per source, where every variant takes the same 0.055
+# s (dry run of 4 Dec), and on LDBC every variant carries the rule's 32 sampled searches. These steps switch the
+# rule off, which is the kernel choice they were measured with up to rc14: the lanes above the pairs limit.
+LANE_ABLATION=(--set pairs_cost_rule=false)
+
 # Stored CSR indexes in the format of this build, before anything is measured (every subset): an index stored by
 # another build of the extension is rebuilt from the table by its first reader, in every read-only process, and
 # CREATE INDEX IF NOT EXISTS keeps it. Each database loses all its CSR indexes and gets the benchmark index from this
@@ -95,9 +102,9 @@ if [ "$what" = all ] || [ "$what" = graphalytics ]; then
   # thread count, and the partitioned explore and the four flat variants from 1 thread up. No 65,536-pair point (152 s
   # per query on the partitioned explore) and no thread counts for the widths (one index of 260M edges each is built
   # for the first step; their single-thread points alone would take hours)
-  step "microbench_explore_variants_graph500_24" ${HARNESS} microbench --dataset graph500-24 "${COMMON[@]}" --configs explore_variants --routes index --shapes random multi_source --pair-counts 2048 --source-counts 256 1024 --notes "CSR ablation variants graph500-24 ${NOTE}"
-  step "microbench_explore_scaling_graph500_24" ${HARNESS} microbench --dataset graph500-24 "${COMMON[@]}" --configs explore_threads --routes index --shapes random multi_source --pair-counts 2048 --source-counts 256 --notes "CSR ablation scaling graph500-24 ${NOTE}"
-  step "microbench_scheduling_graph500_24" ${HARNESS} microbench --dataset graph500-24 "${COMMON[@]}" --configs scheduling --shapes random --pair-counts 2048 16384 65536 --routes index --expected-errors no_grouped_batches --notes "W31 scheduling graph500-24 ${NOTE}"
+  step "microbench_explore_variants_graph500_24" ${HARNESS} microbench --dataset graph500-24 "${COMMON[@]}" "${LANE_ABLATION[@]}" --configs explore_variants --routes index --shapes random multi_source --pair-counts 2048 --source-counts 256 1024 --notes "CSR ablation variants graph500-24 ${NOTE}"
+  step "microbench_explore_scaling_graph500_24" ${HARNESS} microbench --dataset graph500-24 "${COMMON[@]}" "${LANE_ABLATION[@]}" --configs explore_threads --routes index --shapes random multi_source --pair-counts 2048 --source-counts 256 --notes "CSR ablation scaling graph500-24 ${NOTE}"
+  step "microbench_scheduling_graph500_24" ${HARNESS} microbench --dataset graph500-24 "${COMMON[@]}" "${LANE_ABLATION[@]}" --configs scheduling --shapes random --pair-counts 2048 16384 65536 --routes index --expected-errors no_grouped_batches --notes "W31 scheduling graph500-24 ${NOTE}"
 fi
 
 if [ "$what" = all ] || [ "$what" = road ]; then
@@ -191,10 +198,10 @@ if [ "$what" = all ] || [ "$what" = microbench ]; then
   for sf in 10 100; do
     has_sf "$sf" || continue
     step "microbench_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" --configs all --notes "W19 microbenchmark SF${sf} ${NOTE}"
-    step "microbench_memory_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" --configs memory --shapes random --pair-counts 2048 16384 65536 --notes "W31 explore memory traffic SF${sf} ${NOTE}"
-    step "microbench_partitions_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" --configs partitions --shapes random multi_source --pair-counts 128 2048 16384 65536 --source-counts 1 1024 --notes "W32 partition geometry SF${sf} ${NOTE}"
+    step "microbench_memory_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" "${LANE_ABLATION[@]}" --configs memory --shapes random --pair-counts 2048 16384 65536 --notes "W31 explore memory traffic SF${sf} ${NOTE}"
+    step "microbench_partitions_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" "${LANE_ABLATION[@]}" --configs partitions --shapes random multi_source --pair-counts 128 2048 16384 65536 --source-counts 1 1024 --notes "W32 partition geometry SF${sf} ${NOTE}"
     step "microbench_pairs_rule_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule SF${sf} ${NOTE}"
-    step "microbench_scheduling_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" --configs scheduling --shapes random --pair-counts 2048 16384 65536 --notes "W31 scheduling SF${sf} ${NOTE}"
+    step "microbench_scheduling_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" "${LANE_ABLATION[@]}" --configs scheduling --shapes random --pair-counts 2048 16384 65536 --notes "W31 scheduling SF${sf} ${NOTE}"
   done
   # Section 3 of the paper: one pair on the lane kernel vs the per-source kernel (1 pair, no_source_grouping),
   # 20 sources x 200 destinations with and without source grouping, paths against lengths
@@ -215,12 +222,12 @@ if [ "$what" = all ] || [ "$what" = microbench ]; then
   # "variants": the many-wave point, 65,536 random pairs, at the run's thread count only (flat_atomic takes 75 s there
   # at SF300 on 32 threads; lower thread counts would run into the timeout).
   for sf in ${SCALE_FACTORS}; do
-    step "microbench_explore_scaling_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" --configs explore_scaling --routes index --shapes random multi_source --pair-counts 2048 --source-counts 256 1024 --notes "CSR ablation scaling SF${sf} ${NOTE}"
-    step "microbench_explore_variants_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" --configs explore_variants --routes index --shapes random --pair-counts 65536 --notes "CSR ablation variants SF${sf} ${NOTE}"
+    step "microbench_explore_scaling_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" "${LANE_ABLATION[@]}" --configs explore_scaling --routes index --shapes random multi_source --pair-counts 2048 --source-counts 256 1024 --notes "CSR ablation scaling SF${sf} ${NOTE}"
+    step "microbench_explore_variants_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" "${LANE_ABLATION[@]}" --configs explore_variants --routes index --shapes random --pair-counts 65536 --notes "CSR ablation variants SF${sf} ${NOTE}"
   done
   # The scheduling crossover figure needs SF300 as well; index route only
   has_sf 300 && step "microbench_pairs_rule_sf300" ${HARNESS} microbench --scale-factor 300 "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule SF300 ${NOTE}"
-  has_sf 300 && step "microbench_scheduling_sf300" ${HARNESS} microbench --scale-factor 300 "${COMMON[@]}" --configs scheduling --shapes random --pair-counts 2048 16384 65536 --routes index --notes "W31 scheduling SF300 ${NOTE}"
+  has_sf 300 && step "microbench_scheduling_sf300" ${HARNESS} microbench --scale-factor 300 "${COMMON[@]}" "${LANE_ABLATION[@]}" --configs scheduling --shapes random --pair-counts 2048 16384 65536 --routes index --notes "W31 scheduling SF300 ${NOTE}"
 fi
 
 if [ "$what" = all ] || [ "$what" = throughput ]; then

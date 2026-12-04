@@ -1,0 +1,36 @@
+
+## random_pairs: median seconds per query, SFosm-oberbayern, 32 threads, timeout 600.0 s
+
+| system | pairs=1 | pairs=16 | pairs=128 | pairs=1024 | pairs=2048 | pairs=16384 | pairs=65536 |
+|---|---|---|---|---|---|---|---|
+| umbra | 395 ms | 555 ms | 1.2 s | 2.2 s | 2.4 s | 2.4 s | 2.8 s |
+| umbra_navindex | 5 ms | 5 ms | 6 ms | 16 ms | 29 ms | 191 ms | 718 ms |
+| kuzu | 562 ms | 7.8 s | 65.8 s | 509.6 s | > 600.0 s | > 600.0 s | > 600.0 s |
+| memgraph | 5.9 s | 93.4 s | > 600.0 s | > 600.0 s | > 600.0 s | > 600.0 s | > 600.0 s |
+| falkordb | 54 ms | 630 ms | 5.5 s | 44.4 s | 86.9 s | > 600.0 s | > 600.0 s |
+| neo4j | 50 ms | 522 ms | 4.0 s | 4.0 s | 4.4 s | 21.9 s | 89.0 s |
+| neo4j_gds | 93 ms | 913 ms | 8.6 s | 70.0 s | 139.7 s | > 600.0 s | > 600.0 s |
+| memgraph@32 | 5.9 s | 9.9 s | 55.8 s | 439.2 s | > 600.0 s | > 600.0 s | > 600.0 s |
+| falkordb@32 | 55 ms | 195 ms | 498 ms | 3.6 s | 7.2 s | 56.0 s | 223.1 s |
+| kuzu@32 | 600 ms | 1.4 s | 5.9 s | 40.1 s | 75.0 s | > 600.0 s | > 600.0 s |
+| duckpgq_build | 69 ms | 130 ms | 294 ms | 1.6 s | 3.0 s | 22.6 s | > 60.0 s |
+| duckpgq_index | 18 ms | 47 ms | 89 ms | 467 ms | 942 ms | 7.6 s | > 60.0 s |
+| reachable pairs | 100.0% | 100.0% | 96.9% | 96.6% | 96.7% | 95.2% | 94.4% |
+
+## multi_source: median seconds per query, SFosm-oberbayern, 32 threads, timeout 600.0 s
+
+| system | sources=1 | sources=16 | sources=128 | sources=1024 |
+|---|---|---|---|---|
+| umbra | 4.3 s | 78.2 s | > 600.0 s | > 600.0 s |
+| umbra_navindex | 2.0 s | 41.0 s | 326.2 s | > 600.0 s |
+| kuzu | 216 ms | 3.3 s | 27.2 s | 208.4 s |
+| memgraph | 8.3 s | 151.7 s | > 600.0 s | > 600.0 s |
+| falkordb | > 600.0 s | > 600.0 s | > 600.0 s | > 600.0 s |
+| neo4j | 436.7 s | > 600.0 s | > 600.0 s | > 600.0 s |
+| neo4j_gds | 7.7 s | 150.0 s | > 600.0 s | > 600.0 s |
+| memgraph@32 | 8.4 s | 29.8 s | 180.1 s | > 600.0 s |
+| falkordb@32 | > 600.0 s | > 600.0 s | > 600.0 s | > 600.0 s |
+| kuzu@32 | 187 ms | 988 ms | 6.6 s | 50.7 s |
+| duckpgq_build | 104 ms | 177 ms | 513 ms | 3.1 s |
+| duckpgq_index | 82 ms | 158 ms | 564 ms | 3.6 s |
+| vertices reached per source | 445894 | 418027 | 438927 | 430653 |

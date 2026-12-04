@@ -1,0 +1,3 @@
+   duckdb           database_file                     s      458240000 B    27.74 B/edge
+   duckpgq_index    index_build_repeat1         1.794 s      428930180 B    25.97 B/edge
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_cit_Patents/fixed_costs_graphalytics_cit_Patents_threads32_1796344443045209895.csv
