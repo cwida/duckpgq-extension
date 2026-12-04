@@ -1,0 +1,15 @@
+Exporting graphalytics_dota_league tables for the graph databases
+   duckdb           database_file                     s     1556623360 B    15.30 B/edge
+   duckpgq_index    index_build_repeat1         9.304 s     1228847804 B    12.08 B/edge
+Ensuring graphalytics_dota_league benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_dota_league in 0.22s
+Ensuring graphalytics_dota_league benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for graphalytics_dota_league in 0.21s
+Exporting graphalytics_dota_league tables for Kuzu
+Loading graphalytics_dota_league into Kuzu at /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/kuzu/graphalytics_dota_league.kuzu
+Loaded Kuzu database with 101740626 edges in 22.3s
+   kuzu             load                       23.121 s     1381683200 B    13.58 B/edge
+   memgraph         load                      310.473 s     6152540651 B    60.47 B/edge
+   falkordb         load                     4475.772 s     3366977536 B    33.09 B/edge
+   neo4j            load                     1212.422 s     6893313411 B    67.75 B/edge
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_dota_league/fixed_costs_graphalytics_dota_league_threads32_1796320921211728549.csv

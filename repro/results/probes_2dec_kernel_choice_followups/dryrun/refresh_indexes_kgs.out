@@ -1,0 +1,1 @@
+Graphalytics kgs: dropped 1 CSR indexes (pathfinding_benchmark_csr), created pathfinding_benchmark_csr WITH (reverse = true) in 3.8 s; file 602 MiB -> 602 MiB; stored state in a new read-only process: epochs=1;delta=0;tombstones=0

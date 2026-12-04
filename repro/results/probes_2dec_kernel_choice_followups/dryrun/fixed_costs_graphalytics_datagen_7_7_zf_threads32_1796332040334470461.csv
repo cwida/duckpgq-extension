@@ -1,0 +1,7 @@
+system,scale_factor,measure,seconds,bytes,edges,bytes_per_edge,threads,benchmark_notes,repo_commit
+duckdb,datagen-7_7-zf,database_file,,1956655104,65582534,29.84,32,fixed costs datagen-7_7-zf repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a
+duckpgq_index,datagen-7_7-zf,index_build_repeat1,10.053,1443545440,65582534,22.01,32,fixed costs datagen-7_7-zf repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a
+kuzu,datagen-7_7-zf,load,12.687,1668218880,65582534,25.44,32,fixed costs datagen-7_7-zf repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a
+memgraph,datagen-7_7-zf,load,388.589,7183332802,65582534,109.53,32,fixed costs datagen-7_7-zf repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a
+falkordb,datagen-7_7-zf,load,3330.052,4373610496,65582534,66.69,32,fixed costs datagen-7_7-zf repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a
+neo4j,datagen-7_7-zf,load,1039.554,4172687229,65582534,63.62,32,fixed costs datagen-7_7-zf repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a

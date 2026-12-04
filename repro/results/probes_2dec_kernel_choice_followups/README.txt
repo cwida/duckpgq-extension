@@ -357,6 +357,32 @@ kernel on all 30, with the choices of 32 threads.
                           4 / 8 / 16 threads, SF300 1.45 / 1.38 / 1.75; at 16,384 pairs 1.00 to 1.06. The lanes
                           gain from threads, the 32 sampled searches do not.
 
+Eighth part (3 to 4 Dec): the other three validation graphs with every system
+-----------------------------------------------------------------------------
+tools/dry_run_validation.sh kgs dota-league datagen-7_7-zf (one repeat, 60 s timeout, the desk; dryrun/). Not a
+measurement. Every step of every graph passed in the end; 11 points per graph agree across the systems.
+                    fixed costs   sweep      32-client pass   kernel of the pairs
+  kgs               2304 s        1996 s     954 s            24 s
+  dota-league       6103 s        4061 s     940 s            15 s
+  datagen-7_7-zf    4832 s        1671 s     1088 s           176 s     (sweep: second attempt)
+Loads (fixed costs): FalkorDB 1623 s (kgs), 4476 s (dota-league), 3330 s (datagen-7_7-zf), about 21,000 edges per
+second; Neo4j 525 s, 1238 s, 1040 s; Memgraph 137 s, 310 s, 389 s; Kuzu 5 s, 23 s, 13 s.
+
+Harness changes it led to
+  - FalkorDB and Neo4j keep a graph the server already holds when its vertices and edges are those of the export and
+    nothing else; fixed-costs still loads afresh (fresh_load). Every step used to delete and load again: three
+    loads per graph for FalkorDB, and Neo4j's twice per step (neo4j, neo4j_gds). In the datagen-7_7-zf sweep the
+    three were ready in 4 to 9 s. A graph that load_ldbc extended has other counts and is loaded again.
+  - close_bolt runs every close on its own thread with 30 s to return. Third form of the Memgraph problem of the
+    sixth part (datagen-7_7-zf): the cancelled query had ended, and session.close() then blocked on the socket
+    for half an hour. A close that does not return is abandoned with the process.
+
+Seen in the dry run (one repeat, 60 s timeout): Neo4j is the one other system near the index route on random pairs.
+kgs 3.6 to 15 times behind; dota-league 1.7 times behind at 65,536 pairs (the query split by group shape) and 4 to 7
+times below; datagen-7_7-zf ahead: 0.94 s against 1.1 s at 16,384 pairs, 3.0 s against 4.3 s at 65,536. On that
+graph (13 M vertices, many partitions) a per-source search looks every vertex it expands up in every partition;
+not measured how much of its time that is.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes

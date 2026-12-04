@@ -1,0 +1,7 @@
+system,scale_factor,measure,seconds,bytes,edges,bytes_per_edge,threads,benchmark_notes,repo_commit
+duckdb,kgs,database_file,,630730752,35783396,17.63,32,fixed costs kgs repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a
+duckpgq_index,kgs,index_build_repeat1,2.929,483652184,35783396,13.52,32,fixed costs kgs repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a
+kuzu,kgs,load,4.872,558329856,35783396,15.60,32,fixed costs kgs repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a
+memgraph,kgs,load,137.145,2555505541,35783396,71.42,32,fixed costs kgs repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a
+falkordb,kgs,load,1623.015,1320157184,35783396,36.89,32,fixed costs kgs repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a
+neo4j,kgs,load,522.278,2169401815,35783396,60.63,32,fixed costs kgs repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a

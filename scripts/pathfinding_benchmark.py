@@ -4529,16 +4529,20 @@ def run_partitioned(system, items, call, client_threads):
 
 
 STUCK_QUERY_WAIT_S = 300
+CLOSE_WAIT_S = 30
 
 
 def close_bolt(name, session, driver, stuck_thread=None):
-    """Closes a Bolt session and its driver once the system's measurements are complete. A query that was cancelled
-    after a timeout may still hold the session on its worker thread (run_with_timeout: stuck_thread). Closing the
-    session under it broke the driver: BufferError from session.close() after Memgraph's first timed-out sources x
-    all query on wiki-Talk, 3 Dec, and on the second attempt a close that never returned; either way the remaining
-    systems of the step were lost. So the close waits for that thread, up to STUCK_QUERY_WAIT_S; when it still runs,
-    the connection is left to the end of the process and not touched. Any other failure of the close is reported and
-    does not end the run."""
+    """Closes a Bolt session and its driver once the system's measurements are complete, without ever holding up the
+    run. A query that was cancelled after a timeout may still hold the session on its worker thread
+    (run_with_timeout: stuck_thread), and a session whose query was cancelled may never get the server's answer to
+    its reset. Seen on 3 Dec with Memgraph after its first timed-out sources x all query: BufferError from
+    session.close() under the running thread (wiki-Talk), a close that spun without returning (wiki-Talk, second
+    attempt), and, with the thread ended, a close blocked on the socket for half an hour (datagen-7_7-zf); each time
+    the remaining systems of the step were lost. So: the close waits for a stuck thread, up to STUCK_QUERY_WAIT_S,
+    and leaves the connection alone when it still runs; every close runs on a thread of its own and is given
+    CLOSE_WAIT_S; a close that fails or does not return is reported, and the connection goes with the process."""
+    import threading
     if stuck_thread is not None and stuck_thread.is_alive():
         print(f"   {name}: a cancelled query still holds the connection; waiting up to {STUCK_QUERY_WAIT_S} s for it")
         stuck_thread.join(STUCK_QUERY_WAIT_S)
@@ -4548,10 +4552,31 @@ def close_bolt(name, session, driver, stuck_thread=None):
     for what, closing in (("session", session), ("driver", driver)):
         if closing is None:
             continue
-        try:
-            closing.close()
-        except Exception as ex:  # noqa: BLE001
-            print(f"   {name}: closing the {what} failed after the measurements ({type(ex).__name__}: {str(ex)[:120]})")
+        failure = {}
+
+        def close(closing=closing, failure=failure):
+            try:
+                closing.close()
+            except Exception as ex:  # noqa: BLE001
+                failure["error"] = f"{type(ex).__name__}: {str(ex)[:120]}"
+
+        closer = threading.Thread(target=close, daemon=True)
+        closer.start()
+        closer.join(CLOSE_WAIT_S)
+        if closer.is_alive():
+            print(f"   {name}: closing the {what} did not return within {CLOSE_WAIT_S} s; the connection is left to "
+                  f"the end of the process")
+            return
+        if failure:
+            print(f"   {name}: closing the {what} failed after the measurements ({failure['error']})")
+
+
+def export_counts(export_dir):
+    """Vertices and edges of a graph's export for the baselines: the data rows of person.csv and knows.csv"""
+    def rows(name):
+        with (export_dir / name).open("rb") as handle:
+            return sum(1 for _ in handle) - 1
+    return rows("person.csv"), rows("knows.csv")
 
 
 class MemgraphSystem(GraphDBSystem):
@@ -4710,7 +4735,27 @@ class FalkorDBSystem(GraphDBSystem):
         # sweep sets the timeout here, so FalkorDB stops a query server-side when it is exceeded.
         return self.graph.query(text, params or {}, timeout=self.timeout_ms).result_set
 
+    #: fixed-costs sets this: the load is what it measures. Every other step keeps a graph the server already holds
+    #: when its vertices and edges are those of the export and nothing else (3 Dec: the load runs at about 21,000
+    #: edges per second, 43 minutes at SF300 and 75 for dota-league, and every step of a graph repeated it). A graph
+    #: that load_ldbc extended (companies, work-at edges, city ids) has other counts and is loaded again.
+    fresh_load = False
+
+    def loaded_counts(self):
+        try:
+            vertices = int(self.query("MATCH (n) RETURN count(n)")[0][0])
+            edges = int(self.query("MATCH ()-[r]->() RETURN count(r)")[0][0])
+            return vertices, edges
+        except Exception:  # noqa: BLE001
+            return None
+
     def load(self, export_dir, scale_factor):
+        if not self.fresh_load:
+            expected = export_counts(export_dir)
+            if self.loaded_counts() == expected:
+                print(f"   falkordb: the server holds {self.graph_name} with {expected[0]} vertices and {expected[1]} "
+                      f"edges; not loaded again")
+                return
         try:
             self.graph.delete()
         except Exception:
@@ -4925,7 +4970,27 @@ class Neo4jSystem(GraphDBSystem):
         prefix = f"CYPHER runtime={self.runtime} " if self.runtime else ""
         return self.run(prefix + query, **params)
 
+    #: As for FalkorDB: fixed-costs loads afresh; every other step keeps a database that holds the export's vertices
+    #: and edges and nothing else (dota-league: 21 minutes per load, for neo4j and again for neo4j_gds, in every step)
+    fresh_load = False
+
+    def loaded_counts(self):
+        try:
+            with self.driver.session(database=self.database) as session:
+                vertices = session.run("MATCH (n) RETURN count(n) AS c").single()["c"]
+                edges = session.run("MATCH ()-[r]->() RETURN count(r) AS c").single()["c"]
+            return int(vertices), int(edges)
+        except Exception:  # noqa: BLE001
+            return None
+
     def load(self, export_dir, scale_factor):
+        if not self.fresh_load:
+            expected = export_counts(export_dir)
+            if self.loaded_counts() == expected:
+                print(f"   {self.name}: the server holds database {self.database} with {expected[0]} vertices and "
+                      f"{expected[1]} edges; not loaded again")
+                self.session = self.driver.session(database=self.database)
+                return
         with self.driver.session(database="system") as system:
             system.run(f"CREATE OR REPLACE DATABASE {self.database} WAIT").consume()
         self.session = self.driver.session(database=self.database)
@@ -6638,6 +6703,7 @@ SELECT duckpgq_csr_index_size('person_knows_person', '{CSR_INDEX_NAME}');
             for extra in snapshot.parent.glob(snapshot.name + ".*"):
                 extra.unlink(missing_ok=True)
         started = time.perf_counter()
+        system.fresh_load = True
         system.load(export_dir, scale_factor)
         load_s = time.perf_counter() - started
         store = None
