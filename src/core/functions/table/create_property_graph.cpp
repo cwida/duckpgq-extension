@@ -461,8 +461,8 @@ void CreatePropertyGraphFunction::CreatePropertyGraphFunc(ClientContext &context
 
 	duckpgq_state->InitializeInternalTable(context);
 	auto new_conn = make_shared_ptr<Connection>(*context.db);
-	auto retrieve_query = new_conn->Query("SELECT * FROM __duckpgq_internal where property_graph = '" +
-	                                      pg_info->property_graph_name + "';");
+	auto retrieve_query = new_conn->Query("SELECT * FROM __duckpgq_internal where property_graph = " +
+	                                      DuckPGQSQL::StringLiteral(pg_info->property_graph_name) + ";");
 	if (retrieve_query->HasError()) {
 		throw TransactionException(retrieve_query->GetError());
 	}
@@ -501,127 +501,90 @@ bool CreatePropertyGraphFunction::VerifyEdgeTable(ClientContext &context, Connec
 void CreatePropertyGraphFunction::StorePropertyGraph(ClientContext &context, Connection &connection,
                                                      CreatePropertyGraphInfo &info, bool replace_existing) {
 	auto pg_info = &info;
-	auto new_conn = &connection;
-	for (auto &local_client_context : ConnectionManager::Get(*context.db).GetConnectionList()) {
-		auto local_state = GetDuckPGQState(*local_client_context);
-		local_state->registered_property_graphs[pg_info->property_graph_name] = pg_info->Copy();
-	}
-	if (replace_existing) {
-		// DELETE the old property graph and insert new one.
-		new_conn->Query("DELETE FROM __duckpgq_internal WHERE property_graph = '" + pg_info->property_graph_name +
-		                "';");
-	}
+	// Every name is written as an escaped string literal: graph, table, label and column names may contain quotes.
+	auto graph_name = DuckPGQSQL::StringLiteral(pg_info->property_graph_name);
+	auto graph_catalog = DuckPGQSQL::StringLiteral(pg_info->GetQualifiedName().Catalog());
+	auto graph_schema = DuckPGQSQL::StringLiteral(pg_info->GetQualifiedName().Schema());
+	auto verified = pg_info->verified ? "true" : "false";
+	auto optional_literal = [](const Identifier &value) {
+		return value.empty() ? string("NULL") : DuckPGQSQL::StringLiteral(value);
+	};
 
-	auto graph_catalog = pg_info->GetQualifiedName().Catalog().GetIdentifierName();
-	auto graph_schema = pg_info->GetQualifiedName().Schema().GetIdentifierName();
-	string insert_info = "INSERT INTO __duckpgq_internal VALUES ";
+	vector<string> rows;
 	for (const auto &v_table : pg_info->vertex_tables) {
-		insert_info += "(";
-		insert_info += "'" + pg_info->property_graph_name + "', ";
-		insert_info += "'" + v_table->table_name + "', ";
-		insert_info += "'" + v_table->main_label + "', ";
-		insert_info += "true, "; // is_vertex_table
-		insert_info += "NULL, "; // source_table
-		insert_info += "NULL, "; // source_pk
-		insert_info += "NULL, "; // source_fk
-		insert_info += "NULL, "; // destination_table
-		insert_info += "NULL, "; // destination_pk
-		insert_info += "NULL, "; // destination_fk
-		insert_info += v_table->discriminator.empty() ? "NULL, " : "'" + v_table->discriminator + "', ";
-		if (!v_table->discriminator.empty()) {
-			insert_info += "[";
-			for (idx_t i = 0; i < v_table->sub_labels.size(); i++) {
-				insert_info += "'" + v_table->sub_labels[i] + (i == v_table->sub_labels.size() - 1 ? "'" : "', ");
-			}
-			insert_info += "],";
-		} else {
-			insert_info += "NULL,";
+		vector<string> fields;
+		fields.push_back(graph_name);
+		fields.push_back(DuckPGQSQL::StringLiteral(v_table->table_name));
+		fields.push_back(DuckPGQSQL::StringLiteral(v_table->main_label));
+		fields.push_back("true"); // is_vertex_table
+		for (idx_t i = 0; i < 6; i++) {
+			fields.push_back("NULL"); // source_table, source_pk, source_fk, destination_table, destination_pk, _fk
 		}
-		insert_info += "'" + v_table->catalog_name + "', ";
-		insert_info += "'" + v_table->schema_name + "', ";
-		insert_info += "NULL,"; // source table catalog
-		insert_info += "NULL,"; // source table schema
-		insert_info += "NULL,"; // destination table catalog
-		insert_info += "NULL,"; // destination table schema
-		insert_info += "[";     // Start of column names
-		for (idx_t i = 0; i < v_table->column_names.size(); i++) {
-			insert_info += "'" + v_table->column_names[i] + (i == v_table->column_names.size() - 1 ? "'" : "', ");
+		fields.push_back(optional_literal(v_table->discriminator));
+		fields.push_back(v_table->discriminator.empty() ? "NULL" : DuckPGQSQL::StringListLiteral(v_table->sub_labels));
+		fields.push_back(DuckPGQSQL::StringLiteral(v_table->catalog_name));
+		fields.push_back(DuckPGQSQL::StringLiteral(v_table->schema_name));
+		for (idx_t i = 0; i < 4; i++) {
+			fields.push_back("NULL"); // source and destination table catalog and schema
 		}
-		insert_info += "],"; // End of column names
-		insert_info += "[";  // Start of column aliases
-		for (idx_t i = 0; i < v_table->column_aliases.size(); i++) {
-			insert_info += "'" + v_table->column_aliases[i] + (i == v_table->column_aliases.size() - 1 ? "'" : "', ");
-		}
-		insert_info += "], "; // End of column aliases
-		insert_info += "'" + graph_catalog + "', '" + graph_schema + "', ";
-		insert_info += pg_info->verified ? "true" : "false";
-		insert_info += "), ";
+		fields.push_back(DuckPGQSQL::StringListLiteral(v_table->column_names));
+		fields.push_back(DuckPGQSQL::StringListLiteral(v_table->column_aliases));
+		fields.push_back(graph_catalog);
+		fields.push_back(graph_schema);
+		fields.push_back(verified);
+		rows.push_back("(" + StringUtil::Join(fields, ", ") + ")");
 	}
 
 	for (const auto &e_table : pg_info->edge_tables) {
-		insert_info += "(";
-		insert_info += "'" + pg_info->property_graph_name + "', ";
-		insert_info += "'" + e_table->table_name + "', ";
-		insert_info += "'" + e_table->main_label + "', ";
-		insert_info += "false, "; // is_vertex_table
+		vector<string> fields;
+		fields.push_back(graph_name);
+		fields.push_back(DuckPGQSQL::StringLiteral(e_table->table_name));
+		fields.push_back(DuckPGQSQL::StringLiteral(e_table->main_label));
+		fields.push_back("false"); // is_vertex_table
 		// Persist physical vertex names: table aliases only exist in the CREATE statement.
-		insert_info += "'" + e_table->source_pg_table->table_name + "', ";
-		insert_info += "[";
-		for (const auto &source_pk : e_table->source_pk) {
-			insert_info += "'" + source_pk + "', ";
-		}
-		insert_info += "], ";
-		insert_info += "[";
-		for (const auto &source_fk : e_table->source_fk) {
-			insert_info += "'" + source_fk + "', ";
-		}
-		insert_info += "], ";
-
-		insert_info += "'" + e_table->destination_pg_table->table_name + "', ";
-		insert_info += "[";
-		for (const auto &destination_pk : e_table->destination_pk) {
-			insert_info += "'" + destination_pk + "', ";
-		}
-		insert_info += "], ";
-		insert_info += "[";
-		for (const auto &destination_fk : e_table->destination_fk) {
-			insert_info += "'" + destination_fk + "', ";
-		}
-		insert_info += "], ";
-
-		insert_info += e_table->discriminator.empty() ? "NULL, " : "'" + e_table->discriminator + "', ";
-		if (!e_table->discriminator.empty()) {
-			insert_info += "[";
-			for (idx_t i = 0; i < e_table->sub_labels.size(); i++) {
-				insert_info += "'" + e_table->sub_labels[i] + (i == e_table->sub_labels.size() - 1 ? "'" : "', ");
-			}
-			insert_info += "], ";
-		} else {
-			insert_info += "NULL, ";
-		}
-		insert_info += "'" + e_table->catalog_name + "', ";
-		insert_info += "'" + e_table->schema_name + "', ";
-		insert_info += "'" + e_table->source_pg_table->catalog_name + "', ";
-		insert_info += "'" + e_table->source_pg_table->schema_name + "', ";
-		insert_info += "'" + e_table->destination_pg_table->catalog_name + "', ";
-		insert_info += "'" + e_table->destination_pg_table->schema_name + "', ";
-		insert_info += "["; // Start of column names
-		for (idx_t i = 0; i < e_table->column_names.size(); i++) {
-			insert_info += "'" + e_table->column_names[i] + (i == e_table->column_names.size() - 1 ? "'" : "', ");
-		}
-		insert_info += "],"; // End of column names
-		insert_info += "[";  // Start of column aliases
-		for (idx_t i = 0; i < e_table->column_aliases.size(); i++) {
-			insert_info += "'" + e_table->column_aliases[i] + (i == e_table->column_aliases.size() - 1 ? "'" : "', ");
-		}
-		insert_info += "], "; // End of column aliases
-		insert_info += "'" + graph_catalog + "', '" + graph_schema + "', ";
-		insert_info += pg_info->verified ? "true" : "false";
-		insert_info += "), ";
+		fields.push_back(DuckPGQSQL::StringLiteral(e_table->source_pg_table->table_name));
+		fields.push_back(DuckPGQSQL::StringListLiteral(e_table->source_pk));
+		fields.push_back(DuckPGQSQL::StringListLiteral(e_table->source_fk));
+		fields.push_back(DuckPGQSQL::StringLiteral(e_table->destination_pg_table->table_name));
+		fields.push_back(DuckPGQSQL::StringListLiteral(e_table->destination_pk));
+		fields.push_back(DuckPGQSQL::StringListLiteral(e_table->destination_fk));
+		fields.push_back(optional_literal(e_table->discriminator));
+		fields.push_back(e_table->discriminator.empty() ? "NULL" : DuckPGQSQL::StringListLiteral(e_table->sub_labels));
+		fields.push_back(DuckPGQSQL::StringLiteral(e_table->catalog_name));
+		fields.push_back(DuckPGQSQL::StringLiteral(e_table->schema_name));
+		fields.push_back(DuckPGQSQL::StringLiteral(e_table->source_pg_table->catalog_name));
+		fields.push_back(DuckPGQSQL::StringLiteral(e_table->source_pg_table->schema_name));
+		fields.push_back(DuckPGQSQL::StringLiteral(e_table->destination_pg_table->catalog_name));
+		fields.push_back(DuckPGQSQL::StringLiteral(e_table->destination_pg_table->schema_name));
+		fields.push_back(DuckPGQSQL::StringListLiteral(e_table->column_names));
+		fields.push_back(DuckPGQSQL::StringListLiteral(e_table->column_aliases));
+		fields.push_back(graph_catalog);
+		fields.push_back(graph_schema);
+		fields.push_back(verified);
+		rows.push_back("(" + StringUtil::Join(fields, ", ") + ")");
 	}
-	auto insert_query = new_conn->Query(insert_info);
+
+	// Replace the stored rows in one transaction, so that a failure keeps the previous definition.
+	connection.BeginTransaction();
+	if (replace_existing) {
+		auto delete_query =
+		    connection.Query("DELETE FROM __duckpgq_internal WHERE property_graph = " + graph_name + ";");
+		if (delete_query->HasError()) {
+			connection.Rollback();
+			throw TransactionException(delete_query->GetError());
+		}
+	}
+	auto insert_query = connection.Query("INSERT INTO __duckpgq_internal VALUES " + StringUtil::Join(rows, ", ") + ";");
 	if (insert_query->HasError()) {
+		connection.Rollback();
 		throw TransactionException(insert_query->GetError());
+	}
+	connection.Commit();
+
+	// Register the graph only once it is persisted, so that a failed CREATE leaves no graph behind.
+	for (auto &local_client_context : ConnectionManager::Get(*context.db).GetConnectionList()) {
+		auto local_state = GetDuckPGQState(*local_client_context);
+		local_state->registered_property_graphs[pg_info->property_graph_name] = pg_info->Copy();
 	}
 }
 

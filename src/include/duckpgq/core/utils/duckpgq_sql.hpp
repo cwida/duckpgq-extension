@@ -15,6 +15,9 @@ struct DuckPGQSQL {
 	static string Identifier(const string &identifier);
 	static string Identifier(const duckdb::Identifier &identifier);
 	static string StringLiteral(const string &value);
+	static string StringLiteral(const duckdb::Identifier &value);
+	//! A list literal of string literals, e.g. ['a', 'b''c']
+	static string StringListLiteral(const vector<duckdb::Identifier> &values);
 	static string QualifiedTableName(const string &catalog, const string &schema, const string &table);
 	static string QualifiedTableName(const duckdb::Identifier &catalog, const duckdb::Identifier &schema,
 	                                 const duckdb::Identifier &table);

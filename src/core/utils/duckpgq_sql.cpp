@@ -19,6 +19,21 @@ string DuckPGQSQL::StringLiteral(const string &value) {
 	return SQLString::ToString(value);
 }
 
+string DuckPGQSQL::StringLiteral(const duckdb::Identifier &value) {
+	return StringLiteral(value.GetIdentifierName());
+}
+
+string DuckPGQSQL::StringListLiteral(const vector<duckdb::Identifier> &values) {
+	string result = "[";
+	for (idx_t i = 0; i < values.size(); i++) {
+		if (i > 0) {
+			result += ", ";
+		}
+		result += StringLiteral(values[i]);
+	}
+	return result + "]";
+}
+
 string DuckPGQSQL::QualifiedTableName(const string &catalog, const string &schema, const string &table) {
 	string result;
 	if (!catalog.empty()) {
