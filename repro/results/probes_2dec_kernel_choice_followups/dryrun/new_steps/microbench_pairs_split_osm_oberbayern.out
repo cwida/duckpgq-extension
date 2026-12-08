@@ -1,0 +1,36 @@
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_osm_oberbayern in 0.14s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_osm_oberbayern in 0.15s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_osm_oberbayern in 0.14s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_osm_oberbayern in 0.15s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_osm_oberbayern in 0.36s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_osm_oberbayern in 0.36s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_osm_oberbayern in 0.36s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_osm_oberbayern in 0.36s
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     grouped      pairs=1024    sources=512   repeat 1:    0.612s 986/243672
+   baseline                     grouped      pairs=1024    sources=256   repeat 1:    0.384s 982/242723
+   baseline                     grouped      pairs=1024    sources=128   repeat 1:    0.251s 978/241164
+   baseline                     grouped      pairs=1024    sources=64    repeat 1:    0.170s 994/245307
+   baseline                     grouped      pairs=16384   sources=8192  repeat 1:    8.384s 15602/4103676
+   baseline                     grouped      pairs=16384   sources=4096  repeat 1:    5.056s 15592/4098168
+   baseline                     grouped      pairs=16384   sources=2048  repeat 1:    2.955s 15593/4093379
+   baseline                     grouped      pairs=16384   sources=1024  repeat 1:    1.594s 15631/4115383
+== duckpgq_index [no_pairs_cost_split] loaded in 0.1s (index pathfinding_benchmark_csr)
+   no_pairs_cost_split          grouped      pairs=1024    sources=512   repeat 1:    0.589s 986/243672
+   no_pairs_cost_split          grouped      pairs=1024    sources=256   repeat 1:    0.456s 982/242723
+   no_pairs_cost_split          grouped      pairs=1024    sources=128   repeat 1:    0.269s 978/241164
+   no_pairs_cost_split          grouped      pairs=1024    sources=64    repeat 1:    0.179s 994/245307
+   no_pairs_cost_split          grouped      pairs=16384   sources=8192  repeat 1:    8.617s 15602/4103676
+   no_pairs_cost_split          grouped      pairs=16384   sources=4096  repeat 1:    7.072s 15592/4098168
+   no_pairs_cost_split          grouped      pairs=16384   sources=2048  repeat 1:    3.290s 15593/4093379
+   no_pairs_cost_split          grouped      pairs=16384   sources=1024  repeat 1:    1.765s 15631/4115383
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_osm_oberbayern/microbench_graphalytics_osm_oberbayern_threads32_1796744002203072434.csv
+All 8 points agree across configurations 

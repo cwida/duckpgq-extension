@@ -1,0 +1,36 @@
+Ensuring graphalytics_wiki_Talk benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_wiki_Talk in 0.17s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_wiki_Talk in 0.17s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_wiki_Talk in 0.16s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_wiki_Talk in 0.17s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_wiki_Talk in 0.25s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_wiki_Talk in 0.26s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_wiki_Talk in 0.26s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_wiki_Talk in 0.26s
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     grouped      pairs=1024    sources=512   repeat 1:    0.009s 1015/3526
+   baseline                     grouped      pairs=1024    sources=256   repeat 1:    0.007s 1013/3551
+   baseline                     grouped      pairs=1024    sources=128   repeat 1:    0.008s 1013/3577
+   baseline                     grouped      pairs=1024    sources=64    repeat 1:    0.008s 1005/3536
+   baseline                     grouped      pairs=16384   sources=8192  repeat 1:    0.045s 16159/59017
+   baseline                     grouped      pairs=16384   sources=4096  repeat 1:    0.040s 16140/58882
+   baseline                     grouped      pairs=16384   sources=2048  repeat 1:    0.038s 16148/59121
+   baseline                     grouped      pairs=16384   sources=1024  repeat 1:    0.032s 16172/59348
+== duckpgq_index [no_pairs_cost_split] loaded in 0.1s (index pathfinding_benchmark_csr)
+   no_pairs_cost_split          grouped      pairs=1024    sources=512   repeat 1:    0.059s 1015/3526
+   no_pairs_cost_split          grouped      pairs=1024    sources=256   repeat 1:    0.052s 1013/3551
+   no_pairs_cost_split          grouped      pairs=1024    sources=128   repeat 1:    0.048s 1013/3577
+   no_pairs_cost_split          grouped      pairs=1024    sources=64    repeat 1:    0.047s 1005/3536
+   no_pairs_cost_split          grouped      pairs=16384   sources=8192  repeat 1:    1.245s 16159/59017
+   no_pairs_cost_split          grouped      pairs=16384   sources=4096  repeat 1:    0.587s 16140/58882
+   no_pairs_cost_split          grouped      pairs=16384   sources=2048  repeat 1:    0.293s 16148/59121
+   no_pairs_cost_split          grouped      pairs=16384   sources=1024  repeat 1:    0.103s 16172/59348
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_wiki_Talk/microbench_graphalytics_wiki_Talk_threads32_1796744102162110335.csv
+All 8 points agree across configurations 

@@ -682,6 +682,14 @@ and on cit-Patents, 11 steps; 177 steps in the full matrix.
 Tests: pairs_cost_split.test (both choices, a sample that takes part of a group, mixed queries, the switch).
 Suite: 8936 assertions in 128 test cases.
 
+Dry run of the new sweep steps (8 Dec, after the merge cec9577d; tools/dry_run_new_steps.sh, dryrun/new_steps/):
+the 17 steps microbench_lengths_crossover_* and microbench_pairs_split_* that exist at SF10 and on the eight other
+graphs, through repro/run_all.sh with every other step marked done; one repeat, 60 s timeout, the desk. All 17
+passed: no error rows, every point agrees across its configurations (311 rows ok). One row timed out at the dry
+run's 60 s (the per-source kernel, 256 sources x 200 destinations; 38.6 s on graph500-24 in the thirteenth part;
+the sweep's timeout is 600 s). Longest steps at one repeat: graph500-24 208 s and 162 s, datagen-8_4-fb 130 s,
+datagen-7_7-zf 125 s. Not run dry: the two steps of SF100 and the one of SF300. Not a measurement.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes

@@ -1,0 +1,36 @@
+Ensuring graphalytics_cit_Patents benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_cit_Patents in 0.29s
+Ensuring graphalytics_cit_Patents benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_cit_Patents in 0.29s
+Ensuring graphalytics_cit_Patents benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_cit_Patents in 0.28s
+Ensuring graphalytics_cit_Patents benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_cit_Patents in 0.29s
+Ensuring graphalytics_cit_Patents benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_cit_Patents in 1.18s
+Ensuring graphalytics_cit_Patents benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_cit_Patents in 1.18s
+Ensuring graphalytics_cit_Patents benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_cit_Patents in 1.15s
+Ensuring graphalytics_cit_Patents benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_cit_Patents in 1.16s
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     grouped      pairs=1024    sources=512   repeat 1:    0.008s 0/0
+   baseline                     grouped      pairs=1024    sources=256   repeat 1:    0.007s 0/0
+   baseline                     grouped      pairs=1024    sources=128   repeat 1:    0.007s 0/0
+   baseline                     grouped      pairs=1024    sources=64    repeat 1:    0.006s 0/0
+   baseline                     grouped      pairs=16384   sources=8192  repeat 1:    0.044s 0/0
+   baseline                     grouped      pairs=16384   sources=4096  repeat 1:    0.039s 0/0
+   baseline                     grouped      pairs=16384   sources=2048  repeat 1:    0.035s 0/0
+   baseline                     grouped      pairs=16384   sources=1024  repeat 1:    0.031s 0/0
+== duckpgq_index [no_pairs_cost_split] loaded in 0.1s (index pathfinding_benchmark_csr)
+   no_pairs_cost_split          grouped      pairs=1024    sources=512   repeat 1:    0.096s 0/0
+   no_pairs_cost_split          grouped      pairs=1024    sources=256   repeat 1:    0.054s 0/0
+   no_pairs_cost_split          grouped      pairs=1024    sources=128   repeat 1:    0.051s 0/0
+   no_pairs_cost_split          grouped      pairs=1024    sources=64    repeat 1:    0.053s 0/0
+   no_pairs_cost_split          grouped      pairs=16384   sources=8192  repeat 1:    1.106s 0/0
+   no_pairs_cost_split          grouped      pairs=16384   sources=4096  repeat 1:    0.585s 0/0
+   no_pairs_cost_split          grouped      pairs=16384   sources=2048  repeat 1:    0.317s 0/0
+   no_pairs_cost_split          grouped      pairs=16384   sources=1024  repeat 1:    0.165s 0/0
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_cit_Patents/microbench_graphalytics_cit_Patents_threads32_1796743990147953417.csv
+All 8 points agree across configurations 
