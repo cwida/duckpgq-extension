@@ -128,6 +128,54 @@ const vector<DuckPGQSetting> &Settings() {
 	     "far more sources than for the other shapes (measurement A of 1 Dec: lanes faster from 256 "
 	     "to 1024 pairs on LDBC, at no count on the dense graphs). Applies when _few_sources_limit is -1",
 	     LogicalType::INTEGER, Value(512)},
+	    {"experimental_path_finding_operator_both_ends_lanes",
+	     "Experiment (3 Dec): a lengths query whose source groups are all searched from both ends and "
+	     "that runs on the lanes (more groups than _few_sources_limit_pairs) runs waves of two lane "
+	     "sets, one from the sources over the forward side and one from the destinations over the "
+	     "other side, a level at a time on the side with the smaller frontier; a pair is answered when "
+	     "its two sides first touch. Two working sets per running wave. The deep-graph probe and the "
+	     "pairs trial are not run for such a query",
+	     LogicalType::BOOLEAN, Value(false)},
+	    {"experimental_path_finding_operator_pairs_cost_rule",
+	     "The source groups of a lengths query that have one destination and can be searched from both "
+	     "ends (its pairs), when there are more of them than _few_sources_limit_pairs, choose their "
+	     "kernel from two counts. A sample of them (_pairs_cost_sample, spread over the sources) runs "
+	     "per source; each search reports what it read (edges relaxed, row lookups, rows tested) and "
+	     "the levels it ran. The per-source kernel costs the mean of that per pair; a wave of 256 lanes "
+	     "costs the graph (edges + vertices) once per level a vertex is reached at, taken as the "
+	     "sample's mean level count (at most 256), times _pairs_cost_ratio_percent / 100. The remaining "
+	     "pairs run on the cheaper kernel. No wave is run to decide and no time is measured. Replaces "
+	     "the deep-graph probe for the pairs. false: lanes above the limit unless the probe finds a "
+	     "deep graph, as up to 3 Dec (microbenchmark no_pairs_cost_rule)",
+	     LogicalType::BOOLEAN, Value(true)},
+	    {"experimental_path_finding_operator_pair_search_directory",
+	     "A search from both ends looks a vertex up only in the partitions that hold edges of it, by the "
+	     "directory of the CSR index (two bytes per vertex and partition with a row, four per vertex; "
+	     "built with every epoch of the index, in memory). false: every partition is asked for the "
+	     "vertex's row, as up to 8 Dec (the directory is still built)",
+	     LogicalType::BOOLEAN, Value(true)},
+	    {"experimental_path_finding_operator_pairs_cost_sample",
+	     "Source groups of the sample of _pairs_cost_rule", LogicalType::INTEGER, Value(32)},
+	    {"experimental_path_finding_operator_pairs_cost_ratio_percent",
+	     "The cost of one unit of a lane wave's work (an edge or vertex of the graph, once per level) "
+	     "against one unit of a per-source search's work, in percent (_pairs_cost_rule)",
+	     LogicalType::INTEGER, Value(100)},
+	    {"experimental_path_finding_operator_pairs_trial",
+	     "Experiment (2 Dec): a lengths query of more pairs than _few_sources_limit_pairs, every source "
+	     "group searched from both ends, chooses its kernel from what its own searches cost. A sample of groups "
+	     "spread over the sources run with the per-source kernel and are timed; one wave of lanes then "
+	     "runs with that time, scaled to its group count and multiplied by _pairs_trial_margin_percent, "
+	     "as its budget. A wave that ends within the budget sends the remaining groups to the lanes; a "
+	     "wave that exceeds it is abandoned and every unfinished group is searched per source. Replaces "
+	     "the deep-graph probe for this shape",
+	     LogicalType::BOOLEAN, Value(false)},
+	    {"experimental_path_finding_operator_pairs_trial_sample",
+	     "Source groups of the sample of _pairs_trial, spread over the sources in the order of the waves",
+	     LogicalType::INTEGER, Value(64)},
+	    {"experimental_path_finding_operator_pairs_trial_margin_percent",
+	     "The budget of the trial wave of _pairs_trial as a percentage of the per-source estimate for "
+	     "the wave's groups",
+	     LogicalType::INTEGER, Value(100)},
 	    {"experimental_path_finding_operator_few_sources_limit_lengths",
 	     "The few-sources limit of the other lengths queries (several destinations per source, or no "
 	     "search from both ends). Applies when _few_sources_limit is -1",
@@ -393,6 +441,38 @@ int32_t GetPathFindingFewSourcesLimit(ClientContext &context) {
 
 int32_t GetPathFindingFewSourcesLimitPairs(ClientContext &context) {
 	return GetSetting<int32_t>(context, "experimental_path_finding_operator_few_sources_limit_pairs");
+}
+
+bool GetPathFindingBothEndsLanes(ClientContext &context) {
+	return GetSetting<bool>(context, "experimental_path_finding_operator_both_ends_lanes");
+}
+
+bool GetPathFindingPairSearchDirectory(ClientContext &context) {
+	return GetSetting<bool>(context, "experimental_path_finding_operator_pair_search_directory");
+}
+
+bool GetPathFindingPairsCostRule(ClientContext &context) {
+	return GetSetting<bool>(context, "experimental_path_finding_operator_pairs_cost_rule");
+}
+
+int32_t GetPathFindingPairsCostSample(ClientContext &context) {
+	return GetSetting<int32_t>(context, "experimental_path_finding_operator_pairs_cost_sample");
+}
+
+int32_t GetPathFindingPairsCostRatioPercent(ClientContext &context) {
+	return GetSetting<int32_t>(context, "experimental_path_finding_operator_pairs_cost_ratio_percent");
+}
+
+bool GetPathFindingPairsTrial(ClientContext &context) {
+	return GetSetting<bool>(context, "experimental_path_finding_operator_pairs_trial");
+}
+
+int32_t GetPathFindingPairsTrialSample(ClientContext &context) {
+	return GetSetting<int32_t>(context, "experimental_path_finding_operator_pairs_trial_sample");
+}
+
+int32_t GetPathFindingPairsTrialMarginPercent(ClientContext &context) {
+	return GetSetting<int32_t>(context, "experimental_path_finding_operator_pairs_trial_margin_percent");
 }
 
 int32_t GetPathFindingFewSourcesLimitLengths(ClientContext &context) {

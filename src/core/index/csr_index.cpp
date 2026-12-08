@@ -2,6 +2,7 @@
 #include "duckpgq/core/index/csr_index.hpp"
 #include "duckdb/main/attached_database.hpp"
 
+#include "duckpgq/core/operator/bidirectional_pair_search.hpp"
 #include "duckpgq/core/operator/partitioned_csr_geometry.hpp"
 #include "duckpgq/core/option/duckpgq_option.hpp"
 #include "duckpgq/core/utils/csr_build.hpp"
@@ -521,6 +522,25 @@ IndexType CSRIndex::GetCSRIndexType() {
 	return index_type;
 }
 
+void BuildEpochDirectories(CSRIndexEpoch &epoch, BufferManager &buffers, idx_t threads) {
+	if (!epoch.csr) {
+		return;
+	}
+	// Two more than the vertices, as the partitions' own arrays: a reader's ids go that far
+	auto vertices = epoch.vertex_count + 2;
+	epoch.forward_directory = VertexPartitionDirectory::Build(epoch.csr->forward_partitions, vertices, threads);
+	if (!epoch.csr->reverse_partitions.empty()) {
+		epoch.reverse_directory = VertexPartitionDirectory::Build(epoch.csr->reverse_partitions, vertices, threads);
+	}
+	idx_t bytes = 0;
+	for (auto &directory : {epoch.forward_directory, epoch.reverse_directory}) {
+		if (directory) {
+			bytes += directory->Bytes();
+		}
+	}
+	epoch.directory_memory.Set(buffers, bytes);
+}
+
 unique_ptr<BoundIndex> CSRIndex::Create(CreateIndexInput &input) {
 	// Binding after a restart: load the checkpointed state when there is one, else the epoch is rebuilt from the table
 	// on first use
@@ -664,6 +684,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpoch(ClientContext &context, vector<CS
 	}
 	epoch->edge_count = csr->edge_count;
 	epoch->csr = std::move(csr);
+	BuildEpochDirectories(*epoch, buffer_manager, thread_count);
 	return epoch;
 }
 
@@ -1403,9 +1424,11 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	snapshot->partitions = epoch.csr->forward_partitions;
 	snapshot->edge_count = epoch.edge_count;
 
+	snapshot->directory = epoch.forward_directory;
 	bool stored_reverse = !epoch.csr->reverse_partitions.empty();
 	if (stored_reverse) {
 		snapshot->reverse_partitions = epoch.csr->reverse_partitions;
+		snapshot->reverse_directory = epoch.reverse_directory;
 	}
 
 	// Tombstones: epoch edges deleted by commits this reader sees are suppressed, on both sides
@@ -1627,6 +1650,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	} else if (undirected) {
 		// Both directions are in the forward side already: the reverse view is the same vectors
 		snapshot->reverse_partitions = snapshot->partitions;
+		snapshot->reverse_directory = snapshot->directory;
 		snapshot->reverse_delta_partitions = snapshot->delta_partitions;
 		snapshot->reverse_suppressed = snapshot->suppressed;
 	}
@@ -1946,6 +1970,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::MergeEpoch(ClientContext &context, const CSR
 	csr->edge_count = forward_edges;
 	epoch->edge_count = csr->edge_count;
 	epoch->csr = std::move(csr);
+	BuildEpochDirectories(*epoch, buffer_manager, thread_count);
 	return epoch;
 }
 
@@ -2582,6 +2607,8 @@ idx_t CSRIndex::GetInMemorySize(IndexLock &l) const {
 	std::unordered_set<const void *> counted;
 	bytes += HashMapBytes(delta_row_index);
 	for (auto &epoch : epochs) {
+		// The directories of the partitions by vertex belong to the epoch (not shared between epochs)
+		bytes += epoch->directory_memory.Bytes();
 		bytes += (epoch->tombstone_positions.size() + epoch->reverse_tombstone_positions.size() +
 		          epoch->mirror_tombstone_positions.size()) *
 		         sizeof(idx_t);
@@ -3130,6 +3157,8 @@ void CSRIndex::LoadFromStorageLocked(IndexLock &l, const IndexStorageInfo &info)
 		ClearStateLocked();
 		return;
 	}
+	BuildEpochDirectories(*epoch, epoch_buffers,
+	                      std::max<idx_t>(1, TaskScheduler::GetScheduler(db.GetDatabase()).NumberOfThreads()));
 	epoch->generation = next_generation++;
 	epochs.clear();
 	epochs.push_back(std::move(epoch));

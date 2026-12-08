@@ -1,0 +1,106 @@
+# name: test/sql/path_finding/pairs_trial.test
+# description: the pairs trial (experimental_path_finding_operator_pairs_trial, an experiment, off by default): a lengths query of more pairs than the pairs limit runs 64 of its source groups per source, then one wave of lanes under a budget, and the remaining groups on the kernel the trial chose; the answers are those of the fixed rule whichever way the trial goes
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET experimental_path_finding_operator = true;
+
+# The sample is rounded up to full rounds of one search per thread: 64 with 4 threads
+statement ok
+SET threads = 4;
+
+# The fixed rule for pairs above the limit: the cost rule (default since 3 Dec) is another test
+statement ok
+SET experimental_path_finding_operator_pairs_cost_rule = false;
+
+# 1190 vertices on a ring with chords
+statement ok
+CREATE TABLE pv AS SELECT range AS id FROM range(1190);
+
+statement ok
+CREATE TABLE pe AS SELECT id AS src, (id + 1) % 1190 AS dst FROM pv UNION ALL SELECT id, (id + 13) % 1190 FROM pv UNION ALL SELECT id, (id + 211) % 1190 FROM pv;
+
+statement ok
+CREATE INDEX pe_rev ON pe USING CSR (src, dst) WITH (reverse = true);
+
+# 1000 distinct sources with one destination each; every 50th pair is a source with itself
+statement ok
+CREATE TABLE pairs AS SELECT range AS k, (range * 11) % 1190 AS src, CASE WHEN range % 50 = 7 THEN (range * 11) % 1190 ELSE (range * 37 + 5) % 1190 END AS dst FROM range(1000);
+
+statement ok
+CREATE TABLE expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs;
+
+query I
+SELECT s LIKE '%few_sources_shape=pairs%' AND s LIKE '%source_group_kernel=lane_waves%' AND s NOT LIKE '%pairs_trial%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query II
+SELECT count(*), count(len) FROM expected;
+----
+1000	1000
+
+statement ok
+SET experimental_path_finding_operator_pairs_trial = true;
+
+# ---- A budget the wave cannot exceed: the trial chooses the lanes, the other 680 groups run as three waves
+statement ok
+SET experimental_path_finding_operator_pairs_trial_margin_percent = 100000000;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_group_kernel=pairs_trial%' AND s LIKE '%pairs_trial_sample=64;%' AND s LIKE '%pairs_trial_sample_bidirectional_searches=64;%' AND s LIKE '%pairs_trial_choice=lane_waves%' AND s LIKE '%pairs_trial_lane_waves=3;%' AND s NOT LIKE '%shape_probe%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# ---- No budget: the wave is abandoned before its first level, all 936 other groups run per source
+statement ok
+SET experimental_path_finding_operator_pairs_trial_margin_percent = 0;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_group_kernel=pairs_trial%' AND s LIKE '%pairs_trial_choice=per_source%' AND s LIKE '%pairs_trial_lane_waves%' = false FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# The lanes of a source with itself were done when the wave was assigned (distance 0) and keep their result
+query I
+SELECT s LIKE '%pairs_trial_wave_kept=%' AND s LIKE '%pairs_trial_bidirectional_searches=%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# ---- The default budget (the per-source time of the wave's groups): whichever kernel the trial chooses, the same answers
+statement ok
+RESET experimental_path_finding_operator_pairs_trial_margin_percent;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+# ---- Fewer groups than a sample and two waves: no trial, the fixed rule
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 560) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_group_kernel=lane_waves%' AND s NOT LIKE '%pairs_trial%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# ---- Paths keep the per-source kernel: the trial does not apply
+query I
+SELECT count(*) FROM (SELECT k, shortestpathoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS path FROM pairs) got JOIN expected USING (k) WHERE len(got.path) // 2 IS DISTINCT FROM expected.len;
+----
+0

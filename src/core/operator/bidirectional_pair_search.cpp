@@ -1,4 +1,5 @@
 #include "duckpgq/core/operator/bidirectional_pair_search.hpp"
+#include "duckpgq/core/utils/parallel_for.hpp"
 
 namespace duckdb {
 
@@ -19,13 +20,156 @@ bool SearchGraphSide::HasRowLookup() const {
 	return true;
 }
 
-BidirectionalPairSearch::BidirectionalPairSearch(SearchGraphSide forward, SearchGraphSide backward, idx_t v_size_p,
+namespace {
+//! fn(source) for every source in [begin, end) that has a row in the partition
+template <class FN>
+void ForEachRowSource(const LocalCSR &csr, idx_t begin, idx_t end, FN &&fn) {
+	if (csr.HasSparseRows()) {
+		auto first = std::lower_bound(csr.source_vertices.begin(), csr.source_vertices.end(),
+		                              NumericCast<uint32_t>(begin));
+		for (auto row = NumericCast<idx_t>(first - csr.source_vertices.begin()); row < csr.source_vertices.size();
+		     row++) {
+			auto source = csr.source_vertices[row];
+			if (source >= end) {
+				break;
+			}
+			if (csr.row_offsets[row] != csr.row_offsets[row + 1]) {
+				fn(source);
+			}
+		}
+		return;
+	}
+	auto limit = std::min<idx_t>(end, csr.v_array_size > 0 ? csr.v_array_size - 1 : 0);
+	for (idx_t source = begin; source < limit; source++) {
+		if (csr.v[source].load(std::memory_order_relaxed) != csr.v[source + 1].load(std::memory_order_relaxed)) {
+			fn(source);
+		}
+	}
+}
+} // namespace
+
+idx_t VertexPartitionDirectory::Rows(const std::vector<shared_ptr<LocalCSR>> &csrs) {
+	idx_t rows = 0;
+	for (auto &csr : csrs) {
+		if (csr) {
+			rows += csr->GetVertexSize();
+		}
+	}
+	return rows;
+}
+
+bool VertexPartitionDirectory::BuiltFor(const std::vector<shared_ptr<LocalCSR>> &csrs) const {
+	if (built_for.size() != csrs.size()) {
+		return false;
+	}
+	for (idx_t i = 0; i < csrs.size(); i++) {
+		if (built_for[i] != csrs[i].get()) {
+			return false;
+		}
+	}
+	return true;
+}
+
+shared_ptr<VertexPartitionDirectory> VertexPartitionDirectory::Build(const std::vector<shared_ptr<LocalCSR>> &csrs,
+                                                                   idx_t v_size, idx_t threads) {
+	if (csrs.empty() || csrs.size() > NumericLimits<uint16_t>::Maximum() ||
+	    Rows(csrs) >= NumericLimits<uint32_t>::Maximum()) {
+		return nullptr;
+	}
+	for (auto &csr : csrs) {
+		if (!csr || !csr->segments.empty()) {
+			return nullptr;
+		}
+	}
+	auto directory = make_shared_ptr<VertexPartitionDirectory>();
+	directory->offsets.assign(v_size + 1, 0);
+	auto &offsets = directory->offsets;
+	// A thread owns a range of vertices in both passes: it counts and writes the entries of its vertices only
+	ParallelFor(v_size, threads, [&](idx_t begin, idx_t end, idx_t) {
+		for (auto &csr : csrs) {
+			ForEachRowSource(*csr, begin, end, [&](idx_t source) { offsets[source + 1]++; });
+		}
+	});
+	for (idx_t vertex = 0; vertex < v_size; vertex++) {
+		offsets[vertex + 1] += offsets[vertex];
+	}
+	directory->partitions.resize(offsets[v_size]);
+	vector<uint32_t> cursor(offsets.begin(), offsets.end() - 1);
+	auto &partitions = directory->partitions;
+	ParallelFor(v_size, threads, [&](idx_t begin, idx_t end, idx_t) {
+		for (idx_t partition_idx = 0; partition_idx < csrs.size(); partition_idx++) {
+			ForEachRowSource(*csrs[partition_idx], begin, end, [&](idx_t source) {
+				partitions[cursor[source]++] = NumericCast<uint16_t>(partition_idx);
+			});
+		}
+	});
+	directory->built_for.reserve(csrs.size());
+	for (auto &csr : csrs) {
+		directory->built_for.push_back(csr.get());
+	}
+	return directory;
+}
+
+unique_ptr<PairSearchScratch> PairSearchScratchPool::Acquire(idx_t words) {
+	{
+		lock_guard<mutex> guard(lock);
+		if (!free.empty()) {
+			auto scratch = std::move(free.back());
+			free.pop_back();
+			return scratch;
+		}
+	}
+	auto scratch = make_uniq<PairSearchScratch>();
+	for (auto &seen : scratch->seen) {
+		vector<atomic<uint64_t>>(words).swap(seen);
+	}
+	return scratch;
+}
+
+void PairSearchScratchPool::Release(unique_ptr<PairSearchScratch> scratch) {
+	lock_guard<mutex> guard(lock);
+	free.push_back(std::move(scratch));
+}
+
+BidirectionalPairSearch::BidirectionalPairSearch(shared_ptr<SearchGraphSide> forward,
+                                                 shared_ptr<SearchGraphSide> backward, idx_t v_size_p,
                                                  bool track_parents_p, idx_t max_depth_p,
-                                                 idx_t sparse_frontier_divisor_p)
-    : v_size(v_size_p), track_parents(track_parents_p), max_depth(max_depth_p),
+                                                 idx_t sparse_frontier_divisor_p,
+                                                 shared_ptr<PairSearchScratchPool> pool_p)
+    : pool(std::move(pool_p)), v_size(v_size_p), track_parents(track_parents_p), max_depth(max_depth_p),
       sparse_frontier_divisor(sparse_frontier_divisor_p) {
-	sides[0].graph = std::move(forward);
-	sides[1].graph = std::move(backward);
+	graphs[0] = std::move(forward);
+	graphs[1] = std::move(backward);
+	sides[0].graph = graphs[0].get();
+	sides[1].graph = graphs[1].get();
+}
+
+BidirectionalPairSearch::~BidirectionalPairSearch() {
+	ReleaseScratch();
+}
+
+void BidirectionalPairSearch::ReleaseScratch() {
+	if (!scratch) {
+		return;
+	}
+	auto words = (v_size + 63) / 64;
+	for (auto &side : sides) {
+		// A level that did not finish (the query was interrupted) left its discoveries in the workers' lists
+		for (auto &next : side.next_lists) {
+			side.touched.insert(side.touched.end(), next.begin(), next.end());
+		}
+		if (side.touched.size() * 8 >= words) {
+			for (idx_t word = 0; word < words; word++) {
+				side.seen[word].store(0, std::memory_order_relaxed);
+			}
+		} else {
+			for (auto vertex : side.touched) {
+				side.seen[vertex >> 6].store(0, std::memory_order_relaxed);
+			}
+		}
+		side.seen = nullptr;
+	}
+	pool->Release(std::move(scratch));
 }
 
 bool BidirectionalPairSearch::Start(int64_t source, int64_t target, idx_t worker_count_p) {
@@ -40,8 +184,19 @@ bool BidirectionalPairSearch::Start(int64_t source, int64_t target, idx_t worker
 		return false;
 	}
 	worker_count = std::max<idx_t>(1, worker_count_p);
-	for (auto &side : sides) {
-		vector<atomic<uint64_t>>((v_size + 63) / 64).swap(side.seen);
+	if (pool) {
+		scratch = pool->Acquire((v_size + 63) / 64);
+		sides[0].touched.push_back(source_vertex);
+		sides[1].touched.push_back(target_vertex);
+	}
+	for (idx_t side_idx = 0; side_idx < 2; side_idx++) {
+		auto &side = sides[side_idx];
+		if (scratch) {
+			side.seen = scratch->seen[side_idx].data();
+		} else {
+			vector<atomic<uint64_t>>((v_size + 63) / 64).swap(side.own_seen);
+			side.seen = side.own_seen.data();
+		}
 		side.next_lists.assign(worker_count, {});
 		if (track_parents) {
 			side.discoveries.assign(worker_count, {});
@@ -73,7 +228,7 @@ bool BidirectionalPairSearch::PrepareLevel(bool run_small_levels) {
 			for (auto vertex : side.frontier) {
 				side.in_frontier[vertex >> 6] |= uint64_t(1) << (vertex & 63);
 			}
-			auto partitions = std::max<idx_t>(1, side.graph.csrs.size());
+			auto partitions = std::max<idx_t>(1, side.graph->csrs.size());
 			sweep_sub_ranges = std::min<idx_t>(
 			    SWEEP_MAX_SUB_RANGES,
 			    std::max<idx_t>(1, (worker_count * SWEEP_TASKS_PER_WORKER + partitions - 1) / partitions));
@@ -92,14 +247,29 @@ bool BidirectionalPairSearch::PrepareLevel(bool run_small_levels) {
 	}
 }
 
+namespace {
+//! Work of the calling worker in the level it runs, added to the search's count when the level's work ends
+thread_local idx_t level_work = 0;
+struct LevelWork {
+	explicit LevelWork(atomic<idx_t> &total_p) : total(total_p) {
+		level_work = 0;
+	}
+	~LevelWork() {
+		total.fetch_add(level_work, std::memory_order_relaxed);
+	}
+	atomic<idx_t> &total;
+};
+} // namespace
+
 void BidirectionalPairSearch::RunLevel(idx_t worker_id) {
+	LevelWork count(work);
 	auto &side = sides[expanding];
 	auto &other = sides[1 - expanding];
 	auto &frontier = side.frontier;
 	auto &next = side.next_lists[worker_id];
 	auto log = track_parents ? &side.discoveries[worker_id] : nullptr;
 	if (sweep) {
-		auto &graph = side.graph;
+		auto &graph = *side.graph;
 		auto task_count = graph.csrs.size() * sweep_sub_ranges;
 		while (meet_vertex.load(std::memory_order_relaxed) == NO_VERTEX) {
 			auto task_idx = sweep_cursor.fetch_add(1);
@@ -147,6 +317,9 @@ bool BidirectionalPairSearch::FinishLevel() {
 	side.frontier.clear();
 	for (auto &next : side.next_lists) {
 		discovered += next.size();
+		if (scratch) {
+			side.touched.insert(side.touched.end(), next.begin(), next.end());
+		}
 		if (side.frontier.empty()) {
 			side.frontier.swap(next);
 		} else {
@@ -166,6 +339,7 @@ bool BidirectionalPairSearch::RelaxRow(Side &side, const Side &other, const Loca
                                        idx_t partition_idx, bool is_delta, vector<uint32_t> &next,
                                        vector<Discovery> *log) {
 	for (auto offset = start_edges; offset < end_edges; offset++) {
+		level_work++;
 		if (suppressed_bits && ((suppressed_bits[offset >> 6] >> (offset & 63)) & 1)) {
 			continue;
 		}
@@ -176,13 +350,14 @@ bool BidirectionalPairSearch::RelaxRow(Side &side, const Side &other, const Loca
 		if (log) {
 			log->push_back({NumericCast<uint32_t>(target), from, PackEdge(partition_idx, offset, is_delta)});
 		}
+		// Listed before the meeting is tested: the list is also what clears the pool's bitmaps
+		next.push_back(NumericCast<uint32_t>(target));
 		// The other side is not expanded during this level, so its seen bits are stable
 		if (other.Seen(target)) {
 			uint32_t none = NO_VERTEX;
 			meet_vertex.compare_exchange_strong(none, NumericCast<uint32_t>(target), std::memory_order_relaxed);
 			return false;
 		}
-		next.push_back(NumericCast<uint32_t>(target));
 	}
 	return true;
 }
@@ -194,6 +369,7 @@ bool BidirectionalPairSearch::ExplorePartition(Side &side, const Side &other, co
 	auto in_frontier = side.in_frontier.data();
 	if (csr.HasSparseRows()) {
 		auto rows = csr.source_vertices.size();
+		level_work += rows * (sub + 1) / subs - rows * sub / subs;
 		for (idx_t row_idx = rows * sub / subs; row_idx < rows * (sub + 1) / subs; row_idx++) {
 			auto from = csr.source_vertices[row_idx];
 			if (!((in_frontier[from >> 6] >> (from & 63)) & 1)) {
@@ -207,6 +383,7 @@ bool BidirectionalPairSearch::ExplorePartition(Side &side, const Side &other, co
 		return true;
 	}
 	auto vertices = csr.GetVertexSize();
+	level_work += vertices * (sub + 1) / subs - vertices * sub / subs;
 	for (idx_t vertex = vertices * sub / subs; vertex < vertices * (sub + 1) / subs; vertex++) {
 		if (!((in_frontier[vertex >> 6] >> (vertex & 63)) & 1)) {
 			continue;
@@ -222,7 +399,40 @@ bool BidirectionalPairSearch::ExplorePartition(Side &side, const Side &other, co
 
 bool BidirectionalPairSearch::ExpandVertex(Side &side, const Side &other, uint32_t vertex, vector<uint32_t> &next,
                                            vector<Discovery> *log) {
-	auto &graph = side.graph;
+	auto &graph = *side.graph;
+	if (graph.directory && vertex + 1 < graph.directory->offsets.size()) {
+		// The partitions that hold edges of the vertex, then the partitions with a delta
+		auto &directory = *graph.directory;
+		auto begin = directory.offsets[vertex];
+		auto end = directory.offsets[vertex + 1];
+		level_work += end - begin + graph.delta_indices.size();
+		uint32_t start_edges;
+		uint32_t end_edges;
+		for (auto entry = begin; entry < end; entry++) {
+			idx_t partition_idx = directory.partitions[entry];
+			auto &csr = *graph.csrs[partition_idx];
+			if (!csr.GetRowEdges(vertex, start_edges, end_edges)) {
+				continue;
+			}
+			auto suppressed_bits = partition_idx < graph.suppressed.size() && graph.suppressed[partition_idx]
+			                           ? graph.suppressed[partition_idx]->data()
+			                           : nullptr;
+			if (!RelaxRow(side, other, csr, start_edges, end_edges, suppressed_bits, vertex, partition_idx, false,
+			              next, log)) {
+				return false;
+			}
+		}
+		for (auto partition_idx : graph.delta_indices) {
+			auto &delta = *graph.delta_csrs[partition_idx];
+			if (delta.GetRowEdges(vertex, start_edges, end_edges) &&
+			    !RelaxRow(side, other, delta, start_edges, end_edges, nullptr, vertex, partition_idx, true, next,
+			              log)) {
+				return false;
+			}
+		}
+		return true;
+	}
+	level_work += graph.csrs.size();
 	for (idx_t partition_idx = 0; partition_idx < graph.csrs.size(); partition_idx++) {
 		auto &csr = *graph.csrs[partition_idx];
 		uint32_t start_edges;
@@ -329,7 +539,7 @@ void BidirectionalPairSearch::AppendPath(vector<int64_t> &values, vector<bool> &
 	while (current != source_vertex) {
 		auto &discovery = sides[0].DiscoveryOf(current);
 		row_t row = 0;
-		bool has_row = EdgeRowId(sides[0].graph, discovery.edge, row);
+		bool has_row = EdgeRowId(*sides[0].graph, discovery.edge, row);
 		reversed.push_back(has_row ? row : 0);
 		reversed_valid.push_back(has_row);
 		current = discovery.parent;
@@ -349,8 +559,8 @@ void BidirectionalPairSearch::AppendPath(vector<int64_t> &values, vector<bool> &
 		auto &discovery = sides[1].DiscoveryOf(current);
 		auto next = discovery.parent;
 		row_t row = 0;
-		bool has_row = EdgeRowId(sides[1].graph, discovery.edge, row) ||
-		               FindEdgeRowId(sides[0].graph, current, next, row);
+		bool has_row = EdgeRowId(*sides[1].graph, discovery.edge, row) ||
+		               FindEdgeRowId(*sides[0].graph, current, next, row);
 		values.push_back(has_row ? row : 0);
 		valid.push_back(has_row);
 		values.push_back(next);
