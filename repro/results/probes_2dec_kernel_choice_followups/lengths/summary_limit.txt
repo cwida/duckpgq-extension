@@ -1,0 +1,97 @@
+1. k sources x 200 destinations
+graph             sources   per source s     lanes s    before s       now s  now runs      before against the faster     now against the faster
+sf10                   2        0.0040      0.0070      0.0040      0.0070  lane_waves             1.00x slower             1.75x slower
+sf10                   4        0.0050      0.0070      0.0050      0.0070  lane_waves             1.00x slower             1.40x slower
+sf10                   8        0.0070      0.0080      0.0060      0.0090  lane_waves             1.17x faster             1.29x slower
+sf10                  16        0.0110      0.0110      0.0110      0.0110  lane_waves             1.00x slower             1.00x slower
+sf10                  64        0.0200      0.0160      0.0160      0.0150  lane_waves             1.00x slower             1.07x faster
+sf10                 256        0.0480      0.0250      0.0230      0.0240  lane_waves             1.09x faster             1.04x faster
+sf10                1024             -           -           -      0.0380  lane_waves                                                  
+sf30                   2        0.0080      0.0120      0.0080      0.0110  lane_waves             1.00x slower             1.38x slower
+sf30                   4        0.0100      0.0120      0.0100      0.0120  lane_waves             1.00x slower             1.20x slower
+sf30                   8        0.0150      0.0150      0.0150      0.0150  lane_waves             1.00x slower             1.00x slower
+sf30                  16        0.0240      0.0190      0.0190      0.0190  lane_waves             1.00x slower             1.00x slower
+sf30                  64        0.0490      0.0260      0.0260      0.0260  lane_waves             1.00x slower             1.00x slower
+sf30                 256        0.1140      0.0370      0.0380      0.0370  lane_waves             1.03x slower             1.00x slower
+sf30                1024             -           -           -      0.0540  lane_waves                                                  
+sf100                  2        0.0190      0.0230      0.0180      0.0230  lane_waves             1.06x faster             1.21x slower
+sf100                  4        0.0260      0.0250      0.0270      0.0250  lane_waves             1.08x slower             1.00x slower
+sf100                  8        0.0400      0.0350      0.0410      0.0350  lane_waves             1.17x slower             1.00x slower
+sf100                 16        0.0610      0.0420      0.0420      0.0420  lane_waves             1.00x slower             1.00x slower
+sf100                 64        0.1380      0.0560      0.0590      0.0560  lane_waves             1.05x slower             1.00x slower
+sf100                256        0.3480      0.0760      0.0760      0.0780  lane_waves             1.00x slower             1.03x slower
+sf100               1024             -           -           -      0.0930  lane_waves                                                  
+sf300                  2        0.0360      0.0410      0.0380      0.0410  lane_waves             1.06x slower             1.14x slower
+sf300                  4        0.0660      0.0550      0.0630      0.0560  lane_waves             1.15x slower             1.02x slower
+sf300                  8        0.1030      0.0600      0.1070      0.0590  lane_waves             1.78x slower             1.02x faster
+sf300                 16        0.1900      0.0760      0.0770      0.0770  lane_waves             1.01x slower             1.01x slower
+sf300                 64        0.4540      0.1030      0.1040      0.0980  lane_waves             1.01x slower             1.05x faster
+sf300                256        1.1660      0.1270      0.1340      0.1330  lane_waves             1.06x slower             1.05x slower
+sf300               1024             -           -           -      0.1410  lane_waves                                                  
+cit-Patents            2        0.0440      0.0450      0.0410      0.0490  lane_waves             1.07x faster             1.11x slower
+cit-Patents            4        0.0260      0.0470      0.0280      0.0470  lane_waves             1.08x slower             1.81x slower
+cit-Patents            8        0.0510      0.0420      0.0630      0.0460  lane_waves             1.50x slower             1.10x slower
+cit-Patents           16        0.0630      0.0470      0.0520      0.0490  lane_waves             1.11x slower             1.04x slower
+cit-Patents           64        0.0880      0.0480      0.0500      0.0490  lane_waves             1.04x slower             1.02x slower
+cit-Patents          256        0.1520      0.0500      0.0510      0.0500  lane_waves             1.02x slower             1.00x slower
+cit-Patents         1024             -           -           -      0.0720  lane_waves                                                  
+wiki-Talk              2        0.0510      0.0300      0.0510      0.0240  lane_waves             1.70x slower             1.25x faster
+wiki-Talk              4        0.0910      0.0300      0.0890      0.0290  lane_waves             2.97x slower             1.03x faster
+wiki-Talk              8        0.1290      0.0330      0.1160      0.0350  lane_waves             3.52x slower             1.06x slower
+wiki-Talk             16        0.1900      0.0370      0.0350      0.0380  lane_waves             1.06x faster             1.03x slower
+wiki-Talk             64        0.4130      0.0490      0.0460      0.0560  lane_waves             1.07x faster             1.14x slower
+wiki-Talk            256        1.2740      0.0700      0.0650      0.0660  lane_waves             1.08x faster             1.06x faster
+wiki-Talk           1024             -           -           -      0.0760  lane_waves                                                  
+kgs                    2        0.0420      0.0430      0.0430      0.0450  lane_waves             1.02x slower             1.07x slower
+kgs                    4        0.0610      0.0450      0.0680      0.0440  lane_waves             1.51x slower             1.02x faster
+kgs                    8        0.0910      0.0480      0.1050      0.0480  lane_waves             2.19x slower             1.00x slower
+kgs                   16        0.1700      0.0620      0.0610      0.0610  lane_waves             1.02x faster             1.02x faster
+kgs                   64        0.4340      0.1010      0.1000      0.0980  lane_waves             1.01x faster             1.03x faster
+kgs                  256        1.3950      0.1080      0.1080      0.1070  lane_waves             1.00x slower             1.01x faster
+kgs                 1024             -           -           -      0.1200  lane_waves                                                  
+dota-league            2        0.0180      0.0160      0.0180      0.0160  lane_waves             1.12x slower             1.00x slower
+dota-league            4        0.0260      0.0170      0.0260      0.0170  lane_waves             1.53x slower             1.00x slower
+dota-league            8        0.0420      0.0210      0.0430      0.0200  lane_waves             2.05x slower             1.05x faster
+dota-league           16        0.0750      0.0230      0.0230      0.0230  lane_waves             1.00x slower             1.00x slower
+dota-league           64        0.2650      0.0270      0.0270      0.0270  lane_waves             1.00x slower             1.00x slower
+dota-league          256        0.9860      0.0320      0.0320      0.0350  lane_waves             1.00x slower             1.09x slower
+dota-league         1024             -           -           -      0.0530  lane_waves                                                  
+datagen-7_7-zf         2        0.3880      0.3090      0.4010      0.3050  lane_waves             1.30x slower             1.01x faster
+datagen-7_7-zf         4        0.6710      0.3310      0.6750      0.3370  lane_waves             2.04x slower             1.02x slower
+datagen-7_7-zf         8        1.3660      0.3100      1.3390      0.3070  lane_waves             4.32x slower             1.01x faster
+datagen-7_7-zf        16        2.8180      0.3460      0.3430      0.3430  lane_waves             1.01x faster             1.01x faster
+datagen-7_7-zf        64        7.9150      0.3970      0.3880      0.3900  lane_waves             1.02x faster             1.02x faster
+datagen-7_7-zf       256       23.8450      0.4110      0.4070      0.3990  lane_waves             1.01x faster             1.03x faster
+datagen-7_7-zf      1024             -           -           -      0.3960  lane_waves                                                  
+graph500-22            2        0.1240      0.0700      0.1160      0.0750  lane_waves             1.66x slower             1.07x slower
+graph500-22            4        0.1840      0.0950      0.1830      0.0980  lane_waves             1.93x slower             1.03x slower
+graph500-22            8        0.3430      0.1020      0.3280      0.1100  lane_waves             3.22x slower             1.08x slower
+graph500-22           16        0.6100      0.1330      0.1270      0.1290  lane_waves             1.05x faster             1.03x faster
+graph500-22           64        1.7080      0.1350      0.1380      0.1340  lane_waves             1.02x slower             1.01x faster
+graph500-22          256        6.5780      0.1640      0.1800      0.1680  lane_waves             1.10x slower             1.02x slower
+graph500-22         1024             -           -           -      0.1720  lane_waves                                                  
+datagen-8_4-fb         2        0.2410      0.2060      0.2390      0.2020  lane_waves             1.16x slower             1.02x faster
+datagen-8_4-fb         4        0.4800      0.2230      0.4810      0.2300  lane_waves             2.16x slower             1.03x slower
+datagen-8_4-fb         8        0.8610      0.2400      0.8760      0.2410  lane_waves             3.65x slower             1.00x slower
+datagen-8_4-fb        16        1.6880      0.2530      0.2510      0.2520  lane_waves             1.01x faster             1.00x faster
+datagen-8_4-fb        64        5.7640      0.2900      0.2880      0.2850  lane_waves             1.01x faster             1.02x faster
+datagen-8_4-fb       256       18.9870      0.3200      0.3240      0.3230  lane_waves             1.01x slower             1.01x slower
+datagen-8_4-fb      1024             -           -           -      0.3770  lane_waves                                                  
+graph500-24            2        0.5070      0.5100      0.4570      0.5070  lane_waves             1.11x faster             1.00x slower
+graph500-24            4        0.7980      0.5430      0.8010      0.5490  lane_waves             1.48x slower             1.01x slower
+graph500-24            8        1.9970      0.5500      1.9820      0.5620  lane_waves             3.60x slower             1.02x slower
+graph500-24           16        3.5570      0.6920      0.6800      0.6810  lane_waves             1.02x faster             1.02x faster
+graph500-24           64       11.5620      0.7410      0.7170      0.7370  lane_waves             1.03x faster             1.01x faster
+graph500-24          256       38.6460      0.7390      0.7700      0.7450  lane_waves             1.04x slower             1.01x slower
+graph500-24         1024             -           -           -      0.8000  lane_waves                                                  
+osm-oberbayern         2        0.0800      0.0790      0.0800      0.0650  per_source             1.01x slower             1.22x faster
+osm-oberbayern         4        0.0770      0.0790      0.0810      0.0620  per_source             1.05x slower             1.24x faster
+osm-oberbayern         8        0.1030      0.1080      0.1000      0.0820  per_source             1.03x faster             1.26x faster
+osm-oberbayern        16        0.1490      0.1520      0.1500      0.1150  per_source             1.01x slower             1.30x faster
+osm-oberbayern        64        0.3060      0.2960      0.2950      0.1590  per_source             1.00x faster             1.86x faster
+osm-oberbayern       256        1.0350      0.9900      1.0880      0.7040  per_source             1.10x slower             1.41x faster
+osm-oberbayern      1024             -           -           -      0.3690  per_source                                                  
+points with both kernels measured: 78; worst case against the faster kernel: before 4.32x, now 1.81x; points with different answers: 0
+
+2. per-source kernel: the index's directory in the sparse levels of a search from the source
+graph             shape          sources   without s      with s   with against without

@@ -1,0 +1,248 @@
+# name: test/sql/path_finding/lengths_cost_rule.test
+# description: the lengths cost rule (experimental_path_finding_operator_lengths_cost_rule, an experiment, default false): the source groups of a lengths query that are searched from their source run a sample per source, compare what it reads with the size of the graph, and run the rest on the cheaper kernel; the sample stops once it says lanes and its groups join them; the answers are those of the per-source kernel whichever kernel is chosen
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET experimental_path_finding_operator = true;
+
+statement ok
+SET threads = 4;
+
+# A directed ring with chords on 0..1189; 1190..1199 only have edges into the ring, 1200..1209 only from it
+statement ok
+CREATE TABLE pv AS SELECT range AS id FROM range(1210);
+
+statement ok
+CREATE TABLE pe AS SELECT id AS src, (id + 1) % 1190 AS dst FROM pv WHERE id < 1190 UNION ALL SELECT id, (id + 13) % 1190 FROM pv WHERE id < 1190 UNION ALL SELECT id, (id + 211) % 1190 FROM pv WHERE id < 1190 UNION ALL SELECT id, (id - 1190) * 97 FROM pv WHERE id >= 1190 AND id < 1200 UNION ALL SELECT (id - 1200) * 53, id FROM pv WHERE id >= 1200;
+
+statement ok
+CREATE INDEX pe_rev ON pe USING CSR (src, dst) WITH (reverse = true);
+
+# 300 distinct sources with three destinations each; some destinations cannot be reached, some are the source
+statement ok
+CREATE TABLE lists AS SELECT s.range * 10 + d.range AS k, (s.range * 13) % 1210 AS src, CASE WHEN (s.range + d.range) % 50 = 7 THEN (s.range * 13) % 1210 WHEN (s.range + d.range) % 7 = 3 THEN 1190 + s.range % 10 ELSE (s.range * 37 + d.range * 101 + 5) % 1190 END AS dst FROM range(300) s, range(3) d;
+
+statement ok
+SET experimental_path_finding_operator_few_sources_limit = 1000000;
+
+statement ok
+CREATE TABLE expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists;
+
+query I
+SELECT s LIKE '%few_sources_shape=explicit%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+statement ok
+RESET experimental_path_finding_operator_few_sources_limit;
+
+query II
+SELECT count(*), count(len) > 600 FROM expected;
+----
+900	true
+
+# Off by default: 300 groups are above the limit of 8 and run on the lanes
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_group_kernel=lane_waves%' AND s NOT LIKE '%lengths_cost%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+statement ok
+SET experimental_path_finding_operator_lengths_cost_rule = true;
+
+# ---- A lane wave counted as free: the sample of 8 stops at its first count, its groups join the others on the lanes
+statement ok
+SET experimental_path_finding_operator_lengths_cost_ratio_percent = 0;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_group_kernel=lengths_cost_rule%' AND s LIKE '%lengths_cost_sample=8;%' AND s NOT LIKE '%lengths_cost_sample_stopped=0;%' AND s LIKE '%lengths_cost_wave_searches=256;%' AND s LIKE '%lengths_cost_choice=lane_waves%' AND s LIKE '%lengths_cost_lane_waves=2;%' AND s NOT LIKE '%shape_probe%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# A sample of at most five
+statement ok
+SET experimental_path_finding_operator_lengths_cost_sample = 5;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%lengths_cost_sample=5;%' AND s NOT LIKE '%lengths_cost_sample_stopped=0;%' AND s LIKE '%lengths_cost_choice=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# ---- A lane wave counted a million times over: the per-source kernel for the other 295 groups
+statement ok
+SET experimental_path_finding_operator_lengths_cost_ratio_percent = 100000000;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%lengths_cost_sample=5;%' AND s LIKE '%lengths_cost_sample_stopped=0;%' AND s LIKE '%lengths_cost_choice=per_source%' AND s LIKE '%lengths_cost_switched=0;%' AND s NOT LIKE '%lane_waves=%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+statement ok
+RESET experimental_path_finding_operator_lengths_cost_sample;
+
+# ---- The default ratio: the same answers; with few sources the per-source side counts that many searches
+statement ok
+RESET experimental_path_finding_operator_lengths_cost_ratio_percent;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%lengths_cost_sample=8;%' AND s LIKE '%lengths_cost_per_source_work=%' AND s LIKE '%lengths_cost_lane_work=%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists WHERE k < 30) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_groups=3;%' AND s LIKE '%source_group_kernel=lengths_cost_rule%' AND s LIKE '%lengths_cost_sample=2;%' AND s LIKE '%lengths_cost_wave_searches=3;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# Two sources (both are the sample), both choices
+statement ok
+SET experimental_path_finding_operator_lengths_cost_ratio_percent = 0;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists WHERE k < 20) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%lengths_cost_wave_searches=2;%' AND s LIKE '%lengths_cost_choice=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+statement ok
+SET experimental_path_finding_operator_lengths_cost_ratio_percent = 100000000;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists WHERE k < 20) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%lengths_cost_choice=per_source%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# One source: no rule
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists WHERE k < 10) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_group_kernel=per_source%' AND s NOT LIKE '%lengths_cost%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# ---- Beside pairs: the pairs (1000 less those whose source has a list) by the pairs cost rule, the sources with
+# several destinations by this rule; every
+# combination of the two choices
+statement ok
+CREATE TABLE mixed AS SELECT k, src, dst FROM lists UNION ALL SELECT 100000 + range, 1 + (range * 13 + 7) % 1189, (range * 37 + 5) % 1190 FROM range(1000);
+
+statement ok
+SET experimental_path_finding_operator_few_sources_limit = 1000000;
+
+statement ok
+CREATE TABLE mixed_expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed;
+
+statement ok
+RESET experimental_path_finding_operator_few_sources_limit;
+
+foreach lengths_ratio 0 100000000
+
+foreach pairs_ratio 0 100000000
+
+statement ok
+SET experimental_path_finding_operator_lengths_cost_ratio_percent = {lengths_ratio};
+
+statement ok
+SET experimental_path_finding_operator_pairs_cost_ratio_percent = {pairs_ratio};
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed) got JOIN mixed_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_group_kernel=by_group_shape%' AND s LIKE '%pair_groups_kernel=pairs_cost_rule;%' AND s LIKE '%other_groups_kernel=lengths_cost_rule;%' AND s LIKE '%pairs_cost_choice=%' AND s LIKE '%lengths_cost_choice=%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+endloop
+
+endloop
+
+statement ok
+RESET experimental_path_finding_operator_pairs_cost_ratio_percent;
+
+# Few pairs (per source) beside the rule's groups
+statement ok
+SET experimental_path_finding_operator_lengths_cost_ratio_percent = 0;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed WHERE k < 100050) got JOIN mixed_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%pair_groups_kernel=per_source;%' AND s LIKE '%other_groups_kernel=lengths_cost_rule;%' AND s LIKE '%lengths_cost_choice=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# ---- Pairs without the other direction at hand are searched from their source: the same rule
+statement ok
+CREATE INDEX pe_fwd ON pe USING CSR (src, dst);
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_fwd') AS len FROM mixed WHERE k >= 100000) got JOIN mixed_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_group_kernel=lengths_cost_rule%' AND s LIKE '%lengths_cost_choice=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+statement ok
+SET experimental_path_finding_operator_lengths_cost_ratio_percent = 100000000;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_fwd') AS len FROM mixed WHERE k >= 100000) got JOIN mixed_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%lengths_cost_choice=per_source%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true

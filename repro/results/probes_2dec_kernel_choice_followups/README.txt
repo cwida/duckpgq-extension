@@ -513,6 +513,58 @@ split by group. _few_sources_limit_pairs (512) applies only with the rule off. T
 with the rule, 512 / 513 without), pair_search_directory.test. Suite: 8802 assertions in 126 test cases.
 Not covered by this part: sources with several destinations (limit of 8 and the probe, as before).
 
+Thirteenth part (8 Dec): sources with several destinations
+----------------------------------------------------------
+Author, 8 Dec: the requirement of one destination per source does not sit well; a rule may be worth it for sources
+with several destinations too. Until now: per source up to 8 sources, the lanes above unless the probe finds a deep
+graph. Measured: k sources x 200 destinations, k = 2 to 256 (1024 for the lanes), 13 graphs, index route, 32
+threads, three repeats, medians (tools/run_lengths.sh; lengths/len_ref_*: the default, the per-source kernel alone,
+the lanes alone). Same answers on every point.
+
+Tried and rejected: the cost rule for these groups (lengths_cost_rule; the code is tools/lengths_cost_rule.patch
+against eb71d78c, its test tools/lengths_cost_rule.test.txt; not in the tree). Searches from the source count what
+they read and their levels; a sample runs per source, and the lanes are chosen when min(groups, 256) x work per
+search exceeds (edges + vertices) x levels; the sample stops once its counts say so; searches that run per source
+afterwards keep reporting, and the unfinished ones move to the lanes when the counts turn. Three versions:
+  sample of 1       (lengths/len1_rule_*, SF10 to SF100) half the sources of LDBC sit in small components: a search
+                    that reads 249 edges sent 199 groups to the per-source kernel; with the comparison continued over
+                    the later searches, a round of 32 was in flight when it turned (SF30, 1024 sources: 0.083 s
+                    against 0.055 s on the lanes)
+  sample of a quarter of the groups, 2 to 8, stop checked every 4096 rows  (lengths/len_rule_*, summary_lengths.txt)
+                    the slower kernel at 19 of 91 points; at worst 3.79 times slower than the faster kernel
+                    (cit-Patents: no pair is reachable, a search reads 400 edges and costs the setup of its arrays over
+                    3.8 M vertices, which the count does not see); where it chose the lanes, 1.1 to 1.8 times slower
+                    than the lanes alone (LDBC 1.15 to 1.48 at SF300, datagen-7_7-zf 1.35 to 1.83, Oberbayern 1.1 to 2.7)
+Why: a search from its source reads most of what the source reaches. It costs a large part of a batch of lanes
+(half of one on datagen-8_4-fb, as much as one on wiki-Talk), so a sample is dear where the lanes win, and they win
+almost everywhere:
+
+  lanes alone against the faster kernel, 91 points: more than 1.2 times slower at 5 (SF10 at 2 and 4 sources, 3 and
+  2 ms; SF30 at 2 sources, 4 ms; SF100 at 2 sources, 4 ms; cit-Patents at 4 sources, 21 ms: 1.81 times, the worst)
+  the default before, same points: at worst 4.33 times slower (datagen-7_7-zf at 8 sources, 1.34 s against 0.31 s);
+  at 8 sources 3.2 to 3.7 times on graph500-22, datagen-8_4-fb, graph500-24 and wiki-Talk, 2.1 on kgs and dota-league,
+  1.8 on SF300
+
+Kept: _few_sources_limit_lengths is 1 (was 8): two or more sources that are searched from their source run on the
+lanes, unless the probe finds a deep graph. No sample. lengths/lim_ref_*, summary_limit.txt (the new default, 13
+graphs, 2 to 1024 sources x 200 destinations, same answers):
+  the lanes at every count on 12 graphs, within 8% of the lanes alone on the large graphs; worst case against the
+  faster kernel 1.81 times (before: 4.32); datagen-7_7-zf at 8 sources 1.34 s -> 0.31 s, graph500-24 1.98 s -> 0.56 s,
+  wiki-Talk 0.116 s -> 0.035 s, SF300 0.107 s -> 0.059 s
+  OSM Oberbayern: the probe says deep, per source, as before (the two kernels are level there with the sparse check)
+IC13, BI19, BI20 at SF100 and SF300 (default/limit_ldbc_*; against the build of 3 Dec, default/setup_ldbc_*): within
+6%, the same answers on every parameter set.
+Reach (sources x all) keeps its limit of 8: not measured here.
+
+A fault this uncovered: a batch of lanes failed with an internal error (integer cast) when one of its sources was an
+id outside the graph (the raw vertex-id form of the operator; path_finding_operator_bounds.test, whose five sources
+ran per source until now; nine such sources failed before as well). The lane of such a source stays inactive.
+
+Sweep: run_all.sh has the step microbench_lengths_crossover_<graph> for cit-Patents, graph500-24, datagen-8_4-fb, the
+road subset and the four validation graphs (default, per-source kernel, lanes; 2 to 256 sources x 200 destinations;
+index route), beside microbench_crossover_sf* for LDBC: 166 steps in the full matrix.
+Suite: 8808 assertions in 126 test cases.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes

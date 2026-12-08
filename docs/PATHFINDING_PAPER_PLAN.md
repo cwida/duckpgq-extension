@@ -1852,3 +1852,13 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   from 16,384; the other nine graphs within 5%; same answers on all 104 points. Suite 8802 assertions in 126 test
   cases. Paper: section 3.3's "more than 512 pairs" becomes "at least 288 (a sample of 32 and one batch of 256)".
   Open: sources with several destinations (next).
+- 8 Dec, night (author: the one-destination requirement; README of probes_2dec_kernel_choice_followups, thirteenth
+  part). k sources x 200 destinations on 13 graphs. A cost rule with a sample for these groups was tried in three
+  forms and rejected: a search from its source costs a large part of a batch, so the sample is dear exactly where
+  the lanes win (slower kernel at 19 of 91 points, up to 3.8 times; 1.1 to 1.8 times over the lanes alone where it
+  chose them). The lanes alone are within 1.2 times of the faster kernel at 86 of 91 points from two sources on
+  (worst 1.81 times, 21 ms), where the limit of 8 was up to 4.3 times off at 8 sources. Kept:
+  `few_sources_limit_lengths` = 1, the lanes from two sources on unless the probe finds a deep graph. LDBC queries
+  within 6%. A lane wave with a source id outside the graph no longer fails. Sweep: `microbench_lengths_crossover_*`
+  for the eight non-LDBC graphs, 166 steps. Paper, section 3.4: "sources with several destinations run on the
+  multi-source traversal from two sources on; a deep graph (probe) keeps them single-source".

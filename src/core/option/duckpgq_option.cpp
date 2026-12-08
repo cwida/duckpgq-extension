@@ -182,8 +182,11 @@ const vector<DuckPGQSetting> &Settings() {
 	     LogicalType::INTEGER, Value(100)},
 	    {"experimental_path_finding_operator_few_sources_limit_lengths",
 	     "The few-sources limit of the other lengths queries (several destinations per source, or no "
-	     "search from both ends). Applies when _few_sources_limit is -1",
-	     LogicalType::INTEGER, Value(8)},
+	     "search from both ends). Applies when _few_sources_limit is -1. 1: two or more sources run on "
+	     "the lanes (unless the probe finds a deep graph). It was 8 up to 8 Dec; on 13 graphs the lanes "
+	     "are the faster kernel, or within 1.8 times of it at a few milliseconds, from two sources of "
+	     "200 destinations on, and the per-source kernel at 8 sources was up to 4.3 times slower",
+	     LogicalType::INTEGER, Value(1)},
 	    {"experimental_path_finding_operator_few_sources_limit_reach",
 	     "The few-sources limit of reach queries (sources x all). Applies when _few_sources_limit is -1",
 	     LogicalType::INTEGER, Value(8)},

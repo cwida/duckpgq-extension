@@ -1513,13 +1513,17 @@ public:
 			auto &group = *groups[lane];
 			group.DeduplicatePendingTargets();
 			auto &pending = group.PendingTargets();
+			// A source that is no vertex of the graph reaches nothing (the lane stays inactive)
+			if (!IsVertexInRange(group.source)) {
+				continue;
+			}
 			// The source reaches itself at distance 0
 			auto self = std::find(pending.begin(), pending.end(), NumericCast<uint32_t>(group.source));
 			if (self != pending.end()) {
 				group.SetTargetDistance(*self, 0);
 				pending.erase(self);
 			}
-			if (pending.empty() || !IsVertexInRange(group.source)) {
+			if (pending.empty()) {
 				continue;
 			}
 			lane_to_num[lane] = NumericCast<int64_t>(lane);

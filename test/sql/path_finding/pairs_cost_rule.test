@@ -99,7 +99,8 @@ SELECT s LIKE '%source_group_kernel=per_source%' AND s NOT LIKE '%pairs_cost%' F
 true
 
 # ---- A query with pairs and with sources of several destinations is split by group
-# Three of the 1200 sources get a second destination: 1197 pairs by the cost rule, the three per source (at most 8)
+# Three of the 1200 sources get a second destination: 1197 pairs by the cost rule, the three on the lanes (two or
+# more sources with several destinations)
 statement ok
 CREATE TABLE mixed AS SELECT k, src, dst FROM pairs UNION ALL SELECT 2000 + k, src, (dst + 17) % 1190 FROM pairs WHERE k IN (10, 500, 900);
 
@@ -123,7 +124,7 @@ SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::
 0
 
 query I
-SELECT s LIKE '%source_group_kernel=by_group_shape%' AND s LIKE '%pair_groups=1197;%' AND s LIKE '%other_groups=3;%' AND s LIKE '%pair_groups_kernel=pairs_cost_rule;%' AND s LIKE '%other_groups_kernel=per_source;%' AND s LIKE '%pairs_cost_sample=32;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+SELECT s LIKE '%source_group_kernel=by_group_shape%' AND s LIKE '%pair_groups=1197;%' AND s LIKE '%other_groups=3;%' AND s LIKE '%pair_groups_kernel=pairs_cost_rule;%' AND s LIKE '%other_groups_kernel=lane_waves;%' AND s LIKE '%pairs_cost_sample=32;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
 ----
 true
 
@@ -144,7 +145,7 @@ true
 statement ok
 RESET experimental_path_finding_operator_pairs_cost_ratio_percent;
 
-# 300 sources with three destinations each beside 900 pairs: the 300 on the lanes (more than 8), the pairs by the rule
+# 300 sources with three destinations each beside 900 pairs: the 300 on the lanes, the pairs by the rule
 statement ok
 CREATE TABLE mixed_many AS SELECT k, src, dst FROM pairs UNION ALL SELECT 2000 + k, src, (dst + 17) % 1190 FROM pairs WHERE k < 300 UNION ALL SELECT 4000 + k, src, (dst + 101) % 1190 FROM pairs WHERE k < 300;
 

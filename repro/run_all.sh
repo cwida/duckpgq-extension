@@ -95,7 +95,11 @@ if [ "$what" = all ] || [ "$what" = graphalytics ]; then
     # The kernel of the pairs (3 Dec): the default (the cost rule), the fixed rule before it (the lanes above 512
     # pairs: 150 s per query at 65,536 pairs on graph500-24), the per-source kernel at every count. Index route.
     step "microbench_pairs_rule_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule ${ds} ${NOTE}"
+    # Sources with several destinations (8 Dec): the default (the lanes from two sources on, unless the probe
+    # finds a deep graph), the per-source kernel and the lanes at every count. Index route.
+    step "microbench_lengths_crossover_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline single_source_kernel multi_source_dedup --routes index --shapes all_pairs --source-count 2 4 8 16 32 64 256 --target-count 200 --notes "lengths crossover ${ds} ${NOTE}"
   done
+  step "microbench_lengths_crossover_cit_patents" ${HARNESS} microbench --dataset cit-Patents "${COMMON[@]}" --configs baseline single_source_kernel multi_source_dedup --routes index --shapes all_pairs --source-count 2 4 8 16 32 64 256 --target-count 200 --notes "lengths crossover cit-Patents ${NOTE}"
   # The batch scheduler on a graph whose multi-source working set (192 B per vertex, 1.7 GB per wave) exceeds the
   # 512 MiB budget: the memory-bound regime of the adaptive scheduler, index route
   # Ablation of the partitioned CSR on the dense graph (see the microbench block): the ten variants at the run's
@@ -137,6 +141,9 @@ if [ "$what" = all ] || [ "$what" = road ]; then
     # The kernel of the pairs (3 Dec): the default (the cost rule), the fixed rule before it, the per-source kernel
     # at every count. Index route.
     step "microbench_pairs_rule_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule ${ds} ${NOTE}"
+    # Sources with several destinations (8 Dec): the default (the lanes from two sources on, unless the probe
+    # finds a deep graph), the per-source kernel and the lanes at every count. Index route.
+    step "microbench_lengths_crossover_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline single_source_kernel multi_source_dedup --routes index --shapes all_pairs --source-count 2 4 8 16 32 64 256 --target-count 200 --notes "lengths crossover ${ds} ${NOTE}"
     # The deep-graph rule (graph shape probe, 19 Nov): many sources on a deep, sparse graph run one single-source
     # search each instead of MS-BFS lanes; no_shape_probe switches the rule off. Index route.
     step "microbench_shape_probe_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_shape_probe --routes index --shapes random --pair-counts 128 1024 2048 --notes "deep-graph rule ${ds} ${NOTE}"
@@ -157,6 +164,9 @@ if [ "$what" = all ] || [ "$what" = validation ]; then
     step "sweep_pairs_${name}_client${CLIENT_THREADS}" ${HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" \
       --client-threads "${CLIENT_THREADS}" --systems memgraph falkordb kuzu --notes "validation ${ds} client threads ${CLIENT_THREADS} ${NOTE}"
     step "microbench_pairs_rule_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule ${ds} ${NOTE}"
+    # Sources with several destinations (8 Dec): the default (the lanes from two sources on, unless the probe
+    # finds a deep graph), the per-source kernel and the lanes at every count. Index route.
+    step "microbench_lengths_crossover_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline single_source_kernel multi_source_dedup --routes index --shapes all_pairs --source-count 2 4 8 16 32 64 256 --target-count 200 --notes "lengths crossover ${ds} ${NOTE}"
   done
 fi
 
