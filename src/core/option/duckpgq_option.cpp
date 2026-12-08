@@ -122,6 +122,8 @@ const vector<DuckPGQSetting> &Settings() {
 	     "_few_sources_limit_reach (16 for every shape up to rc14)",
 	     LogicalType::INTEGER, Value(-1)},
 	    {"experimental_path_finding_operator_few_sources_limit_pairs",
+	     "Used when _pairs_cost_rule is off (with the rule, pairs run per source until there are enough "
+	     "of them for the rule's sample and one batch of lanes, and the rule decides from there). "
 	     "The few-sources limit of a lengths query whose source groups can all be searched from both "
 	     "ends (one destination per source, the other direction of the graph at hand): a search from "
 	     "both ends stops where the two meet, so the per-source kernel stays ahead of the lanes to "
@@ -138,13 +140,15 @@ const vector<DuckPGQSetting> &Settings() {
 	     LogicalType::BOOLEAN, Value(false)},
 	    {"experimental_path_finding_operator_pairs_cost_rule",
 	     "The source groups of a lengths query that have one destination and can be searched from both "
-	     "ends (its pairs), when there are more of them than _few_sources_limit_pairs, choose their "
-	     "kernel from two counts. A sample of them (_pairs_cost_sample, spread over the sources) runs "
-	     "per source; each search reports what it read (edges relaxed, row lookups, rows tested) and "
-	     "the levels it ran. The per-source kernel costs the mean of that per pair; a wave of 256 lanes "
-	     "costs the graph (edges + vertices) once per level a vertex is reached at, taken as the "
-	     "sample's mean level count (at most 256), times _pairs_cost_ratio_percent / 100. The remaining "
-	     "pairs run on the cheaper kernel. No wave is run to decide and no time is measured. Replaces "
+	     "ends (its pairs), when there are enough of them for a sample and one batch of lanes "
+	     "(_pairs_cost_sample + 256), choose their kernel from two counts. A sample of them (spread "
+	     "over the sources) runs per source; each search reports what it read (edges relaxed, row "
+	     "lookups, rows tested) and the levels it ran. The per-source kernel costs the mean of that "
+	     "per pair; a wave of 256 lanes costs the graph (edges + vertices) once per level a vertex is "
+	     "reached at, taken as the sample's mean level count (at most 256), times "
+	     "_pairs_cost_ratio_percent / 100. The comparison is made while the sample runs, and the sample "
+	     "stops once it says lanes (its unfinished pairs join them). The remaining pairs run on the "
+	     "cheaper kernel. No wave is run to decide and no time is measured. Replaces "
 	     "the deep-graph probe for the pairs. false: lanes above the limit unless the probe finds a "
 	     "deep graph, as up to 3 Dec (microbenchmark no_pairs_cost_rule)",
 	     LogicalType::BOOLEAN, Value(true)},

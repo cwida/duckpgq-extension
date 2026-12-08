@@ -471,6 +471,48 @@ runs for the validation graphs, the rc14 sweep for SF10):
                     dota-league; over 60 s from 16,384 pairs on every graph but wiki-Talk
 The probe of 0.15.3 in November had it 1.5 to 2.6 times slower than Kuzu on every point with more than one search.
 
+Twelfth part (8 Dec): where the rule starts, and a sample that stops
+--------------------------------------------------------------------
+Author, 8 Dec: "more than 512 pairs" still feels like a brittle rule. The 512 was read off LDBC measurements and
+kept the cost rule off below it. What the rule needs is its sample (32) and one full batch of lanes (256): 288
+source groups. Below that the lanes cannot fill a batch and there is nothing to choose.
+
+Measured first (tools/run_low_counts.sh; random pairs at 320, 384, 448 and 512 on the 13 graphs, index route, 32
+threads, three repeats, medians; trial/low_ref_*, low_rule_*, summary_low_counts.txt): the rule started at 288 groups
+as it stood. Same answers on all 52 points.
+  default before (per source up to 512)   up to 5.12 times slower than the faster kernel (SF300 at 512 pairs: 0.538 s
+                    per source, 0.105 s on the lanes; 3.3 to 4.7 times at 320 to 448; SF100 1.3 to 1.8 times)
+  rule from 288     at worst 2.46 times slower (SF300): it chooses the lanes there, but its sample of 32 searches ran
+                    to its end first and read 294 M edges, five times the graph
+
+The sample that stops (PairSampleCounts): the two sums the rule compares only grow, so the sampled searches report
+to shared counts after every level and the rule is evaluated on the running sums. Once it says lanes the sample
+stops: searches still running are abandoned, their groups become lanes again (ReturnToLaneMode) and run with the
+rest. Strategy string: pairs_cost_sample_stopped=<groups handed back>. A sample that runs to its end decides as
+before. At SF300 the sample reads 93 M edges instead of 294 M and 13 of its 32 searches are abandoned.
+
+trial/low_stop_*, summary_low_counts_early_stop.txt (320 to 512 pairs, rule from 288, sample that stops):
+  LDBC              lanes chosen at all 16 points. SF300 1.26 to 1.34 times slower than the lanes alone (0.132 to
+                    0.142 s against 0.105 s; the default before 3.3 to 5.1 times slower), SF100 1.14 to 1.23, SF30
+                    1.12 to 1.16, SF10 1.06 to 1.38 (18 ms against 13 to 17 ms)
+  the other nine    per source chosen at every point, within 1.33 times of the per-source kernel alone, all
+                    differences 1 to 2 ms on 5 to 11 ms; datagen, graph500-24 and Oberbayern within 12%
+  slower kernel     chosen at 4 of 48 points: SF10 at 320, 384 and 448 pairs (per source is 2 to 3 ms faster there)
+                    and SF30 at 320 (a tie at 31 ms). Worst case over all points 1.38 times (default before: 5.12)
+trial/stop_*, summary_early_stop.txt (1024 to 65,536 pairs, 13 graphs, against the build before it; same answers
+on all 52 points):
+  LDBC at 1024      SF300 0.267 s -> 0.157 s (1.70 times faster; the lanes alone 0.137 s, so the rule costs 1.15
+                    times where it cost 2.06), SF100 1.14, SF30 1.27, SF10 1.22 times faster
+  LDBC at 4096      1.09 to 1.24 times faster; level (4%) from 16,384 pairs
+  the other nine    within 5% (cit-Patents and wiki-Talk 1 ms slower on 9 ms at 1024 pairs)
+
+Kept: with the cost rule on, pairs run per source while there are fewer than sample + 256 of them (287 at the
+defaults, PairsLimit()), and the rule decides from 288 on, in whole-pair queries and for the pairs of a query
+split by group. _few_sources_limit_pairs (512) applies only with the rule off. Tests: pairs_cost_rule.test
+(pairs_cost_sample_stopped in both directions, 287 pairs per source), few_sources_limit_by_shape.test (287 / 288
+with the rule, 512 / 513 without), pair_search_directory.test. Suite: 8802 assertions in 126 test cases.
+Not covered by this part: sources with several destinations (limit of 8 and the probe, as before).
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes

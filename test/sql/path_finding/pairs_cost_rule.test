@@ -38,7 +38,8 @@ SELECT current_setting('experimental_path_finding_operator_pairs_cost_rule');
 ----
 true
 
-# ---- A lane wave counted as free: the rule chooses the lanes; 1168 groups remain after the sample of 32, five waves
+# ---- A lane wave counted as free: the sample stops at its first count and the rule chooses the lanes; the
+# sampled groups whose search was abandoned run on the lanes with the other 1168, five waves in all
 statement ok
 SET experimental_path_finding_operator_pairs_cost_ratio_percent = 0;
 
@@ -48,7 +49,7 @@ SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::
 0
 
 query I
-SELECT s LIKE '%source_group_kernel=pairs_cost_rule%' AND s LIKE '%pairs_cost_sample_bidirectional_searches=32;%' AND s LIKE '%pairs_cost_sample=32;%' AND s LIKE '%pairs_cost_edges=3590;%' AND s LIKE '%pairs_cost_choice=lane_waves%' AND s LIKE '%pairs_cost_lane_waves=5;%' AND s NOT LIKE '%shape_probe%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+SELECT s LIKE '%source_group_kernel=pairs_cost_rule%' AND s LIKE '%pairs_cost_sample_bidirectional_searches=32;%' AND s LIKE '%pairs_cost_sample=32;%' AND s LIKE '%pairs_cost_edges=3590;%' AND s LIKE '%pairs_cost_choice=lane_waves%' AND s LIKE '%pairs_cost_lane_waves=5;%' AND s LIKE '%pairs_cost_sample_stopped=%' AND s NOT LIKE '%pairs_cost_sample_stopped=0;%' AND s NOT LIKE '%shape_probe%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
 ----
 true
 
@@ -62,7 +63,7 @@ SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::
 0
 
 query I
-SELECT s LIKE '%pairs_cost_choice=per_source%' AND s LIKE '%pairs_cost_bidirectional_searches=1168;%' AND s NOT LIKE '%pairs_cost_lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+SELECT s LIKE '%pairs_cost_choice=per_source%' AND s LIKE '%pairs_cost_bidirectional_searches=1168;%' AND s LIKE '%pairs_cost_sample_stopped=0;%' AND s NOT LIKE '%pairs_cost_lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
 ----
 true
 
@@ -86,9 +87,9 @@ true
 statement ok
 RESET experimental_path_finding_operator_pairs_cost_sample;
 
-# ---- At or below the pairs limit the per-source kernel runs as before: no sample, no rule
+# ---- Fewer pairs than a sample and one batch (288): the per-source kernel, no sample, no rule
 query I
-SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 500) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 287) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
 ----
 0
 
@@ -166,14 +167,14 @@ SELECT s LIKE '%source_group_kernel=by_group_shape%' AND s LIKE '%pair_groups=90
 ----
 true
 
-# 400 pairs (at most the pairs limit: per source) beside the 300 on the lanes
+# 200 pairs (fewer than a sample and one batch: per source) beside the 300 on the lanes
 query I
-SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed_many WHERE k % 2000 < 700) got JOIN mixed_many_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_many_expected.len;
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed_many WHERE k % 2000 < 500) got JOIN mixed_many_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_many_expected.len;
 ----
 0
 
 query I
-SELECT s LIKE '%pair_groups=400;%' AND s LIKE '%other_groups=300;%' AND s LIKE '%pair_groups_kernel=per_source;%' AND s LIKE '%other_groups_kernel=lane_waves;%' AND s NOT LIKE '%pairs_cost_sample%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+SELECT s LIKE '%pair_groups=200;%' AND s LIKE '%other_groups=300;%' AND s LIKE '%pair_groups_kernel=per_source;%' AND s LIKE '%other_groups_kernel=lane_waves;%' AND s NOT LIKE '%pairs_cost_sample%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
 ----
 true
 

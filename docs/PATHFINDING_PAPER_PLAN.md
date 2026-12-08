@@ -1843,3 +1843,12 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   passed. Preview (one repeat, 60 s): on random pairs faster than Kuzu 0.11.3 on the validation graphs (2 to 3.5
   times on kgs and dota-league, 72 times on wiki-Talk at 128 pairs), 1.7 to 2.9 times slower on sources x all, and
   87 to 900 times behind the index route at 1024 pairs.
+- 8 Dec, evening (author: "more than 512 pairs" is a brittle rule; README of probes_2dec_kernel_choice_followups,
+  twelfth part). The cost rule now starts where it can run: its sample and one batch of lanes, 288 pairs; fewer
+  pairs run per source. The 512 applies only with the rule off. The sample counts while it runs and stops once the
+  running sums say lanes; the abandoned searches' pairs join the lanes. 320 to 512 pairs on 13 graphs: worst case
+  against the faster kernel 1.38 times (before: 5.12 times, SF300 at 512 pairs per source); the slower kernel at 4
+  of 48 points, by 2 to 3 ms on SF10. 1024 pairs on LDBC: SF300 0.267 s -> 0.157 s (the lanes alone 0.137 s), level
+  from 16,384; the other nine graphs within 5%; same answers on all 104 points. Suite 8802 assertions in 126 test
+  cases. Paper: section 3.3's "more than 512 pairs" becomes "at least 288 (a sample of 32 and one batch of 256)".
+  Open: sources with several destinations (next).

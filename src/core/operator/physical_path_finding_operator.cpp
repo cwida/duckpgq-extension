@@ -310,6 +310,9 @@ public:
 			pair_search = make_uniq<BidirectionalPairSearch>(own_side, opposite_side, NumericCast<idx_t>(v_size),
 			                                                 track_parents, max_depth, sparse_frontier_divisor,
 			                                                 pair_scratch_pool);
+			if (sample_counts) {
+				pair_search->SetSampleCounts(sample_counts);
+			}
 			return pair_search->Start(source, target, worker_count);
 		}
 		next_lists.assign(worker_count, {});
@@ -483,6 +486,13 @@ public:
 			auto length = pair_search->Length();
 			search_work = pair_search->Work();
 			search_levels = pair_search->Levels();
+			if (pair_search->Abandoned()) {
+				// A search of a sample that was stopped: the group has no result yet and runs again with the
+				// remaining groups (ReturnToLaneMode)
+				sample_abandoned = true;
+				pair_search.reset();
+				return;
+			}
 			if (concurrent_groups <= 1) {
 				// A query of one search reports what it did: levels of both sides, vertices discovered, sweeps
 				RecordStrategy(context, "bidirectional_levels", std::to_string(pair_search->Levels()));
@@ -705,6 +715,28 @@ public:
 	void SealTargetDistances() {
 		target_distance.Seal();
 	}
+	//! A sampled group whose search was abandoned (the cost rule's sample stopped): a lane again, with its
+	//! destination pending, as it was before it left lane mode
+	void ReturnToLaneMode() {
+		D_ASSERT(!lane_mode && sample_abandoned);
+		lane_mode = true;
+		pending_targets.clear();
+		targets.ForEach([&](uint32_t target) { pending_targets.push_back(target); });
+		targets.Release();
+		remaining_targets.store(0, std::memory_order_relaxed);
+		target_distance.Clear();
+		bidirectional = false;
+		results_extracted = false;
+		sample_abandoned = false;
+		sample_counts.reset();
+		own_side.reset();
+		opposite_side.reset();
+		pair_scratch_pool.reset();
+	}
+	bool SampleAbandoned() const {
+		return sample_abandoned;
+	}
+
 	//! A group built as a lane becomes a search of the per-source kernel (pairs trial: the groups of the sample, and
 	//! every unfinished group when the trial wave was abandoned): its destinations, pending or found by an abandoned
 	//! wave, become the destination set of the search
@@ -754,6 +786,10 @@ public:
 	//! ExtractResults(): the sample of the pairs cost rule
 	idx_t search_work = 0;
 	idx_t search_levels = 0;
+	//! The sample's running counts (set by the scheduler on the sampled groups); sample_abandoned when the sample
+	//! stopped before this group's search had its result
+	shared_ptr<PairSampleCounts> sample_counts;
+	bool sample_abandoned = false;
 	//! Lane mode: the destinations still to find and the distances of those found
 	bool lane_mode = false;
 	vector<uint32_t> pending_targets;
@@ -2237,7 +2273,7 @@ public:
 				few_sources_limit = GetPathFindingFewSourcesLimitReach(context);
 				limit_shape = "reach";
 			} else if (AllGroupsFromBothEnds()) {
-				few_sources_limit = GetPathFindingFewSourcesLimitPairs(context);
+				few_sources_limit = PairsLimit();
 				limit_shape = "pairs";
 			} else {
 				few_sources_limit = GetPathFindingFewSourcesLimitLengths(context);
@@ -2502,6 +2538,31 @@ private:
 
 	struct PairsTrial;
 
+	//! Edges (with the delta's) plus vertices of the search direction: what one level of a batch passes over
+	double SearchGraphSize() const {
+		double edges = 0;
+		for (auto &csr : SearchPartitionCSRs()) {
+			edges += static_cast<double>(csr->GetEdgeSize());
+		}
+		for (auto &delta : SearchDeltaCSRs(gstate)) {
+			if (delta) {
+				edges += static_cast<double>(delta->GetEdgeSize());
+			}
+		}
+		return edges + static_cast<double>(GetPathFindingVSize(gstate));
+	}
+
+	//! Up to this many pairs run per source without asking. With the cost rule that is one less than the rule
+	//! needs, its sample and one full batch (287): below it the lanes could not fill a batch and there is nothing
+	//! to choose; from there the rule decides. Without the rule it is the setting _few_sources_limit_pairs (512,
+	//! read off measurements on LDBC: the limit before 8 Dec).
+	int32_t PairsLimit() const {
+		if (GetPathFindingPairsCostRule(context)) {
+			return NumericCast<int32_t>(PairsCostSample() + LANE_LIMIT - 1);
+		}
+		return GetPathFindingFewSourcesLimitPairs(context);
+	}
+
 	idx_t PairsCostSample() const {
 		return NumericCast<idx_t>(std::max<int32_t>(1, GetPathFindingPairsCostSample(context)));
 	}
@@ -2529,7 +2590,7 @@ private:
 			auto &list = gstate.source_group_row_counts[group_idx] == 1 ? pairs : others;
 			list.push_back(std::move(ordered_groups[position]));
 		}
-		auto pairs_limit = GetPathFindingFewSourcesLimitPairs(context);
+		auto pairs_limit = PairsLimit();
 		auto others_limit = GetPathFindingFewSourcesLimitLengths(context);
 		bool pairs_above = pairs_limit <= 0 || pairs.size() > NumericCast<idx_t>(pairs_limit);
 		bool others_above = others_limit <= 0 || others.size() > NumericCast<idx_t>(others_limit);
@@ -2596,8 +2657,14 @@ private:
 				trial->rest.push_back(std::move(ordered_groups[position]));
 			}
 		}
+		// The sample counts while it runs and stops once the counts say "lanes" (PairSampleCounts)
+		auto counts = make_shared_ptr<PairSampleCounts>();
+		counts->graph = SearchGraphSize() * static_cast<double>(GetPathFindingPairsCostRatioPercent(context)) / 100.0;
+		counts->searches = static_cast<double>(trial->sample.size());
+		counts->lane_limit = static_cast<double>(LANE_LIMIT);
 		for (auto &group : trial->sample) {
 			group->LeaveLaneMode();
+			group->sample_counts = counts;
 		}
 		vector<shared_ptr<Event>> sample_events;
 		EnableBidirectionalSearches(trial->sample, "pairs_cost_sample_");
@@ -2622,22 +2689,24 @@ private:
 		}
 		auto sample = static_cast<double>(trial->sample.size());
 		RecordStrategy(context, "pairs_cost_sample_searched", std::to_string(searched));
-		double edges = 0;
-		auto &partition_csrs = SearchPartitionCSRs();
-		for (auto &csr : partition_csrs) {
-			edges += static_cast<double>(csr->GetEdgeSize());
-		}
-		for (auto &delta : SearchDeltaCSRs(gstate)) {
-			if (delta) {
-				edges += static_cast<double>(delta->GetEdgeSize());
+		// The groups whose search the stopped sample abandoned are lanes again and run with the rest
+		idx_t stopped = 0;
+		for (auto &group : trial->sample) {
+			if (group->SampleAbandoned()) {
+				group->ReturnToLaneMode();
+				trial->rest.push_back(group);
+				stopped++;
 			}
 		}
+		RecordStrategy(context, "pairs_cost_sample_stopped", std::to_string(stopped));
 		auto vertices = static_cast<double>(GetPathFindingVSize(gstate));
+		auto edges = SearchGraphSize() - vertices;
 		auto wave_levels = std::max(1.0, std::min(static_cast<double>(LANE_LIMIT), levels / sample));
 		auto per_source_work = static_cast<double>(LANE_LIMIT) * work / sample;
 		auto lane_work = (edges + vertices) * wave_levels *
 		                 static_cast<double>(GetPathFindingPairsCostRatioPercent(context)) / 100.0;
-		bool lanes = lane_work < per_source_work;
+		// A stopped sample has decided for the lanes: its sums at that moment said so
+		bool lanes = lane_work < per_source_work || stopped > 0;
 		RecordStrategy(context, "pairs_cost_sample", std::to_string(trial->sample.size()));
 		RecordStrategy(context, "pairs_cost_sample_work", std::to_string(static_cast<idx_t>(work)));
 		RecordStrategy(context, "pairs_cost_sample_levels", std::to_string(static_cast<idx_t>(levels)));

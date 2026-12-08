@@ -76,9 +76,9 @@ SELECT s LIKE '%pair_directory=index;%' FROM (SELECT duckpgq_path_finding_strate
 ----
 true
 
-# A query at or below the pairs limit uses it as well
+# A query of fewer pairs than the cost rule needs uses it as well
 query I
-SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 300) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 200) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
 ----
 0
 
