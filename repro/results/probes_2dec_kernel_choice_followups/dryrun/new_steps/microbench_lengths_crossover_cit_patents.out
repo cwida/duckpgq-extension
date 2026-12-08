@@ -1,0 +1,40 @@
+Ensuring graphalytics_cit_Patents benchmark_pairs_all_pairs_s2_t200 exists
+Prepared benchmark_pairs_all_pairs_s2_t200 for graphalytics_cit_Patents in 0.25s
+Ensuring graphalytics_cit_Patents benchmark_pairs_all_pairs_s4_t200 exists
+Prepared benchmark_pairs_all_pairs_s4_t200 for graphalytics_cit_Patents in 0.27s
+Ensuring graphalytics_cit_Patents benchmark_pairs_all_pairs_s8_t200 exists
+Prepared benchmark_pairs_all_pairs_s8_t200 for graphalytics_cit_Patents in 0.31s
+Ensuring graphalytics_cit_Patents benchmark_pairs_all_pairs_s16_t200 exists
+Prepared benchmark_pairs_all_pairs_s16_t200 for graphalytics_cit_Patents in 0.42s
+Ensuring graphalytics_cit_Patents benchmark_pairs_all_pairs_s32_t200 exists
+Prepared benchmark_pairs_all_pairs_s32_t200 for graphalytics_cit_Patents in 0.62s
+Ensuring graphalytics_cit_Patents benchmark_pairs_all_pairs_s64_t200 exists
+Prepared benchmark_pairs_all_pairs_s64_t200 for graphalytics_cit_Patents in 1.00s
+Ensuring graphalytics_cit_Patents benchmark_pairs_all_pairs_s256_t200 exists
+Prepared benchmark_pairs_all_pairs_s256_t200 for graphalytics_cit_Patents in 3.33s
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     all_pairs    pairs=400     sources=2     repeat 1:    0.015s 0/0
+   baseline                     all_pairs    pairs=800     sources=4     repeat 1:    0.014s 0/0
+   baseline                     all_pairs    pairs=1600    sources=8     repeat 1:    0.015s 0/0
+   baseline                     all_pairs    pairs=3200    sources=16    repeat 1:    0.018s 0/0
+   baseline                     all_pairs    pairs=6400    sources=32    repeat 1:    0.014s 0/0
+   baseline                     all_pairs    pairs=12800   sources=64    repeat 1:    0.023s 0/0
+   baseline                     all_pairs    pairs=51200   sources=256   repeat 1:    0.082s 0/0
+== duckpgq_index [single_source_kernel] loaded in 0.1s (index pathfinding_benchmark_csr)
+   single_source_kernel         all_pairs    pairs=400     sources=2     repeat 1:    0.038s 0/0
+   single_source_kernel         all_pairs    pairs=800     sources=4     repeat 1:    0.029s 0/0
+   single_source_kernel         all_pairs    pairs=1600    sources=8     repeat 1:    0.057s 0/0
+   single_source_kernel         all_pairs    pairs=3200    sources=16    repeat 1:    0.063s 0/0
+   single_source_kernel         all_pairs    pairs=6400    sources=32    repeat 1:    0.075s 0/0
+   single_source_kernel         all_pairs    pairs=12800   sources=64    repeat 1:    0.084s 0/0
+   single_source_kernel         all_pairs    pairs=51200   sources=256   repeat 1:    0.158s 0/0
+== duckpgq_index [multi_source_dedup] loaded in 0.1s (index pathfinding_benchmark_csr)
+   multi_source_dedup           all_pairs    pairs=400     sources=2     repeat 1:    0.050s 0/0
+   multi_source_dedup           all_pairs    pairs=800     sources=4     repeat 1:    0.044s 0/0
+   multi_source_dedup           all_pairs    pairs=1600    sources=8     repeat 1:    0.047s 0/0
+   multi_source_dedup           all_pairs    pairs=3200    sources=16    repeat 1:    0.050s 0/0
+   multi_source_dedup           all_pairs    pairs=6400    sources=32    repeat 1:    0.052s 0/0
+   multi_source_dedup           all_pairs    pairs=12800   sources=64    repeat 1:    0.049s 0/0
+   multi_source_dedup           all_pairs    pairs=51200   sources=256   repeat 1:    0.055s 0/0
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_cit_Patents/microbench_graphalytics_cit_Patents_threads32_1796743975361861842.csv
+All 7 points agree across configurations 

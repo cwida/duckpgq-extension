@@ -1,0 +1,40 @@
+Ensuring graphalytics_graph500_24 benchmark_pairs_all_pairs_s2_t200 exists
+Prepared benchmark_pairs_all_pairs_s2_t200 for graphalytics_graph500_24 in 1.77s
+Ensuring graphalytics_graph500_24 benchmark_pairs_all_pairs_s4_t200 exists
+Prepared benchmark_pairs_all_pairs_s4_t200 for graphalytics_graph500_24 in 1.92s
+Ensuring graphalytics_graph500_24 benchmark_pairs_all_pairs_s8_t200 exists
+Prepared benchmark_pairs_all_pairs_s8_t200 for graphalytics_graph500_24 in 2.15s
+Ensuring graphalytics_graph500_24 benchmark_pairs_all_pairs_s16_t200 exists
+Prepared benchmark_pairs_all_pairs_s16_t200 for graphalytics_graph500_24 in 2.51s
+Ensuring graphalytics_graph500_24 benchmark_pairs_all_pairs_s32_t200 exists
+Prepared benchmark_pairs_all_pairs_s32_t200 for graphalytics_graph500_24 in 3.35s
+Ensuring graphalytics_graph500_24 benchmark_pairs_all_pairs_s64_t200 exists
+Prepared benchmark_pairs_all_pairs_s64_t200 for graphalytics_graph500_24 in 5.03s
+Ensuring graphalytics_graph500_24 benchmark_pairs_all_pairs_s256_t200 exists
+Prepared benchmark_pairs_all_pairs_s256_t200 for graphalytics_graph500_24 in 14.67s
+== duckpgq_index [baseline] loaded in 0.5s (index pathfinding_benchmark_csr)
+   baseline                     all_pairs    pairs=400     sources=2     repeat 1:    0.041s 400/1386
+   baseline                     all_pairs    pairs=800     sources=4     repeat 1:    0.040s 800/2776
+   baseline                     all_pairs    pairs=1600    sources=8     repeat 1:    0.078s 1600/5568
+   baseline                     all_pairs    pairs=3200    sources=16    repeat 1:    0.086s 3200/10806
+   baseline                     all_pairs    pairs=6400    sources=32    repeat 1:    0.072s 6400/21976
+   baseline                     all_pairs    pairs=12800   sources=64    repeat 1:    0.097s 12800/44698
+   baseline                     all_pairs    pairs=51200   sources=256   repeat 1:    0.321s 51200/175186
+== duckpgq_index [single_source_kernel] loaded in 0.5s (index pathfinding_benchmark_csr)
+   single_source_kernel         all_pairs    pairs=400     sources=2     repeat 1:    0.520s 400/1386
+   single_source_kernel         all_pairs    pairs=800     sources=4     repeat 1:    0.799s 800/2776
+   single_source_kernel         all_pairs    pairs=1600    sources=8     repeat 1:    1.959s 1600/5568
+   single_source_kernel         all_pairs    pairs=3200    sources=16    repeat 1:    4.199s 3200/10806
+   single_source_kernel         all_pairs    pairs=6400    sources=32    repeat 1:    7.513s 6400/21976
+   single_source_kernel         all_pairs    pairs=12800   sources=64    repeat 1:   13.137s 12800/44698
+   single_source_kernel         all_pairs    pairs=51200   sources=256   repeat 1:   60.000s timed_out
+== duckpgq_index [multi_source_dedup] loaded in 0.5s (index pathfinding_benchmark_csr)
+   multi_source_dedup           all_pairs    pairs=400     sources=2     repeat 1:    0.498s 400/1386
+   multi_source_dedup           all_pairs    pairs=800     sources=4     repeat 1:    0.560s 800/2776
+   multi_source_dedup           all_pairs    pairs=1600    sources=8     repeat 1:    0.576s 1600/5568
+   multi_source_dedup           all_pairs    pairs=3200    sources=16    repeat 1:    0.717s 3200/10806
+   multi_source_dedup           all_pairs    pairs=6400    sources=32    repeat 1:    0.705s 6400/21976
+   multi_source_dedup           all_pairs    pairs=12800   sources=64    repeat 1:    0.703s 12800/44698
+   multi_source_dedup           all_pairs    pairs=51200   sources=256   repeat 1:    0.735s 51200/175186
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_graph500_24/microbench_graphalytics_graph500_24_threads32_1796743577729916981.csv
+All 7 points agree across configurations 
