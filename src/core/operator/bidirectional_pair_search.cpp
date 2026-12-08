@@ -1,4 +1,5 @@
 #include "duckpgq/core/operator/bidirectional_pair_search.hpp"
+#include "duckpgq/core/utils/parallel_for.hpp"
 
 namespace duckdb {
 
@@ -17,6 +18,96 @@ bool SearchGraphSide::HasRowLookup() const {
 		}
 	}
 	return true;
+}
+
+namespace {
+//! fn(source) for every source in [begin, end) that has a row in the partition
+template <class FN>
+void ForEachRowSource(const LocalCSR &csr, idx_t begin, idx_t end, FN &&fn) {
+	if (csr.HasSparseRows()) {
+		auto first = std::lower_bound(csr.source_vertices.begin(), csr.source_vertices.end(),
+		                              NumericCast<uint32_t>(begin));
+		for (auto row = NumericCast<idx_t>(first - csr.source_vertices.begin()); row < csr.source_vertices.size();
+		     row++) {
+			auto source = csr.source_vertices[row];
+			if (source >= end) {
+				break;
+			}
+			if (csr.row_offsets[row] != csr.row_offsets[row + 1]) {
+				fn(source);
+			}
+		}
+		return;
+	}
+	auto limit = std::min<idx_t>(end, csr.v_array_size > 0 ? csr.v_array_size - 1 : 0);
+	for (idx_t source = begin; source < limit; source++) {
+		if (csr.v[source].load(std::memory_order_relaxed) != csr.v[source + 1].load(std::memory_order_relaxed)) {
+			fn(source);
+		}
+	}
+}
+} // namespace
+
+idx_t VertexPartitionDirectory::Rows(const std::vector<shared_ptr<LocalCSR>> &csrs) {
+	idx_t rows = 0;
+	for (auto &csr : csrs) {
+		if (csr) {
+			rows += csr->GetVertexSize();
+		}
+	}
+	return rows;
+}
+
+bool VertexPartitionDirectory::BuiltFor(const std::vector<shared_ptr<LocalCSR>> &csrs) const {
+	if (built_for.size() != csrs.size()) {
+		return false;
+	}
+	for (idx_t i = 0; i < csrs.size(); i++) {
+		if (built_for[i] != csrs[i].get()) {
+			return false;
+		}
+	}
+	return true;
+}
+
+shared_ptr<VertexPartitionDirectory> VertexPartitionDirectory::Build(const std::vector<shared_ptr<LocalCSR>> &csrs,
+                                                                   idx_t v_size, idx_t threads) {
+	if (csrs.empty() || csrs.size() > NumericLimits<uint16_t>::Maximum() ||
+	    Rows(csrs) >= NumericLimits<uint32_t>::Maximum()) {
+		return nullptr;
+	}
+	for (auto &csr : csrs) {
+		if (!csr || !csr->segments.empty()) {
+			return nullptr;
+		}
+	}
+	auto directory = make_shared_ptr<VertexPartitionDirectory>();
+	directory->offsets.assign(v_size + 1, 0);
+	auto &offsets = directory->offsets;
+	// A thread owns a range of vertices in both passes: it counts and writes the entries of its vertices only
+	ParallelFor(v_size, threads, [&](idx_t begin, idx_t end, idx_t) {
+		for (auto &csr : csrs) {
+			ForEachRowSource(*csr, begin, end, [&](idx_t source) { offsets[source + 1]++; });
+		}
+	});
+	for (idx_t vertex = 0; vertex < v_size; vertex++) {
+		offsets[vertex + 1] += offsets[vertex];
+	}
+	directory->partitions.resize(offsets[v_size]);
+	vector<uint32_t> cursor(offsets.begin(), offsets.end() - 1);
+	auto &partitions = directory->partitions;
+	ParallelFor(v_size, threads, [&](idx_t begin, idx_t end, idx_t) {
+		for (idx_t partition_idx = 0; partition_idx < csrs.size(); partition_idx++) {
+			ForEachRowSource(*csrs[partition_idx], begin, end, [&](idx_t source) {
+				partitions[cursor[source]++] = NumericCast<uint16_t>(partition_idx);
+			});
+		}
+	});
+	directory->built_for.reserve(csrs.size());
+	for (auto &csr : csrs) {
+		directory->built_for.push_back(csr.get());
+	}
+	return directory;
 }
 
 unique_ptr<PairSearchScratch> PairSearchScratchPool::Acquire(idx_t words) {
@@ -309,6 +400,38 @@ bool BidirectionalPairSearch::ExplorePartition(Side &side, const Side &other, co
 bool BidirectionalPairSearch::ExpandVertex(Side &side, const Side &other, uint32_t vertex, vector<uint32_t> &next,
                                            vector<Discovery> *log) {
 	auto &graph = *side.graph;
+	if (graph.directory && vertex + 1 < graph.directory->offsets.size()) {
+		// The partitions that hold edges of the vertex, then the partitions with a delta
+		auto &directory = *graph.directory;
+		auto begin = directory.offsets[vertex];
+		auto end = directory.offsets[vertex + 1];
+		level_work += end - begin + graph.delta_indices.size();
+		uint32_t start_edges;
+		uint32_t end_edges;
+		for (auto entry = begin; entry < end; entry++) {
+			idx_t partition_idx = directory.partitions[entry];
+			auto &csr = *graph.csrs[partition_idx];
+			if (!csr.GetRowEdges(vertex, start_edges, end_edges)) {
+				continue;
+			}
+			auto suppressed_bits = partition_idx < graph.suppressed.size() && graph.suppressed[partition_idx]
+			                           ? graph.suppressed[partition_idx]->data()
+			                           : nullptr;
+			if (!RelaxRow(side, other, csr, start_edges, end_edges, suppressed_bits, vertex, partition_idx, false,
+			              next, log)) {
+				return false;
+			}
+		}
+		for (auto partition_idx : graph.delta_indices) {
+			auto &delta = *graph.delta_csrs[partition_idx];
+			if (delta.GetRowEdges(vertex, start_edges, end_edges) &&
+			    !RelaxRow(side, other, delta, start_edges, end_edges, nullptr, vertex, partition_idx, true, next,
+			              log)) {
+				return false;
+			}
+		}
+		return true;
+	}
 	level_work += graph.csrs.size();
 	for (idx_t partition_idx = 0; partition_idx < graph.csrs.size(); partition_idx++) {
 		auto &csr = *graph.csrs[partition_idx];

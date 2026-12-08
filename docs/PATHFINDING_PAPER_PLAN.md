@@ -1827,3 +1827,12 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   own LDBC data and parameter sets, so reuse is valid only on the machine the baselines ran on. Seen in the dry
   runs, to be confirmed by the sweep: Neo4j is the one system near the index route on random pairs of the new
   graphs and ahead on datagen-7_7-zf from 16,384 pairs (3.0 s against 4.3 s at 65,536).
+- 8 Dec (author: keep the pin of the lane ablations, look into datagen-7_7-zf, then merge; the next sweep is a full
+  one on the sweep machine of rc14; README of probes_2dec_kernel_choice_followups, tenth part). A per-source search
+  asked every partition for the row of each vertex it expands: 201 lookups for about five edges on datagen-7_7-zf,
+  69% of its CPU time. The index now has a directory of the partitions that hold edges of each vertex, per direction
+  (2 B per vertex and partition with a row, 4 B per vertex), built with every epoch (author: part of building the
+  index), in memory, the stored format unchanged. 13 graphs, 50 points, same answers: datagen-7_7-zf 1.7 to 2.4
+  times faster (65,536 pairs 4.42 s -> 1.87 s), OSM Oberbayern 2.0 times at every count (35.4 s -> 17.7 s),
+  cit-Patents and wiki-Talk 1.1 to 1.3 times below 65,536 pairs, the rest within 11%. Cost: index memory +4% (SF300)
+  to +30% (Oberbayern), build time +0.2 s of 10 s on datagen-7_7-zf. Suite 8798 assertions in 126 test cases.

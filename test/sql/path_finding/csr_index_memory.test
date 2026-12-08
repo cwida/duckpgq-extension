@@ -111,8 +111,9 @@ SELECT duckpgq_csr_index_stats('knows', 'knows_csr') LIKE 'epochs=2;%';
 ----
 true
 
+# Up to 68 MB since 8 Dec (64 before): each epoch carries the directory of its partitions by vertex
 query I
-SELECT index_bytes() BETWEEN 40000000 AND 64000000;
+SELECT index_bytes() BETWEEN 40000000 AND 68000000;
 ----
 true
 
@@ -134,7 +135,7 @@ SELECT duckpgq_csr_index_stats('knows', 'knows_csr') LIKE 'epochs=2;%';
 true
 
 query I
-SELECT index_bytes() BETWEEN 40000000 AND 64000000;
+SELECT index_bytes() BETWEEN 40000000 AND 68000000;
 ----
 true
 

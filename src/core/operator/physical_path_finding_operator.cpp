@@ -2879,6 +2879,9 @@ private:
 				    SearchGraphSide {SearchPartitionCSRs(), SearchDeltaCSRs(gstate), SearchSuppressed(gstate)});
 			}
 			pair_opposite_side = make_shared_ptr<SearchGraphSide>(OppositeSide());
+			pair_own_side->FillDeltaIndices();
+			pair_opposite_side->FillDeltaIndices();
+			AttachDirectories();
 			pair_scratch_pool = make_shared_ptr<PairSearchScratchPool>();
 			pair_sides_usable = !pair_opposite_side->csrs.empty() && pair_opposite_side->HasRowLookup() &&
 			                    pair_own_side->HasRowLookup();
@@ -2890,6 +2893,26 @@ private:
 			}
 		}
 		RecordStrategy(context, label + "bidirectional_searches", std::to_string(enabled));
+	}
+
+	//! The directories of the index for the two sides: a search then asks only the partitions that hold edges of a
+	//! vertex. A query without an index (partitions built for the query) has none.
+	void AttachDirectories() const {
+		if (!GetPathFindingPairSearchDirectory(context) || !gstate.index_snapshot) {
+			return;
+		}
+		auto &snapshot = *gstate.index_snapshot;
+		idx_t attached = 0;
+		for (auto side : {pair_own_side.get(), pair_opposite_side.get()}) {
+			for (auto &directory : {snapshot.directory, snapshot.reverse_directory}) {
+				if (directory && directory->BuiltFor(side->csrs)) {
+					side->directory = directory;
+					attached++;
+					break;
+				}
+			}
+		}
+		RecordStrategy(context, "pair_directory", attached == 2 ? "index" : (attached == 1 ? "one_side" : "none"));
 	}
 
 	//! Events for the per-source searches: in rounds bounded by the working-set cap (default), or every

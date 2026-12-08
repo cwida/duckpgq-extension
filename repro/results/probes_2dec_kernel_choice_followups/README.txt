@@ -409,6 +409,46 @@ What it showed
     the sweep machine the reused rows and the new ones share the data; the check runs there when the tables are
     built.
 
+Tenth part (8 Dec): the directory of partitions by vertex, part of the index
+---------------------------------------------------------------------------
+Author, 8 Dec: keep the pin of the lane ablations; look into datagen-7_7-zf (where Neo4j was ahead on random pairs
+from 16,384 on in the dry run); then merge. The next sweep is a full one, every system on every graph, on the sweep
+machine of rc14.
+
+Profile of 16,384 random pairs on datagen-7_7-zf (13.2 M vertices, 65.6 M edges, 201 partitions): ExpandVertex 69% of
+the CPU time, RelaxRow (the edges) 26%. The partitions are destination ranges of 65,536 vertices; a search that
+expands a vertex asks every partition for the vertex's row, 201 lookups for about five edges.
+
+VertexPartitionDirectory: for every vertex the partitions that hold edges of it, per direction; two bytes per
+(vertex, partition) with a row and four per vertex; built in one pass over the partitions' row lists, in parallel
+over vertex ranges. A search from both ends asks the listed partitions, then the partitions that have a delta.
+  first form   built by the pairs cost rule when the per-source kernel was chosen and the remaining searches would
+               read more than the rows of both directions, kept with the epoch (trial/summary_directory_trigger.txt)
+  kept form    (author: part of building the index) built with every epoch: CREATE INDEX, a fold, the load of a
+               stored index. In memory, accounted in the buffer pool and in the index's reported bytes; the stored
+               format is unchanged. No trigger. Setting pair_search_directory (true; false asks every partition).
+               Tests: pair_search_directory.test (with and without, small queries, paths, delta edges and deletions,
+               a fold); csr_index_memory.test and csr_index_memory_limit.test with bounds 4 MB and 2 MiB higher.
+
+trial/summary_directory_index.txt (the default on 13 graphs, 50 points, against the build before it; same answers):
+  datagen-7_7-zf    1.67 / 2.10 / 2.34 / 2.37 times faster at 1024 / 4096 / 16,384 / 65,536 pairs (4.42 s -> 1.87 s;
+                    Neo4j in the dry run 0.94 s at 16,384 and 3.0 s at 65,536, one repeat)
+  OSM Oberbayern    2.05 / 2.02 / 1.98 / 2.00 times faster (35.4 s -> 17.7 s): eight partitions, but a search expands
+                    a hundred thousand vertices of one or two edges
+  cit-Patents, wiki-Talk   1.33 times faster at 1024 pairs, 1.1 to 1.2 at 4096 and 16,384, level at 65,536
+  datagen-8_4-fb    1.08 to 1.18 times faster;  graph500-24  1.09 to 1.11
+  kgs, graph500-22, dota-league, SF10, SF30, SF100   within 7% (kgs 1.11 times faster at 1024 pairs)
+  SF300             1.04 to 1.06 times faster
+What it costs (fixed-costs on the desk, one repeat; before = the same graph without it):
+                    index build        in memory                  bytes per edge
+  datagen-7_7-zf    10.05 -> 10.25 s   1,444 -> 1,666 MB (+15%)   22.0 -> 25.4
+  graph500-24       60.3 -> 63.3 s     9,256 -> 9,950 MB (+7.5%)  17.8 -> 19.1
+  cit-Patents       1.79 -> 1.82 s     429 -> 508 MB (+18%)       26.0 -> 30.8
+  OSM Oberbayern    0.08 -> 0.11 s     21.8 -> 28.2 MB (+30%)     27.0 -> 35.0
+  SF300             (3.8 s on the sweep machine) 5.5 s            793 -> 827 MB (+4.3%)   14.25 -> 14.86
+A process that loads a stored index builds the directory in the load (not measured apart from the build).
+Suite: 8798 assertions in 126 test cases.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes

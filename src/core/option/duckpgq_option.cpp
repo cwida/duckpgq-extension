@@ -148,6 +148,12 @@ const vector<DuckPGQSetting> &Settings() {
 	     "the deep-graph probe for the pairs. false: lanes above the limit unless the probe finds a "
 	     "deep graph, as up to 3 Dec (microbenchmark no_pairs_cost_rule)",
 	     LogicalType::BOOLEAN, Value(true)},
+	    {"experimental_path_finding_operator_pair_search_directory",
+	     "A search from both ends looks a vertex up only in the partitions that hold edges of it, by the "
+	     "directory of the CSR index (two bytes per vertex and partition with a row, four per vertex; "
+	     "built with every epoch of the index, in memory). false: every partition is asked for the "
+	     "vertex's row, as up to 8 Dec (the directory is still built)",
+	     LogicalType::BOOLEAN, Value(true)},
 	    {"experimental_path_finding_operator_pairs_cost_sample",
 	     "Source groups of the sample of _pairs_cost_rule", LogicalType::INTEGER, Value(32)},
 	    {"experimental_path_finding_operator_pairs_cost_ratio_percent",
@@ -439,6 +445,10 @@ int32_t GetPathFindingFewSourcesLimitPairs(ClientContext &context) {
 
 bool GetPathFindingBothEndsLanes(ClientContext &context) {
 	return GetSetting<bool>(context, "experimental_path_finding_operator_both_ends_lanes");
+}
+
+bool GetPathFindingPairSearchDirectory(ClientContext &context) {
+	return GetSetting<bool>(context, "experimental_path_finding_operator_pair_search_directory");
 }
 
 bool GetPathFindingPairsCostRule(ClientContext &context) {
