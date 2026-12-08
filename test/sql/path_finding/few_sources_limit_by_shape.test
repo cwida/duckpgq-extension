@@ -1,5 +1,5 @@
 # name: test/sql/path_finding/few_sources_limit_by_shape.test
-# description: the number of sources up to which a query keeps the per-source kernel depends on its shape: pairs that are searched from both ends (fewer than the cost rule's sample and one batch of lanes, 288; without the rule _few_sources_limit_pairs, 512), other lengths queries (_few_sources_limit_lengths, 8) and reach (_few_sources_limit_reach, 8); an explicit _few_sources_limit overrides all three
+# description: the number of sources up to which a query keeps the per-source kernel depends on its shape: pairs that are searched from both ends (fewer than the cost rule's sample and one batch of lanes, 288; without the rule _few_sources_limit_pairs, 512), other lengths queries (_few_sources_limit_lengths, 1: the lanes from two sources on) and reach (_few_sources_limit_reach, 8); an explicit _few_sources_limit overrides all three
 # group: [path_finding]
 
 require duckpgq
@@ -82,19 +82,19 @@ statement ok
 RESET experimental_path_finding_operator_pairs_cost_rule;
 
 # ---- The same pairs without the other direction at hand (no reverse side), or with the search from both ends
-# switched off: the limit of the other lengths queries, 8
+# switched off: the limit of the other lengths queries, 1 (the lanes from two sources on)
 query I
-SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_fwd') AS len FROM pairs WHERE k < 9) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_fwd') AS len FROM pairs WHERE k < 2) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
 ----
 0
 
 query I
-SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%few_sources_limit=8;%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%few_sources_limit=1;%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
 ----
 true
 
 query I
-SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_fwd') AS len FROM pairs WHERE k < 8) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_fwd') AS len FROM pairs WHERE k < 1) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
 ----
 0
 
@@ -102,6 +102,23 @@ query I
 SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
 ----
 true
+
+# The limit is a setting: 8, as up to 8 Dec
+statement ok
+SET experimental_path_finding_operator_few_sources_limit_lengths = 8;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_fwd') AS len FROM pairs WHERE k < 8) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_limit=8;%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+RESET experimental_path_finding_operator_few_sources_limit_lengths;
 
 statement ok
 SET experimental_path_finding_operator_bidirectional_pair = false;
@@ -119,7 +136,8 @@ true
 statement ok
 RESET experimental_path_finding_operator_bidirectional_pair;
 
-# ---- Several destinations per source: 9 sources x 20 destinations run on the lanes, 8 sources per source
+# ---- Several destinations per source: 9 sources x 20 destinations run on the lanes, and so do 2; one source runs
+# per source
 statement ok
 CREATE TABLE lists AS SELECT s.k, s.src, d.id AS dst FROM (SELECT k, src FROM pairs WHERE k < 9) s, (SELECT id FROM pv WHERE id % 60 = 3) d;
 
@@ -132,12 +150,22 @@ SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_groups=9;%' AND 
 true
 
 query I
-SELECT count(*) FROM (SELECT k, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists WHERE k < 8) got JOIN lists_expected USING (k, dst) WHERE got.len IS DISTINCT FROM lists_expected.len;
+SELECT count(*) FROM (SELECT k, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists WHERE k < 2) got JOIN lists_expected USING (k, dst) WHERE got.len IS DISTINCT FROM lists_expected.len;
 ----
 0
 
 query I
-SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_groups=8;%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_groups=2;%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query I
+SELECT count(*) FROM (SELECT k, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists WHERE k < 1) got JOIN lists_expected USING (k, dst) WHERE got.len IS DISTINCT FROM lists_expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_groups=1;%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
 ----
 true
 
