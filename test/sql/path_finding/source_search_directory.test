@@ -1,0 +1,156 @@
+# name: test/sql/path_finding/source_search_directory.test
+# description: a search from its source (several destinations, or reach) looks a frontier vertex up only in the partitions the directory of the CSR index lists for it, in its sparse levels (experimental_path_finding_operator_pair_search_directory, default true); the answers are those without the directory, also with edges and deletions in the delta and after a fold
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET experimental_path_finding_operator = true;
+
+statement ok
+SET threads = 4;
+
+# No fold on its own: the edges and deletions below stay in the delta until the fold is asked for
+statement ok
+SET duckpgq_csr_index_fold_ratio = 0;
+
+# Ten partitions of 128 vertices
+statement ok
+SET experimental_path_finding_operator_partition_vertices = 128;
+
+# The per-source kernel for every query
+statement ok
+SET experimental_path_finding_operator_few_sources_limit = 1000000;
+
+# A directed ring with chords on 0..1189; 1190..1199 only have edges into the ring, 1200..1209 only from it
+statement ok
+CREATE TABLE pv AS SELECT range AS id FROM range(1210);
+
+statement ok
+CREATE TABLE pe AS SELECT id AS src, (id + 1) % 1190 AS dst FROM pv WHERE id < 1190 UNION ALL SELECT id, (id + 13) % 1190 FROM pv WHERE id < 1190 UNION ALL SELECT id, (id + 211) % 1190 FROM pv WHERE id < 1190 UNION ALL SELECT id, (id - 1190) * 97 FROM pv WHERE id >= 1190 AND id < 1200 UNION ALL SELECT (id - 1200) * 53, id FROM pv WHERE id >= 1200;
+
+statement ok
+CREATE INDEX pe_rev ON pe USING CSR (src, dst) WITH (reverse = true);
+
+# 40 sources with five destinations each: on the ring, without a path, the source itself
+statement ok
+CREATE TABLE lists AS SELECT s.range * 10 + d.range AS k, (s.range * 31) % 1210 AS src, CASE WHEN d.range = 0 THEN (s.range * 31) % 1210 WHEN d.range = 1 THEN 1190 + s.range % 10 WHEN d.range = 2 THEN 1200 + s.range % 10 ELSE (s.range * 37 + d.range * 101 + 5) % 1190 END AS dst FROM range(40) s, range(5) d;
+
+# ---- Without the directory: every partition is asked
+statement ok
+SET experimental_path_finding_operator_pair_search_directory = false;
+
+statement ok
+CREATE TABLE expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists;
+
+query I
+SELECT s LIKE '%source_group_kernel=per_source%' AND s LIKE '%source_search_directory=none;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+query II
+SELECT count(*), count(len) > 100 FROM expected;
+----
+200	true
+
+statement ok
+CREATE TABLE expected_reach AS SELECT k, r[1] AS dst, r[2] AS len FROM (SELECT k, reachoperator(src, src, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS r FROM lists WHERE k % 10 = 0);
+
+statement ok
+RESET experimental_path_finding_operator_pair_search_directory;
+
+# ---- With the directory, at the default share of sparse levels and with every level sparse
+foreach divisor 64 1
+
+statement ok
+SET experimental_path_finding_operator_sparse_frontier_divisor = {divisor};
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_group_kernel=per_source%' AND s LIKE '%source_search_directory=index;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# Reach: the same rows
+statement ok
+CREATE OR REPLACE TABLE got_reach AS SELECT k, r[1] AS dst, r[2] AS len FROM (SELECT k, reachoperator(src, src, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS r FROM lists WHERE k % 10 = 0);
+
+query II
+SELECT (SELECT count(*) FROM (SELECT * FROM got_reach EXCEPT ALL SELECT * FROM expected_reach)),
+       (SELECT count(*) FROM (SELECT * FROM expected_reach EXCEPT ALL SELECT * FROM got_reach));
+----
+0	0
+
+endloop
+
+# Paths: each as long as the length says
+query I
+SELECT count(*) FROM (SELECT k, shortestpathoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS path FROM lists) got JOIN expected USING (k) WHERE (got.path IS NULL) <> (expected.len IS NULL) OR (got.path IS NOT NULL AND (len(got.path) - 1) / 2 <> expected.len);
+----
+0
+
+# ---- Edges and deletions after the epoch: the directory lists the epoch's partitions, the delta is asked beside it
+statement ok
+INSERT INTO pe SELECT 1190 + range, 1200 + range FROM range(10);
+
+statement ok
+DELETE FROM pe WHERE src < 40 AND dst = (src + 211) % 1190;
+
+statement ok
+SET experimental_path_finding_operator_pair_search_directory = false;
+
+statement ok
+CREATE TABLE expected_changed AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists;
+
+query I
+SELECT count(*) > 0 FROM expected_changed JOIN expected USING (k) WHERE expected_changed.len IS DISTINCT FROM expected.len;
+----
+true
+
+statement ok
+RESET experimental_path_finding_operator_pair_search_directory;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists) got JOIN expected_changed USING (k) WHERE got.len IS DISTINCT FROM expected_changed.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_search_directory=index;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# ---- After a fold the epoch is another one, with its own directory: the same lengths
+statement ok
+SELECT duckpgq_csr_index_fold('pe', 'pe_rev');
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists) got JOIN expected_changed USING (k) WHERE got.len IS DISTINCT FROM expected_changed.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_search_directory=index;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# ---- The lanes are not affected by the directory: the same lengths (two or more sources, without the cost rule)
+statement ok
+RESET experimental_path_finding_operator_few_sources_limit;
+
+statement ok
+SET experimental_path_finding_operator_pairs_cost_rule = false;
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists) got JOIN expected_changed USING (k) WHERE got.len IS DISTINCT FROM expected_changed.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
