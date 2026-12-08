@@ -74,6 +74,37 @@ private:
 	vector<unique_ptr<PairSearchScratch>> free;
 };
 
+//! What the sampled searches of the pairs cost rule have read and the levels they have run, counted while they run.
+//! The rule compares LANE_LIMIT x mean work with graph x min(mean levels, LANE_LIMIT); both sums only grow, so the
+//! comparison is made after every level of every sampled search, and once it says "lanes" the sample stops: the
+//! searches still running are abandoned and their pairs run on the lanes with the rest. Without this the sample
+//! ran to its end: at SF300 its 32 searches read 294 M edges, five times the graph, and 512 pairs took 0.26 s where
+//! the lanes alone take 0.105 s (8 Dec).
+struct PairSampleCounts {
+	atomic<idx_t> work {0};
+	atomic<idx_t> levels {0};
+	atomic<bool> stop {false};
+	//! (edges + vertices) x the rule's ratio; the searches of the sample; the lanes of a batch
+	double graph = 0;
+	double searches = 1;
+	double lane_limit = 256;
+
+	bool SaysLanes(double work_sum, double level_sum) const {
+		auto mean_levels = std::max(1.0, std::min(lane_limit, level_sum / searches));
+		return lane_limit * work_sum / searches > graph * mean_levels;
+	}
+	void Add(idx_t work_delta, idx_t level_delta) {
+		auto work_sum = work.fetch_add(work_delta, std::memory_order_relaxed) + work_delta;
+		auto level_sum = levels.fetch_add(level_delta, std::memory_order_relaxed) + level_delta;
+		if (SaysLanes(static_cast<double>(work_sum), static_cast<double>(level_sum))) {
+			stop.store(true, std::memory_order_relaxed);
+		}
+	}
+	bool Stopped() const {
+		return stop.load(std::memory_order_relaxed);
+	}
+};
+
 //! Shortest path between one source and one destination by a search from both ends (meet in the middle).
 //!
 //! The forward side explores the edges from the source, the backward side the reverse edges from the destination.
@@ -129,6 +160,15 @@ public:
 	//! Levels expanded by a sweep over the partitions
 	idx_t Sweeps() const {
 		return sweeps;
+	}
+	//! A search of the cost rule's sample: it reports to `counts` after every level and gives up when they stop the
+	//! sample (set before Start)
+	void SetSampleCounts(shared_ptr<PairSampleCounts> counts) {
+		sample_counts = std::move(counts);
+	}
+	//! The sample was stopped before this search ended: it has no result
+	bool Abandoned() const {
+		return abandoned;
 	}
 	//! What the search read: edges relaxed, row lookups (one per partition for every vertex expanded) and rows
 	//! tested by a sweep. A count, so it does not depend on the threads or on what else the machine runs
@@ -235,6 +275,9 @@ private:
 	int64_t length = -1;
 	idx_t discovered = 0;
 	atomic<idx_t> work {0};
+	shared_ptr<PairSampleCounts> sample_counts;
+	idx_t reported_work = 0;
+	bool abandoned = false;
 };
 
 } // namespace duckdb
