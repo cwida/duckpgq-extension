@@ -9,6 +9,7 @@
 #pragma once
 #include "duckpgq/common.hpp"
 #include "duckdb/function/table_function.hpp"
+#include "duckdb/parser/parser_extension.hpp"
 #include "duckdb/parser/statement/drop_statement.hpp"
 
 #include <duckpgq/parser/parsed_data/drop_property_graph_info.hpp>
@@ -25,9 +26,12 @@ public:
 	}
 
 	struct DropPropertyGraphBindData : TableFunctionData {
-		explicit DropPropertyGraphBindData(DropPropertyGraphInfo *pg_info) : drop_pg_info(pg_info) {
+		DropPropertyGraphBindData(unique_ptr<ParserExtensionParseData> parse_data_p, DropPropertyGraphInfo &pg_info)
+		    : parse_data(std::move(parse_data_p)), drop_pg_info(&pg_info) {
 		}
 
+		//! Owns the statement [drop_pg_info] points into, so a prepared statement can run after later statements.
+		unique_ptr<ParserExtensionParseData> parse_data;
 		DropPropertyGraphInfo *drop_pg_info;
 	};
 
