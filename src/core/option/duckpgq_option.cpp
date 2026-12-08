@@ -122,6 +122,8 @@ const vector<DuckPGQSetting> &Settings() {
 	     "_few_sources_limit_reach (16 for every shape up to rc14)",
 	     LogicalType::INTEGER, Value(-1)},
 	    {"experimental_path_finding_operator_few_sources_limit_pairs",
+	     "Used when _pairs_cost_rule is off (with the rule, pairs run per source until there are enough "
+	     "of them for the rule's sample and one batch of lanes, and the rule decides from there). "
 	     "The few-sources limit of a lengths query whose source groups can all be searched from both "
 	     "ends (one destination per source, the other direction of the graph at hand): a search from "
 	     "both ends stops where the two meet, so the per-source kernel stays ahead of the lanes to "
@@ -138,21 +140,31 @@ const vector<DuckPGQSetting> &Settings() {
 	     LogicalType::BOOLEAN, Value(false)},
 	    {"experimental_path_finding_operator_pairs_cost_rule",
 	     "The source groups of a lengths query that have one destination and can be searched from both "
-	     "ends (its pairs), when there are more of them than _few_sources_limit_pairs, choose their "
-	     "kernel from two counts. A sample of them (_pairs_cost_sample, spread over the sources) runs "
-	     "per source; each search reports what it read (edges relaxed, row lookups, rows tested) and "
-	     "the levels it ran. The per-source kernel costs the mean of that per pair; a wave of 256 lanes "
-	     "costs the graph (edges + vertices) once per level a vertex is reached at, taken as the "
-	     "sample's mean level count (at most 256), times _pairs_cost_ratio_percent / 100. The remaining "
-	     "pairs run on the cheaper kernel. No wave is run to decide and no time is measured. Replaces "
+	     "ends (its pairs), when there are enough of them for a sample and one batch of lanes "
+	     "(_pairs_cost_sample + 256), choose their kernel from two counts. A sample of them (spread "
+	     "over the sources) runs per source; each search reports what it read (edges relaxed, row "
+	     "lookups, rows tested) and the levels it ran. The per-source kernel costs the mean of that "
+	     "per pair; a wave of 256 lanes costs the graph (edges + vertices) once per level a vertex is "
+	     "reached at, taken as the sample's mean level count (at most 256), times "
+	     "_pairs_cost_ratio_percent / 100. The comparison is made while the sample runs, and the sample "
+	     "stops once it says lanes (its unfinished pairs join them). The remaining pairs run on the "
+	     "cheaper kernel. No wave is run to decide and no time is measured. Replaces "
 	     "the deep-graph probe for the pairs. false: lanes above the limit unless the probe finds a "
 	     "deep graph, as up to 3 Dec (microbenchmark no_pairs_cost_rule)",
 	     LogicalType::BOOLEAN, Value(true)},
 	    {"experimental_path_finding_operator_pair_search_directory",
-	     "A search from both ends looks a vertex up only in the partitions that hold edges of it, by the "
+	     "A search from both ends, and a search from its source in its sparse levels, looks a vertex up "
+	     "only in the partitions that hold edges of it, by the "
 	     "directory of the CSR index (two bytes per vertex and partition with a row, four per vertex; "
 	     "built with every epoch of the index, in memory). false: every partition is asked for the "
 	     "vertex's row, as up to 8 Dec (the directory is still built)",
+	     LogicalType::BOOLEAN, Value(true)},
+	    {"experimental_path_finding_operator_pairs_cost_split",
+	     "With _pairs_cost_rule: a source group with several destinations runs as one search from both "
+	     "ends per destination when the rule's sample (taken over the destinations of the query) says "
+	     "that the groups of a batch of lanes would together read less than half of what the graph "
+	     "holds (edges + vertices); otherwise it stays one search from its source, a lane from two "
+	     "sources on. false: such groups are always one search from their source, as up to 8 Dec",
 	     LogicalType::BOOLEAN, Value(true)},
 	    {"experimental_path_finding_operator_pairs_cost_sample",
 	     "Source groups of the sample of _pairs_cost_rule", LogicalType::INTEGER, Value(32)},
@@ -178,8 +190,11 @@ const vector<DuckPGQSetting> &Settings() {
 	     LogicalType::INTEGER, Value(100)},
 	    {"experimental_path_finding_operator_few_sources_limit_lengths",
 	     "The few-sources limit of the other lengths queries (several destinations per source, or no "
-	     "search from both ends). Applies when _few_sources_limit is -1",
-	     LogicalType::INTEGER, Value(8)},
+	     "search from both ends). Applies when _few_sources_limit is -1. 1: two or more sources run on "
+	     "the lanes (unless the probe finds a deep graph). It was 8 up to 8 Dec; on 13 graphs the lanes "
+	     "are the faster kernel, or within 1.8 times of it at a few milliseconds, from two sources of "
+	     "200 destinations on, and the per-source kernel at 8 sources was up to 4.3 times slower",
+	     LogicalType::INTEGER, Value(1)},
 	    {"experimental_path_finding_operator_few_sources_limit_reach",
 	     "The few-sources limit of reach queries (sources x all). Applies when _few_sources_limit is -1",
 	     LogicalType::INTEGER, Value(8)},
@@ -453,6 +468,11 @@ bool GetPathFindingPairSearchDirectory(ClientContext &context) {
 
 bool GetPathFindingPairsCostRule(ClientContext &context) {
 	return GetSetting<bool>(context, "experimental_path_finding_operator_pairs_cost_rule");
+}
+
+bool GetPathFindingPairsCostSplit(ClientContext &context) {
+	return GetSetting<bool>(context, "experimental_path_finding_operator_pairs_cost_rule") &&
+	       GetSetting<bool>(context, "experimental_path_finding_operator_pairs_cost_split");
 }
 
 int32_t GetPathFindingPairsCostSample(ClientContext &context) {

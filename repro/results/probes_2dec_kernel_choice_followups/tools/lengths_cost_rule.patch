@@ -1,0 +1,542 @@
+diff --git a/src/core/operator/physical_path_finding_operator.cpp b/src/core/operator/physical_path_finding_operator.cpp
+index 3d2140b7..6a347e72 100644
+--- a/src/core/operator/physical_path_finding_operator.cpp
++++ b/src/core/operator/physical_path_finding_operator.cpp
+@@ -315,6 +315,15 @@ public:
+ 			}
+ 			return pair_search->Start(source, target, worker_count);
+ 		}
++		worker_work.assign(worker_count, {});
++		levels_run = 0;
++		if (sample_counts && sample_counts->Stopped()) {
++			search_abandoned = true; // the sample ended before this search began
++			return false;
++		}
++		if (sample_counts) {
++			sample_counts->Started();
++		}
+ 		next_lists.assign(worker_count, {});
+ 		AllocateArrays();
+ 		Initialize();
+@@ -377,7 +386,19 @@ public:
+ 			return;
+ 		}
+ 		if (sparse_expansion) {
+-			ForEachFrontierSlice([&](uint32_t vertex) { ExpandVertex(vertex, worker_id); });
++			while (true) {
++				auto begin = frontier_cursor.fetch_add(FRONTIER_SLICE);
++				if (begin >= frontier_list.size()) {
++					break;
++				}
++				auto end = std::min<idx_t>(frontier_list.size(), begin + FRONTIER_SLICE);
++				for (idx_t i = begin; i < end; i++) {
++					ExpandVertex(frontier_list[i], worker_id);
++				}
++				if (ReportWork(worker_id)) {
++					break; // the sample stopped: the level stays incomplete (AdvanceLevel)
++				}
++			}
+ 			return;
+ 		}
+ 		// Dense sweep tasks are (partition, row range): discovery is a compare-and-swap, so a partition's rows can be
+@@ -396,6 +417,9 @@ public:
+ 				ExplorePartition(*delta_csrs[partition_idx], nullptr, partition_idx, true, worker_id, sub_idx,
+ 				                 dense_sub_ranges);
+ 			}
++			if (ReportWork(worker_id)) {
++				break; // the sample stopped: the level stays incomplete (AdvanceLevel)
++			}
+ 		}
+ 	}
+ 
+@@ -415,6 +439,19 @@ public:
+ 			}
+ 		}
+ 		iter++;
++		levels_run++;
++		if (sample_counts) {
++			sample_counts->Add(0, 1);
++			// A stopped sample may have cut this level short: the search has its result only when every destination
++			// was found; otherwise the group runs again on the lanes
++			bool all_found = target_early_termination && !targets.Empty() &&
++			                 remaining_targets.load(std::memory_order_relaxed) <= 0;
++			if (sample_counts->Stopped() && !all_found) {
++				search_abandoned = true;
++				change = false;
++				return false;
++			}
++		}
+ 		change = !frontier_list.empty() && !Exhausted();
+ 		if (change) {
+ 			PrepareLevel();
+@@ -515,6 +552,17 @@ public:
+ 			results_extracted = true;
+ 			return;
+ 		}
++		search_work = 0;
++		for (auto &worker : worker_work) {
++			search_work += worker.read;
++		}
++		search_levels = levels_run;
++		if (search_abandoned) {
++			// A search of a sample that was stopped: no result, the group runs again on the lanes (ReturnToLaneMode)
++			search_abandoned = false;
++			sample_abandoned = true;
++			return;
++		}
+ 		if (results_extracted || !arrays_allocated) {
+ 			results_extracted = true;
+ 			return;
+@@ -782,8 +830,8 @@ public:
+ 	SourceGroupTargets targets;
+ 	//! Thread time of the search, set by Finished() (the pairs trial sums it over its sample)
+ 	double thread_seconds = 0;
+-	//! What a search from both ends read and the levels it ran (BidirectionalPairSearch::Work, Levels), set by
+-	//! ExtractResults(): the sample of the pairs cost rule
++	//! What the search read and the levels it ran (from both ends: BidirectionalPairSearch::Work, Levels; from the
++	//! source: worker_work, levels_run), set by ExtractResults(): the samples of the cost rules
+ 	idx_t search_work = 0;
+ 	idx_t search_levels = 0;
+ 	//! The sample's running counts (set by the scheduler on the sampled groups); sample_abandoned when the sample
+@@ -927,6 +975,7 @@ private:
+ 	inline void RelaxRow(const LocalCSR &local_csr, uint32_t start_edges, uint32_t end_edges,
+ 	                     const uint64_t *suppressed_bits, uint32_t from, idx_t partition_idx, bool is_delta,
+ 	                     idx_t worker_id) {
++		worker_work[worker_id].read += end_edges - start_edges;
+ 		for (auto offset = start_edges; offset < end_edges; offset++) {
+ 			if (IsSuppressed(suppressed_bits, offset)) {
+ 				continue;
+@@ -943,6 +992,7 @@ private:
+ 
+ 	//! Sparse expansion: one frontier vertex, looked up in every partition and its delta companion
+ 	void ExpandVertex(idx_t vertex, idx_t worker_id) {
++		worker_work[worker_id].read += local_csrs.size(); // row lookups
+ 		for (idx_t partition_idx = 0; partition_idx < local_csrs.size(); partition_idx++) {
+ 			auto &local_csr = *local_csrs[partition_idx];
+ 			uint32_t start_edges;
+@@ -969,13 +1019,19 @@ private:
+ 	//! (sub + 1) / subs) when the partition is split between tasks
+ 	void ExplorePartition(const LocalCSR &local_csr, const uint64_t *suppressed_bits, idx_t partition_idx,
+ 	                      bool is_delta, idx_t worker_id, idx_t sub = 0, idx_t subs = 1) {
++		auto &read = worker_work[worker_id].read; // rows tested, and the edges of those in the frontier
+ 		for (const auto &segment : local_csr.segments) {
+ 			auto rows = segment.source_vertices.size();
++			read += rows * (sub + 1) / subs - rows * sub / subs;
+ 			for (idx_t row_idx = rows * sub / subs; row_idx < rows * (sub + 1) / subs; row_idx++) {
++				if ((row_idx & REPORT_MASK) == REPORT_MASK && ReportWork(worker_id)) {
++					return;
++				}
+ 				auto source_vertex = segment.source_vertices[row_idx];
+ 				if (!InFrontier(source_vertex)) {
+ 					continue;
+ 				}
++				read += segment.row_offsets[row_idx + 1] - segment.row_offsets[row_idx];
+ 				for (auto offset = segment.row_offsets[row_idx]; offset < segment.row_offsets[row_idx + 1]; offset++) {
+ 					// Streaming segments carry no row ids
+ 					Relax(segment.edges[offset] + local_csr.start_vertex, source_vertex, INVALID_EDGE, worker_id);
+@@ -987,7 +1043,11 @@ private:
+ 		}
+ 		if (local_csr.HasSparseRows()) {
+ 			auto rows = local_csr.source_vertices.size();
++			read += rows * (sub + 1) / subs - rows * sub / subs;
+ 			for (idx_t row_idx = rows * sub / subs; row_idx < rows * (sub + 1) / subs; row_idx++) {
++				if ((row_idx & REPORT_MASK) == REPORT_MASK && ReportWork(worker_id)) {
++					return;
++				}
+ 				auto source_vertex = local_csr.source_vertices[row_idx];
+ 				if (!InFrontier(source_vertex)) {
+ 					continue;
+@@ -998,7 +1058,11 @@ private:
+ 			return;
+ 		}
+ 		auto vertices = local_csr.GetVertexSize();
++		read += vertices * (sub + 1) / subs - vertices * sub / subs;
+ 		for (idx_t vertex = vertices * sub / subs; vertex < vertices * (sub + 1) / subs; vertex++) {
++			if ((vertex & REPORT_MASK) == REPORT_MASK && ReportWork(worker_id)) {
++				return;
++			}
+ 			if (!InFrontier(vertex)) {
+ 				continue;
+ 			}
+@@ -1023,6 +1087,32 @@ private:
+ 		}
+ 	}
+ 
++	//! A search of a cost rule's sample hands what the worker read since its last report to the sample's counts;
++	//! true when the sample has stopped
++	bool ReportWork(idx_t worker_id) {
++		if (!sample_counts) {
++			return false;
++		}
++		auto &worker = worker_work[worker_id];
++		if (worker.read != worker.reported) {
++			sample_counts->Add(worker.read - worker.reported, 0);
++			worker.reported = worker.read;
++		}
++		return sample_counts->Stopped();
++	}
++
++	//! What each worker of a search from the source read: edges relaxed, row lookups, rows tested (the measure of
++	//! BidirectionalPairSearch::Work); a cache line per worker
++	//! Rows of a sweep between two reports of a sampled search
++	static constexpr idx_t REPORT_MASK = 4095;
++	struct alignas(64) WorkerWork {
++		idx_t read = 0;
++		idx_t reported = 0;
++	};
++	vector<WorkerWork> worker_work;
++	idx_t levels_run = 0;
++	//! The sample stopped before this search had its result (set by Start or AdvanceLevel, read by ExtractResults)
++	bool search_abandoned = false;
+ 	//! experimental_path_finding_operator_sparse_frontier_divisor (0: always sweep)
+ 	idx_t sparse_frontier_divisor = 64;
+ 	//! Row ranges per partition in the dense sweep, so that partitions x ranges >= workers
+@@ -2300,7 +2390,12 @@ public:
+ 			auto pair_groups = PairGroupCount();
+ 			by_group = pair_groups > 0 && pair_groups < group_count;
+ 		}
+-		if (by_group) {
++		// Lengths cost rule (experiment): the groups searched from their source choose their kernel from what a
++		// sample of them reads, see ScheduleLengthsCostRule; every group is built as a lane
++		bool lengths_rule = !by_group && string(limit_shape) == "lengths" && lane_kernel && group_count > 1 &&
++		                    gstate.mode == PathFindingOperatorMode::ITERATIVE_LENGTH &&
++		                    GetPathFindingLengthsCostRule(context);
++		if (by_group || lengths_rule) {
+ 			lane_waves = true; // every group is built as a lane; those that run per source leave lane mode
+ 		}
+ 		// Lanes from both ends (experiment): the pairs shape on the lanes runs BothEndsLaneWave
+@@ -2313,11 +2408,12 @@ public:
+ 		// Pairs trial (experiment): the query's own searches and one wave decide, see SchedulePairsTrial
+ 		bool pairs_trial = lane_waves && !both_ends && !cost_rule && string(limit_shape) == "pairs" &&
+ 		                   GetPathFindingPairsTrial(context) && group_count >= PairsTrialSample() + 2 * LANE_LIMIT;
+-		if (lane_waves && !pairs_trial && !both_ends && !cost_rule && !by_group) {
++		if (lane_waves && !pairs_trial && !both_ends && !cost_rule && !by_group && !lengths_rule) {
+ 			lane_waves = !ProbeDeepGraph(partition_csrs);
+ 		}
+ 		RecordStrategy(context, "source_group_kernel",
+ 		               by_group ? "by_group_shape"
++		                        : lengths_rule ? "lengths_cost_rule"
+ 		                        : (both_ends ? "both_ends_lanes"
+ 		                                     : (cost_rule ? "pairs_cost_rule"
+ 		                                                  : (pairs_trial ? "pairs_trial"
+@@ -2409,7 +2505,11 @@ public:
+ 			return;
+ 		}
+ 		if (cost_rule) {
+-			SchedulePairsCostRule(std::move(ordered_groups), {}, {});
++			SchedulePairsCostRule(std::move(ordered_groups), {}, {}, {});
++			return;
++		}
++		if (lengths_rule) {
++			ScheduleLengthsCostRule(std::move(ordered_groups), {}, {});
+ 			return;
+ 		}
+ 		if (pairs_trial) {
+@@ -2596,28 +2696,37 @@ private:
+ 		bool others_above = others_limit <= 0 || others.size() > NumericCast<idx_t>(others_limit);
+ 		bool cost_rule =
+ 		    pairs_above && GetPathFindingPairsCostRule(context) && pairs.size() >= PairsCostSample() + LANE_LIMIT;
++		bool lengths_rule = GetPathFindingLengthsCostRule(context) && others.size() > 1;
+ 		// The probe is asked once, and only when some groups would run on the lanes by their count
+ 		bool deep = false;
+-		if (others_above || (pairs_above && !cost_rule)) {
++		if ((others_above && !lengths_rule) || (pairs_above && !cost_rule)) {
+ 			deep = ProbeDeepGraph(SearchPartitionCSRs());
+ 		}
+-		bool others_lanes = others_above && !deep;
++		bool others_lanes = others_above && !deep && !lengths_rule;
+ 		bool pairs_lanes = pairs_above && !cost_rule && !deep;
+ 		RecordStrategy(context, "pair_groups", std::to_string(pairs.size()));
+ 		RecordStrategy(context, "other_groups", std::to_string(others.size()));
+ 		RecordStrategy(context, "pair_groups_kernel",
+ 		               cost_rule ? "pairs_cost_rule" : (pairs_lanes ? "lane_waves" : "per_source"));
+-		RecordStrategy(context, "other_groups_kernel", others_lanes ? "lane_waves" : "per_source");
++		RecordStrategy(context, "other_groups_kernel",
++		               lengths_rule ? "lengths_cost_rule" : (others_lanes ? "lane_waves" : "per_source"));
+ 		vector<shared_ptr<SourceGroupedIterativeLengthState>> per_source;
+ 		vector<shared_ptr<SourceGroupedIterativeLengthState>> lanes;
+-		auto &others_list = others_lanes ? lanes : per_source;
+-		others_list.insert(others_list.end(), others.begin(), others.end());
++		if (!lengths_rule) {
++			auto &others_list = others_lanes ? lanes : per_source;
++			others_list.insert(others_list.end(), others.begin(), others.end());
++			others.clear();
++		}
+ 		if (cost_rule) {
+-			SchedulePairsCostRule(std::move(pairs), std::move(per_source), std::move(lanes));
++			SchedulePairsCostRule(std::move(pairs), std::move(per_source), std::move(lanes), std::move(others));
+ 			return;
+ 		}
+ 		auto &pairs_list = pairs_lanes ? lanes : per_source;
+ 		pairs_list.insert(pairs_list.end(), pairs.begin(), pairs.end());
++		if (lengths_rule) {
++			ScheduleLengthsCostRule(std::move(others), std::move(per_source), std::move(lanes));
++			return;
++		}
+ 		vector<shared_ptr<Event>> batch_events;
+ 		ScheduleGroupLists(per_source, lanes, batch_events, "");
+ 		ScheduleBatchEvents(std::move(batch_events));
+@@ -2642,9 +2751,11 @@ private:
+ 
+ 	//! other_per_source, other_lanes: groups of the query the rule does not decide (ScheduleByGroupShape); they run
+ 	//! beside the sample, which is counted and not timed
++	//! lengths_groups: groups searched from their source that choose by the lengths cost rule beside the pairs
+ 	void SchedulePairsCostRule(vector<shared_ptr<SourceGroupedIterativeLengthState>> ordered_groups,
+ 	                           vector<shared_ptr<SourceGroupedIterativeLengthState>> other_per_source,
+-	                           vector<shared_ptr<SourceGroupedIterativeLengthState>> other_lanes) {
++	                           vector<shared_ptr<SourceGroupedIterativeLengthState>> other_lanes,
++	                           vector<shared_ptr<SourceGroupedIterativeLengthState>> lengths_groups) {
+ 		auto trial = make_shared_ptr<PairsTrial>();
+ 		auto count = ordered_groups.size();
+ 		auto sample_size = PairsCostSample();
+@@ -2670,13 +2781,135 @@ private:
+ 		EnableBidirectionalSearches(trial->sample, "pairs_cost_sample_");
+ 		ScheduleSourceSearches(trial->sample, sample_events, "pairs_cost_sample_");
+ 		ScheduleGroupLists(other_per_source, other_lanes, sample_events, "other_groups_");
++		shared_ptr<PairsTrial> lengths_run;
++		if (!lengths_groups.empty()) {
++			lengths_run = StartLengthsCostRule(std::move(lengths_groups), sample_events);
++		}
+ 		auto self = shared_from_this();
+ 		auto choice_stage = make_shared_ptr<PathFindingStageEvent>(
+-		    *pipeline, [this, self, trial](PathFindingStageEvent &stage) { FinishPairsCostRule(trial, stage); });
++		    *pipeline, [this, self, trial, lengths_run](PathFindingStageEvent &stage) {
++			    FinishPairsCostRule(trial, stage, lengths_run);
++		    });
+ 		ScheduleBatchEvents(std::move(sample_events), choice_stage);
+ 	}
+ 
+-	void FinishPairsCostRule(const shared_ptr<PairsTrial> &trial, PathFindingStageEvent &stage) {
++	//! The lengths cost rule (experimental_path_finding_operator_lengths_cost_rule): the pairs cost rule's two counts
++	//! for the groups that are searched from their source. Such a search reads most of what its source reaches, so
++	//! it costs about the graph once; a batch of lanes costs the graph once per level, for up to 256 sources. With
++	//! searches that read the whole graph the comparison is "more sources than levels". The per-source side is
++	//! counted for as many searches as one batch would hold: the groups, at most LANE_LIMIT. A search from the
++	//! source is a large part of a batch's cost (half of it on datagen-8_4-fb), so the sample is small (a quarter
++	//! of the groups, at most _lengths_cost_sample) and stops as soon as its counts say lanes.
++	void ScheduleLengthsCostRule(vector<shared_ptr<SourceGroupedIterativeLengthState>> ordered_groups,
++	                             vector<shared_ptr<SourceGroupedIterativeLengthState>> other_per_source,
++	                             vector<shared_ptr<SourceGroupedIterativeLengthState>> other_lanes) {
++		vector<shared_ptr<Event>> sample_events;
++		auto run = StartLengthsCostRule(std::move(ordered_groups), sample_events);
++		ScheduleGroupLists(other_per_source, other_lanes, sample_events, "other_groups_");
++		auto self = shared_from_this();
++		auto choice_stage =
++		    make_shared_ptr<PathFindingStageEvent>(*pipeline, [this, self, run](PathFindingStageEvent &stage) {
++			    vector<shared_ptr<Event>> batch_events;
++			    auto after = FinishLengthsCostRule(run, batch_events);
++			    stage.ScheduleNext(std::move(batch_events), std::move(after));
++		    });
++		ScheduleBatchEvents(std::move(sample_events), choice_stage);
++	}
++
++	//! Stage 1: the sample (spread over the order of the waves) runs per source
++	shared_ptr<PairsTrial> StartLengthsCostRule(vector<shared_ptr<SourceGroupedIterativeLengthState>> ordered_groups,
++	                                            vector<shared_ptr<Event>> &sample_events) {
++		auto run = make_shared_ptr<PairsTrial>();
++		auto count = ordered_groups.size();
++		// A quarter of the groups, at least two and at most _lengths_cost_sample (8), in one round: a stopped sample
++		// has then read at most a quarter of what the lanes read (all of it with two or three groups), and one
++		// search that reads next to nothing does not decide alone
++		auto wanted = NumericCast<idx_t>(std::max<int32_t>(1, GetPathFindingLengthsCostSample(context)));
++		auto sample_size = std::min<idx_t>(count, std::min<idx_t>(wanted, std::max<idx_t>(2, count / 4)));
++		idx_t next_sample = 0;
++		for (idx_t position = 0; position < count; position++) {
++			if (next_sample < sample_size && position == next_sample * count / sample_size) {
++				run->sample.push_back(std::move(ordered_groups[position]));
++				next_sample++;
++			} else {
++				run->rest.push_back(std::move(ordered_groups[position]));
++			}
++		}
++		run->counts = make_shared_ptr<PairSampleCounts>();
++		run->counts->graph =
++		    SearchGraphSize() * static_cast<double>(GetPathFindingLengthsCostRatioPercent(context)) / 100.0;
++		run->counts->count_started = true;
++		run->counts->lane_limit = static_cast<double>(std::min<idx_t>(count, LANE_LIMIT));
++		for (auto &group : run->sample) {
++			group->LeaveLaneMode();
++			group->sample_counts = run->counts;
++		}
++		ScheduleSourceSearches(run->sample, sample_events, "lengths_cost_sample_");
++		return run;
++	}
++
++	//! Stage 2: the remaining groups, and the sampled ones whose search was stopped, run on the cheaper kernel.
++	//! Groups that run per source keep reporting to the sample's counts, and the comparison goes on over every
++	//! search started: a sample that was not typical (a source in a small component reads next to nothing; half of
++	//! the sources of SF10) is corrected by the searches after it. Once the counts say lanes the searches still
++	//! running stop, and the event returned (stage 3, to run after `batch_events`) puts their groups on the lanes.
++	shared_ptr<Event> FinishLengthsCostRule(const shared_ptr<PairsTrial> &run,
++	                                        vector<shared_ptr<Event>> &batch_events) {
++		double work = 0;
++		double levels = 0;
++		idx_t stopped = 0;
++		for (auto &group : run->sample) {
++			work += static_cast<double>(group->search_work);
++			levels += static_cast<double>(group->search_levels);
++			if (group->SampleAbandoned()) {
++				group->ReturnToLaneMode();
++				run->rest.push_back(group);
++				stopped++;
++			}
++		}
++		auto sample = static_cast<double>(run->sample.size());
++		auto wave_searches = run->counts->lane_limit;
++		auto wave_levels = std::max(1.0, std::min(wave_searches, levels / sample));
++		auto per_source_work = wave_searches * work / sample;
++		auto lane_work = run->counts->graph * wave_levels;
++		bool lanes = lane_work < per_source_work || stopped > 0;
++		RecordStrategy(context, "lengths_cost_sample", std::to_string(run->sample.size()));
++		RecordStrategy(context, "lengths_cost_sample_stopped", std::to_string(stopped));
++		RecordStrategy(context, "lengths_cost_sample_work", std::to_string(static_cast<idx_t>(work)));
++		RecordStrategy(context, "lengths_cost_sample_levels", std::to_string(static_cast<idx_t>(levels)));
++		RecordStrategy(context, "lengths_cost_wave_searches", std::to_string(static_cast<idx_t>(wave_searches)));
++		RecordStrategy(context, "lengths_cost_per_source_work", std::to_string(static_cast<idx_t>(per_source_work)));
++		RecordStrategy(context, "lengths_cost_lane_work", std::to_string(static_cast<idx_t>(lane_work)));
++		RecordStrategy(context, "lengths_cost_choice", lanes ? "lane_waves" : "per_source");
++		if (lanes) {
++			ScheduleLaneWaves(run->rest, batch_events, "lengths_cost_");
++			return nullptr;
++		}
++		for (auto &group : run->rest) {
++			group->LeaveLaneMode();
++			group->sample_counts = run->counts;
++		}
++		ScheduleSourceSearches(run->rest, batch_events, "lengths_cost_");
++		auto self = shared_from_this();
++		return make_shared_ptr<PathFindingStageEvent>(*pipeline, [this, self, run](PathFindingStageEvent &stage) {
++			vector<shared_ptr<SourceGroupedIterativeLengthState>> switched;
++			for (auto &group : run->rest) {
++				if (group->SampleAbandoned()) {
++					group->ReturnToLaneMode();
++					switched.push_back(group);
++				}
++			}
++			RecordStrategy(context, "lengths_cost_switched", std::to_string(switched.size()));
++			vector<shared_ptr<Event>> lane_events;
++			if (!switched.empty()) {
++				ScheduleLaneWaves(switched, lane_events, "lengths_cost_switched_");
++			}
++			stage.ScheduleNext(std::move(lane_events));
++		});
++	}
++
++	void FinishPairsCostRule(const shared_ptr<PairsTrial> &trial, PathFindingStageEvent &stage,
++	                         const shared_ptr<PairsTrial> &lengths_run) {
+ 		// The mean is over the whole sample: a pair that needs no search (a source with itself, an endpoint outside
+ 		// the graph) costs the per-source kernel nothing and counts as that
+ 		double work = 0;
+@@ -2725,7 +2958,11 @@ private:
+ 			EnableBidirectionalSearches(trial->rest, "pairs_cost_");
+ 			ScheduleSourceSearches(trial->rest, batch_events, "pairs_cost_");
+ 		}
+-		stage.ScheduleNext(std::move(batch_events));
++		shared_ptr<Event> after;
++		if (lengths_run) {
++			after = FinishLengthsCostRule(lengths_run, batch_events);
++		}
++		stage.ScheduleNext(std::move(batch_events), std::move(after));
+ 	}
+ 
+ 	//! What the stages of the pairs trial share
+@@ -2734,6 +2971,8 @@ private:
+ 		vector<shared_ptr<SourceGroupedIterativeLengthState>> wave_groups;
+ 		vector<shared_ptr<SourceGroupedIterativeLengthState>> rest;
+ 		shared_ptr<LaneWaveState> wave;
++		//! The running counts of a cost rule's sample
++		shared_ptr<PairSampleCounts> counts;
+ 		std::chrono::steady_clock::time_point stage_start;
+ 		double sample_seconds = 0;
+ 		double budget_seconds = 0;
+diff --git a/src/core/option/duckpgq_option.cpp b/src/core/option/duckpgq_option.cpp
+index 0b5f2c4c..7fcd4df4 100644
+--- a/src/core/option/duckpgq_option.cpp
++++ b/src/core/option/duckpgq_option.cpp
+@@ -164,6 +164,24 @@ const vector<DuckPGQSetting> &Settings() {
+ 	     "The cost of one unit of a lane wave's work (an edge or vertex of the graph, once per level) "
+ 	     "against one unit of a per-source search's work, in percent (_pairs_cost_rule)",
+ 	     LogicalType::INTEGER, Value(100)},
++	    {"experimental_path_finding_operator_lengths_cost_rule",
++	     "Experiment (8 Dec): the source groups of a lengths query that are searched from their source "
++	     "(several destinations, or one without the other direction at hand), when there are two or "
++	     "more, choose their kernel from the counts of the pairs cost rule. A sample of them "
++	     "(_lengths_cost_sample) runs per source and counts what it reads and its levels; the "
++	     "per-source kernel costs that per search, for as many searches as a batch of lanes would "
++	     "hold (the groups, at most 256); the lanes cost the graph (edges + vertices) once per level, "
++	     "times _lengths_cost_ratio_percent / 100. The comparison is made while the sample runs and "
++	     "the sample stops once it says lanes. Replaces _few_sources_limit_lengths and the deep-graph "
++	     "probe for these groups",
++	     LogicalType::BOOLEAN, Value(false)},
++	    {"experimental_path_finding_operator_lengths_cost_sample",
++	     "Most source groups in the sample of _lengths_cost_rule (a quarter of the groups, at least two)",
++	     LogicalType::INTEGER, Value(8)},
++	    {"experimental_path_finding_operator_lengths_cost_ratio_percent",
++	     "The cost of one unit of a lane wave's work against one unit of a search from the source, in "
++	     "percent (_lengths_cost_rule)",
++	     LogicalType::INTEGER, Value(100)},
+ 	    {"experimental_path_finding_operator_pairs_trial",
+ 	     "Experiment (2 Dec): a lengths query of more pairs than _few_sources_limit_pairs, every source "
+ 	     "group searched from both ends, chooses its kernel from what its own searches cost. A sample of groups "
+@@ -467,6 +485,18 @@ int32_t GetPathFindingPairsCostRatioPercent(ClientContext &context) {
+ 	return GetSetting<int32_t>(context, "experimental_path_finding_operator_pairs_cost_ratio_percent");
+ }
+ 
++bool GetPathFindingLengthsCostRule(ClientContext &context) {
++	return GetSetting<bool>(context, "experimental_path_finding_operator_lengths_cost_rule");
++}
++
++int32_t GetPathFindingLengthsCostSample(ClientContext &context) {
++	return GetSetting<int32_t>(context, "experimental_path_finding_operator_lengths_cost_sample");
++}
++
++int32_t GetPathFindingLengthsCostRatioPercent(ClientContext &context) {
++	return GetSetting<int32_t>(context, "experimental_path_finding_operator_lengths_cost_ratio_percent");
++}
++
+ bool GetPathFindingPairsTrial(ClientContext &context) {
+ 	return GetSetting<bool>(context, "experimental_path_finding_operator_pairs_trial");
+ }
+diff --git a/src/include/duckpgq/core/operator/bidirectional_pair_search.hpp b/src/include/duckpgq/core/operator/bidirectional_pair_search.hpp
+index 80007688..1cbc76d4 100644
+--- a/src/include/duckpgq/core/operator/bidirectional_pair_search.hpp
++++ b/src/include/duckpgq/core/operator/bidirectional_pair_search.hpp
+@@ -88,10 +88,22 @@ struct PairSampleCounts {
+ 	double graph = 0;
+ 	double searches = 1;
+ 	double lane_limit = 256;
++	//! The lengths cost rule: the means are over the searches started so far (Started()), not over a fixed sample,
++	//! so that the comparison goes on over every search that runs per source
++	bool count_started = false;
++	atomic<idx_t> started {0};
+ 
++	double Searches() const {
++		return count_started ? static_cast<double>(std::max<idx_t>(1, started.load(std::memory_order_relaxed)))
++		                     : searches;
++	}
++	void Started() {
++		started.fetch_add(1, std::memory_order_relaxed);
++	}
+ 	bool SaysLanes(double work_sum, double level_sum) const {
+-		auto mean_levels = std::max(1.0, std::min(lane_limit, level_sum / searches));
+-		return lane_limit * work_sum / searches > graph * mean_levels;
++		auto count = Searches();
++		auto mean_levels = std::max(1.0, std::min(lane_limit, level_sum / count));
++		return lane_limit * work_sum / count > graph * mean_levels;
+ 	}
+ 	void Add(idx_t work_delta, idx_t level_delta) {
+ 		auto work_sum = work.fetch_add(work_delta, std::memory_order_relaxed) + work_delta;
+diff --git a/src/include/duckpgq/core/option/duckpgq_option.hpp b/src/include/duckpgq/core/option/duckpgq_option.hpp
+index 84714229..08d6b504 100644
+--- a/src/include/duckpgq/core/option/duckpgq_option.hpp
++++ b/src/include/duckpgq/core/option/duckpgq_option.hpp
+@@ -47,6 +47,9 @@ bool GetPathFindingPairSearchDirectory(ClientContext &context);
+ bool GetPathFindingPairsCostRule(ClientContext &context);
+ int32_t GetPathFindingPairsCostSample(ClientContext &context);
+ int32_t GetPathFindingPairsCostRatioPercent(ClientContext &context);
++bool GetPathFindingLengthsCostRule(ClientContext &context);
++int32_t GetPathFindingLengthsCostSample(ClientContext &context);
++int32_t GetPathFindingLengthsCostRatioPercent(ClientContext &context);
+ bool GetPathFindingPairsTrial(ClientContext &context);
+ int32_t GetPathFindingPairsTrialSample(ClientContext &context);
+ int32_t GetPathFindingPairsTrialMarginPercent(ClientContext &context);

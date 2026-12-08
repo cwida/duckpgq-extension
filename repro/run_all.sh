@@ -95,7 +95,17 @@ if [ "$what" = all ] || [ "$what" = graphalytics ]; then
     # The kernel of the pairs (3 Dec): the default (the cost rule), the fixed rule before it (the lanes above 512
     # pairs: 150 s per query at 65,536 pairs on graph500-24), the per-source kernel at every count. Index route.
     step "microbench_pairs_rule_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule ${ds} ${NOTE}"
+    # A source's few destinations as searches from both ends (8 Dec): n pairs over n / d sources with d
+    # destinations of their own, the default against no_pairs_cost_split (one search from the source). Index route.
+    step "microbench_pairs_split_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_pairs_cost_split --routes index --shapes grouped --pair-counts 1024 16384 --group-destinations 2 4 8 16 --notes "pairs split ${ds} ${NOTE}"
+    # Sources with several destinations (8 Dec): the default (the lanes from two sources on, unless the probe
+    # finds a deep graph), the per-source kernel and the lanes at every count. Index route.
+    step "microbench_lengths_crossover_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline single_source_kernel multi_source_dedup --routes index --shapes all_pairs --source-count 2 4 8 16 32 64 256 --target-count 200 --notes "lengths crossover ${ds} ${NOTE}"
   done
+  step "microbench_lengths_crossover_cit_patents" ${HARNESS} microbench --dataset cit-Patents "${COMMON[@]}" --configs baseline single_source_kernel multi_source_dedup --routes index --shapes all_pairs --source-count 2 4 8 16 32 64 256 --target-count 200 --notes "lengths crossover cit-Patents ${NOTE}"
+  # A source's few destinations as searches from both ends (8 Dec): n pairs over n / d sources with d
+  # destinations of their own, the default against no_pairs_cost_split (one search from the source). Index route.
+  step "microbench_pairs_split_cit_patents" ${HARNESS} microbench --dataset cit-Patents "${COMMON[@]}" --configs baseline no_pairs_cost_split --routes index --shapes grouped --pair-counts 1024 16384 --group-destinations 2 4 8 16 --notes "pairs split cit-Patents ${NOTE}"
   # The batch scheduler on a graph whose multi-source working set (192 B per vertex, 1.7 GB per wave) exceeds the
   # 512 MiB budget: the memory-bound regime of the adaptive scheduler, index route
   # Ablation of the partitioned CSR on the dense graph (see the microbench block): the ten variants at the run's
@@ -137,6 +147,12 @@ if [ "$what" = all ] || [ "$what" = road ]; then
     # The kernel of the pairs (3 Dec): the default (the cost rule), the fixed rule before it, the per-source kernel
     # at every count. Index route.
     step "microbench_pairs_rule_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule ${ds} ${NOTE}"
+    # A source's few destinations as searches from both ends (8 Dec): n pairs over n / d sources with d
+    # destinations of their own, the default against no_pairs_cost_split (one search from the source). Index route.
+    step "microbench_pairs_split_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_pairs_cost_split --routes index --shapes grouped --pair-counts 1024 16384 --group-destinations 2 4 8 16 --notes "pairs split ${ds} ${NOTE}"
+    # Sources with several destinations (8 Dec): the default (the lanes from two sources on, unless the probe
+    # finds a deep graph), the per-source kernel and the lanes at every count. Index route.
+    step "microbench_lengths_crossover_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline single_source_kernel multi_source_dedup --routes index --shapes all_pairs --source-count 2 4 8 16 32 64 256 --target-count 200 --notes "lengths crossover ${ds} ${NOTE}"
     # The deep-graph rule (graph shape probe, 19 Nov): many sources on a deep, sparse graph run one single-source
     # search each instead of MS-BFS lanes; no_shape_probe switches the rule off. Index route.
     step "microbench_shape_probe_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_shape_probe --routes index --shapes random --pair-counts 128 1024 2048 --notes "deep-graph rule ${ds} ${NOTE}"
@@ -157,6 +173,12 @@ if [ "$what" = all ] || [ "$what" = validation ]; then
     step "sweep_pairs_${name}_client${CLIENT_THREADS}" ${HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" \
       --client-threads "${CLIENT_THREADS}" --systems memgraph falkordb kuzu --notes "validation ${ds} client threads ${CLIENT_THREADS} ${NOTE}"
     step "microbench_pairs_rule_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule ${ds} ${NOTE}"
+    # A source's few destinations as searches from both ends (8 Dec): n pairs over n / d sources with d
+    # destinations of their own, the default against no_pairs_cost_split (one search from the source). Index route.
+    step "microbench_pairs_split_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_pairs_cost_split --routes index --shapes grouped --pair-counts 1024 16384 --group-destinations 2 4 8 16 --notes "pairs split ${ds} ${NOTE}"
+    # Sources with several destinations (8 Dec): the default (the lanes from two sources on, unless the probe
+    # finds a deep graph), the per-source kernel and the lanes at every count. Index route.
+    step "microbench_lengths_crossover_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline single_source_kernel multi_source_dedup --routes index --shapes all_pairs --source-count 2 4 8 16 32 64 256 --target-count 200 --notes "lengths crossover ${ds} ${NOTE}"
   done
 fi
 
@@ -201,6 +223,9 @@ if [ "$what" = all ] || [ "$what" = microbench ]; then
     step "microbench_memory_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" "${LANE_ABLATION[@]}" --configs memory --shapes random --pair-counts 2048 16384 65536 --notes "W31 explore memory traffic SF${sf} ${NOTE}"
     step "microbench_partitions_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" "${LANE_ABLATION[@]}" --configs partitions --shapes random multi_source --pair-counts 128 2048 16384 65536 --source-counts 1 1024 --notes "W32 partition geometry SF${sf} ${NOTE}"
     step "microbench_pairs_rule_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule SF${sf} ${NOTE}"
+    # A source's few destinations as searches from both ends (8 Dec): n pairs over n / d sources with d
+    # destinations of their own, the default against no_pairs_cost_split (one search from the source). Index route.
+    step "microbench_pairs_split_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" --configs baseline no_pairs_cost_split --routes index --shapes grouped --pair-counts 1024 16384 --group-destinations 2 4 8 16 --notes "pairs split SF${sf} ${NOTE}"
     step "microbench_scheduling_sf${sf}" ${HARNESS} microbench --scale-factor "$sf" "${COMMON[@]}" "${LANE_ABLATION[@]}" --configs scheduling --shapes random --pair-counts 2048 16384 65536 --notes "W31 scheduling SF${sf} ${NOTE}"
   done
   # Section 3 of the paper: one pair on the lane kernel vs the per-source kernel (1 pair, no_source_grouping),
@@ -227,6 +252,9 @@ if [ "$what" = all ] || [ "$what" = microbench ]; then
   done
   # The scheduling crossover figure needs SF300 as well; index route only
   has_sf 300 && step "microbench_pairs_rule_sf300" ${HARNESS} microbench --scale-factor 300 "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule SF300 ${NOTE}"
+  # A source's few destinations as searches from both ends (8 Dec): n pairs over n / d sources with d
+  # destinations of their own, the default against no_pairs_cost_split (one search from the source). Index route.
+  has_sf 300 && step "microbench_pairs_split_sf300" ${HARNESS} microbench --scale-factor 300 "${COMMON[@]}" --configs baseline no_pairs_cost_split --routes index --shapes grouped --pair-counts 1024 16384 --group-destinations 2 4 8 16 --notes "pairs split SF300 ${NOTE}"
   has_sf 300 && step "microbench_scheduling_sf300" ${HARNESS} microbench --scale-factor 300 "${COMMON[@]}" "${LANE_ABLATION[@]}" --configs scheduling --shapes random --pair-counts 2048 16384 65536 --routes index --notes "W31 scheduling SF300 ${NOTE}"
 fi
 

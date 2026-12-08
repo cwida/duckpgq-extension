@@ -471,6 +471,217 @@ runs for the validation graphs, the rc14 sweep for SF10):
                     dota-league; over 60 s from 16,384 pairs on every graph but wiki-Talk
 The probe of 0.15.3 in November had it 1.5 to 2.6 times slower than Kuzu on every point with more than one search.
 
+Twelfth part (8 Dec): where the rule starts, and a sample that stops
+--------------------------------------------------------------------
+Author, 8 Dec: "more than 512 pairs" still feels like a brittle rule. The 512 was read off LDBC measurements and
+kept the cost rule off below it. What the rule needs is its sample (32) and one full batch of lanes (256): 288
+source groups. Below that the lanes cannot fill a batch and there is nothing to choose.
+
+Measured first (tools/run_low_counts.sh; random pairs at 320, 384, 448 and 512 on the 13 graphs, index route, 32
+threads, three repeats, medians; trial/low_ref_*, low_rule_*, summary_low_counts.txt): the rule started at 288 groups
+as it stood. Same answers on all 52 points.
+  default before (per source up to 512)   up to 5.12 times slower than the faster kernel (SF300 at 512 pairs: 0.538 s
+                    per source, 0.105 s on the lanes; 3.3 to 4.7 times at 320 to 448; SF100 1.3 to 1.8 times)
+  rule from 288     at worst 2.46 times slower (SF300): it chooses the lanes there, but its sample of 32 searches ran
+                    to its end first and read 294 M edges, five times the graph
+
+The sample that stops (PairSampleCounts): the two sums the rule compares only grow, so the sampled searches report
+to shared counts after every level and the rule is evaluated on the running sums. Once it says lanes the sample
+stops: searches still running are abandoned, their groups become lanes again (ReturnToLaneMode) and run with the
+rest. Strategy string: pairs_cost_sample_stopped=<groups handed back>. A sample that runs to its end decides as
+before. At SF300 the sample reads 93 M edges instead of 294 M and 13 of its 32 searches are abandoned.
+
+trial/low_stop_*, summary_low_counts_early_stop.txt (320 to 512 pairs, rule from 288, sample that stops):
+  LDBC              lanes chosen at all 16 points. SF300 1.26 to 1.34 times slower than the lanes alone (0.132 to
+                    0.142 s against 0.105 s; the default before 3.3 to 5.1 times slower), SF100 1.14 to 1.23, SF30
+                    1.12 to 1.16, SF10 1.06 to 1.38 (18 ms against 13 to 17 ms)
+  the other nine    per source chosen at every point, within 1.33 times of the per-source kernel alone, all
+                    differences 1 to 2 ms on 5 to 11 ms; datagen, graph500-24 and Oberbayern within 12%
+  slower kernel     chosen at 4 of 48 points: SF10 at 320, 384 and 448 pairs (per source is 2 to 3 ms faster there)
+                    and SF30 at 320 (a tie at 31 ms). Worst case over all points 1.38 times (default before: 5.12)
+trial/stop_*, summary_early_stop.txt (1024 to 65,536 pairs, 13 graphs, against the build before it; same answers
+on all 52 points):
+  LDBC at 1024      SF300 0.267 s -> 0.157 s (1.70 times faster; the lanes alone 0.137 s, so the rule costs 1.15
+                    times where it cost 2.06), SF100 1.14, SF30 1.27, SF10 1.22 times faster
+  LDBC at 4096      1.09 to 1.24 times faster; level (4%) from 16,384 pairs
+  the other nine    within 5% (cit-Patents and wiki-Talk 1 ms slower on 9 ms at 1024 pairs)
+
+Kept: with the cost rule on, pairs run per source while there are fewer than sample + 256 of them (287 at the
+defaults, PairsLimit()), and the rule decides from 288 on, in whole-pair queries and for the pairs of a query
+split by group. _few_sources_limit_pairs (512) applies only with the rule off. Tests: pairs_cost_rule.test
+(pairs_cost_sample_stopped in both directions, 287 pairs per source), few_sources_limit_by_shape.test (287 / 288
+with the rule, 512 / 513 without), pair_search_directory.test. Suite: 8802 assertions in 126 test cases.
+Not covered by this part: sources with several destinations (limit of 8 and the probe, as before).
+
+Thirteenth part (8 Dec): sources with several destinations
+----------------------------------------------------------
+Author, 8 Dec: the requirement of one destination per source does not sit well; a rule may be worth it for sources
+with several destinations too. Until now: per source up to 8 sources, the lanes above unless the probe finds a deep
+graph. Measured: k sources x 200 destinations, k = 2 to 256 (1024 for the lanes), 13 graphs, index route, 32
+threads, three repeats, medians (tools/run_lengths.sh; lengths/len_ref_*: the default, the per-source kernel alone,
+the lanes alone). Same answers on every point.
+
+Tried and rejected: the cost rule for these groups (lengths_cost_rule; the code is tools/lengths_cost_rule.patch
+against eb71d78c, its test tools/lengths_cost_rule.test.txt; not in the tree). Searches from the source count what
+they read and their levels; a sample runs per source, and the lanes are chosen when min(groups, 256) x work per
+search exceeds (edges + vertices) x levels; the sample stops once its counts say so; searches that run per source
+afterwards keep reporting, and the unfinished ones move to the lanes when the counts turn. Three versions:
+  sample of 1       (lengths/len1_rule_*, SF10 to SF100) half the sources of LDBC sit in small components: a search
+                    that reads 249 edges sent 199 groups to the per-source kernel; with the comparison continued over
+                    the later searches, a round of 32 was in flight when it turned (SF30, 1024 sources: 0.083 s
+                    against 0.055 s on the lanes)
+  sample of a quarter of the groups, 2 to 8, stop checked every 4096 rows  (lengths/len_rule_*, summary_lengths.txt)
+                    the slower kernel at 19 of 91 points; at worst 3.79 times slower than the faster kernel
+                    (cit-Patents: no pair is reachable, a search reads 400 edges and costs the setup of its arrays over
+                    3.8 M vertices, which the count does not see); where it chose the lanes, 1.1 to 1.8 times slower
+                    than the lanes alone (LDBC 1.15 to 1.48 at SF300, datagen-7_7-zf 1.35 to 1.83, Oberbayern 1.1 to 2.7)
+Why: a search from its source reads most of what the source reaches. It costs a large part of a batch of lanes
+(half of one on datagen-8_4-fb, as much as one on wiki-Talk), so a sample is dear where the lanes win, and they win
+almost everywhere:
+
+  lanes alone against the faster kernel, 91 points: more than 1.2 times slower at 5 (SF10 at 2 and 4 sources, 3 and
+  2 ms; SF30 at 2 sources, 4 ms; SF100 at 2 sources, 4 ms; cit-Patents at 4 sources, 21 ms: 1.81 times, the worst)
+  the default before, same points: at worst 4.33 times slower (datagen-7_7-zf at 8 sources, 1.34 s against 0.31 s);
+  at 8 sources 3.2 to 3.7 times on graph500-22, datagen-8_4-fb, graph500-24 and wiki-Talk, 2.1 on kgs and dota-league,
+  1.8 on SF300
+
+Kept: _few_sources_limit_lengths is 1 (was 8): two or more sources that are searched from their source run on the
+lanes, unless the probe finds a deep graph. No sample. lengths/lim_ref_*, summary_limit.txt (the new default, 13
+graphs, 2 to 1024 sources x 200 destinations, same answers):
+  the lanes at every count on 12 graphs, within 8% of the lanes alone on the large graphs; worst case against the
+  faster kernel 1.81 times (before: 4.32); datagen-7_7-zf at 8 sources 1.34 s -> 0.31 s, graph500-24 1.98 s -> 0.56 s,
+  wiki-Talk 0.116 s -> 0.035 s, SF300 0.107 s -> 0.059 s
+  OSM Oberbayern: the probe says deep, per source, as before (the two kernels are level there with the sparse check)
+IC13, BI19, BI20 at SF100 and SF300 (default/limit_ldbc_*; against the build of 3 Dec, default/setup_ldbc_*): within
+6%, the same answers on every parameter set.
+Reach (sources x all) keeps its limit of 8: not measured here.
+
+A fault this uncovered: a batch of lanes failed with an internal error (integer cast) when one of its sources was an
+id outside the graph (the raw vertex-id form of the operator; path_finding_operator_bounds.test, whose five sources
+ran per source until now; nine such sources failed before as well). The lane of such a source stays inactive.
+
+Sweep: run_all.sh has the step microbench_lengths_crossover_<graph> for cit-Patents, graph500-24, datagen-8_4-fb, the
+road subset and the four validation graphs (default, per-source kernel, lanes; 2 to 256 sources x 200 destinations;
+index route), beside microbench_crossover_sf* for LDBC: 166 steps in the full matrix.
+Suite: 8808 assertions in 126 test cases.
+
+Fourteenth part (8 Dec): the directory in searches from the source
+------------------------------------------------------------------
+Author, 8 Dec: would the partition directory not be useful for single-source searches too? In a sparse level a
+search from its source asked every partition for the row of each frontier vertex, as the search from both ends did
+before the tenth part. It now asks the partitions the index's directory lists for the vertex, then the partitions
+with a delta (ExpandVertex; the directory is attached to the query's graph side when the groups are built; strategy
+string source_search_directory=index|none; the setting pair_search_directory switches both uses). Dense levels sweep
+the partitions and are not affected; the lanes are not affected. Test: source_search_directory.test (lengths to
+several destinations, reach and paths, with every level sparse and at the default, edges and deletions in the
+delta, a fold).
+
+tools/run_single_directory.sh (per-source kernel forced, directory on against off in one build; 1, 4 and 16 sources
+x 200 destinations and x all vertices; index route, 32 threads, three repeats; lengths/sdir_*, summary_limit.txt
+second table; same answers):
+  OSM Oberbayern    1.29 to 1.34 times faster on all six points (one source x all 0.081 s -> 0.062 s): every level
+                    is sparse. Less than the pairs' 2.0 times: a search from one end covers the component
+  datagen-7_7-zf    (201 partitions) 1.07 to 1.11 times at 1 and 4 sources, 1.37 and 1.41 times at 16 (2.74 s ->
+                    2.00 s and 1.95 s): with fewer threads per search more levels are sparse
+  wiki-Talk         level to 1.14 times faster (one point 1.6 times, 16 ms -> 10 ms)
+  SF100, graph500-22   within 7% either way
+  cit-Patents       level: three runs (lengths/first, second, and the one kept) swing both ways at 16 to 60 ms
+Where it shows in the defaults: one source, paths, and sources that the probe keeps per source. OSM Oberbayern,
+k sources x 200 destinations under the default (lengths/lim_ref_*, measured with this change in the build): 1.2 to
+1.9 times faster than the per-source kernel before it (64 sources 0.295 s -> 0.159 s). BI19 at SF100 and SF300 1.05
+and 1.06 times faster (default/limit_ldbc_*).
+Suite: 8851 assertions in 127 test cases.
+
+Fifteenth part (8 Dec): a source's few destinations as searches from both ends, measured
+-----------------------------------------------------------------------------------------
+Step 3 of the author's point (a source with several destinations may be worth a search from both ends per
+destination). The harness's k x d shape gives every source the same d destinations (few distinct destinations: the
+reverse orientation), so tools/run_split.py regroups the N random pairs of the harness's table: row i takes the
+source of row (i // d) * d; N / d sources with d random destinations each (today one search from the source: a
+lane from two sources on, per source by the probe on OSM Oberbayern), against the N pairs as they are (N searches
+from both ends under the pairs cost rule: what a split of the grouped list would run). N = 1024 and 16,384, d = 2,
+4, 8, 16; index route, 32 threads, medians of three; split/split_<graph>.csv, summary_split.txt. The grouped lists
+give the same answers on the lanes and on the per-source kernel (N = 1024).
+
+  as pairs faster than grouped at 67 of 104 points:
+  graph500-24       100 / 53 / 28 / 15 times at d = 2 / 4 / 8 / 16 and 16,384 pairs (0.21 s against 20.6 / 11.0 /
+                    5.8 / 3.1 s); 19 to 40 times at 1024 pairs
+  graph500-22       36 / 17 / 8.9 / 4.3 times;  datagen-8_4-fb  21 / 11 / 5.9 / 3.0;  datagen-7_7-zf  18 / 10 / 5.3 / 2.7
+  cit-Patents       16 / 8.8 / 4.7 / 2.6;  wiki-Talk  16 / 7.5 / 3.7 / 1.8;  kgs  12 / 5.8 / 3.2 / 2.0
+  dota-league       4.2 / 2.2 / 1.2 times, and 1.47 times slower at d = 16 (0.072 s against 0.049 s)
+  OSM Oberbayern    2.1 and 1.3 times faster at d = 2 and 4, 1.4 and 2.5 times slower at d = 8 and 16: one search
+                    from the source covers every destination
+  LDBC              grouped faster at every point: 1.06 to 1.8 times at 1024 pairs, 1.3 to 10.9 times at 16,384
+                    (the pairs run on the lanes there; grouped they are fewer lanes)
+The split wins where the pairs cost rule chooses the per-source kernel, and by more the fewer destinations a
+source has.
+
+Sixteenth part (8 Dec): the split rule
+--------------------------------------
+The pairs cost rule decides for source groups with several destinations too (ScheduleSplitRule; setting
+pairs_cost_split, on by default, effective with pairs_cost_rule; no_pairs_cost_split in the harness). A query with
+such groups, two or more groups, and both directions of the graph at hand: the rule's sample is taken over the
+destinations of the query (up to 32 searches from both ends, at most half of the query's, spread over the groups);
+a group with d > 1 destinations runs as d searches from both ends, one after the other, when
+    2 x d x mean work x min(groups, 256) <= edges + vertices
+that is, when the groups of a batch of lanes would together read less than half of what the graph holds. The other
+groups stay one search from their source: a lane, or per source on a deep graph (the probe). Groups with one
+destination follow the pairs rule as before (a batch counted once per level). The sample stops once even the
+groups with the fewest destinations would not be split; what its searches found stays, and the rest of a sampled
+group runs whichever way is chosen. Pure pair queries are not touched (SchedulePairsCostRule).
+
+Three forms were measured (k sources x 200 destinations, 13 graphs; lengths/splL_ref_*, spl1_ref_*, spl_ref_*):
+  a batch counted once per level, as for pairs, and d x work also at most the graph (one search from the source)
+                    256 sources x 200: dota-league 2.5, datagen-8_4-fb 2.1, datagen-7_7-zf 1.5 times slower than the
+                    lanes; 1024 sources (250 groups of 820 in the reverse orientation): kgs 2.8, graph500-24 1.65;
+                    OSM Oberbayern at 2 and 4 sources 4.4 and 3.1 times slower (the sample of 32 searches cost more
+                    than the query). The quantity of the pairs rule overrates a batch about by its levels on dense
+                    graphs (fourth part: predicted 0.001 to 0.003, measured 0.01 to 0.04); for pairs the margin is
+                    hundreds of times, here it is thin
+  a batch counted as one pass (it reads the graph at least once)
+                    those points back on the lanes; at an equal count the choice flipped between repeats and the
+                    split was twice as slow (datagen-8_4-fb at 256 sources: limit 180 to 217 against 200
+                    destinations, 0.64 s against 0.34 s; dota-league 2.3 times); level at twice the count
+                    (graph500-22 1.13 times slower, kgs 1.15 times faster), 2.3 times faster at 2.5 times (graph500-24)
+  one pass and a margin of 2 (kept)   read off those points: the boundary sits where a wrong call costs about 15%
+
+Kept form, k sources x 200 destinations (lengths/summary_split_lengths.txt; against the default before, the lanes
+from two sources on; 91 points, same answers):
+  graph500-24       2 to 64 sources 7.1 to 14.8 times faster (2 sources 0.507 s -> 0.040 s), 256 sources 2.4 times
+  kgs               2 to 64 sources 3.0 to 3.6 times;  graph500-22  2 to 16 sources 2.9 to 3.5, 64 sources 1.5
+  cit-Patents       2 to 64 sources 2.0 to 3.4 times;  datagen-7_7-zf  2 to 16 sources 2.0 to 2.3
+  datagen-8_4-fb    2 to 64 sources 1.4 to 1.7 times;  wiki-Talk  2 to 16 sources 1.6 to 2.3;  dota-league 1.1 to 1.35
+  from there on the lanes, within 5% of before; OSM Oberbayern per source, within 10% (256 sources 1.56 times faster)
+  LDBC              the lanes at every point; the sample costs 0 to 6% from 16 sources; at 2 to 8 sources 1 to 3 ms
+                    on SF10 to SF100 (at most 1.27 times) and 12 to 18 ms on SF300 (1.20 to 1.34 times, 0.055 s
+                    against 0.041 s): a sampled search reports at the end of a level
+  wrong             cit-Patents at 256 and 1024 sources: split, 1.76 and 4.2 times slower (0.088 s against 0.050 s,
+                    0.30 s against 0.072 s). No pair is reachable there: the lanes die out in sparse levels and a
+                    batch costs less than a pass over the graph
+  given up by the margin   datagen-7_7-zf at 64 sources (0.40 s on the lanes, 0.22 s split)
+Kept form, the regrouped lists of the fifteenth part (split_rule/, summary_split_rule.txt; tools/run_split.py now
+orders the pairs before it regroups them, so a run's lists are the same every time; the answers are checked against
+the per-source kernel of the same run: equal on every point):
+  99 of 104 points within 1.2 times of the faster way. graph500-24 23 to 124 times faster than before (16,384 pairs,
+  d = 2: 20.6 s -> 0.166 s), graph500-22, the datagen graphs, cit-Patents, wiki-Talk, kgs 3.9 to 46 times, dota-league
+  1.5 to 7.5; faster than the same pairs over distinct sources by 1.1 to 2.4 times (fewer groups). LDBC: the lanes,
+  0 to 19% for the sample, two points at 1.22 and 1.32 times with the first form (SF100, 16,384 pairs).
+  Not split and as before: OSM Oberbayern at d = 2 and 4 (a split would be 2.1 and 1.3 times faster), datagen-7_7-zf
+  at 16,384 pairs and d = 16 (1.39 s; a split about 0.4 s).
+IC13, BI19 and BI20 at SF100 and SF300 (default/split_ldbc_*): within 4% of the build of 3 Dec, same answers.
+
+What this rule is and is not: its quantities are counted on the query's own graph and nothing is set per graph;
+the margin of 2 and the one-pass count for d > 1 were shaped on these 13 graphs, and no graph was held out for it
+(for the pairs rule six were). 65,536 pairs on cit-Patents, profiled: the search 30% of the CPU time, lock traffic
+21%, the allocator 9%.
+
+Harness: shape grouped (--group-destinations; n pairs over n / d sources with d destinations of their own) and
+configuration no_pairs_cost_split; kgs, harness run (split_rule/harness/): 16,384 pairs with d = 2, 0.049 s against
+0.861 s, same answers. run_all.sh: microbench_pairs_split_<graph> on every graph that has microbench_pairs_rule_*
+and on cit-Patents, 11 steps; 177 steps in the full matrix.
+Tests: pairs_cost_split.test (both choices, a sample that takes part of a group, mixed queries, the switch).
+Suite: 8936 assertions in 128 test cases.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes

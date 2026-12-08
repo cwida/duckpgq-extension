@@ -183,6 +183,10 @@ bool BidirectionalPairSearch::Start(int64_t source, int64_t target, idx_t worker
 		length = 0;
 		return false;
 	}
+	if (sample_counts && sample_counts->Stopped()) {
+		abandoned = true; // the sample ended before this search began
+		return false;
+	}
 	worker_count = std::max<idx_t>(1, worker_count_p);
 	if (pool) {
 		scratch = pool->Acquire((v_size + 63) / 64);
@@ -271,7 +275,8 @@ void BidirectionalPairSearch::RunLevel(idx_t worker_id) {
 	if (sweep) {
 		auto &graph = *side.graph;
 		auto task_count = graph.csrs.size() * sweep_sub_ranges;
-		while (meet_vertex.load(std::memory_order_relaxed) == NO_VERTEX) {
+		while (meet_vertex.load(std::memory_order_relaxed) == NO_VERTEX &&
+		       !(sample_counts && sample_counts->Stopped())) {
 			auto task_idx = sweep_cursor.fetch_add(1);
 			if (task_idx >= task_count) {
 				break;
@@ -293,7 +298,8 @@ void BidirectionalPairSearch::RunLevel(idx_t worker_id) {
 		}
 		return;
 	}
-	while (meet_vertex.load(std::memory_order_relaxed) == NO_VERTEX) {
+	while (meet_vertex.load(std::memory_order_relaxed) == NO_VERTEX &&
+	       !(sample_counts && sample_counts->Stopped())) {
 		auto begin = frontier_cursor.fetch_add(FRONTIER_SLICE);
 		if (begin >= frontier.size()) {
 			break;
@@ -327,8 +333,17 @@ bool BidirectionalPairSearch::FinishLevel() {
 		}
 		next.clear();
 	}
+	if (sample_counts) {
+		auto read = work.load(std::memory_order_relaxed);
+		sample_counts->Add(read - reported_work, 1);
+		reported_work = read;
+	}
 	if (meet_vertex.load(std::memory_order_relaxed) != NO_VERTEX) {
 		length = NumericCast<int64_t>(sides[0].depth + sides[1].depth);
+		return false;
+	}
+	if (sample_counts && sample_counts->Stopped()) {
+		abandoned = true; // the level may be incomplete: no result
 		return false;
 	}
 	return true;

@@ -1843,3 +1843,40 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   passed. Preview (one repeat, 60 s): on random pairs faster than Kuzu 0.11.3 on the validation graphs (2 to 3.5
   times on kgs and dota-league, 72 times on wiki-Talk at 128 pairs), 1.7 to 2.9 times slower on sources x all, and
   87 to 900 times behind the index route at 1024 pairs.
+- 8 Dec, evening (author: "more than 512 pairs" is a brittle rule; README of probes_2dec_kernel_choice_followups,
+  twelfth part). The cost rule now starts where it can run: its sample and one batch of lanes, 288 pairs; fewer
+  pairs run per source. The 512 applies only with the rule off. The sample counts while it runs and stops once the
+  running sums say lanes; the abandoned searches' pairs join the lanes. 320 to 512 pairs on 13 graphs: worst case
+  against the faster kernel 1.38 times (before: 5.12 times, SF300 at 512 pairs per source); the slower kernel at 4
+  of 48 points, by 2 to 3 ms on SF10. 1024 pairs on LDBC: SF300 0.267 s -> 0.157 s (the lanes alone 0.137 s), level
+  from 16,384; the other nine graphs within 5%; same answers on all 104 points. Suite 8802 assertions in 126 test
+  cases. Paper: section 3.3's "more than 512 pairs" becomes "at least 288 (a sample of 32 and one batch of 256)".
+  Open: sources with several destinations (next).
+- 8 Dec, night (author: the one-destination requirement; README of probes_2dec_kernel_choice_followups, thirteenth
+  part). k sources x 200 destinations on 13 graphs. A cost rule with a sample for these groups was tried in three
+  forms and rejected: a search from its source costs a large part of a batch, so the sample is dear exactly where
+  the lanes win (slower kernel at 19 of 91 points, up to 3.8 times; 1.1 to 1.8 times over the lanes alone where it
+  chose them). The lanes alone are within 1.2 times of the faster kernel at 86 of 91 points from two sources on
+  (worst 1.81 times, 21 ms), where the limit of 8 was up to 4.3 times off at 8 sources. Kept:
+  `few_sources_limit_lengths` = 1, the lanes from two sources on unless the probe finds a deep graph. LDBC queries
+  within 6%. A lane wave with a source id outside the graph no longer fails. Sweep: `microbench_lengths_crossover_*`
+  for the eight non-LDBC graphs, 166 steps. Paper, section 3.4: "sources with several destinations run on the
+  multi-source traversal from two sources on; a deep graph (probe) keeps them single-source".
+- 8 Dec, night (author: the directory for single-source searches too; README fourteenth part). The sparse levels of
+  a search from its source ask only the partitions the index's directory lists for a vertex. Per-source kernel
+  forced, on against off: OSM Oberbayern 1.3 times faster on every point, datagen-7_7-zf 1.07 to 1.41 times, the
+  other four graphs level. Suite 8851 assertions in 127 test cases. Paper, section 3.3: "looked up in every
+  partition" holds for the multi-source traversal and for the build route; over the index both single-source
+  searches use the directory.
+- 8 Dec, late (author: a source with several destinations may be worth searches from both ends; README fifteenth
+  and sixteenth part). Measured first: the same pairs regrouped as sources with 2 to 16 destinations ran 4 to 100
+  times slower than as pairs on the non-LDBC graphs. The pairs cost rule now decides for these groups too
+  (`pairs_cost_split`, on): its sample is taken over the query's destinations, and a group with d destinations runs
+  as d searches from both ends when the groups of a batch would together read less than half of what the graph
+  holds. Regrouped lists: graph500-24 23 to 124 times faster, the other dense graphs 3.9 to 46 times, LDBC on the
+  lanes with 0 to 19% for the sample; k sources x 200 destinations: 1.4 to 15 times faster up to 64 sources on eight
+  graphs. Known misses: cit-Patents with tens of thousands of searches (1.8 and 4.2 times slower), road graphs at 2
+  to 4 destinations not split. The margin of 2 was read off these graphs and no graph was held out. Harness shape
+  `grouped`, configuration `no_pairs_cost_split`; sweep steps `microbench_pairs_split_*`, 177 steps. Suite 8936
+  assertions in 128 test cases. Paper, section 3.4: three cases (pairs; sources with several destinations: split or
+  lanes; deep graph).

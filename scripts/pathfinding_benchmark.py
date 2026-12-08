@@ -1339,6 +1339,29 @@ def ensure_pair_table(scale_factor, pair_count, pair_shape="random", source_coun
     ensure_pair_table_for_db(db_path(scale_factor), sf_name(scale_factor), pair_count, pair_shape, source_count, target_count)
 
 
+def grouped_pair_table_name(pair_count, destinations):
+    return f"benchmark_pairs_grouped_{pair_count}_d{destinations}"
+
+
+def ensure_grouped_pair_table(scale_factor, pair_count, destinations):
+    """pair_count / destinations sources with `destinations` random destinations each: the random pairs of
+    benchmark_pairs_<pair_count> in the order of (src, dst), row i with the source of row (i // destinations) *
+    destinations. The all_pairs shape gives every source the same destinations (few distinct destinations, which the
+    operator searches in the reverse orientation); here every source has its own."""
+    ensure_pair_table(scale_factor, pair_count, "random")
+    name = grouped_pair_table_name(pair_count, destinations)
+    sql = f"""
+CREATE OR REPLACE TABLE {name} AS
+WITH base AS (SELECT src, dst, row_number() OVER (ORDER BY src, dst) - 1 AS i FROM {pair_table_name(pair_count, "random")})
+SELECT s.src AS src, b.dst AS dst
+FROM base b JOIN base s ON s.i = (b.i // {destinations}) * {destinations}
+ORDER BY b.i;
+ANALYZE {name};
+"""
+    run_duckdb(BENCH_DUCKDB, db_path(scale_factor), sql)
+    return name
+
+
 def ensure_graphalytics_bfs_pair_table(attached_db, dataset):
     canonical = graphalytics_name(dataset)
     table_name = graphalytics_bfs_pair_table_name()
@@ -6231,6 +6254,9 @@ MICROBENCH_CONFIGS["both_ends_lanes"] = ({OPT + "both_ends_lanes": "true"}, None
 # no_pairs_cost_rule is the fixed rule before it: lanes above the limit unless the probe finds a deep graph
 MICROBENCH_CONFIGS["pairs_cost_rule"] = ({OPT + "pairs_cost_rule": "true"}, None, False)
 MICROBENCH_CONFIGS["no_pairs_cost_rule"] = ({OPT + "pairs_cost_rule": "false"}, None, False)
+# no_pairs_cost_split: a source with several destinations is always one search from its source (a lane from two
+# sources on), as before 8 Dec; the pairs keep the cost rule
+MICROBENCH_CONFIGS["no_pairs_cost_split"] = ({OPT + "pairs_cost_split": "false"}, None, False)
 MICROBENCH_GROUPS = {
     "crossover": ["single_source_kernel", "multi_source_dedup", "lane_per_pair"],
     "kernel": ["baseline", "no_grouped_batches", "dedupe_pairs", "threads_per_batch_4", "no_source_grouping",
@@ -6348,6 +6374,11 @@ def microbenchmarks(args):
             ensure_pair_table(scale_factor, s_count * t_count, "all_pairs", source_count=s_count, target_count=t_count)
             points.append(("all_pairs", pair_table_name(s_count * t_count, "all_pairs", s_count, t_count),
                            s_count * t_count, s_count))
+    if "grouped" in args.shapes:
+        # n pairs over n / d sources with d destinations of their own each; recorded as pairs = n, sources = n / d
+        for n in args.pair_counts:
+            for d in args.group_destinations:
+                points.append(("grouped", ensure_grouped_pair_table(scale_factor, n, d), n, n // d))
     configs = microbench_configs(args.configs)
     extra_settings = {}
     for setting in args.settings:
@@ -7428,7 +7459,9 @@ def main():
     microbench_parser.add_argument("--routes", nargs="+", choices=["build", "index"], default=["build", "index"])
     microbench_parser.add_argument("--configs", nargs="+", default=["all"],
                                  help=f"config names or groups {', '.join(MICROBENCH_GROUPS)}; configs: {', '.join(MICROBENCH_CONFIGS)}")
-    microbench_parser.add_argument("--shapes", nargs="+", choices=["random", "same_dst", "multi_source", "all_pairs"],
+    microbench_parser.add_argument("--group-destinations", nargs="+", type=int, default=[4],
+                                   help="grouped shape: destinations per source (several values give one point each)")
+    microbench_parser.add_argument("--shapes", nargs="+", choices=["random", "same_dst", "multi_source", "all_pairs", "grouped"],
                                  default=["random", "same_dst", "multi_source"])
     microbench_parser.add_argument("--source-count", nargs="+", type=int, default=[20],
                                    help="all_pairs shape: sources (several values give one point each)")
