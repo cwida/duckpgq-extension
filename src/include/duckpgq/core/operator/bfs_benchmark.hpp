@@ -34,6 +34,12 @@ void AppendPhaseTimingRow(const string &prefix, const string &phase, const strin
                           idx_t memory_bytes);
 
 //! One explore phase of one partition on one worker
+//! One row per MS-BFS batch or lane wave in <prefix>_level_counts.csv: the levels it ran, how many of them were
+//! expanded by row lookup (sparse levels) and how many of those were checked sparsely
+void AppendLevelCountRow(const string &prefix, const string &phase, const string &run_id, idx_t pair_count,
+                         idx_t vertex_count, idx_t partition_count, idx_t levels, idx_t sparse_levels,
+                         idx_t sparse_checks);
+
 struct ExploreTiming {
 	std::thread::id thread_id;
 	int core_id;
