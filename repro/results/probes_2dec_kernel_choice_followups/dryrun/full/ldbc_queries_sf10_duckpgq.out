@@ -1,0 +1,42 @@
+Ensuring sf10 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for sf10 in 0.10s
+== duckpgq_build: loading sf10
+Ensuring sf10 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for sf10 in 0.10s
+   loaded in 0.3s
+   duckpgq_build  ic13 params 10995116277761 1879          repeat 1:    0.040s 1/4
+   duckpgq_build  ic13 params 30786325577731 10995116283168 repeat 1:    0.037s 1/4
+   duckpgq_build  ic13 params 2199023255557 2199023264505  repeat 1:    0.037s 1/3
+   duckpgq_build  ic13 params 21990232555527 8796093034704 repeat 1:    0.034s 1/4
+   duckpgq_build  ic13 params 24189255811081 17592186060455 repeat 1:    0.032s 1/3
+   duckpgq_build  bi19 params 1425 368                     repeat 1:    0.046s 10434/32150
+   duckpgq_build  bi19 params 1423 645                     repeat 1:    0.053s 8052/24562
+   duckpgq_build  bi19 params 1424 1379                    repeat 1:    0.044s 7571/23127
+   duckpgq_build  bi19 params 1422 370                     repeat 1:    0.044s 7548/22833
+   duckpgq_build  bi19 params 957 724                      repeat 1:    0.046s 5100/15863
+   duckpgq_build  bi20 params 549 1879                     repeat 1:    0.039s 1263/5057
+   duckpgq_build  bi20 params 542 10995116283168           repeat 1:    0.040s 1262/3872
+   duckpgq_build  bi20 params 543 19791209335446           repeat 1:    0.039s 1232/3821
+   duckpgq_build  bi20 params 547 24189255850107           repeat 1:    0.039s 1213/4514
+   duckpgq_build  bi20 params 539 4398046553691            repeat 1:    0.037s 1216/3553
+== duckpgq_index: loading sf10
+Ensuring sf10 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for sf10 in 0.09s
+   loaded in 0.6s
+   duckpgq_index  ic13 params 10995116277761 1879          repeat 1:    0.001s 1/4
+   duckpgq_index  ic13 params 30786325577731 10995116283168 repeat 1:    0.002s 1/4
+   duckpgq_index  ic13 params 2199023255557 2199023264505  repeat 1:    0.002s 1/3
+   duckpgq_index  ic13 params 21990232555527 8796093034704 repeat 1:    0.002s 1/4
+   duckpgq_index  ic13 params 24189255811081 17592186060455 repeat 1:    0.001s 1/3
+   duckpgq_index  bi19 params 1425 368                     repeat 1:    0.012s 10434/32150
+   duckpgq_index  bi19 params 1423 645                     repeat 1:    0.011s 8052/24562
+   duckpgq_index  bi19 params 1424 1379                    repeat 1:    0.010s 7571/23127
+   duckpgq_index  bi19 params 1422 370                     repeat 1:    0.011s 7548/22833
+   duckpgq_index  bi19 params 957 724                      repeat 1:    0.011s 5100/15863
+   duckpgq_index  bi20 params 549 1879                     repeat 1:    0.005s 1263/5057
+   duckpgq_index  bi20 params 542 10995116283168           repeat 1:    0.005s 1262/3872
+   duckpgq_index  bi20 params 543 19791209335446           repeat 1:    0.005s 1232/3821
+   duckpgq_index  bi20 params 547 24189255850107           repeat 1:    0.006s 1213/4514
+   duckpgq_index  bi20 params 539 4398046553691            repeat 1:    0.005s 1216/3553
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/ldbc_queries_sf10_threads32_1796348355560563700.csv
+All 15 points agree across the systems that completed them

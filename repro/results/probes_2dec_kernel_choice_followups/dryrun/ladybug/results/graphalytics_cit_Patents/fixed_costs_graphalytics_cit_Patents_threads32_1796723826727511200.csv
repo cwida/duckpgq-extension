@@ -1,0 +1,4 @@
+system,scale_factor,measure,seconds,bytes,edges,bytes_per_edge,threads,benchmark_notes,repo_commit
+duckdb,cit-Patents,database_file,,458240000,16518947,27.74,32,fixed costs cit-Patents Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295
+duckpgq_index,cit-Patents,index_build_repeat1,1.778,507884194,16518947,30.75,32,fixed costs cit-Patents Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295
+ladybug,cit-Patents,load,3.248,393195520,16518947,23.80,32,fixed costs cit-Patents Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295

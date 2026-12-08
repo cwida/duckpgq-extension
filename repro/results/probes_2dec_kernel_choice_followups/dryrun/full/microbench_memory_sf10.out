@@ -1,0 +1,80 @@
+Ensuring sf10 benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for sf10 in 0.10s
+Ensuring sf10 benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for sf10 in 0.15s
+Ensuring sf10 benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for sf10 in 0.82s
+== duckpgq_build [baseline] loaded in 0.0s
+   baseline                     random_pairs pairs=2048    sources=      repeat 1:    0.052s 954/3333
+   baseline                     random_pairs pairs=16384   sources=      repeat 1:    0.145s 7506/26570
+   baseline                     random_pairs pairs=65536   sources=      repeat 1:    0.441s 29178/103926
+== duckpgq_build [no_frontier_bitmap] loaded in 0.0s
+   no_frontier_bitmap           random_pairs pairs=2048    sources=      repeat 1:    0.064s 954/3333
+   no_frontier_bitmap           random_pairs pairs=16384   sources=      repeat 1:    0.207s 7506/26570
+   no_frontier_bitmap           random_pairs pairs=65536   sources=      repeat 1:    0.527s 29178/103926
+== duckpgq_build [no_sparse_levels] loaded in 0.0s
+   no_sparse_levels             random_pairs pairs=2048    sources=      repeat 1:    0.063s 954/3333
+   no_sparse_levels             random_pairs pairs=16384   sources=      repeat 1:    0.193s 7506/26570
+   no_sparse_levels             random_pairs pairs=65536   sources=      repeat 1:    0.526s 29178/103926
+== duckpgq_build [sparse_levels_8] loaded in 0.0s
+   sparse_levels_8              random_pairs pairs=2048    sources=      repeat 1:    0.051s 954/3333
+   sparse_levels_8              random_pairs pairs=16384   sources=      repeat 1:    0.146s 7506/26570
+   sparse_levels_8              random_pairs pairs=65536   sources=      repeat 1:    0.446s 29178/103926
+== duckpgq_build [sparse_levels_64] loaded in 0.0s
+   sparse_levels_64             random_pairs pairs=2048    sources=      repeat 1:    0.053s 954/3333
+   sparse_levels_64             random_pairs pairs=16384   sources=      repeat 1:    0.150s 7506/26570
+   sparse_levels_64             random_pairs pairs=65536   sources=      repeat 1:    0.458s 29178/103926
+== duckpgq_build [bitmap_filter_on] loaded in 0.0s
+   bitmap_filter_on             random_pairs pairs=2048    sources=      repeat 1:    0.051s 954/3333
+   bitmap_filter_on             random_pairs pairs=16384   sources=      repeat 1:    0.142s 7506/26570
+   bitmap_filter_on             random_pairs pairs=65536   sources=      repeat 1:    0.458s 29178/103926
+== duckpgq_build [bitmap_filter_off] loaded in 0.0s
+   bitmap_filter_off            random_pairs pairs=2048    sources=      repeat 1:    0.051s 954/3333
+   bitmap_filter_off            random_pairs pairs=16384   sources=      repeat 1:    0.143s 7506/26570
+   bitmap_filter_off            random_pairs pairs=65536   sources=      repeat 1:    0.447s 29178/103926
+== duckpgq_build [visit_prefetch_8] loaded in 0.0s
+   visit_prefetch_8             random_pairs pairs=2048    sources=      repeat 1:    0.053s 954/3333
+   visit_prefetch_8             random_pairs pairs=16384   sources=      repeat 1:    0.152s 7506/26570
+   visit_prefetch_8             random_pairs pairs=65536   sources=      repeat 1:    0.448s 29178/103926
+== duckpgq_build [plain_explore] loaded in 0.0s
+   plain_explore                random_pairs pairs=2048    sources=      repeat 1:    0.064s 954/3333
+   plain_explore                random_pairs pairs=16384   sources=      repeat 1:    0.174s 7506/26570
+   plain_explore                random_pairs pairs=65536   sources=      repeat 1:    0.516s 29178/103926
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     random_pairs pairs=2048    sources=      repeat 1:    0.029s 954/3333
+   baseline                     random_pairs pairs=16384   sources=      repeat 1:    0.091s 7506/26570
+   baseline                     random_pairs pairs=65536   sources=      repeat 1:    0.271s 29178/103926
+== duckpgq_index [no_frontier_bitmap] loaded in 0.1s (index pathfinding_benchmark_csr)
+   no_frontier_bitmap           random_pairs pairs=2048    sources=      repeat 1:    0.038s 954/3333
+   no_frontier_bitmap           random_pairs pairs=16384   sources=      repeat 1:    0.124s 7506/26570
+   no_frontier_bitmap           random_pairs pairs=65536   sources=      repeat 1:    0.377s 29178/103926
+== duckpgq_index [no_sparse_levels] loaded in 0.1s (index pathfinding_benchmark_csr)
+   no_sparse_levels             random_pairs pairs=2048    sources=      repeat 1:    0.039s 954/3333
+   no_sparse_levels             random_pairs pairs=16384   sources=      repeat 1:    0.111s 7506/26570
+   no_sparse_levels             random_pairs pairs=65536   sources=      repeat 1:    0.368s 29178/103926
+== duckpgq_index [sparse_levels_8] loaded in 0.1s (index pathfinding_benchmark_csr)
+   sparse_levels_8              random_pairs pairs=2048    sources=      repeat 1:    0.029s 954/3333
+   sparse_levels_8              random_pairs pairs=16384   sources=      repeat 1:    0.097s 7506/26570
+   sparse_levels_8              random_pairs pairs=65536   sources=      repeat 1:    0.268s 29178/103926
+== duckpgq_index [sparse_levels_64] loaded in 0.1s (index pathfinding_benchmark_csr)
+   sparse_levels_64             random_pairs pairs=2048    sources=      repeat 1:    0.030s 954/3333
+   sparse_levels_64             random_pairs pairs=16384   sources=      repeat 1:    0.089s 7506/26570
+   sparse_levels_64             random_pairs pairs=65536   sources=      repeat 1:    0.291s 29178/103926
+== duckpgq_index [bitmap_filter_on] loaded in 0.1s (index pathfinding_benchmark_csr)
+   bitmap_filter_on             random_pairs pairs=2048    sources=      repeat 1:    0.028s 954/3333
+   bitmap_filter_on             random_pairs pairs=16384   sources=      repeat 1:    0.087s 7506/26570
+   bitmap_filter_on             random_pairs pairs=65536   sources=      repeat 1:    0.274s 29178/103926
+== duckpgq_index [bitmap_filter_off] loaded in 0.1s (index pathfinding_benchmark_csr)
+   bitmap_filter_off            random_pairs pairs=2048    sources=      repeat 1:    0.029s 954/3333
+   bitmap_filter_off            random_pairs pairs=16384   sources=      repeat 1:    0.094s 7506/26570
+   bitmap_filter_off            random_pairs pairs=65536   sources=      repeat 1:    0.294s 29178/103926
+== duckpgq_index [visit_prefetch_8] loaded in 0.1s (index pathfinding_benchmark_csr)
+   visit_prefetch_8             random_pairs pairs=2048    sources=      repeat 1:    0.029s 954/3333
+   visit_prefetch_8             random_pairs pairs=16384   sources=      repeat 1:    0.092s 7506/26570
+   visit_prefetch_8             random_pairs pairs=65536   sources=      repeat 1:    0.280s 29178/103926
+== duckpgq_index [plain_explore] loaded in 0.1s (index pathfinding_benchmark_csr)
+   plain_explore                random_pairs pairs=2048    sources=      repeat 1:    0.038s 954/3333
+   plain_explore                random_pairs pairs=16384   sources=      repeat 1:    0.113s 7506/26570
+   plain_explore                random_pairs pairs=65536   sources=      repeat 1:    0.384s 29178/103926
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/microbench_sf10_threads32_1796348741665227305.csv
+All 3 points agree across configurations 

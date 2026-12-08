@@ -1,0 +1,7 @@
+system,scale_factor,measure,seconds,bytes,edges,bytes_per_edge,threads,benchmark_notes,repo_commit
+duckdb,wiki-Talk,database_file,,102248448,5021410,20.36,32,fixed costs wiki-Talk repro 8228c83f dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,8228c83f7d1ba5f2d06805400a26b4865d9cdfef
+duckpgq_index,wiki-Talk,index_build_repeat1,0.596,86998664,5021410,17.33,32,fixed costs wiki-Talk repro 8228c83f dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,8228c83f7d1ba5f2d06805400a26b4865d9cdfef
+kuzu,wiki-Talk,load,1.992,174006272,5021410,34.65,32,fixed costs wiki-Talk repro 8228c83f dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,8228c83f7d1ba5f2d06805400a26b4865d9cdfef
+memgraph,wiki-Talk,load,28.694,915071303,5021410,182.23,32,fixed costs wiki-Talk repro 8228c83f dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,8228c83f7d1ba5f2d06805400a26b4865d9cdfef
+falkordb,wiki-Talk,load,228.978,548405248,5021410,109.21,32,fixed costs wiki-Talk repro 8228c83f dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,8228c83f7d1ba5f2d06805400a26b4865d9cdfef
+neo4j,wiki-Talk,load,78.232,626533853,5021410,124.77,32,fixed costs wiki-Talk repro 8228c83f dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,8228c83f7d1ba5f2d06805400a26b4865d9cdfef

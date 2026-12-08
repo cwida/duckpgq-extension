@@ -1,0 +1,6 @@
+system,scale_factor,shape,pairs,sources,repeat,status,query_s,reachable_count,total_len,threads,client_threads,timeout_s,benchmark_notes,repo_commit,peak_rss_mib
+ladybug,10,random_pairs,1,,1,ok,0.006401,1,4,32,1,60.0,ladybug 0.23.1 first check,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,10,random_pairs,128,,1,ok,0.696477,62,214,32,1,60.0,ladybug 0.23.1 first check,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,10,random_pairs,1024,,1,ok,5.811307,472,1655,32,1,60.0,ladybug 0.23.1 first check,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,10,multi_source,,1,1,ok,0.009001,9158,36249,32,1,60.0,ladybug 0.23.1 first check,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,10,multi_source,,16,1,ok,0.111585,385149,1380649,32,1,60.0,ladybug 0.23.1 first check,53bb6ede001715be1c816020bbae9e8b82dfa295,

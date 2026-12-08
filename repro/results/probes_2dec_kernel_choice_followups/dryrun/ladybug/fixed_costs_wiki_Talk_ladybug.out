@@ -1,0 +1,11 @@
+   duckdb           database_file                     s      102248448 B    20.36 B/edge
+   duckpgq_index    index_build_repeat1         0.638 s      112019294 B    22.31 B/edge
+Ensuring graphalytics_wiki_Talk benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_wiki_Talk in 0.15s
+Ensuring graphalytics_wiki_Talk benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for graphalytics_wiki_Talk in 0.22s
+Exporting graphalytics_wiki_Talk tables for Kuzu
+Loading graphalytics_wiki_Talk into Kuzu at /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/ladybug-0.23.1/graphalytics_wiki_Talk.kuzu
+Loaded Kuzu database with 5021410 edges in 1.7s
+   ladybug          load                        2.311 s      167378944 B    33.33 B/edge
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_wiki_Talk/fixed_costs_graphalytics_wiki_Talk_threads32_1796724836339661527.csv

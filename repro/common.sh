@@ -16,6 +16,10 @@ export DUCKPGQ_GENERATOR_ROOT
 # Road networks: graphs the harness builds from a local edge list (LOCAL_EDGE_LIST_DATASETS in the harness; the edge
 # list is expected under DUCKPGQ_EDGE_LIST_DIR, default ~/navindex/data/data)
 : "${ROAD_DATASETS:=osm-oberbayern}"
+# Validation graphs (3 Dec): Graphalytics graphs that no rule, limit or constant of the operator was set on; they
+# entered the matrix after the kernel choice for pairs was fixed, to show it on graphs that played no part in it.
+# wiki-Talk (2.4M vertices, 5M edges, directed), kgs (0.8M, 36M), dota-league (61K, 102M), datagen-7_7-zf (13M, 66M)
+: "${VALIDATION_DATASETS:=wiki-Talk kgs dota-league datagen-7_7-zf}"
 : "${THREADS:=$(nproc)}"
 : "${REPEATS:=3}"
 : "${TIMEOUT_S:=600}"
@@ -39,6 +43,12 @@ LOG_DIR="${REPRO_DIR}/logs"
 mkdir -p "${LOG_DIR}"
 
 HARNESS="python3 ${REPO_ROOT}/scripts/pathfinding_benchmark.py"
+# LadybugDB, the community fork of Kuzu (8 Dec): the same harness with DUCKPGQ_KUZU_FLAVOR=ladybug, where the system
+# "kuzu" runs on the ladybug package (0.23.1) under database files of its own and writes rows labelled "ladybug".
+# The package needs Python 3.11 or later and the other clients run on 3.9, so these steps run under a Python 3.11
+# virtualenv that setup.sh creates (LADYBUG_VENV)
+: "${LADYBUG_VENV:=${HOME}/sweep/ladybug-venv311-v023}"
+LADYBUG_HARNESS="env DUCKPGQ_KUZU_FLAVOR=ladybug ${LADYBUG_VENV}/bin/python ${REPO_ROOT}/scripts/pathfinding_benchmark.py"
 PLOT="python3 ${REPO_ROOT}/scripts/plot_sweep_results.py"
 
 # step NAME CMD...: run CMD unless logs/NAME.done exists; log to logs/NAME.out

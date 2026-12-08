@@ -1,0 +1,6 @@
+system,scale_factor,shape,pairs,sources,repeat,status,query_s,reachable_count,total_len,threads,client_threads,timeout_s,benchmark_notes,repo_commit,peak_rss_mib
+ladybug,10,random_pairs,1,,1,ok,0.013488,1,4,32,1,60.0,W27 sweep SF10 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,10,random_pairs,16,,1,ok,0.092710,7,23,32,1,60.0,W27 sweep SF10 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,10,random_pairs,128,,1,ok,0.796764,62,214,32,1,60.0,W27 sweep SF10 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,10,random_pairs,1024,,1,ok,6.701336,472,1655,32,1,60.0,W27 sweep SF10 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,10,random_pairs,2048,,1,ok,13.295190,954,3333,32,1,60.0,W27 sweep SF10 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,

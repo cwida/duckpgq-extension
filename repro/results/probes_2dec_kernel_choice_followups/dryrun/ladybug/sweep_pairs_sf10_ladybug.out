@@ -1,0 +1,34 @@
+Ensuring sf10 benchmark_pairs_1 exists
+Prepared benchmark_pairs_1 for sf10 in 0.08s
+Ensuring sf10 benchmark_pairs_16 exists
+Prepared benchmark_pairs_16 for sf10 in 0.08s
+Ensuring sf10 benchmark_pairs_128 exists
+Prepared benchmark_pairs_128 for sf10 in 0.08s
+Ensuring sf10 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for sf10 in 0.09s
+Ensuring sf10 benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for sf10 in 0.09s
+Ensuring sf10 benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for sf10 in 0.16s
+Ensuring sf10 benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for sf10 in 0.82s
+== SF10: 68673 vertices, 1839354 edges, 58490 vertices with an outgoing edge (85.2%), 61247 with an incoming edge (89.2%); sources are sampled from the former, destinations from the latter
+== ladybug: loading sf10
+Ensuring sf10 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for sf10 in 0.09s
+Ensuring sf10 benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for sf10 in 0.08s
+   loaded in 0.3s, 1839354 edges
+   ladybug        random_pairs pairs=1       sources=      repeat 1:    0.006s 1/4 (100.0% of the pairs reachable)
+   ladybug        random_pairs pairs=16      sources=      repeat 1:    0.074s 7/23 (43.8% of the pairs reachable)
+   ladybug        random_pairs pairs=128     sources=      repeat 1:    0.690s 62/214 (48.4% of the pairs reachable)
+   ladybug        random_pairs pairs=1024    sources=      repeat 1:    5.819s 472/1655 (46.1% of the pairs reachable)
+   ladybug        random_pairs pairs=2048    sources=      repeat 1:   11.921s 954/3333 (46.6% of the pairs reachable)
+   ladybug        random_pairs pairs=16384   sources=      repeat 1:   60.001s timed_out
+   ladybug        random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   ladybug        multi_source pairs=        sources=1     repeat 1:    0.008s 9158/36249 (13.3% of the vertices reached per source)
+   ladybug        multi_source pairs=        sources=16    repeat 1:    0.113s 385149/1380649 (35.1% of the vertices reached per source)
+   ladybug        multi_source pairs=        sources=128   repeat 1:    0.907s 3328389/11948238 (37.9% of the vertices reached per source)
+   ladybug        multi_source pairs=        sources=1024  repeat 1:    7.185s 26510202/94224650 (37.7% of the vertices reached per source)
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/sweep_pairs_sf10_threads32_1796723540057436283.csv
+All 9 points agree across the systems that completed them

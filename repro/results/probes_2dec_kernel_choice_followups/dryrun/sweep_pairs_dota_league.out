@@ -1,0 +1,118 @@
+Ensuring graphalytics_dota_league benchmark_pairs_1 exists
+Prepared benchmark_pairs_1 for graphalytics_dota_league in 0.22s
+Ensuring graphalytics_dota_league benchmark_pairs_16 exists
+Prepared benchmark_pairs_16 for graphalytics_dota_league in 0.20s
+Ensuring graphalytics_dota_league benchmark_pairs_128 exists
+Prepared benchmark_pairs_128 for graphalytics_dota_league in 0.21s
+Ensuring graphalytics_dota_league benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_dota_league in 0.22s
+Ensuring graphalytics_dota_league benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for graphalytics_dota_league in 0.21s
+Ensuring graphalytics_dota_league benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_dota_league in 0.30s
+Ensuring graphalytics_dota_league benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_dota_league in 0.98s
+Exporting graphalytics_dota_league tables for the graph databases
+== Graphalytics dota-league: 61170 vertices, 101740626 edges, 61170 vertices with an outgoing edge (100.0%), 61170 with an incoming edge (100.0%); sources are sampled from the former, destinations from the latter
+== duckpgq_build: loading graphalytics_dota_league
+   loaded in 0.0s, 101740626 edges
+   duckpgq_build  random_pairs pairs=1       sources=      repeat 1:    0.479s 1/2 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16      sources=      repeat 1:    0.497s 16/32 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=128     sources=      repeat 1:    0.496s 128/269 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=1024    sources=      repeat 1:    0.539s 1024/2172 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=2048    sources=      repeat 1:    0.562s 2048/4384 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16384   sources=      repeat 1:    1.083s 16384/34991 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=65536   sources=      repeat 1:    2.578s 65536/139403 (100.0% of the pairs reachable)
+   duckpgq_build  multi_source pairs=        sources=1     repeat 1:    0.513s 61170/127084 (100.0% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=16    repeat 1:    0.517s 978720/2077292 (100.0% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=128   repeat 1:    0.549s 7829760/16647259 (100.0% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=1024  repeat 1:    0.596s 62638080/133111939 (100.0% of the vertices reached per source)
+== duckpgq_index: loading graphalytics_dota_league
+   loaded in 0.2s, 101740626 edges
+   duckpgq_index  random_pairs pairs=1       sources=      repeat 1:    0.002s 1/2 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16      sources=      repeat 1:    0.003s 16/32 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=128     sources=      repeat 1:    0.004s 128/269 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=1024    sources=      repeat 1:    0.008s 1024/2172 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=2048    sources=      repeat 1:    0.012s 2048/4384 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16384   sources=      repeat 1:    0.067s 16384/34991 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=65536   sources=      repeat 1:    0.395s 65536/139403 (100.0% of the pairs reachable)
+   duckpgq_index  multi_source pairs=        sources=1     repeat 1:    0.017s 61170/127084 (100.0% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=16    repeat 1:    0.032s 978720/2077292 (100.0% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=128   repeat 1:    0.051s 7829760/16647259 (100.0% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=1024  repeat 1:    0.119s 62638080/133111939 (100.0% of the vertices reached per source)
+== kuzu: loading graphalytics_dota_league
+Ensuring graphalytics_dota_league benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_dota_league in 0.22s
+Ensuring graphalytics_dota_league benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for graphalytics_dota_league in 0.20s
+   loaded in 0.5s, 101740626 edges
+   kuzu           random_pairs pairs=1       sources=      repeat 1:    0.054s 1/2 (100.0% of the pairs reachable)
+   kuzu           random_pairs pairs=16      sources=      repeat 1:    0.313s 16/32 (100.0% of the pairs reachable)
+   kuzu           random_pairs pairs=128     sources=      repeat 1:    2.235s 128/269 (100.0% of the pairs reachable)
+   kuzu           random_pairs pairs=1024    sources=      repeat 1:   18.002s 1024/2172 (100.0% of the pairs reachable)
+   kuzu           random_pairs pairs=2048    sources=      repeat 1:   35.595s 2048/4384 (100.0% of the pairs reachable)
+   kuzu           random_pairs pairs=16384   sources=      repeat 1:   60.037s timed_out
+   kuzu           random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   kuzu           multi_source pairs=        sources=1     repeat 1:    0.070s 61170/127084 (100.0% of the vertices reached per source)
+   kuzu           multi_source pairs=        sources=16    repeat 1:    0.524s 978720/2077292 (100.0% of the vertices reached per source)
+   kuzu           multi_source pairs=        sources=128   repeat 1:    4.150s 7829760/16647259 (100.0% of the vertices reached per source)
+   kuzu           multi_source pairs=        sources=1024  repeat 1:   31.508s 62638080/133111939 (100.0% of the vertices reached per source)
+== memgraph: loading graphalytics_dota_league
+   loaded in 357.3s, 101740626 edges
+   memgraph       random_pairs pairs=1       sources=      repeat 1:    3.782s 1/2 (100.0% of the pairs reachable)
+   memgraph       random_pairs pairs=16      sources=      repeat 1:   59.938s 16/32 (100.0% of the pairs reachable)
+   memgraph       random_pairs pairs=128     sources=      repeat 1:  120.022s timed_out
+   memgraph       random_pairs pairs=1024    sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=2048    sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=16384   sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       multi_source pairs=        sources=1     repeat 1:  120.003s timed_out
+   memgraph       multi_source pairs=        sources=16    repeat 1:    0.000s timed_out_inferred
+   memgraph       multi_source pairs=        sources=128   repeat 1:    0.000s timed_out_inferred
+   memgraph       multi_source pairs=        sources=1024  repeat 1:    0.000s timed_out_inferred
+   memgraph: a cancelled query still holds the connection; waiting up to 300 s for it
+   memgraph: the cancelled query has not ended; its connection is left open until the process exits
+== falkordb: loading graphalytics_dota_league
+   falkordb: the server holds pf_graphalytics_dota_league with 61170 vertices and 101740626 edges; not loaded again
+   loaded in 37.0s, 101740626 edges
+   falkordb       random_pairs pairs=1       sources=      repeat 1:    0.068s 1/2 (100.0% of the pairs reachable)
+   falkordb       random_pairs pairs=16      sources=      repeat 1:    1.048s 16/32 (100.0% of the pairs reachable)
+   falkordb       random_pairs pairs=128     sources=      repeat 1:    9.049s 128/269 (100.0% of the pairs reachable)
+   falkordb       random_pairs pairs=1024    sources=      repeat 1:   60.018s timed_out
+   falkordb       random_pairs pairs=2048    sources=      repeat 1:    0.000s timed_out_inferred
+   falkordb       random_pairs pairs=16384   sources=      repeat 1:    0.000s timed_out_inferred
+   falkordb       random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   falkordb       multi_source pairs=        sources=1     repeat 1:   60.056s timed_out
+   falkordb       multi_source pairs=        sources=16    repeat 1:    0.000s timed_out_inferred
+   falkordb       multi_source pairs=        sources=128   repeat 1:    0.000s timed_out_inferred
+   falkordb       multi_source pairs=        sources=1024  repeat 1:    0.000s timed_out_inferred
+== neo4j: loading graphalytics_dota_league
+   loaded in 1237.7s, 101740626 edges
+   neo4j          random_pairs pairs=1       sources=      repeat 1:    0.043s 1/2 (100.0% of the pairs reachable)
+   neo4j          random_pairs pairs=16      sources=      repeat 1:    0.028s 16/32 (100.0% of the pairs reachable)
+   neo4j          random_pairs pairs=128     sources=      repeat 1:    0.047s 128/269 (100.0% of the pairs reachable)
+   neo4j          random_pairs pairs=1024    sources=      repeat 1:    0.056s 1024/2172 (100.0% of the pairs reachable)
+   neo4j          random_pairs pairs=2048    sources=      repeat 1:    0.044s 2048/4384 (100.0% of the pairs reachable)
+   neo4j          random_pairs pairs=16384   sources=      repeat 1:    0.301s 16384/34991 (100.0% of the pairs reachable)
+   neo4j          random_pairs pairs=65536   sources=      repeat 1:    0.681s 65536/139403 (100.0% of the pairs reachable)
+   neo4j          multi_source pairs=        sources=1     repeat 1:    0.179s 61170/127084 (100.0% of the vertices reached per source)
+   neo4j          multi_source pairs=        sources=16    repeat 1:    4.653s 978720/2077292 (100.0% of the vertices reached per source)
+   neo4j          multi_source pairs=        sources=128   repeat 1:   32.264s 7829760/16647259 (100.0% of the vertices reached per source)
+   neo4j          multi_source pairs=        sources=1024  repeat 1:   60.104s timed_out
+== neo4j_gds: loading graphalytics_dota_league
+Received notification from DBMS server: {severity: WARNING} {code: Neo.ClientNotification.Statement.FeatureDeprecationWarning} {category: DEPRECATION} {title: This feature is deprecated and will be removed in future versions.} {description: The query used a deprecated field from a procedure. ('schema' returned by 'gds.graph.drop' is deprecated.)} {position: line: 1, column: 1, offset: 0} for query: "CALL gds.graph.drop('knows', false)"
+   GDS projection in 2.6s
+   loaded in 1230.9s, 101740626 edges
+   neo4j_gds      random_pairs pairs=1       sources=      repeat 1:    0.472s 1/2 (100.0% of the pairs reachable)
+   neo4j_gds      random_pairs pairs=16      sources=      repeat 1:   11.192s 16/32 (100.0% of the pairs reachable)
+   neo4j_gds      random_pairs pairs=128     sources=      repeat 1:   60.860s timed_out
+   neo4j_gds      random_pairs pairs=1024    sources=      repeat 1:    0.000s timed_out_inferred
+   neo4j_gds      random_pairs pairs=2048    sources=      repeat 1:    0.000s timed_out_inferred
+   neo4j_gds      random_pairs pairs=16384   sources=      repeat 1:    0.000s timed_out_inferred
+   neo4j_gds      random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   neo4j_gds      multi_source pairs=        sources=1     repeat 1:    0.377s 61170/127084 (100.0% of the vertices reached per source)
+   neo4j_gds      multi_source pairs=        sources=16    repeat 1:    5.182s 978720/2077292 (100.0% of the vertices reached per source)
+   neo4j_gds      multi_source pairs=        sources=128   repeat 1:   41.122s 7829760/16647259 (100.0% of the vertices reached per source)
+   neo4j_gds      multi_source pairs=        sources=1024  repeat 1:   60.111s timed_out
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_dota_league/sweep_pairs_graphalytics_dota_league_threads32_1796327027192621334.csv
+All 11 points agree across the systems that completed them

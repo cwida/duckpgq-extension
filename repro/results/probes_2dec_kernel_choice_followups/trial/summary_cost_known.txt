@@ -1,0 +1,16 @@
+graph             pairs   mean work  mean levels        edges    vertices          R   rule at 100%   chosen s   per source s    lanes s      T   faster
+cit-Patents        2048         539          3.9     16518947     3774770     0.0018   per_source       0.0330       0.0285     0.3870   0.07   per source
+cit-Patents       65536         375          3.2     16518947     3774770     0.0015   per_source       0.6850       0.6085     2.2215   0.27   per source
+datagen-8_4-fb     2048       19992          3.4    538958354     3809086     0.0028   per_source       0.0820       0.0680     1.9120   0.04   per source
+datagen-8_4-fb    65536       19099          3.4    538958354     3809086     0.0026   per_source       2.0350       1.6990    52.3720   0.03   per source
+graph500-24        2048        5611          3.4    520759040     8870944     0.0008   per_source       0.0640       0.0575     5.9770   0.01   per source
+graph500-24       65536        6941          3.4    520759040     8870944     0.0010   per_source       1.8080       1.3405   153.6910   0.01   per source
+osm-oberbayern     2048      886266        275.2       805743      495359     0.6812   per_source       1.0180
+osm-oberbayern    65536      827821        258.6       805743      495359     0.6362   per_source      38.1100      33.9190    76.4160   0.44   per source
+sf100              2048     2608018          9.8     18655515      453897     3.5720   lane_waves       0.1220       0.4000     0.0905   4.42   lanes
+sf100             65536     2404397          8.8     18655515      453897     3.6422   lane_waves       2.1560      11.7930     2.0365   5.79   lanes
+sf10               2048      406037          8.8      1839354       65143     6.2376   lane_waves       0.0300       0.0510     0.0250   2.04   lanes
+sf300              2048    11449495          9.6     55656915     1147731     5.3609   lane_waves       0.3470       1.6655     0.2125   7.84   lanes
+sf300             65536     6191104          7.9     55656915     1147731     3.5151   lane_waves       6.3040      50.8145     5.8060   8.75   lanes
+largest R where per source is faster: 0.6362 (osm-oberbayern, 65536 pairs); smallest R where the lanes are faster: 3.5151 (sf300, 65536 pairs)
+separable by one ratio

@@ -1,0 +1,12 @@
+Ensuring sf10 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for sf10 in 0.10s
+== build: 190 batches of 2000, 1 point_to_point queries per batch, threads=32
+   query mean 0.0535s (min 0.0500, max 0.0670), update mean 0.0215s, index build 0.000000s, epoch changes 0, wall 19.951s
+== index_auto: 190 batches of 2000, 1 point_to_point queries per batch, threads=32
+   query mean 0.0453s (min 0.0290, max 0.0570), update mean 0.0219s, index build 1.825000s, epoch changes 1, wall 18.457s
+== index_nofold: 190 batches of 2000, 1 point_to_point queries per batch, threads=32
+   query mean 0.0488s (min 0.0310, max 0.0720), update mean 0.0220s, index build 1.800000s, epoch changes 0, wall 19.174s
+== index_per_row: 190 batches of 2000, 1 point_to_point queries per batch, threads=32
+   query mean 0.0656s (min 0.0310, max 0.1030), update mean 0.0221s, index build 1.777000s, epoch changes 0, wall 22.325s
+All 191 steps agree across build, index_auto, index_nofold, index_per_row
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/update_point_to_point_pairs1024_threads32_batch2000x190_1796349425124737651.csv

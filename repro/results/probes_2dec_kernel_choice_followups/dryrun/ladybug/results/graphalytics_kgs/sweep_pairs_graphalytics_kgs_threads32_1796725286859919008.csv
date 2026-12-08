@@ -1,0 +1,12 @@
+system,scale_factor,shape,pairs,sources,repeat,status,query_s,reachable_count,total_len,threads,client_threads,timeout_s,benchmark_notes,repo_commit,peak_rss_mib
+ladybug@32,kgs,random_pairs,1,,1,ok,0.006318,1,3,32,32,60.0,kgs client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,kgs,random_pairs,16,,1,ok,0.317277,16,53,32,32,60.0,kgs client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,kgs,random_pairs,128,,1,ok,1.992477,127,444,32,32,60.0,kgs client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,kgs,random_pairs,1024,,1,ok,4.994556,993,3487,32,32,60.0,kgs client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,kgs,random_pairs,2048,,1,ok,9.594497,2004,7032,32,32,60.0,kgs client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,kgs,random_pairs,16384,,1,timed_out,60.008910,,,32,32,60.0,kgs client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,kgs,random_pairs,65536,,1,timed_out_inferred,0.000000,,,32,32,60.0,kgs client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,kgs,multi_source,,1,1,ok,0.104999,819249,2917443,32,32,60.0,kgs client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,kgs,multi_source,,16,1,ok,0.825063,13107984,49302157,32,32,60.0,kgs client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,kgs,multi_source,,128,1,ok,5.935749,102406131,385392760,32,32,60.0,kgs client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,kgs,multi_source,,1024,1,ok,45.239941,830718506,3114649910,32,32,60.0,kgs client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,

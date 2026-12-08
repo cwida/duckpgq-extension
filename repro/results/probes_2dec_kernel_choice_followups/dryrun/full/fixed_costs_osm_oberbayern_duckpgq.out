@@ -1,0 +1,3 @@
+   duckdb           database_file                     s       30420992 B    37.76 B/edge
+   duckpgq_index    index_build_repeat1         0.084 s       21763660 B    27.01 B/edge
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_osm_oberbayern/fixed_costs_graphalytics_osm_oberbayern_threads32_1796347885949824741.csv

@@ -1,0 +1,4 @@
+system,scale_factor,measure,seconds,bytes,edges,bytes_per_edge,threads,benchmark_notes,repo_commit
+duckdb,osm-oberbayern,database_file,,30420992,805743,37.76,32,fixed costs osm-oberbayern Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295
+duckpgq_index,osm-oberbayern,index_build_repeat1,0.107,28231588,805743,35.04,32,fixed costs osm-oberbayern Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295
+ladybug,osm-oberbayern,load,1.113,36143104,805743,44.86,32,fixed costs osm-oberbayern Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295

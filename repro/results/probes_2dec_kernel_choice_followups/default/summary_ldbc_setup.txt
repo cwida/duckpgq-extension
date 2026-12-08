@@ -1,0 +1,9 @@
+== LDBC queries SF100
+  bi19: 5 sets, sum before 0.456 s, default 0.464 s,  1.02x slower
+  bi20: 5 sets, sum before 0.133 s, default 0.137 s,  1.03x slower
+  ic13: 5 sets, sum before 0.01 s, default 0.01 s,  1.00x slower
+== LDBC queries SF300
+  bi19: 5 sets, sum before 2.214 s, default 2.241 s,  1.01x slower
+  bi20: 5 sets, sum before 0.304 s, default 0.309 s,  1.02x slower
+  ic13: 5 sets, sum before 0.011 s, default 0.01 s,  1.10x faster
+parameter sets with different answers: 0

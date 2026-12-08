@@ -1,0 +1,1 @@
+Graphalytics datagen-7_7-zf: dropped 1 CSR indexes (pathfinding_benchmark_csr), created pathfinding_benchmark_csr WITH (reverse = true) in 11.1 s; file 1868 MiB -> 1868 MiB; stored state in a new read-only process: epochs=1;delta=0;tombstones=0

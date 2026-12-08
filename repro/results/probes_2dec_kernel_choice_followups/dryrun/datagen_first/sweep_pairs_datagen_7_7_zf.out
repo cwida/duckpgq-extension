@@ -1,0 +1,73 @@
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_1 exists
+Prepared benchmark_pairs_1 for graphalytics_datagen_7_7_zf in 0.69s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_16 exists
+Prepared benchmark_pairs_16 for graphalytics_datagen_7_7_zf in 0.70s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_128 exists
+Prepared benchmark_pairs_128 for graphalytics_datagen_7_7_zf in 0.69s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_datagen_7_7_zf in 1.01s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for graphalytics_datagen_7_7_zf in 1.42s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_datagen_7_7_zf in 6.53s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_datagen_7_7_zf in 24.11s
+Exporting graphalytics_datagen_7_7_zf tables for the graph databases
+== Graphalytics datagen-7_7-zf: 13180508 vertices, 65582534 edges, 13180508 vertices with an outgoing edge (100.0%), 13180508 with an incoming edge (100.0%); sources are sampled from the former, destinations from the latter
+== duckpgq_build: loading graphalytics_datagen_7_7_zf
+   loaded in 0.0s, 65582534 edges
+   duckpgq_build  random_pairs pairs=1       sources=      repeat 1:    0.487s 1/6 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16      sources=      repeat 1:    0.873s 15/87 (93.8% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=128     sources=      repeat 1:    0.908s 117/676 (91.4% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=1024    sources=      repeat 1:    1.864s 952/5534 (93.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=2048    sources=      repeat 1:    3.157s 1917/11132 (93.6% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16384   sources=      repeat 1:   17.052s 15140/87635 (92.4% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=65536   sources=      repeat 1:   60.000s timed_out
+   duckpgq_build  multi_source pairs=        sources=1     repeat 1:    0.644s 12779771/68907899 (97.0% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=16    repeat 1:    1.626s 191696567/1121781301 (90.9% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=128   repeat 1:    3.230s 1597471381/9298188225 (94.7% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=1024  repeat 1:    9.898s 12613634052/72335473702 (93.5% of the vertices reached per source)
+== duckpgq_index: loading graphalytics_datagen_7_7_zf
+   loaded in 0.2s, 65582534 edges
+   duckpgq_index  random_pairs pairs=1       sources=      repeat 1:    0.006s 1/6 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16      sources=      repeat 1:    0.016s 15/87 (93.8% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=128     sources=      repeat 1:    0.040s 117/676 (91.4% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=1024    sources=      repeat 1:    0.123s 952/5534 (93.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=2048    sources=      repeat 1:    0.186s 1917/11132 (93.6% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16384   sources=      repeat 1:    1.146s 15140/87635 (92.4% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=65536   sources=      repeat 1:    4.420s 60648/351316 (92.5% of the pairs reachable)
+   duckpgq_index  multi_source pairs=        sources=1     repeat 1:    0.298s 12779771/68907899 (97.0% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=16    repeat 1:    1.157s 191696567/1121781301 (90.9% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=128   repeat 1:    3.033s 1597471381/9298188225 (94.7% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=1024  repeat 1:   10.561s 12613634052/72335473702 (93.5% of the vertices reached per source)
+== kuzu: loading graphalytics_datagen_7_7_zf
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_datagen_7_7_zf in 1.01s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for graphalytics_datagen_7_7_zf in 1.05s
+   loaded in 2.5s, 65582534 edges
+   kuzu           random_pairs pairs=1       sources=      repeat 1:    0.595s 1/6 (100.0% of the pairs reachable)
+   kuzu           random_pairs pairs=16      sources=      repeat 1:    8.490s 15/87 (93.8% of the pairs reachable)
+   kuzu           random_pairs pairs=128     sources=      repeat 1:   60.023s timed_out
+   kuzu           random_pairs pairs=1024    sources=      repeat 1:    0.000s timed_out_inferred
+   kuzu           random_pairs pairs=2048    sources=      repeat 1:    0.000s timed_out_inferred
+   kuzu           random_pairs pairs=16384   sources=      repeat 1:    0.000s timed_out_inferred
+   kuzu           random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   kuzu           multi_source pairs=        sources=1     repeat 1:    0.280s 12779771/68907899 (97.0% of the vertices reached per source)
+   kuzu           multi_source pairs=        sources=16    repeat 1:    4.205s 191696567/1121781301 (90.9% of the vertices reached per source)
+   kuzu           multi_source pairs=        sources=128   repeat 1:   34.040s 1597471381/9298188225 (94.7% of the vertices reached per source)
+   kuzu           multi_source pairs=        sources=1024  repeat 1:   60.002s timed_out
+== memgraph: loading graphalytics_datagen_7_7_zf
+   loaded in 422.8s, 65582534 edges
+   memgraph       random_pairs pairs=1       sources=      repeat 1:   35.883s 1/6 (100.0% of the pairs reachable)
+   memgraph       random_pairs pairs=16      sources=      repeat 1:  120.035s timed_out
+   memgraph       random_pairs pairs=128     sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=1024    sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=2048    sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=16384   sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       multi_source pairs=        sources=1     repeat 1:  120.003s timed_out
+   memgraph       multi_source pairs=        sources=16    repeat 1:    0.000s timed_out_inferred
+   memgraph       multi_source pairs=        sources=128   repeat 1:    0.000s timed_out_inferred
+   memgraph       multi_source pairs=        sources=1024  repeat 1:    0.000s timed_out_inferred
+   memgraph: a cancelled query still holds the connection; waiting up to 300 s for it

@@ -1,0 +1,94 @@
+Ensuring graphalytics_graph500_24 benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for graphalytics_graph500_24 in 2.28s
+== duckpgq_index [explore_partitioned_t1] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_partitioned_t1       random_pairs pairs=2048    sources=      repeat 1:   60.000s timed_out
+   explore_partitioned_t1       multi_source pairs=        sources=256   repeat 1:   60.000s timed_out
+== duckpgq_index [explore_partitioned_t2] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_partitioned_t2       random_pairs pairs=2048    sources=      repeat 1:    0.202s 2043/6991
+   explore_partitioned_t2       multi_source pairs=        sources=256   repeat 1:   60.000s timed_out
+== duckpgq_index [explore_partitioned_t4] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_partitioned_t4       random_pairs pairs=2048    sources=      repeat 1:    0.126s 2043/6991
+   explore_partitioned_t4       multi_source pairs=        sources=256   repeat 1:   15.880s 2269474048/7743186102
+== duckpgq_index [explore_partitioned_t8] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_partitioned_t8       random_pairs pairs=2048    sources=      repeat 1:    0.075s 2043/6991
+   explore_partitioned_t8       multi_source pairs=        sources=256   repeat 1:   10.001s 2269474048/7743186102
+== duckpgq_index [explore_partitioned_t16] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_partitioned_t16      random_pairs pairs=2048    sources=      repeat 1:    0.057s 2043/6991
+   explore_partitioned_t16      multi_source pairs=        sources=256   repeat 1:    6.380s 2269474048/7743186102
+== duckpgq_index [baseline] loaded in 0.5s (index pathfinding_benchmark_csr)
+   baseline                     random_pairs pairs=2048    sources=      repeat 1:    0.051s 2043/6991
+   baseline                     multi_source pairs=        sources=256   repeat 1:    4.499s 2269474048/7743186102
+== duckpgq_index [explore_flat_serial_t1] loaded in 0.4s (index pathfinding_benchmark_csr)
+   explore_flat_serial_t1       random_pairs pairs=2048    sources=      repeat 1:    0.317s 2043/6991
+   explore_flat_serial_t1       multi_source pairs=        sources=256   repeat 1:   60.000s timed_out
+== duckpgq_index [explore_flat_serial_t2] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_serial_t2       random_pairs pairs=2048    sources=      repeat 1:    0.199s 2043/6991
+   explore_flat_serial_t2       multi_source pairs=        sources=256   repeat 1:   60.000s timed_out
+== duckpgq_index [explore_flat_serial_t4] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_serial_t4       random_pairs pairs=2048    sources=      repeat 1:    0.125s 2043/6991
+   explore_flat_serial_t4       multi_source pairs=        sources=256   repeat 1:   60.000s timed_out
+== duckpgq_index [explore_flat_serial_t8] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_serial_t8       random_pairs pairs=2048    sources=      repeat 1:    0.081s 2043/6991
+   explore_flat_serial_t8       multi_source pairs=        sources=256   repeat 1:   60.000s timed_out
+== duckpgq_index [explore_flat_serial_t16] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_serial_t16      random_pairs pairs=2048    sources=      repeat 1:    0.055s 2043/6991
+   explore_flat_serial_t16      multi_source pairs=        sources=256   repeat 1:   60.000s timed_out
+== duckpgq_index [explore_flat_serial] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_serial          random_pairs pairs=2048    sources=      repeat 1:    0.057s 2043/6991
+   explore_flat_serial          multi_source pairs=        sources=256   repeat 1:   24.855s 2269474048/7743186102
+== duckpgq_index [explore_flat_ranges_t1] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_ranges_t1       random_pairs pairs=2048    sources=      repeat 1:    0.314s 2043/6991
+   explore_flat_ranges_t1       multi_source pairs=        sources=256   repeat 1:   60.000s timed_out
+== duckpgq_index [explore_flat_ranges_t2] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_ranges_t2       random_pairs pairs=2048    sources=      repeat 1:    0.193s 2043/6991
+   explore_flat_ranges_t2       multi_source pairs=        sources=256   repeat 1:   60.000s timed_out
+== duckpgq_index [explore_flat_ranges_t4] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_ranges_t4       random_pairs pairs=2048    sources=      repeat 1:    0.122s 2043/6991
+   explore_flat_ranges_t4       multi_source pairs=        sources=256   repeat 1:   17.702s 2269474048/7743186102
+== duckpgq_index [explore_flat_ranges_t8] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_ranges_t8       random_pairs pairs=2048    sources=      repeat 1:    0.076s 2043/6991
+   explore_flat_ranges_t8       multi_source pairs=        sources=256   repeat 1:   10.399s 2269474048/7743186102
+== duckpgq_index [explore_flat_ranges_t16] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_ranges_t16      random_pairs pairs=2048    sources=      repeat 1:    0.058s 2043/6991
+   explore_flat_ranges_t16      multi_source pairs=        sources=256   repeat 1:    7.021s 2269474048/7743186102
+== duckpgq_index [explore_flat_ranges] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_ranges          random_pairs pairs=2048    sources=      repeat 1:    0.051s 2043/6991
+   explore_flat_ranges          multi_source pairs=        sources=256   repeat 1:    5.186s 2269474048/7743186102
+== duckpgq_index [explore_flat_atomic_t1] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_atomic_t1       random_pairs pairs=2048    sources=      repeat 1:    0.304s 2043/6991
+   explore_flat_atomic_t1       multi_source pairs=        sources=256   repeat 1:   60.000s timed_out
+== duckpgq_index [explore_flat_atomic_t2] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_atomic_t2       random_pairs pairs=2048    sources=      repeat 1:    0.211s 2043/6991
+   explore_flat_atomic_t2       multi_source pairs=        sources=256   repeat 1:   60.000s timed_out
+== duckpgq_index [explore_flat_atomic_t4] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_atomic_t4       random_pairs pairs=2048    sources=      repeat 1:    0.123s 2043/6991
+   explore_flat_atomic_t4       multi_source pairs=        sources=256   repeat 1:   21.748s 2269474048/7743186102
+== duckpgq_index [explore_flat_atomic_t8] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_atomic_t8       random_pairs pairs=2048    sources=      repeat 1:    0.076s 2043/6991
+   explore_flat_atomic_t8       multi_source pairs=        sources=256   repeat 1:   12.012s 2269474048/7743186102
+== duckpgq_index [explore_flat_atomic_t16] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_atomic_t16      random_pairs pairs=2048    sources=      repeat 1:    0.058s 2043/6991
+   explore_flat_atomic_t16      multi_source pairs=        sources=256   repeat 1:    7.489s 2269474048/7743186102
+== duckpgq_index [explore_flat_atomic] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_atomic          random_pairs pairs=2048    sources=      repeat 1:    0.049s 2043/6991
+   explore_flat_atomic          multi_source pairs=        sources=256   repeat 1:    5.231s 2269474048/7743186102
+== duckpgq_index [explore_flat_locked_t1] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_locked_t1       random_pairs pairs=2048    sources=      repeat 1:    0.305s 2043/6991
+   explore_flat_locked_t1       multi_source pairs=        sources=256   repeat 1:   60.000s timed_out
+== duckpgq_index [explore_flat_locked_t2] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_locked_t2       random_pairs pairs=2048    sources=      repeat 1:    0.198s 2043/6991
+   explore_flat_locked_t2       multi_source pairs=        sources=256   repeat 1:   60.000s timed_out
+== duckpgq_index [explore_flat_locked_t4] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_locked_t4       random_pairs pairs=2048    sources=      repeat 1:    0.129s 2043/6991
+   explore_flat_locked_t4       multi_source pairs=        sources=256   repeat 1:   18.891s 2269474048/7743186102
+== duckpgq_index [explore_flat_locked_t8] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_locked_t8       random_pairs pairs=2048    sources=      repeat 1:    0.074s 2043/6991
+   explore_flat_locked_t8       multi_source pairs=        sources=256   repeat 1:   11.270s 2269474048/7743186102
+== duckpgq_index [explore_flat_locked_t16] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_locked_t16      random_pairs pairs=2048    sources=      repeat 1:    0.056s 2043/6991
+   explore_flat_locked_t16      multi_source pairs=        sources=256   repeat 1:    7.336s 2269474048/7743186102
+== duckpgq_index [explore_flat_locked] loaded in 0.5s (index pathfinding_benchmark_csr)
+   explore_flat_locked          random_pairs pairs=2048    sources=      repeat 1:    0.056s 2043/6991
+   explore_flat_locked          multi_source pairs=        sources=256   repeat 1:    6.121s 2269474048/7743186102
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_graph500_24/microbench_graphalytics_graph500_24_threads32_1796346205789926877.csv
+All 2 points agree across configurations 

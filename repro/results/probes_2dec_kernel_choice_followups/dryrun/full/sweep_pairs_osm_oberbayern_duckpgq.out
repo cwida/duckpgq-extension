@@ -1,0 +1,43 @@
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_1 exists
+Prepared benchmark_pairs_1 for graphalytics_osm_oberbayern in 0.12s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_16 exists
+Prepared benchmark_pairs_16 for graphalytics_osm_oberbayern in 0.12s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_128 exists
+Prepared benchmark_pairs_128 for graphalytics_osm_oberbayern in 0.13s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_osm_oberbayern in 0.14s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for graphalytics_osm_oberbayern in 0.15s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_osm_oberbayern in 0.35s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_osm_oberbayern in 1.07s
+== osm-oberbayern: 495357 vertices, 805743 edges, 461390 vertices with an outgoing edge (93.1%), 461349 with an incoming edge (93.1%); sources are sampled from the former, destinations from the latter
+== duckpgq_build: loading graphalytics_osm_oberbayern
+   loaded in 0.0s, 805743 edges
+   duckpgq_build  random_pairs pairs=1       sources=      repeat 1:    0.069s 1/301 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16      sources=      repeat 1:    0.130s 16/4050 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=128     sources=      repeat 1:    0.294s 124/31681 (96.9% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=1024    sources=      repeat 1:    1.583s 989/245141 (96.6% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=2048    sources=      repeat 1:    3.003s 1981/484495 (96.7% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16384   sources=      repeat 1:   22.635s 15602/4101580 (95.2% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=65536   sources=      repeat 1:   60.000s timed_out
+   duckpgq_build  multi_source pairs=        sources=1     repeat 1:    0.104s 445894/114806812 (90.0% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=16    repeat 1:    0.177s 6688436/2148746619 (84.4% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=128   repeat 1:    0.513s 56182688/18427099045 (88.6% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=1024  repeat 1:    3.081s 440989563/138243375225 (86.9% of the vertices reached per source)
+== duckpgq_index: loading graphalytics_osm_oberbayern
+   loaded in 0.1s, 805743 edges
+   duckpgq_index  random_pairs pairs=1       sources=      repeat 1:    0.018s 1/301 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16      sources=      repeat 1:    0.047s 16/4050 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=128     sources=      repeat 1:    0.089s 124/31681 (96.9% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=1024    sources=      repeat 1:    0.467s 989/245141 (96.6% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=2048    sources=      repeat 1:    0.942s 1981/484495 (96.7% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16384   sources=      repeat 1:    7.571s 15602/4101580 (95.2% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=65536   sources=      repeat 1:   60.000s timed_out
+   duckpgq_index  multi_source pairs=        sources=1     repeat 1:    0.082s 445894/114806812 (90.0% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=16    repeat 1:    0.158s 6688436/2148746619 (84.4% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=128   repeat 1:    0.564s 56182688/18427099045 (88.6% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=1024  repeat 1:    3.591s 440989563/138243375225 (86.9% of the vertices reached per source)
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_osm_oberbayern/sweep_pairs_graphalytics_osm_oberbayern_threads32_1796347888734404658.csv
+All 10 points agree across the systems that completed them

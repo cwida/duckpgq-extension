@@ -122,6 +122,8 @@ struct CSRIndexEdgeList {
 //! epoch's lifetime (ManagedArray); the tombstone position lists are heap vectors accounted by `position_memory`.
 //! Both are returned when the last reference to the epoch goes, which for a retained epoch is the later of the fold
 //! that drops it and the end of the last query that reads it.
+struct VertexPartitionDirectory;
+
 struct CSRIndexEpoch {
 	//! Rows committed before this bound are in the epoch
 	VisibilityBound bound;
@@ -147,7 +149,18 @@ struct CSRIndexEpoch {
 	vector<idx_t> mirror_tombstone_positions;
 	//! The three position lists' bytes in the buffer pool; updated under the index lock when they change
 	MemoryReservation position_memory;
+	//! The partitions that hold edges of each vertex, for the forward partitions and for the stored reverse ones
+	//! (VertexPartitionDirectory): the access path by source over partitions that are laid out by destination.
+	//! Part of the epoch: built when the epoch is (CREATE INDEX, a fold, the load of a stored index), in memory only
+	//! (the stored format has none), its bytes accounted in the buffer pool. Null when the partitions cannot be
+	//! listed.
+	shared_ptr<VertexPartitionDirectory> forward_directory;
+	shared_ptr<VertexPartitionDirectory> reverse_directory;
+	MemoryReservation directory_memory;
 };
+
+//! Builds the epoch's directories once its partitions are complete
+void BuildEpochDirectories(CSRIndexEpoch &epoch, BufferManager &buffers, idx_t threads);
 
 //! An edge committed after the epoch was built (keys, since the vertex may be new) and its row id
 struct CSRIndexDeltaEdge {
@@ -233,6 +246,9 @@ struct CSRIndexSnapshot {
 	std::vector<shared_ptr<LocalCSR>> reverse_partitions;
 	std::vector<shared_ptr<LocalCSR>> reverse_delta_partitions;
 	std::vector<shared_ptr<vector<uint64_t>>> reverse_suppressed;
+	//! The epoch's directories for `partitions` and `reverse_partitions` (the same one when the index is undirected)
+	shared_ptr<VertexPartitionDirectory> directory;
+	shared_ptr<VertexPartitionDirectory> reverse_directory;
 	//! Keys of vertices that only appear in delta edges, id = vertex_count_of_epoch + position
 	vector<int64_t> extra_keys;
 	std::unordered_map<int64_t, uint32_t> extra_key_to_id;

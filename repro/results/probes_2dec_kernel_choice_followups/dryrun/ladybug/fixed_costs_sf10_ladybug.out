@@ -1,0 +1,10 @@
+   duckdb           database_file                     s      559165440 B   304.00 B/edge
+   duckpgq_index    index_build_repeat1         0.162 s       28396196 B    15.44 B/edge
+Ensuring sf10 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for sf10 in 0.09s
+Ensuring sf10 benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for sf10 in 0.08s
+Loading sf10 into Kuzu at /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/ladybug-0.23.1/sf10.kuzu
+Loaded Kuzu database with 1839354 edges in 0.9s
+   ladybug          load                        1.200 s       52772864 B    28.69 B/edge
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/fixed_costs_sf10_threads32_1796723536652903811.csv

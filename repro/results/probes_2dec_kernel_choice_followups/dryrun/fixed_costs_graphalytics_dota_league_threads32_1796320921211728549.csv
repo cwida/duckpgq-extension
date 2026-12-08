@@ -1,0 +1,7 @@
+system,scale_factor,measure,seconds,bytes,edges,bytes_per_edge,threads,benchmark_notes,repo_commit
+duckdb,dota-league,database_file,,1556623360,101740626,15.30,32,fixed costs dota-league repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a
+duckpgq_index,dota-league,index_build_repeat1,9.304,1228847804,101740626,12.08,32,fixed costs dota-league repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a
+kuzu,dota-league,load,23.121,1381683200,101740626,13.58,32,fixed costs dota-league repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a
+memgraph,dota-league,load,310.473,6152540651,101740626,60.47,32,fixed costs dota-league repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a
+falkordb,dota-league,load,4475.772,3366977536,101740626,33.09,32,fixed costs dota-league repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a
+neo4j,dota-league,load,1212.422,6893313411,101740626,67.75,32,fixed costs dota-league repro 45115056 dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,451150567c88b23a127795445b390628db3e9e2a

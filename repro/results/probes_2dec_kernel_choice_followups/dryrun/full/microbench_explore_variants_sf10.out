@@ -1,0 +1,24 @@
+Ensuring sf10 benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for sf10 in 0.82s
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     random_pairs pairs=65536   sources=      repeat 1:    0.280s 29178/103926
+== duckpgq_index [explore_flat_serial] loaded in 0.1s (index pathfinding_benchmark_csr)
+   explore_flat_serial          random_pairs pairs=65536   sources=      repeat 1:    0.319s 29178/103926
+== duckpgq_index [explore_flat_ranges] loaded in 0.1s (index pathfinding_benchmark_csr)
+   explore_flat_ranges          random_pairs pairs=65536   sources=      repeat 1:    0.337s 29178/103926
+== duckpgq_index [explore_flat_atomic] loaded in 0.1s (index pathfinding_benchmark_csr)
+   explore_flat_atomic          random_pairs pairs=65536   sources=      repeat 1:    0.545s 29178/103926
+== duckpgq_index [explore_flat_locked] loaded in 0.1s (index pathfinding_benchmark_csr)
+   explore_flat_locked          random_pairs pairs=65536   sources=      repeat 1:    0.406s 29178/103926
+== duckpgq_index [partitions_4096] loaded in 0.1s (index pathfinding_benchmark_csr_pv4096)
+   partitions_4096              random_pairs pairs=65536   sources=      repeat 1:    0.313s 29178/103926
+== duckpgq_index [partitions_8192] loaded in 0.1s (index pathfinding_benchmark_csr_pv8192)
+   partitions_8192              random_pairs pairs=65536   sources=      repeat 1:    0.275s 29178/103926
+== duckpgq_index [partitions_16384] loaded in 0.1s (index pathfinding_benchmark_csr_pv16384)
+   partitions_16384             random_pairs pairs=65536   sources=      repeat 1:    0.281s 29178/103926
+== duckpgq_index [partitions_32768] loaded in 0.1s (index pathfinding_benchmark_csr_pv32768)
+   partitions_32768             random_pairs pairs=65536   sources=      repeat 1:    0.275s 29178/103926
+== duckpgq_index [partitions_65535_nosub] loaded in 0.1s (index pathfinding_benchmark_csr_pv65535)
+   partitions_65535_nosub       random_pairs pairs=65536   sources=      repeat 1:    0.265s 29178/103926
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/microbench_sf10_threads32_1796349029447377551.csv
+All 1 points agree across configurations 

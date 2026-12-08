@@ -316,22 +316,41 @@ def run_duckdb_timed_script(sql, timeout_s):
     return timed_outputs[-1][0], timers
 
 
-#: DUCKPGQ_KUZU_FLAVOR=ladybug runs the Kuzu system on LadybugDB, the community fork of Kuzu (Python package
-#: real-ladybug, same API), under its own database files and the system label "ladybug"; default: Kuzu itself
+#: DUCKPGQ_KUZU_FLAVOR=ladybug runs the Kuzu system on LadybugDB, the community fork of Kuzu (same Python API), under
+#: its own database files and the system label "ladybug"; default: Kuzu itself. The fork's package is `ladybug`
+#: (0.23.1 on 29 Nov 2026, Python 3.11 and later); until 0.15.3 (1 Apr 2026) it was published as `real-ladybug`,
+#: which is still accepted when the newer package is absent.
 KUZU_FLAVOR = os.environ.get("DUCKPGQ_KUZU_FLAVOR", "kuzu")
 if KUZU_FLAVOR not in ("kuzu", "ladybug"):
     raise SystemExit(f"DUCKPGQ_KUZU_FLAVOR must be kuzu or ladybug, not {KUZU_FLAVOR}")
 
 
 def require_kuzu():
-    module = "real_ladybug" if KUZU_FLAVOR == "ladybug" else "kuzu"
+    modules = ("ladybug", "real_ladybug") if KUZU_FLAVOR == "ladybug" else ("kuzu",)
+    for module in modules:
+        try:
+            return importlib.import_module(module)
+        except ImportError:
+            continue
+    raise SystemExit(
+        f"The {modules[0]} Python package is required for --system kuzu with DUCKPGQ_KUZU_FLAVOR={KUZU_FLAVOR}. "
+        f"Install it with `python3 -m pip install {modules[0]}`.")
+
+
+def kuzu_store_name():
+    """Directory name of the flavor's database files. A Ladybug store is tied to the version that wrote it (0.15
+    and 0.23 do not read each other's files), so its directory carries the version; the stores of 0.15.3, the
+    version of the first probe, stay under "ladybug"."""
+    if KUZU_FLAVOR != "ladybug":
+        return KUZU_FLAVOR
     try:
-        return importlib.import_module(module)
-    except ImportError as exc:
-        raise SystemExit(
-            f"The {module} Python package is required for --system kuzu with DUCKPGQ_KUZU_FLAVOR={KUZU_FLAVOR}. "
-            f"Install it with `python3 -m pip install {'real-ladybug' if module == 'real_ladybug' else 'kuzu'}`."
-        ) from exc
+        version = str(getattr(require_kuzu(), "__version__", ""))
+    except SystemExit:
+        return KUZU_FLAVOR  # a process that never touches the system
+    return "ladybug" if version.startswith("0.15") or not version else f"ladybug-{version}"
+
+
+KUZU_STORE = kuzu_store_name()
 
 
 def require_docker():
@@ -528,7 +547,7 @@ def graphalytics_db_path(dataset):
 
 
 def graphalytics_kuzu_db_path(dataset):
-    return DATA_ROOT / "systems" / KUZU_FLAVOR / "graphalytics" / f"{graphalytics_name(dataset)}.kuzu"
+    return DATA_ROOT / "systems" / KUZU_STORE / "graphalytics" / f"{graphalytics_name(dataset)}.kuzu"
 
 
 def graphalytics_kuzu_metadata_path(dataset):
@@ -4144,7 +4163,7 @@ def read_result_files_plain(files):
 # Kuzu: the same update workload (snapshot, pairs, committed batches, query stream) on Kuzu.
 # ---------------------------------------------------------------------------------------------------------------------
 
-KUZU_ROOT = DATA_ROOT / KUZU_FLAVOR  # kuzu/ or ladybug/: the two store formats are not interchangeable
+KUZU_ROOT = DATA_ROOT / KUZU_STORE  # kuzu/, ladybug/ or ladybug-<version>/: the store formats are not interchangeable
 KUZU_MAX_DEPTH = 30  # Kuzu's default cap on the upper bound of a recursive pattern; LDBC knows paths are far shorter
 KUZU_GRAPHALYTICS_MAX_DEPTH = 1000  # lifted with CALL var_length_extend_max_depth on every connection (see kuzu_connect)
 
@@ -4246,7 +4265,7 @@ def run_update_kuzu(args):
     self_pairs = int(probe[0])
     source_key = probe[1]
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
-    work_db = WORK_ROOT / f"{sf_name(args.scale_factor)}_update_kuzu.kuzu"
+    work_db = WORK_ROOT / f"{sf_name(args.scale_factor)}_update_{KUZU_STORE}.kuzu"
     for stale in (work_db, Path(str(work_db) + ".wal")):
         if stale.exists():
             stale.unlink()
@@ -4281,7 +4300,7 @@ def run_update_kuzu(args):
                 reachable, total = (result.get_next() if result.has_next() else (0, None))
             elapsed = time.perf_counter() - t0
             rows.append({
-                "config": "kuzu", "step": step, "query_s": f"{elapsed:.6f}", "update_s": "",
+                "config": KUZU_FLAVOR, "step": step, "query_s": f"{elapsed:.6f}", "update_s": "",
                 "batch_inserts": batch_rows[step - 1]["ins"] if step else "", "batch_deletes": batch_rows[step - 1]["del"] if step else "",
                 "edges": batch_rows[step - 1]["edges"] if step else "", "pair_count": args.pairs,
                 "reachable_count": int(reachable or 0) + self_pairs, "total_len": int(total or 0),
@@ -4324,7 +4343,8 @@ def run_update_kuzu(args):
         r.update(metadata)
     results_dir = DATA_ROOT / "results" / sf_name(args.scale_factor)
     results_dir.mkdir(parents=True, exist_ok=True)
-    path = results_dir / (f"update_kuzu_{args.query_pattern}_pairs{args.pairs}_threads{args.threads}"
+    # update_kuzu_* or update_ladybug_*: the flavors' files must not pass for one another's
+    path = results_dir / (f"update_{KUZU_FLAVOR}_{args.query_pattern}_pairs{args.pairs}_threads{args.threads}"
                           f"_batch{args.batch_size}x{args.batches}_{time.time_ns()}.csv")
     with path.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()))
@@ -4528,6 +4548,57 @@ def run_partitioned(system, items, call, client_threads):
     return sum(r[0] for r in results), sum(r[1] for r in results)
 
 
+STUCK_QUERY_WAIT_S = 300
+CLOSE_WAIT_S = 30
+
+
+def close_bolt(name, session, driver, stuck_thread=None):
+    """Closes a Bolt session and its driver once the system's measurements are complete, without ever holding up the
+    run. A query that was cancelled after a timeout may still hold the session on its worker thread
+    (run_with_timeout: stuck_thread), and a session whose query was cancelled may never get the server's answer to
+    its reset. Seen on 3 Dec with Memgraph after its first timed-out sources x all query: BufferError from
+    session.close() under the running thread (wiki-Talk), a close that spun without returning (wiki-Talk, second
+    attempt), and, with the thread ended, a close blocked on the socket for half an hour (datagen-7_7-zf); each time
+    the remaining systems of the step were lost. So: the close waits for a stuck thread, up to STUCK_QUERY_WAIT_S,
+    and leaves the connection alone when it still runs; every close runs on a thread of its own and is given
+    CLOSE_WAIT_S; a close that fails or does not return is reported, and the connection goes with the process."""
+    import threading
+    if stuck_thread is not None and stuck_thread.is_alive():
+        print(f"   {name}: a cancelled query still holds the connection; waiting up to {STUCK_QUERY_WAIT_S} s for it")
+        stuck_thread.join(STUCK_QUERY_WAIT_S)
+        if stuck_thread.is_alive():
+            print(f"   {name}: the cancelled query has not ended; its connection is left open until the process exits")
+            return
+    for what, closing in (("session", session), ("driver", driver)):
+        if closing is None:
+            continue
+        failure = {}
+
+        def close(closing=closing, failure=failure):
+            try:
+                closing.close()
+            except Exception as ex:  # noqa: BLE001
+                failure["error"] = f"{type(ex).__name__}: {str(ex)[:120]}"
+
+        closer = threading.Thread(target=close, daemon=True)
+        closer.start()
+        closer.join(CLOSE_WAIT_S)
+        if closer.is_alive():
+            print(f"   {name}: closing the {what} did not return within {CLOSE_WAIT_S} s; the connection is left to "
+                  f"the end of the process")
+            return
+        if failure:
+            print(f"   {name}: closing the {what} failed after the measurements ({failure['error']})")
+
+
+def export_counts(export_dir):
+    """Vertices and edges of a graph's export for the baselines: the data rows of person.csv and knows.csv"""
+    def rows(name):
+        with (export_dir / name).open("rb") as handle:
+            return sum(1 for _ in handle) - 1
+    return rows("person.csv"), rows("knows.csv")
+
+
 class MemgraphSystem(GraphDBSystem):
     name = "memgraph"
     partitionable = True  # one thread per query; concurrency across Bolt sessions
@@ -4642,8 +4713,7 @@ class MemgraphSystem(GraphDBSystem):
                     other.run(f'TERMINATE TRANSACTIONS "{row["transaction_id"]}"').consume()
 
     def close(self):
-        self.session.close()
-        self.driver.close()
+        close_bolt(self.name, self.session, self.driver, getattr(self, "stuck_thread", None))
 
 
 class FalkorDBSystem(GraphDBSystem):
@@ -4685,7 +4755,27 @@ class FalkorDBSystem(GraphDBSystem):
         # sweep sets the timeout here, so FalkorDB stops a query server-side when it is exceeded.
         return self.graph.query(text, params or {}, timeout=self.timeout_ms).result_set
 
+    #: fixed-costs sets this: the load is what it measures. Every other step keeps a graph the server already holds
+    #: when its vertices and edges are those of the export and nothing else (3 Dec: the load runs at about 21,000
+    #: edges per second, 43 minutes at SF300 and 75 for dota-league, and every step of a graph repeated it). A graph
+    #: that load_ldbc extended (companies, work-at edges, city ids) has other counts and is loaded again.
+    fresh_load = False
+
+    def loaded_counts(self):
+        try:
+            vertices = int(self.query("MATCH (n) RETURN count(n)")[0][0])
+            edges = int(self.query("MATCH ()-[r]->() RETURN count(r)")[0][0])
+            return vertices, edges
+        except Exception:  # noqa: BLE001
+            return None
+
     def load(self, export_dir, scale_factor):
+        if not self.fresh_load:
+            expected = export_counts(export_dir)
+            if self.loaded_counts() == expected:
+                print(f"   falkordb: the server holds {self.graph_name} with {expected[0]} vertices and {expected[1]} "
+                      f"edges; not loaded again")
+                return
         try:
             self.graph.delete()
         except Exception:
@@ -4900,7 +4990,27 @@ class Neo4jSystem(GraphDBSystem):
         prefix = f"CYPHER runtime={self.runtime} " if self.runtime else ""
         return self.run(prefix + query, **params)
 
+    #: As for FalkorDB: fixed-costs loads afresh; every other step keeps a database that holds the export's vertices
+    #: and edges and nothing else (dota-league: 21 minutes per load, for neo4j and again for neo4j_gds, in every step)
+    fresh_load = False
+
+    def loaded_counts(self):
+        try:
+            with self.driver.session(database=self.database) as session:
+                vertices = session.run("MATCH (n) RETURN count(n) AS c").single()["c"]
+                edges = session.run("MATCH ()-[r]->() RETURN count(r) AS c").single()["c"]
+            return int(vertices), int(edges)
+        except Exception:  # noqa: BLE001
+            return None
+
     def load(self, export_dir, scale_factor):
+        if not self.fresh_load:
+            expected = export_counts(export_dir)
+            if self.loaded_counts() == expected:
+                print(f"   {self.name}: the server holds database {self.database} with {expected[0]} vertices and "
+                      f"{expected[1]} edges; not loaded again")
+                self.session = self.driver.session(database=self.database)
+                return
         with self.driver.session(database="system") as system:
             system.run(f"CREATE OR REPLACE DATABASE {self.database} WAIT").consume()
         self.session = self.driver.session(database=self.database)
@@ -4988,9 +5098,7 @@ class Neo4jSystem(GraphDBSystem):
                 other.run(f'TERMINATE TRANSACTIONS "{row["transactionId"]}"').consume()
 
     def close(self):
-        if self.session:
-            self.session.close()
-        self.driver.close()
+        close_bolt(self.name, self.session, self.driver, getattr(self, "stuck_thread", None))
 
 
 class Neo4jGDSSystem(Neo4jSystem):
@@ -5720,6 +5828,10 @@ def run_with_timeout(system, fn, timeout_s):
         except Exception as ex:  # noqa: BLE001
             print(f"   cancel failed: {str(ex)[:120]}")
         thread.join(60)
+        if thread.is_alive():
+            # The query did not end within a minute of the cancel: its thread still holds the system's connection
+            # (close_bolt waits for it before it touches the session)
+            system.stuck_thread = thread
         return None, time.perf_counter() - started, "timed_out"
     elapsed = time.perf_counter() - started
     if "error" in outcome:
@@ -5864,6 +5976,48 @@ def sweep_pairs(args):
         print("DISAGREEMENTS:", disagreements)
     else:
         print(f"All {len(by_point)} points agree across the systems that completed them")
+    finish_measured_run(rows, disagreements, args)
+
+
+EXIT_ERROR_ROWS = 3
+EXIT_DISAGREEMENT = 4
+
+
+def finish_measured_run(rows, disagreements, args):
+    """The exit status of a measuring subcommand. A row whose status starts with "error" ends the run with status 3
+    and a disagreement between systems or configurations on a point with status 4, after every point has run and
+    the result file is written; the rows are listed last, so the end of a step's log says what went wrong. Until
+    2 Dec 2026 both were a row status and a printed line under exit 0: the flat explore variants of rc14 crashed
+    on 104 rows and the step was marked done. --expected-errors names the systems or configurations whose errors
+    are known (the recursive-CTE baseline runs out of memory): they are listed and do not fail the run. Timeouts,
+    budgets and the pair limit are outcomes, not errors."""
+    expected = set(getattr(args, "expected_errors", None) or [])
+    errors, tolerated = [], []
+    for row in rows:
+        if not str(row.get("status", "")).startswith("error"):
+            continue
+        names = {str(row.get("system", "")), str(row.get("system", "")).split("@")[0], str(row.get("config", ""))}
+        (tolerated if names & expected else errors).append(row)
+
+    def show(row):
+        where = " ".join(f"{key}={row[key]}" for key in ("system", "config", "shape", "query", "pairs", "sources",
+                                                         "param_index", "repeat") if row.get(key) not in (None, ""))
+        return f"   {where}: {' '.join(str(row['status']).split())[:160]}"
+
+    if tolerated:
+        print(f"EXPECTED ERRORS ({len(tolerated)} rows, --expected-errors {' '.join(sorted(expected))}):")
+        for row in tolerated:
+            print(show(row))
+    if errors:
+        print(f"ERROR ROWS ({len(errors)}):")
+        for row in errors:
+            print(show(row))
+    if disagreements:
+        print(f"FAILED: {len(disagreements)} points with different answers (exit {EXIT_DISAGREEMENT})")
+        raise SystemExit(EXIT_DISAGREEMENT)
+    if errors:
+        print(f"FAILED: {len(errors)} rows ended in an error (exit {EXIT_ERROR_ROWS})")
+        raise SystemExit(EXIT_ERROR_ROWS)
 
 
 def read_result_files(files):
@@ -5884,9 +6038,45 @@ def read_result_files(files):
     return result
 
 
+def merged_disagreements(rows, point_fields):
+    """Points of merged result files (read_result_files) on which the systems that finished gave different answers.
+    A run checks its own systems; rows that come from different runs (reused baselines) are checked here."""
+    answers = {}
+    for row in rows:
+        if row.get("status") == "ok":
+            point = tuple(row.get(field, "") for field in point_fields)
+            answers.setdefault(point, {}).setdefault((row["reachable_count"], row["total_len"]), set()).add(row["system"])
+    return {point: found for point, found in answers.items() if len(found) > 1}
+
+
+def fail_on_merged_disagreements(rows, point_fields):
+    disagreements = merged_disagreements(rows, point_fields)
+    if disagreements:
+        # LDBC queries: the rows of a parameter set carry its parameters. When those differ the files come from
+        # different data (each machine generates its own LDBC data and parameter sets), not from a wrong answer
+        inputs = {}
+        for row in rows:
+            if row.get("status") == "ok" and row.get("params"):
+                inputs.setdefault(tuple(row.get(field, "") for field in point_fields), set()).add(row["params"])
+        different_inputs = sum(1 for point in disagreements if len(inputs.get(point, ())) > 1)
+        print(f"\nDISAGREEMENTS between the systems of the merged files ({len(disagreements)} points):")
+        for point, found in sorted(disagreements.items()):
+            print("  ", dict(zip(point_fields, point)), {answer: sorted(systems) for answer, systems in found.items()})
+        if different_inputs:
+            print(f"{different_inputs} of these points have rows with different parameters: the merged files were "
+                  f"measured on different data and cannot share a table")
+        raise SystemExit(EXIT_DISAGREEMENT)
+
+
 def sweep_pairs_table(args):
     """Prints the sweep as one table per shape: systems x pair counts, median seconds of the repeats or the timeout
-    status (medians since 29 Oct: a baseline's first repeat is often cold)."""
+    status (medians since 29 Oct: a baseline's first repeat is often cold). Exit status 4 when the systems of a point
+    disagree on the answer."""
+    sweep_pairs_table_body(args)
+    fail_on_merged_disagreements(read_result_files(args.files), ("scale_factor", "shape", "pairs", "sources"))
+
+
+def sweep_pairs_table_body(args):
     rows = read_result_files(args.files)
     for shape, column in (("random_pairs", "pairs"), ("multi_source", "sources")):
         shape_rows = [r for r in rows if r["shape"] == shape]
@@ -6030,6 +6220,17 @@ MICROBENCH_CONFIGS["lane_per_pair"] = ({OPT + "source_group_ratio": 0}, None, Fa
 MICROBENCH_CONFIGS["no_shape_probe"] = ({OPT + "deep_graph_levels": 0}, None, False)
 # Sparse check (1 Dec, my-beans-yz5j): off, the check phase passes over every vertex after every level, as up to rc14
 MICROBENCH_CONFIGS["no_sparse_check"] = ({OPT + "sparse_check": "false"}, None, False)
+# Experiment of 2 Dec: a pairs query of more than the pairs limit chooses its kernel from a timed sample of its own
+# searches and one wave of lanes under a budget (experimental_path_finding_operator_pairs_trial)
+MICROBENCH_CONFIGS["pairs_trial"] = ({OPT + "pairs_trial": "true"}, None, False)
+# Experiment of 3 Dec: a pairs query on the lanes searches every wave from both ends
+# (experimental_path_finding_operator_both_ends_lanes)
+MICROBENCH_CONFIGS["both_ends_lanes"] = ({OPT + "both_ends_lanes": "true"}, None, False)
+# 3 Dec: the pairs of a query above the pairs limit choose their kernel from what a sample of their searches read and
+# the size of the graph (experimental_path_finding_operator_pairs_cost_rule, the default since then);
+# no_pairs_cost_rule is the fixed rule before it: lanes above the limit unless the probe finds a deep graph
+MICROBENCH_CONFIGS["pairs_cost_rule"] = ({OPT + "pairs_cost_rule": "true"}, None, False)
+MICROBENCH_CONFIGS["no_pairs_cost_rule"] = ({OPT + "pairs_cost_rule": "false"}, None, False)
 MICROBENCH_GROUPS = {
     "crossover": ["single_source_kernel", "multi_source_dedup", "lane_per_pair"],
     "kernel": ["baseline", "no_grouped_batches", "dedupe_pairs", "threads_per_batch_4", "no_source_grouping",
@@ -6184,11 +6385,13 @@ def microbenchmarks(args):
                 settings_text = f"index WITH ({index_with}) {settings_text}".strip()
             if pair_mode:
                 settings_text = f"pair_mode {settings_text}".strip()
-            exceeded_shapes = set()
+            # The larger points of a shape are not run after a timeout (timed_out_inferred) or after an error
+            # (skipped_after_error: a crash or an out-of-memory kill would repeat, and the run fails at its end)
+            exceeded_shapes = {}
             for shape, table, pairs, sources in points:
                 if shape in exceeded_shapes:
                     writer.add({"system": system.name, "config": config, "settings": settings_text, "shape": shape,
-                                "pairs": pairs, "sources": sources, "repeat": 1, "status": "timed_out_inferred",
+                                "pairs": pairs, "sources": sources, "repeat": 1, "status": exceeded_shapes[shape],
                                 "query_s": "", "reachable_count": "", "total_len": "", "threads": args.threads,
                                 "timeout_s": args.timeout_s, "benchmark_notes": args.notes, "repo_commit": commit,
                                 "peak_rss_mib": "", "strategy": ""})
@@ -6212,7 +6415,7 @@ def microbenchmarks(args):
                     print(f"   {config:28s} {shape:12s} pairs={pairs!s:<7} sources={sources!s:<5} repeat {repeat}: "
                           f"{elapsed:8.3f}s {shown}")
                     if status != "ok":
-                        exceeded_shapes.add(shape)
+                        exceeded_shapes[shape] = "timed_out_inferred" if status == "timed_out" else "skipped_after_error"
                         break
     # Every configuration must return the same answer per point
     by_point = {}
@@ -6224,6 +6427,7 @@ def microbenchmarks(args):
     print(f"Wrote {path}")
     print("DISAGREEMENTS:" if disagreements else f"All {len(by_point)} points agree across configurations",
           disagreements if disagreements else "")
+    finish_measured_run(writer.rows, disagreements, args)
 
 
 def microbenchmarks_table(args):
@@ -6529,6 +6733,7 @@ SELECT duckpgq_csr_index_size('person_knows_person', '{CSR_INDEX_NAME}');
             for extra in snapshot.parent.glob(snapshot.name + ".*"):
                 extra.unlink(missing_ok=True)
         started = time.perf_counter()
+        system.fresh_load = True
         system.load(export_dir, scale_factor)
         load_s = time.perf_counter() - started
         store = None
@@ -6758,10 +6963,17 @@ def ldbc_queries(args):
         print("DISAGREEMENTS:", disagreements)
     else:
         print(f"All {len(by_point)} points agree across the systems that completed them")
+    finish_measured_run(writer.rows, disagreements, args)
 
 
 def ldbc_queries_table(args):
-    """systems x queries: mean over the parameter sets of the median of each set's repeats, or the timeout status"""
+    """systems x queries: mean over the parameter sets of the median of each set's repeats, or the timeout status.
+    Exit status 4 when the systems of a parameter set disagree on the answer."""
+    ldbc_queries_table_body(args)
+    fail_on_merged_disagreements(read_result_files(args.files), ("scale_factor", "query", "param_index"))
+
+
+def ldbc_queries_table_body(args):
     rows = read_result_files(args.files)
     queries = [q for q in LDBC_QUERIES if any(r["query"] == q for r in rows)]
     systems = []
@@ -7203,6 +7415,9 @@ def main():
     sweep_pairs_parser.add_argument("--neo4j-runtime", default="parallel")
     sweep_pairs_parser.add_argument("--falkordb-host", default="localhost")
     sweep_pairs_parser.add_argument("--falkordb-port", type=int, default=6379)
+    sweep_pairs_parser.add_argument("--expected-errors", nargs="*", default=[],
+                                    help="systems or configurations whose error rows are known and do not fail the run (they are still "
+                                          "listed); every other error row ends the run with exit status 3")
     sweep_pairs_parser.add_argument("--notes", default="")
     sweep_pairs_parser.set_defaults(func=sweep_pairs)
 
@@ -7225,6 +7440,9 @@ def main():
     microbench_parser.add_argument("--set", action="append", default=[], dest="settings",
                                    help="a setting name=value under every configuration of the run (repeatable); a "
                                         "name without a prefix is an experimental_path_finding_operator_ setting")
+    microbench_parser.add_argument("--expected-errors", nargs="*", default=[],
+                                   help="systems or configurations whose error rows are known and do not fail the run (they are still "
+                                          "listed); every other error row ends the run with exit status 3")
     microbench_parser.add_argument("--notes", default="")
     microbench_parser.set_defaults(func=microbenchmarks)
 
@@ -7282,6 +7500,9 @@ def main():
     ldbc_parser.add_argument("--neo4j-runtime", default="parallel")
     ldbc_parser.add_argument("--falkordb-host", default="localhost")
     ldbc_parser.add_argument("--falkordb-port", type=int, default=6379)
+    ldbc_parser.add_argument("--expected-errors", nargs="*", default=[],
+                             help="systems or configurations whose error rows are known and do not fail the run (they are still "
+                                          "listed); every other error row ends the run with exit status 3")
     ldbc_parser.add_argument("--notes", default="")
     ldbc_parser.set_defaults(func=ldbc_queries)
 

@@ -1,0 +1,25 @@
+Ensuring graphalytics_dota_league benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_dota_league in 0.22s
+Ensuring graphalytics_dota_league benchmark_pairs_4096 exists
+Prepared benchmark_pairs_4096 for graphalytics_dota_league in 0.22s
+Ensuring graphalytics_dota_league benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_dota_league in 0.30s
+Ensuring graphalytics_dota_league benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_dota_league in 0.96s
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     random_pairs pairs=1024    sources=      repeat 1:    0.008s 1024/2172
+   baseline                     random_pairs pairs=4096    sources=      repeat 1:    0.021s 4096/8762
+   baseline                     random_pairs pairs=16384   sources=      repeat 1:    0.069s 16384/34991
+   baseline                     random_pairs pairs=65536   sources=      repeat 1:    0.402s 65536/139403
+== duckpgq_index [no_pairs_cost_rule] loaded in 0.1s (index pathfinding_benchmark_csr)
+   no_pairs_cost_rule           random_pairs pairs=1024    sources=      repeat 1:    0.046s 1024/2172
+   no_pairs_cost_rule           random_pairs pairs=4096    sources=      repeat 1:    0.160s 4096/8762
+   no_pairs_cost_rule           random_pairs pairs=16384   sources=      repeat 1:    0.597s 16384/34991
+   no_pairs_cost_rule           random_pairs pairs=65536   sources=      repeat 1:    2.119s 65536/139403
+== duckpgq_index [single_source_kernel] loaded in 0.1s (index pathfinding_benchmark_csr)
+   single_source_kernel         random_pairs pairs=1024    sources=      repeat 1:    0.008s 1024/2172
+   single_source_kernel         random_pairs pairs=4096    sources=      repeat 1:    0.020s 4096/8762
+   single_source_kernel         random_pairs pairs=16384   sources=      repeat 1:    0.063s 16384/34991
+   single_source_kernel         random_pairs pairs=65536   sources=      repeat 1:    0.237s 65536/139403
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_dota_league/microbench_graphalytics_dota_league_threads32_1796332026479280011.csv
+All 4 points agree across configurations 

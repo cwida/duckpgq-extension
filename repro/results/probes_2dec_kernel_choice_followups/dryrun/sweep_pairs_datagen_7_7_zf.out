@@ -1,0 +1,120 @@
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_1 exists
+Prepared benchmark_pairs_1 for graphalytics_datagen_7_7_zf in 0.66s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_16 exists
+Prepared benchmark_pairs_16 for graphalytics_datagen_7_7_zf in 0.67s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_128 exists
+Prepared benchmark_pairs_128 for graphalytics_datagen_7_7_zf in 0.70s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_datagen_7_7_zf in 1.11s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for graphalytics_datagen_7_7_zf in 1.62s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_datagen_7_7_zf in 6.73s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_datagen_7_7_zf in 25.04s
+== Graphalytics datagen-7_7-zf: 13180508 vertices, 65582534 edges, 13180508 vertices with an outgoing edge (100.0%), 13180508 with an incoming edge (100.0%); sources are sampled from the former, destinations from the latter
+== duckpgq_build: loading graphalytics_datagen_7_7_zf
+   loaded in 0.0s, 65582534 edges
+   duckpgq_build  random_pairs pairs=1       sources=      repeat 1:    0.503s 1/6 (100.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16      sources=      repeat 1:    0.857s 15/87 (93.8% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=128     sources=      repeat 1:    0.919s 117/676 (91.4% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=1024    sources=      repeat 1:    1.882s 952/5534 (93.0% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=2048    sources=      repeat 1:    3.256s 1917/11132 (93.6% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=16384   sources=      repeat 1:   17.600s 15140/87635 (92.4% of the pairs reachable)
+   duckpgq_build  random_pairs pairs=65536   sources=      repeat 1:   60.000s timed_out
+   duckpgq_build  multi_source pairs=        sources=1     repeat 1:    0.597s 12779771/68907899 (97.0% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=16    repeat 1:    1.569s 191696567/1121781301 (90.9% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=128   repeat 1:    3.195s 1597471381/9298188225 (94.7% of the vertices reached per source)
+   duckpgq_build  multi_source pairs=        sources=1024  repeat 1:    9.880s 12613634052/72335473702 (93.5% of the vertices reached per source)
+== duckpgq_index: loading graphalytics_datagen_7_7_zf
+   loaded in 0.2s, 65582534 edges
+   duckpgq_index  random_pairs pairs=1       sources=      repeat 1:    0.006s 1/6 (100.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16      sources=      repeat 1:    0.013s 15/87 (93.8% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=128     sources=      repeat 1:    0.048s 117/676 (91.4% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=1024    sources=      repeat 1:    0.120s 952/5534 (93.0% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=2048    sources=      repeat 1:    0.186s 1917/11132 (93.6% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=16384   sources=      repeat 1:    1.126s 15140/87635 (92.4% of the pairs reachable)
+   duckpgq_index  random_pairs pairs=65536   sources=      repeat 1:    4.279s 60648/351316 (92.5% of the pairs reachable)
+   duckpgq_index  multi_source pairs=        sources=1     repeat 1:    0.296s 12779771/68907899 (97.0% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=16    repeat 1:    1.079s 191696567/1121781301 (90.9% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=128   repeat 1:    2.867s 1597471381/9298188225 (94.7% of the vertices reached per source)
+   duckpgq_index  multi_source pairs=        sources=1024  repeat 1:   10.541s 12613634052/72335473702 (93.5% of the vertices reached per source)
+== kuzu: loading graphalytics_datagen_7_7_zf
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_datagen_7_7_zf in 1.03s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for graphalytics_datagen_7_7_zf in 1.06s
+   loaded in 2.2s, 65582534 edges
+   kuzu           random_pairs pairs=1       sources=      repeat 1:    3.904s 1/6 (100.0% of the pairs reachable)
+   kuzu           random_pairs pairs=16      sources=      repeat 1:    8.459s 15/87 (93.8% of the pairs reachable)
+   kuzu           random_pairs pairs=128     sources=      repeat 1:   60.012s timed_out
+   kuzu           random_pairs pairs=1024    sources=      repeat 1:    0.000s timed_out_inferred
+   kuzu           random_pairs pairs=2048    sources=      repeat 1:    0.000s timed_out_inferred
+   kuzu           random_pairs pairs=16384   sources=      repeat 1:    0.000s timed_out_inferred
+   kuzu           random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   kuzu           multi_source pairs=        sources=1     repeat 1:    0.288s 12779771/68907899 (97.0% of the vertices reached per source)
+   kuzu           multi_source pairs=        sources=16    repeat 1:    4.067s 191696567/1121781301 (90.9% of the vertices reached per source)
+   kuzu           multi_source pairs=        sources=128   repeat 1:   33.513s 1597471381/9298188225 (94.7% of the vertices reached per source)
+   kuzu           multi_source pairs=        sources=1024  repeat 1:   60.002s timed_out
+== memgraph: loading graphalytics_datagen_7_7_zf
+   loaded in 388.1s, 65582534 edges
+   memgraph       random_pairs pairs=1       sources=      repeat 1:   34.488s 1/6 (100.0% of the pairs reachable)
+   memgraph       random_pairs pairs=16      sources=      repeat 1:  120.020s timed_out
+   memgraph       random_pairs pairs=128     sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=1024    sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=2048    sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=16384   sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   memgraph       multi_source pairs=        sources=1     repeat 1:  120.003s timed_out
+   memgraph       multi_source pairs=        sources=16    repeat 1:    0.000s timed_out_inferred
+   memgraph       multi_source pairs=        sources=128   repeat 1:    0.000s timed_out_inferred
+   memgraph       multi_source pairs=        sources=1024  repeat 1:    0.000s timed_out_inferred
+   memgraph: a cancelled query still holds the connection; waiting up to 300 s for it
+   memgraph: closing the session did not return within 30 s; the connection is left to the end of the process
+== falkordb: loading graphalytics_datagen_7_7_zf
+   falkordb: the server holds pf_graphalytics_datagen_7_7_zf with 13180508 vertices and 65582534 edges; not loaded again
+   loaded in 4.0s, 65582534 edges
+   falkordb       random_pairs pairs=1       sources=      repeat 1:    0.229s 1/6 (100.0% of the pairs reachable)
+[#A4A0]  _: <CONNECTION> error: Failed to read from defunct connection IPv4Address(('localhost', 7687)) (ResolvedIPv4Address(('127.0.0.1', 7687))): ValueError('Expected structure, found marker A1')
+   falkordb       random_pairs pairs=16      sources=      repeat 1:    4.233s 15/87 (93.8% of the pairs reachable)
+   falkordb       random_pairs pairs=128     sources=      repeat 1:   34.864s 117/676 (91.4% of the pairs reachable)
+   falkordb       random_pairs pairs=1024    sources=      repeat 1:   60.141s timed_out
+   falkordb       random_pairs pairs=2048    sources=      repeat 1:    0.000s timed_out_inferred
+   falkordb       random_pairs pairs=16384   sources=      repeat 1:    0.000s timed_out_inferred
+   falkordb       random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   falkordb       multi_source pairs=        sources=1     repeat 1:   60.065s timed_out
+   falkordb       multi_source pairs=        sources=16    repeat 1:    0.000s timed_out_inferred
+   falkordb       multi_source pairs=        sources=128   repeat 1:    0.000s timed_out_inferred
+   falkordb       multi_source pairs=        sources=1024  repeat 1:    0.000s timed_out_inferred
+== neo4j: loading graphalytics_datagen_7_7_zf
+   neo4j: the server holds database pathfinding with 13180508 vertices and 65582534 edges; not loaded again
+   loaded in 5.8s, 65582534 edges
+   neo4j          random_pairs pairs=1       sources=      repeat 1:    0.650s 1/6 (100.0% of the pairs reachable)
+   neo4j          random_pairs pairs=16      sources=      repeat 1:    0.123s 15/87 (93.8% of the pairs reachable)
+   neo4j          random_pairs pairs=128     sources=      repeat 1:    0.252s 117/676 (91.4% of the pairs reachable)
+   neo4j          random_pairs pairs=1024    sources=      repeat 1:    0.301s 952/5534 (93.0% of the pairs reachable)
+   neo4j          random_pairs pairs=2048    sources=      repeat 1:    0.326s 1917/11132 (93.6% of the pairs reachable)
+   neo4j          random_pairs pairs=16384   sources=      repeat 1:    0.943s 15140/87635 (92.4% of the pairs reachable)
+   neo4j          random_pairs pairs=65536   sources=      repeat 1:    3.026s 60648/351316 (92.5% of the pairs reachable)
+   neo4j          multi_source pairs=        sources=1     repeat 1:   60.493s timed_out
+   neo4j          multi_source pairs=        sources=16    repeat 1:    0.000s timed_out_inferred
+   neo4j          multi_source pairs=        sources=128   repeat 1:    0.000s timed_out_inferred
+   neo4j          multi_source pairs=        sources=1024  repeat 1:    0.000s timed_out_inferred
+== neo4j_gds: loading graphalytics_datagen_7_7_zf
+   neo4j_gds: the server holds database pathfinding with 13180508 vertices and 65582534 edges; not loaded again
+Received notification from DBMS server: {severity: WARNING} {code: Neo.ClientNotification.Statement.FeatureDeprecationWarning} {category: DEPRECATION} {title: This feature is deprecated and will be removed in future versions.} {description: The query used a deprecated field from a procedure. ('schema' returned by 'gds.graph.drop' is deprecated.)} {position: line: 1, column: 1, offset: 0} for query: "CALL gds.graph.drop('knows', false)"
+   GDS projection in 4.9s
+   loaded in 9.0s, 65582534 edges
+   neo4j_gds      random_pairs pairs=1       sources=      repeat 1:    5.542s 1/6 (100.0% of the pairs reachable)
+   neo4j_gds      random_pairs pairs=16      sources=      repeat 1:   64.042s timed_out
+   neo4j_gds      random_pairs pairs=128     sources=      repeat 1:    0.000s timed_out_inferred
+   neo4j_gds      random_pairs pairs=1024    sources=      repeat 1:    0.000s timed_out_inferred
+   neo4j_gds      random_pairs pairs=2048    sources=      repeat 1:    0.000s timed_out_inferred
+   neo4j_gds      random_pairs pairs=16384   sources=      repeat 1:    0.000s timed_out_inferred
+   neo4j_gds      random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   neo4j_gds      multi_source pairs=        sources=1     repeat 1:   16.033s 12779771/68907899 (97.0% of the vertices reached per source)
+   neo4j_gds      multi_source pairs=        sources=16    repeat 1:   60.158s timed_out
+   neo4j_gds      multi_source pairs=        sources=128   repeat 1:    0.000s timed_out_inferred
+   neo4j_gds      multi_source pairs=        sources=1024  repeat 1:    0.000s timed_out_inferred
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_datagen_7_7_zf/sweep_pairs_graphalytics_datagen_7_7_zf_threads32_1796341288322670656.csv
+All 11 points agree across the systems that completed them

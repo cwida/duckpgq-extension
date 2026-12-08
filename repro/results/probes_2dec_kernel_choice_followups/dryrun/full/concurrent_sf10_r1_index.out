@@ -1,0 +1,10 @@
+dropped_other_indexes=15
+events=5114 commits=190 mismatches=0 errors=0 wall=40.6s
+Ensuring sf10 benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for sf10 in 0.09s
+--database /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/work/ldbc_sf10_concurrent.duckdb --extension /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/build/release/extension/duckpgq/duckpgq.duckdb_extension --output /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/concurrent_sssp_pairs1024_threads32_readers1_batch2000x190_pause200_fold0.001_1796349523393855018.csv --pair-table benchmark_pairs_same_src_1024 --index-name pathfinding_benchmark_csr --threads 32 --readers 1 --batches 190 --batch-size 2000 --writer-pause-ms 200 --fold-ratio 0.001 --no-build
+peak_rss_kib=398992
+   query_index: n=4924 median 0.0036s p99 0.0282s max 0.0344s
+   commit: n=190 median 0.0114s p99 0.0338s max 0.0390s
+   mismatches=0 errors=0 peak_rss_mib=389.6
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/concurrent_sssp_pairs1024_threads32_readers1_batch2000x190_pause200_fold0.001_1796349523393855018.csv

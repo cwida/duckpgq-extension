@@ -1,0 +1,136 @@
+Ensuring sf10 benchmark_pairs_128 exists
+Prepared benchmark_pairs_128 for sf10 in 0.09s
+Ensuring sf10 benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for sf10 in 0.10s
+Ensuring sf10 benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for sf10 in 0.15s
+Ensuring sf10 benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for sf10 in 0.83s
+== duckpgq_build [baseline] loaded in 0.0s
+   baseline                     random_pairs pairs=128     sources=      repeat 1:    0.038s 62/214
+   baseline                     random_pairs pairs=2048    sources=      repeat 1:    0.052s 954/3333
+   baseline                     random_pairs pairs=16384   sources=      repeat 1:    0.144s 7506/26570
+   baseline                     random_pairs pairs=65536   sources=      repeat 1:    0.448s 29178/103926
+   baseline                     multi_source pairs=        sources=1     repeat 1:    0.026s 9158/36249
+   baseline                     multi_source pairs=        sources=1024  repeat 1:    0.088s 26510202/94224650
+== duckpgq_build [partitions_4096] loaded in 0.0s
+   partitions_4096              random_pairs pairs=128     sources=      repeat 1:    0.036s 62/214
+   partitions_4096              random_pairs pairs=2048    sources=      repeat 1:    0.056s 954/3333
+   partitions_4096              random_pairs pairs=16384   sources=      repeat 1:    0.168s 7506/26570
+   partitions_4096              random_pairs pairs=65536   sources=      repeat 1:    0.542s 29178/103926
+   partitions_4096              multi_source pairs=        sources=1     repeat 1:    0.025s 9158/36249
+   partitions_4096              multi_source pairs=        sources=1024  repeat 1:    0.083s 26510202/94224650
+== duckpgq_build [partitions_8192] loaded in 0.0s
+   partitions_8192              random_pairs pairs=128     sources=      repeat 1:    0.040s 62/214
+   partitions_8192              random_pairs pairs=2048    sources=      repeat 1:    0.056s 954/3333
+   partitions_8192              random_pairs pairs=16384   sources=      repeat 1:    0.145s 7506/26570
+   partitions_8192              random_pairs pairs=65536   sources=      repeat 1:    0.458s 29178/103926
+   partitions_8192              multi_source pairs=        sources=1     repeat 1:    0.024s 9158/36249
+   partitions_8192              multi_source pairs=        sources=1024  repeat 1:    0.089s 26510202/94224650
+== duckpgq_build [partitions_16384] loaded in 0.0s
+   partitions_16384             random_pairs pairs=128     sources=      repeat 1:    0.038s 62/214
+   partitions_16384             random_pairs pairs=2048    sources=      repeat 1:    0.052s 954/3333
+   partitions_16384             random_pairs pairs=16384   sources=      repeat 1:    0.145s 7506/26570
+   partitions_16384             random_pairs pairs=65536   sources=      repeat 1:    0.450s 29178/103926
+   partitions_16384             multi_source pairs=        sources=1     repeat 1:    0.025s 9158/36249
+   partitions_16384             multi_source pairs=        sources=1024  repeat 1:    0.084s 26510202/94224650
+== duckpgq_build [partitions_32768] loaded in 0.0s
+   partitions_32768             random_pairs pairs=128     sources=      repeat 1:    0.037s 62/214
+   partitions_32768             random_pairs pairs=2048    sources=      repeat 1:    0.052s 954/3333
+   partitions_32768             random_pairs pairs=16384   sources=      repeat 1:    0.145s 7506/26570
+   partitions_32768             random_pairs pairs=65536   sources=      repeat 1:    0.439s 29178/103926
+   partitions_32768             multi_source pairs=        sources=1     repeat 1:    0.025s 9158/36249
+   partitions_32768             multi_source pairs=        sources=1024  repeat 1:    0.080s 26510202/94224650
+== duckpgq_build [partitions_65535] loaded in 0.0s
+   partitions_65535             random_pairs pairs=128     sources=      repeat 1:    0.039s 62/214
+   partitions_65535             random_pairs pairs=2048    sources=      repeat 1:    0.052s 954/3333
+   partitions_65535             random_pairs pairs=16384   sources=      repeat 1:    0.139s 7506/26570
+   partitions_65535             random_pairs pairs=65536   sources=      repeat 1:    0.443s 29178/103926
+   partitions_65535             multi_source pairs=        sources=1     repeat 1:    0.026s 9158/36249
+   partitions_65535             multi_source pairs=        sources=1024  repeat 1:    0.078s 26510202/94224650
+== duckpgq_build [partitions_65535_nosub] loaded in 0.0s
+   partitions_65535_nosub       random_pairs pairs=128     sources=      repeat 1:    0.038s 62/214
+   partitions_65535_nosub       random_pairs pairs=2048    sources=      repeat 1:    0.051s 954/3333
+   partitions_65535_nosub       random_pairs pairs=16384   sources=      repeat 1:    0.149s 7506/26570
+   partitions_65535_nosub       random_pairs pairs=65536   sources=      repeat 1:    0.455s 29178/103926
+   partitions_65535_nosub       multi_source pairs=        sources=1     repeat 1:    0.024s 9158/36249
+   partitions_65535_nosub       multi_source pairs=        sources=1024  repeat 1:    0.084s 26510202/94224650
+== duckpgq_build [no_sub_range_tasks] loaded in 0.0s
+   no_sub_range_tasks           random_pairs pairs=128     sources=      repeat 1:    0.038s 62/214
+   no_sub_range_tasks           random_pairs pairs=2048    sources=      repeat 1:    0.050s 954/3333
+   no_sub_range_tasks           random_pairs pairs=16384   sources=      repeat 1:    0.144s 7506/26570
+   no_sub_range_tasks           random_pairs pairs=65536   sources=      repeat 1:    0.442s 29178/103926
+   no_sub_range_tasks           multi_source pairs=        sources=1     repeat 1:    0.026s 9158/36249
+   no_sub_range_tasks           multi_source pairs=        sources=1024  repeat 1:    0.087s 26510202/94224650
+== duckpgq_build [threads_rule_partitions] loaded in 0.0s
+   threads_rule_partitions      random_pairs pairs=128     sources=      repeat 1:    0.029s 62/214
+   threads_rule_partitions      random_pairs pairs=2048    sources=      repeat 1:    0.058s 954/3333
+   threads_rule_partitions      random_pairs pairs=16384   sources=      repeat 1:    0.224s 7506/26570
+   threads_rule_partitions      random_pairs pairs=65536   sources=      repeat 1:    0.769s 29178/103926
+   threads_rule_partitions      multi_source pairs=        sources=1     repeat 1:    0.023s 9158/36249
+   threads_rule_partitions      multi_source pairs=        sources=1024  repeat 1:    0.089s 26510202/94224650
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     random_pairs pairs=128     sources=      repeat 1:    0.010s 62/214
+   baseline                     random_pairs pairs=2048    sources=      repeat 1:    0.029s 954/3333
+   baseline                     random_pairs pairs=16384   sources=      repeat 1:    0.093s 7506/26570
+   baseline                     random_pairs pairs=65536   sources=      repeat 1:    0.269s 29178/103926
+   baseline                     multi_source pairs=        sources=1     repeat 1:    0.004s 9158/36249
+   baseline                     multi_source pairs=        sources=1024  repeat 1:    0.059s 26510202/94224650
+== duckpgq_index [partitions_4096] loaded in 0.3s (index pathfinding_benchmark_csr_pv4096)
+   partitions_4096              random_pairs pairs=128     sources=      repeat 1:    0.010s 62/214
+   partitions_4096              random_pairs pairs=2048    sources=      repeat 1:    0.031s 954/3333
+   partitions_4096              random_pairs pairs=16384   sources=      repeat 1:    0.099s 7506/26570
+   partitions_4096              random_pairs pairs=65536   sources=      repeat 1:    0.318s 29178/103926
+   partitions_4096              multi_source pairs=        sources=1     repeat 1:    0.003s 9158/36249
+   partitions_4096              multi_source pairs=        sources=1024  repeat 1:    0.055s 26510202/94224650
+== duckpgq_index [partitions_8192] loaded in 0.3s (index pathfinding_benchmark_csr_pv8192)
+   partitions_8192              random_pairs pairs=128     sources=      repeat 1:    0.009s 62/214
+   partitions_8192              random_pairs pairs=2048    sources=      repeat 1:    0.029s 954/3333
+   partitions_8192              random_pairs pairs=16384   sources=      repeat 1:    0.092s 7506/26570
+   partitions_8192              random_pairs pairs=65536   sources=      repeat 1:    0.278s 29178/103926
+   partitions_8192              multi_source pairs=        sources=1     repeat 1:    0.003s 9158/36249
+   partitions_8192              multi_source pairs=        sources=1024  repeat 1:    0.058s 26510202/94224650
+== duckpgq_index [partitions_16384] loaded in 0.3s (index pathfinding_benchmark_csr_pv16384)
+   partitions_16384             random_pairs pairs=128     sources=      repeat 1:    0.009s 62/214
+   partitions_16384             random_pairs pairs=2048    sources=      repeat 1:    0.030s 954/3333
+   partitions_16384             random_pairs pairs=16384   sources=      repeat 1:    0.096s 7506/26570
+   partitions_16384             random_pairs pairs=65536   sources=      repeat 1:    0.285s 29178/103926
+   partitions_16384             multi_source pairs=        sources=1     repeat 1:    0.003s 9158/36249
+   partitions_16384             multi_source pairs=        sources=1024  repeat 1:    0.058s 26510202/94224650
+== duckpgq_index [partitions_32768] loaded in 0.3s (index pathfinding_benchmark_csr_pv32768)
+   partitions_32768             random_pairs pairs=128     sources=      repeat 1:    0.008s 62/214
+   partitions_32768             random_pairs pairs=2048    sources=      repeat 1:    0.029s 954/3333
+   partitions_32768             random_pairs pairs=16384   sources=      repeat 1:    0.094s 7506/26570
+   partitions_32768             random_pairs pairs=65536   sources=      repeat 1:    0.284s 29178/103926
+   partitions_32768             multi_source pairs=        sources=1     repeat 1:    0.004s 9158/36249
+   partitions_32768             multi_source pairs=        sources=1024  repeat 1:    0.065s 26510202/94224650
+== duckpgq_index [partitions_65535] loaded in 0.3s (index pathfinding_benchmark_csr_pv65535)
+   partitions_65535             random_pairs pairs=128     sources=      repeat 1:    0.009s 62/214
+   partitions_65535             random_pairs pairs=2048    sources=      repeat 1:    0.029s 954/3333
+   partitions_65535             random_pairs pairs=16384   sources=      repeat 1:    0.094s 7506/26570
+   partitions_65535             random_pairs pairs=65536   sources=      repeat 1:    0.270s 29178/103926
+   partitions_65535             multi_source pairs=        sources=1     repeat 1:    0.003s 9158/36249
+   partitions_65535             multi_source pairs=        sources=1024  repeat 1:    0.063s 26510202/94224650
+== duckpgq_index [partitions_65535_nosub] loaded in 0.1s (index pathfinding_benchmark_csr_pv65535)
+   partitions_65535_nosub       random_pairs pairs=128     sources=      repeat 1:    0.010s 62/214
+   partitions_65535_nosub       random_pairs pairs=2048    sources=      repeat 1:    0.029s 954/3333
+   partitions_65535_nosub       random_pairs pairs=16384   sources=      repeat 1:    0.093s 7506/26570
+   partitions_65535_nosub       random_pairs pairs=65536   sources=      repeat 1:    0.267s 29178/103926
+   partitions_65535_nosub       multi_source pairs=        sources=1     repeat 1:    0.003s 9158/36249
+   partitions_65535_nosub       multi_source pairs=        sources=1024  repeat 1:    0.061s 26510202/94224650
+== duckpgq_index [no_sub_range_tasks] loaded in 0.1s (index pathfinding_benchmark_csr)
+   no_sub_range_tasks           random_pairs pairs=128     sources=      repeat 1:    0.010s 62/214
+   no_sub_range_tasks           random_pairs pairs=2048    sources=      repeat 1:    0.029s 954/3333
+   no_sub_range_tasks           random_pairs pairs=16384   sources=      repeat 1:    0.086s 7506/26570
+   no_sub_range_tasks           random_pairs pairs=65536   sources=      repeat 1:    0.286s 29178/103926
+   no_sub_range_tasks           multi_source pairs=        sources=1     repeat 1:    0.003s 9158/36249
+   no_sub_range_tasks           multi_source pairs=        sources=1024  repeat 1:    0.060s 26510202/94224650
+== duckpgq_index [threads_rule_partitions] loaded in 0.3s (index pathfinding_benchmark_csr_threads)
+   threads_rule_partitions      random_pairs pairs=128     sources=      repeat 1:    0.017s 62/214
+   threads_rule_partitions      random_pairs pairs=2048    sources=      repeat 1:    0.040s 954/3333
+   threads_rule_partitions      random_pairs pairs=16384   sources=      repeat 1:    0.125s 7506/26570
+   threads_rule_partitions      random_pairs pairs=65536   sources=      repeat 1:    0.432s 29178/103926
+   threads_rule_partitions      multi_source pairs=        sources=1     repeat 1:    0.004s 9158/36249
+   threads_rule_partitions      multi_source pairs=        sources=1024  repeat 1:    0.061s 26510202/94224650
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/microbench_sf10_threads32_1796348771757564805.csv
+All 6 points agree across configurations 

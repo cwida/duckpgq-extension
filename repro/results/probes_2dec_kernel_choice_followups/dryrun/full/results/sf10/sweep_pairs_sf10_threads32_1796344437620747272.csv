@@ -1,0 +1,23 @@
+system,scale_factor,shape,pairs,sources,repeat,status,query_s,reachable_count,total_len,threads,client_threads,timeout_s,benchmark_notes,repo_commit,peak_rss_mib
+duckpgq_build,10,random_pairs,1,,1,ok,0.023000,1,4,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,164.4
+duckpgq_build,10,random_pairs,16,,1,ok,0.032000,7,23,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,178.9
+duckpgq_build,10,random_pairs,128,,1,ok,0.042000,62,214,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,179.9
+duckpgq_build,10,random_pairs,1024,,1,ok,0.040000,472,1655,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,222.4
+duckpgq_build,10,random_pairs,2048,,1,ok,0.050000,954,3333,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,271.5
+duckpgq_build,10,random_pairs,16384,,1,ok,0.168000,7506,26570,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,605.0
+duckpgq_build,10,random_pairs,65536,,1,ok,0.427000,29178,103926,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,673.3
+duckpgq_build,10,multi_source,,1,1,ok,0.025000,9158,36249,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,171.9
+duckpgq_build,10,multi_source,,16,1,ok,0.038000,385149,1380649,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,186.9
+duckpgq_build,10,multi_source,,128,1,ok,0.048000,3328389,11948238,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,201.6
+duckpgq_build,10,multi_source,,1024,1,ok,0.083000,26510202,94224650,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,310.3
+duckpgq_index,10,random_pairs,1,,1,ok,0.002000,1,4,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,112.0
+duckpgq_index,10,random_pairs,16,,1,ok,0.005000,7,23,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,111.3
+duckpgq_index,10,random_pairs,128,,1,ok,0.009000,62,214,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,112.3
+duckpgq_index,10,random_pairs,1024,,1,ok,0.022000,472,1655,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,148.1
+duckpgq_index,10,random_pairs,2048,,1,ok,0.028000,954,3333,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,195.9
+duckpgq_index,10,random_pairs,16384,,1,ok,0.092000,7506,26570,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,516.4
+duckpgq_index,10,random_pairs,65536,,1,ok,0.276000,29178,103926,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,761.3
+duckpgq_index,10,multi_source,,1,1,ok,0.004000,9158,36249,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,111.3
+duckpgq_index,10,multi_source,,16,1,ok,0.015000,385149,1380649,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,113.0
+duckpgq_index,10,multi_source,,128,1,ok,0.027000,3328389,11948238,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,127.7
+duckpgq_index,10,multi_source,,1024,1,ok,0.064000,26510202,94224650,32,1,60.0,W27 sweep SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,244.4

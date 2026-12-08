@@ -1,0 +1,9 @@
+system,scale_factor,shape,pairs,sources,repeat,status,query_s,reachable_count,total_len,threads,client_threads,timeout_s,benchmark_notes,repo_commit,peak_rss_mib
+duckpgq_build,cit-Patents,multi_source,,1,1,ok,0.145000,2194,10440,32,1,60.0,W30 sweep cit-Patents repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,1242.9
+duckpgq_build,cit-Patents,multi_source,,16,1,ok,0.208000,50006,345586,32,1,60.0,W30 sweep cit-Patents repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,1485.8
+duckpgq_build,cit-Patents,multi_source,,128,1,ok,0.232000,338030,2340655,32,1,60.0,W30 sweep cit-Patents repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,1492.8
+duckpgq_build,cit-Patents,multi_source,,1024,1,ok,0.420000,2823316,19570377,32,1,60.0,W30 sweep cit-Patents repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,2543.2
+duckpgq_index,cit-Patents,multi_source,,1,1,ok,0.032000,2194,10440,32,1,60.0,W30 sweep cit-Patents repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,851.3
+duckpgq_index,cit-Patents,multi_source,,16,1,ok,0.064000,50006,345586,32,1,60.0,W30 sweep cit-Patents repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,854.3
+duckpgq_index,cit-Patents,multi_source,,128,1,ok,0.089000,338030,2340655,32,1,60.0,W30 sweep cit-Patents repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,855.4
+duckpgq_index,cit-Patents,multi_source,,1024,1,ok,0.305000,2823316,19570377,32,1,60.0,W30 sweep cit-Patents repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,1945.9

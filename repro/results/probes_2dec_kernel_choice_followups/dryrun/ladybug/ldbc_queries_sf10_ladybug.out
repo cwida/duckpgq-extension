@@ -1,0 +1,26 @@
+Ensuring sf10 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for sf10 in 0.09s
+== ladybug: loading sf10
+Ensuring sf10 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for sf10 in 0.10s
+Ensuring sf10 benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for sf10 in 0.09s
+   adding PersonCity, Company and WorkAt to the Kuzu snapshot
+   loaded in 0.8s
+   ladybug        ic13 params 10995116277761 1879          repeat 1:    0.015s 1/4
+   ladybug        ic13 params 30786325577731 10995116283168 repeat 1:    0.004s 1/4
+   ladybug        ic13 params 2199023255557 2199023264505  repeat 1:    0.003s 1/3
+   ladybug        ic13 params 21990232555527 8796093034704 repeat 1:    0.003s 1/4
+   ladybug        ic13 params 24189255811081 17592186060455 repeat 1:    0.002s 1/3
+   ladybug        bi19 params 1425 368                     repeat 1:   16.236s 10434/32150
+   ladybug        bi19 params 1423 645                     repeat 1:   14.032s 8052/24562
+   ladybug        bi19 params 1424 1379                    repeat 1:   12.979s 7571/23127
+   ladybug        bi19 params 1422 370                     repeat 1:   12.731s 7548/22833
+   ladybug        bi19 params 957 724                      repeat 1:    8.598s 5100/15863
+   ladybug        bi20 params 549 1879                     repeat 1:    1.940s 1263/5057
+   ladybug        bi20 params 542 10995116283168           repeat 1:    1.677s 1262/3872
+   ladybug        bi20 params 543 19791209335446           repeat 1:    1.601s 1232/3821
+   ladybug        bi20 params 547 24189255850107           repeat 1:    1.649s 1213/4514
+   ladybug        bi20 params 539 4398046553691            repeat 1:    1.861s 1216/3553
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/ldbc_queries_sf10_threads32_1796723627804325277.csv
+All 15 points agree across the systems that completed them

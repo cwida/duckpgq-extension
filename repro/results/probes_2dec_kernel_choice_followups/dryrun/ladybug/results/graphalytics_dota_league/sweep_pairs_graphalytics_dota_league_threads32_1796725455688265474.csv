@@ -1,0 +1,12 @@
+system,scale_factor,shape,pairs,sources,repeat,status,query_s,reachable_count,total_len,threads,client_threads,timeout_s,benchmark_notes,repo_commit,peak_rss_mib
+ladybug,dota-league,random_pairs,1,,1,ok,0.006424,1,2,32,1,60.0,sweep dota-league Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,dota-league,random_pairs,16,,1,ok,0.071897,16,32,32,1,60.0,sweep dota-league Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,dota-league,random_pairs,128,,1,ok,1.022361,128,269,32,1,60.0,sweep dota-league Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,dota-league,random_pairs,1024,,1,ok,7.138966,1024,2172,32,1,60.0,sweep dota-league Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,dota-league,random_pairs,2048,,1,ok,14.741466,2048,4384,32,1,60.0,sweep dota-league Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,dota-league,random_pairs,16384,,1,timed_out,60.001022,,,32,1,60.0,sweep dota-league Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,dota-league,random_pairs,65536,,1,timed_out_inferred,0.000000,,,32,1,60.0,sweep dota-league Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,dota-league,multi_source,,1,1,ok,0.128884,61170,127084,32,1,60.0,sweep dota-league Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,dota-league,multi_source,,16,1,ok,0.955800,978720,2077292,32,1,60.0,sweep dota-league Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,dota-league,multi_source,,128,1,ok,7.584127,7829760,16647259,32,1,60.0,sweep dota-league Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,dota-league,multi_source,,1024,1,ok,58.940560,62638080,133111939,32,1,60.0,sweep dota-league Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,

@@ -1,0 +1,26 @@
+graph             pairs   mean work  mean levels        edges    vertices          R   rule at 100%   chosen s   per source s    lanes s      T   faster
+datagen-7_7-zf     1024       51840          5.8     65582534    13180510     0.0293   per_source       0.1860       0.1720     1.4440   0.12   per source
+datagen-7_7-zf     4096       69036          6.2     65582534    13180510     0.0364   per_source       0.5030       0.4470     5.5480   0.08   per source
+datagen-7_7-zf    16384       58210          5.8     65582534    13180510     0.0327   per_source       1.7040       1.6040    16.7350   0.10   per source
+datagen-7_7-zf    65536       51366          5.8     65582534    13180510     0.0290   per_source       6.4130       6.1400    59.8740   0.10   per source
+dota-league        1024        1667          2.2    101740626       61172     0.0019   per_source       0.0100       0.0100     0.0485   0.21   per source
+dota-league        4096        1920          2.2    101740626       61172     0.0022   per_source       0.0300       0.0270     0.1640   0.16   per source
+dota-league       16384        1391          2.2    101740626       61172     0.0016   per_source       0.1030       0.0920     0.6160   0.15   per source
+graph500-22        1024        3864          3.3    128311470     2396659     0.0023   per_source       0.0190       0.0170     0.3905   0.04   per source
+graph500-22        4096        3499          3.2    128311470     2396659     0.0021   per_source       0.0480       0.0460     1.7105   0.03   per source
+graph500-22       16384        4335          3.3    128311470     2396659     0.0026   per_source       0.1740       0.1640     6.1080   0.03   per source
+graph500-22       65536        2970          3.3    128311470     2396659     0.0018   per_source       0.6890       0.5810    22.4590   0.03   per source
+kgs                1024         773          3.3     35783396      832249     0.0016   per_source       0.0120       0.0110     0.1405   0.08   per source
+kgs                4096        1272          3.4     35783396      832249     0.0026   per_source       0.0330       0.0290     0.3995   0.07   per source
+kgs               16384        1720          3.5     35783396      832249     0.0034   per_source       0.1110       0.0970     1.6420   0.06   per source
+kgs               65536        1550          3.7     35783396      832249     0.0030   per_source       0.4330       0.3850     6.2120   0.06   per source
+sf30               1024      836478          8.9      5524302      162141     4.2431   lane_waves       0.0480       0.0730     0.0340   2.15   lanes
+sf30               4096      902450          8.9      5524302      162141     4.5778   lane_waves       0.0920       0.2660     0.0760   3.50   lanes
+sf30              16384      668241          8.2      5524302      162141     3.6884   lane_waves       0.2190       1.0720     0.2090   5.13   lanes
+sf30              65536      921477          8.6      5524302      162141     4.8098   lane_waves       0.8160       4.1290     0.8030   5.14   lanes
+wiki-Talk          1024        1329          3.5      5021410     2394387     0.0130   per_source       0.0170       0.0160     0.1070   0.15   per source
+wiki-Talk          4096         741          3.6      5021410     2394387     0.0071   per_source       0.0500       0.0390     0.6515   0.06   per source
+wiki-Talk         16384         908          3.8      5021410     2394387     0.0084   per_source       0.1790       0.1560     1.9155   0.08   per source
+wiki-Talk         65536        1227          3.8      5021410     2394387     0.0110   per_source       0.7220       0.6180     5.4410   0.11   per source
+largest R where per source is faster: 0.0364 (datagen-7_7-zf, 4096 pairs); smallest R where the lanes are faster: 3.6884 (sf30, 16384 pairs)
+separable by one ratio

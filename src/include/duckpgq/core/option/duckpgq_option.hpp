@@ -42,6 +42,14 @@ bool GetPathFindingBidirectionalPair(ClientContext &context);
 int32_t GetPathFindingSparseFrontierDivisor(ClientContext &context);
 int32_t GetPathFindingFewSourcesLimit(ClientContext &context);
 int32_t GetPathFindingFewSourcesLimitPairs(ClientContext &context);
+bool GetPathFindingBothEndsLanes(ClientContext &context);
+bool GetPathFindingPairSearchDirectory(ClientContext &context);
+bool GetPathFindingPairsCostRule(ClientContext &context);
+int32_t GetPathFindingPairsCostSample(ClientContext &context);
+int32_t GetPathFindingPairsCostRatioPercent(ClientContext &context);
+bool GetPathFindingPairsTrial(ClientContext &context);
+int32_t GetPathFindingPairsTrialSample(ClientContext &context);
+int32_t GetPathFindingPairsTrialMarginPercent(ClientContext &context);
 int32_t GetPathFindingFewSourcesLimitLengths(ClientContext &context);
 int32_t GetPathFindingFewSourcesLimitReach(ClientContext &context);
 //! Level limit of the graph shape probe (GraphShapeProbe); 0 = no probe

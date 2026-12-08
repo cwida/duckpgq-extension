@@ -1,0 +1,3 @@
+system,scale_factor,measure,seconds,bytes,edges,bytes_per_edge,threads,benchmark_notes,repo_commit
+duckdb,10,database_file,,474230784,1839354,257.82,32,fixed costs SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4
+duckpgq_index,10,index_build_repeat1,0.142,26952284,1839354,14.65,32,fixed costs SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4

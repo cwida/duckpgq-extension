@@ -1,0 +1,3 @@
+system,scale_factor,measure,seconds,bytes,edges,bytes_per_edge,threads,benchmark_notes,repo_commit
+duckdb,datagen-8_4-fb,database_file,,12434812928,538958354,23.07,32,fixed costs datagen-8_4-fb repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4
+duckpgq_index,datagen-8_4-fb,index_build_repeat1,73.451,8129510976,538958354,15.08,32,fixed costs datagen-8_4-fb repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4

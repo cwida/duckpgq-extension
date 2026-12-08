@@ -1,0 +1,25 @@
+Ensuring graphalytics_kgs benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_kgs in 0.25s
+Ensuring graphalytics_kgs benchmark_pairs_4096 exists
+Prepared benchmark_pairs_4096 for graphalytics_kgs in 0.30s
+Ensuring graphalytics_kgs benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_kgs in 0.59s
+Ensuring graphalytics_kgs benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_kgs in 1.76s
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     random_pairs pairs=1024    sources=      repeat 1:    0.010s 993/3487
+   baseline                     random_pairs pairs=4096    sources=      repeat 1:    0.023s 4002/14113
+   baseline                     random_pairs pairs=16384   sources=      repeat 1:    0.075s 16006/57680
+   baseline                     random_pairs pairs=65536   sources=      repeat 1:    0.272s 63960/234311
+== duckpgq_index [no_pairs_cost_rule] loaded in 0.1s (index pathfinding_benchmark_csr)
+   no_pairs_cost_rule           random_pairs pairs=1024    sources=      repeat 1:    0.142s 993/3487
+   no_pairs_cost_rule           random_pairs pairs=4096    sources=      repeat 1:    0.397s 4002/14113
+   no_pairs_cost_rule           random_pairs pairs=16384   sources=      repeat 1:    1.605s 16006/57680
+   no_pairs_cost_rule           random_pairs pairs=65536   sources=      repeat 1:    5.816s 63960/234311
+== duckpgq_index [single_source_kernel] loaded in 0.1s (index pathfinding_benchmark_csr)
+   single_source_kernel         random_pairs pairs=1024    sources=      repeat 1:    0.010s 993/3487
+   single_source_kernel         random_pairs pairs=4096    sources=      repeat 1:    0.021s 4002/14113
+   single_source_kernel         random_pairs pairs=16384   sources=      repeat 1:    0.072s 16006/57680
+   single_source_kernel         random_pairs pairs=65536   sources=      repeat 1:    0.261s 63960/234311
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_kgs/microbench_graphalytics_kgs_threads32_1796320899324443219.csv
+All 4 points agree across configurations 

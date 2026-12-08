@@ -1743,3 +1743,103 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   on Oberbayern the rule's single-source searches remain 1.45 to 4.5 times faster than the lanes with the sparse
   check. The gap to Umbra's navigational index on a road network (about 30 to 50 times on pairs) is not a goal of
   this index. Every DuckPGQ number of the rc14 sweep predates these two changes.
+- 2 Dec (follow-ups of the kernel-choice audit, my-beans-jwcx; branch kernel-choice-followups, not merged; numbers
+  and method in repro/results/probes_2dec_kernel_choice_followups/README.txt; desk machine, not matrix results).
+  (1) BI19's loss against rc13 (0.93 -> 1.24 s at SF300) was the per-group hash containers of destinations and
+  found distances (a node per destination, 4.5 M for BI19 at SF300), not the order of the source groups: flat
+  arrays (7031545d). BI19 1.78 times faster at SF100 and 2.46 times at SF300 against dd619a45 (sum of five sets
+  5.46 s -> 2.21 s), k sources x 200 destinations 1.07 to 1.38 times faster from 256 sources on LDBC, the other
+  points within 6%, the same answers on 37 points and 30 parameter sets. The order by source id stays for every
+  shape (random pairs 65,536 at SF300: 5.55 s against 8.77 s in arrival order). (2) The harness ends a run with
+  exit status 3 on an error row and 4 on a disagreement (f5d6c193); `--expected-errors` names the known ones in
+  run_all.sh; microbench labels the points after an error `skipped_after_error`. (3) Exploration, off by default
+  (`pairs_trial`): a pairs query above 512 pairs times 64 of its searches per source, runs one wave of lanes under
+  that time as budget, and continues on the kernel that won. Random pairs 1024 to 65,536 on seven graphs: the
+  faster kernel chosen on all 35 points, the same answers; against the fixed rule 19 to 91 times faster on
+  graph500-24, 8 to 27 times on datagen-8_4-fb, 2.5 to 6.7 times on cit-Patents; 1.9 to 2.8 times slower on LDBC at
+  1024 to 2048 pairs (a fixed 20 to 220 ms: the sample and a wave running alone) and within 5% at 65,536; 1.43
+  times slower on Oberbayern at 1024 and 1.04 times at 65,536. A sample of 16 misjudges (half the threads idle).
+  Open: whether to enable it, and from which pair count.
+- 2 Dec, later (my-beans-1r1w): the two changes meant to precede switching the trial on. Kept: the trial wave
+  prepares its working set in pieces and can be abandoned there (graph500-24 at 1024 pairs 0.108 s against 0.168 s).
+  Rejected: a budget in thread time (with the wave judged by wall time the trial abandons the lanes on SF100 at
+  every count, 10.5 s against 1.94 s at 65,536 pairs; with the wave charged its thread time it is wrong on SF10 at
+  2048 and 4096 pairs, because a wave alone spends five times the thread time of a wave among 32). Wall time on
+  both sides and a sample of two full rounds (64) is right on all 35 points again; one round (32) misjudges
+  cit-Patents. In one session with the fixed rule the trial costs LDBC what it did: 1.8 to 2.6 times at 1024 pairs,
+  1.3 to 1.6 at 4096, 1.10 to 1.15 at 16,384, 1.03 to 1.06 at 65,536. The default stays false; the author decides.
+- 3 Dec (lanes searched from both ends, after the author's question whether the trial and the limits are fitted to
+  the evaluation graphs; README of probes_2dec_kernel_choice_followups, third part). Prototype behind
+  `both_ends_lanes` (default false): a wave is two lane waves, from the sources and from the destinations, a level
+  at a time on the smaller side. Same answers on 35 points. Against today's lanes 1.03 to 2.08 times faster on
+  graph500-24 and datagen-8_4-fb, 1.3 to 2.2 times slower on LDBC, 1.8 times on cit-Patents; against the per-source
+  kernel still 15 to 97 times slower on the dense graphs; up to twice the memory. Not the direction but the
+  level-synchronous wave is what costs: a wave runs every level in full, a per-source search stops at the first
+  shared vertex. The kernels follow different cost laws (waves x graph size against pairs x search size), so a
+  choice stays; it should rest on those two quantities. Not kept as a default; the code stays as an experiment.
+- 3 Dec, later (pairs cost rule; README of probes_2dec_kernel_choice_followups, fourth part). `pairs_cost_rule`
+  (default false): a pairs query above the pairs limit runs 32 of its groups per source, each search counting what
+  it read and its levels, and compares 256 x mean work with (edges + vertices) x min(mean levels, 256); no wave is
+  run to decide and no time is measured; the ratio between the two sides was fixed at 1 beforehand. Faster kernel
+  chosen on all 13 points of the seven known graphs and on all 23 points of six graphs nothing was set on
+  (wiki-Talk, kgs, dota-league, datagen-7_7-zf, graph500-22: per source, 5 to 39 times faster than the lanes; LDBC
+  SF30: lanes, 2.2 to 5.1 times faster). The two classes are a factor of five apart in the rule's quantity. Cost
+  where the lanes win: the sample, 1.4 to 1.6 times at 1024 to 2048 pairs on LDBC, 1.02 to 1.09 at 65,536. Lanes
+  are faster for pairs on LDBC only; the fixed rule is wrong on every other graph above 512 pairs. Open: default
+  on or not; sources with a few destinations (dota-league at 65,536 pairs falls to the lanes, 7 times slower).
+- 3 Dec, evening (author: the cost rule is the default for pairs, its trigger made firm; README of
+  probes_2dec_kernel_choice_followups, fifth part). `pairs_cost_rule` defaults to true. The shape is decided per
+  source group: a lengths query with pairs and with groups of several destinations is split, each kind by its own
+  rule (before, one group with two destinations sent the whole query to the lanes above 8 sources). On 13 graphs,
+  50 points: the pairs on the faster kernel on all 50, the same answers; up to 97 times faster than the fixed rule
+  where per source wins (graph500-24, 65,536 pairs: 1.58 s against 153.7 s), 1.2 to 2.1 times slower than the
+  lanes alone at 1024 pairs on LDBC (the sample), level from 16,384. dota-league at 65,536 pairs 0.52 s against
+  2.12 s. IC13, BI19, BI20 unchanged. A sample of 8 misjudges SF100 at 1024 pairs; 16 agrees with 32; 32 kept.
+  Consequence for the evaluation: every DuckPGQ pairs number of the rc14 sweep above 512 pairs on a non-LDBC
+  graph predates this (graph500-24, datagen-8_4-fb, cit-Patents ran on the lanes there). Open: the lengths limit
+  of 8 for groups with several destinations is still a fixed threshold.
+- 3 Dec, night (the next sweep; author: needed, without rerunning the other systems where their numbers exist, and
+  with the new graphs; README of probes_2dec_kernel_choice_followups, sixth part). `REUSE_BASELINES=1` now covers
+  the pair sweeps (DuckPGQ only on LDBC, the three Graphalytics graphs and the road network); new subset
+  `validation` (wiki-Talk, kgs, dota-league, datagen-7_7-zf, every system); `microbench_pairs_rule_*` on every graph;
+  the merged tables fail when systems disagree. 115 steps with reuse. Dry run of wiki-Talk with every system on the
+  desk: a timed-out Memgraph query whose thread still held the session broke the close (crash, then a hang); fixed
+  in the harness; third attempt passed. Preview only: Neo4j level with the index route on wiki-Talk pairs at 65,536.
+  Not tagged, not started; the rule is frozen as it stands (ratio 1, sample 32) before the validation graphs are
+  measured with the other systems.
+- 3 Dec, late (the per-source kernel's setup, and thread counts; README of probes_2dec_kernel_choice_followups,
+  seventh part). With the cost rule the per-source kernel runs the pairs on most graphs; on wiki-Talk only 22% of
+  its CPU time was the search, the rest zeroing two seen bitmaps per search, copying the lists of partitions per
+  search and per group, and the allocator. Now the bitmaps come from a pool and a search clears the bits it set,
+  and the graph sides are one object per query. 13 graphs, 50 points, same answers: cit-Patents 1.7 to 3.0 times
+  faster, wiki-Talk and the graph500 graphs 1.3 to 2.0 times, kgs, dota-league and datagen-7_7-zf 1.2 to 1.6
+  times, LDBC level, Oberbayern 2 to 7% slower below 65,536 pairs. graph500-24 at 65,536 pairs: 0.81 s (rc14 sweep
+  158.5 s). LDBC queries unchanged. Thread counts 4, 8, 16: the same choices as at 32 on 30 points, all on the
+  faster kernel; the sample costs 1.05 to 1.75 times on LDBC at 1024 pairs and at most 6% at 16,384.
+- 4 Dec (dry runs before the freeze; README of probes_2dec_kernel_choice_followups, eighth and ninth part). The
+  validation steps of kgs, dota-league and datagen-7_7-zf with every system, and the whole reuse step list at SF10
+  (56 steps besides them): all passed. Harness: FalkorDB and Neo4j keep a loaded graph (FalkorDB loads 21,000
+  edges per second and every step reloaded: 27, 75 and 56 minutes on the three graphs), and a Bolt close gets 30 s
+  (a third form of the cancelled-Memgraph-query problem blocked a step for half an hour). Sweep script: the nine
+  ablation steps of the lane kernel switch the cost rule off, because with it the pairs of graph500-24 run per
+  source and every variant measured 0.055 s. The merged tables of reused baselines and new DuckPGQ rows pass for
+  the pair sweeps; for the LDBC queries the check fails on the desk, correctly: desk and sweep machine have their
+  own LDBC data and parameter sets, so reuse is valid only on the machine the baselines ran on. Seen in the dry
+  runs, to be confirmed by the sweep: Neo4j is the one system near the index route on random pairs of the new
+  graphs and ahead on datagen-7_7-zf from 16,384 pairs (3.0 s against 4.3 s at 65,536).
+- 8 Dec (author: keep the pin of the lane ablations, look into datagen-7_7-zf, then merge; the next sweep is a full
+  one on the sweep machine of rc14; README of probes_2dec_kernel_choice_followups, tenth part). A per-source search
+  asked every partition for the row of each vertex it expands: 201 lookups for about five edges on datagen-7_7-zf,
+  69% of its CPU time. The index now has a directory of the partitions that hold edges of each vertex, per direction
+  (2 B per vertex and partition with a row, 4 B per vertex), built with every epoch (author: part of building the
+  index), in memory, the stored format unchanged. 13 graphs, 50 points, same answers: datagen-7_7-zf 1.7 to 2.4
+  times faster (65,536 pairs 4.42 s -> 1.87 s), OSM Oberbayern 2.0 times at every count (35.4 s -> 17.7 s),
+  cit-Patents and wiki-Talk 1.1 to 1.3 times below 65,536 pairs, the rest within 11%. Cost: index memory +4% (SF300)
+  to +30% (Oberbayern), build time +0.2 s of 10 s on datagen-7_7-zf. Suite 8798 assertions in 126 test cases.
+- 8 Dec, later (author: LadybugDB joins the sweep; README of probes_2dec_kernel_choice_followups, eleventh part).
+  The fork's package is `ladybug` now, 0.23.1 of 29 Nov 2026 (the 0.15.3 of the November probe was the last
+  `real-ladybug`). Subset `ladybug` of run_all.sh: every step that measures Kuzu, once more on the fork, under a
+  Python 3.11 virtualenv; 158 steps in the full matrix. Dry run at SF10 and on the eight other graphs: all 29 steps
+  passed. Preview (one repeat, 60 s): on random pairs faster than Kuzu 0.11.3 on the validation graphs (2 to 3.5
+  times on kgs and dota-league, 72 times on wiki-Talk at 128 pairs), 1.7 to 2.9 times slower on sources x all, and
+  87 to 900 times behind the index route at 1024 pairs.

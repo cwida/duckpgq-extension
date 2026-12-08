@@ -1,0 +1,11 @@
+   duckdb           database_file                     s       30420992 B    37.76 B/edge
+   duckpgq_index    index_build_repeat1         0.107 s       28231588 B    35.04 B/edge
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_osm_oberbayern in 0.14s
+Ensuring graphalytics_osm_oberbayern benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for graphalytics_osm_oberbayern in 0.13s
+Exporting graphalytics_osm_oberbayern tables for Kuzu
+Loading graphalytics_osm_oberbayern into Kuzu at /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/ladybug-0.23.1/graphalytics_osm_oberbayern.kuzu
+Loaded Kuzu database with 805743 edges in 0.7s
+   ladybug          load                        1.113 s       36143104 B    44.86 B/edge
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_osm_oberbayern/fixed_costs_graphalytics_osm_oberbayern_threads32_1796724510043911068.csv

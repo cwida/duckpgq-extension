@@ -6,13 +6,72 @@
 namespace duckdb {
 
 //! The partitions of one direction of the graph with the index snapshot's overlay (empty for a plain CSR)
+//! For every vertex, the partitions of one direction of the graph that hold edges of it. A search that expands a
+//! vertex by row lookup asks every partition for the vertex's row; the partitions are destination ranges of 65,536
+//! vertices, so a graph of 13 M vertices has 201 of them and a vertex with five edges costs 201 lookups
+//! (datagen-7_7-zf, 16,384 random pairs: 69% of the CPU time in ExpandVertex, 26% reading edges; 8 Dec). With the
+//! directory the search visits the partitions listed for the vertex. Two bytes per (vertex, partition) that has a
+//! row and four per vertex; built in one pass over the partitions' row lists, in parallel over vertex ranges. The
+//! index epoch owns one per direction and builds it with its partitions (BuildEpochDirectories).
+struct VertexPartitionDirectory {
+	//! offsets[v] .. offsets[v + 1]: the entries of vertex v in `partitions`, ascending
+	vector<uint32_t> offsets;
+	vector<uint16_t> partitions;
+	//! The partitions it was built over (an epoch made by a fold shares unchanged partitions with its predecessor)
+	vector<const LocalCSR *> built_for;
+
+	//! Rows of the partitions: what one pass to build the directory reads
+	static idx_t Rows(const std::vector<shared_ptr<LocalCSR>> &csrs);
+	//! Null when the partitions cannot be listed (streaming segments, more than 65,535 partitions, 2^32 rows)
+	static shared_ptr<VertexPartitionDirectory> Build(const std::vector<shared_ptr<LocalCSR>> &csrs, idx_t v_size,
+	                                                  idx_t threads);
+	bool BuiltFor(const std::vector<shared_ptr<LocalCSR>> &csrs) const;
+	idx_t Bytes() const {
+		return offsets.size() * sizeof(uint32_t) + partitions.size() * sizeof(uint16_t);
+	}
+};
+
 struct SearchGraphSide {
 	std::vector<shared_ptr<LocalCSR>> csrs;
 	std::vector<shared_ptr<LocalCSR>> delta_csrs;
 	std::vector<shared_ptr<vector<uint64_t>>> suppressed;
+	//! Null: a vertex is looked up in every partition
+	shared_ptr<VertexPartitionDirectory> directory;
+	//! The partitions that have a delta, for the lookups beside the directory (FillDeltaIndices)
+	vector<uint32_t> delta_indices;
+
+	void FillDeltaIndices() {
+		delta_indices.clear();
+		for (idx_t partition_idx = 0; partition_idx < delta_csrs.size(); partition_idx++) {
+			if (delta_csrs[partition_idx]) {
+				delta_indices.push_back(NumericCast<uint32_t>(partition_idx));
+			}
+		}
+	}
 
 	//! Whether a vertex's edges can be looked up in every partition (not on streaming segments)
 	bool HasRowLookup() const;
+};
+
+//! The seen bitmaps of one running search from both ends: one bit per vertex and side. A query of many pairs runs
+//! one search after another on each thread; with a pool the bitmaps pass from search to search, and a search clears
+//! the bits it set when it ends instead of every search allocating and zeroing two bitmaps over all vertices
+//! (wiki-Talk, 2.4 M vertices, 65,536 pairs of about a thousand edges read each: a quarter of the CPU time was that
+//! zeroing, and a third of the query's time the kernel's work for the fresh pages; 3 Dec).
+struct PairSearchScratch {
+	vector<atomic<uint64_t>> seen[2];
+};
+
+class PairSearchScratchPool {
+public:
+	//! Bitmaps of `words` words each, all zero
+	unique_ptr<PairSearchScratch> Acquire(idx_t words);
+	//! The bitmaps must be all zero again
+	void Release(unique_ptr<PairSearchScratch> scratch);
+
+private:
+	mutex lock;
+	vector<unique_ptr<PairSearchScratch>> free;
 };
 
 //! Shortest path between one source and one destination by a search from both ends (meet in the middle).
@@ -37,9 +96,14 @@ class BidirectionalPairSearch {
 public:
 	static constexpr uint64_t INVALID_EDGE = NumericLimits<uint64_t>::Maximum();
 
-	//! max_depth: longest path to report in edges (0 = unbounded); sparse_frontier_divisor: 0 always sweeps
-	BidirectionalPairSearch(SearchGraphSide forward, SearchGraphSide backward, idx_t v_size, bool track_parents,
-	                        idx_t max_depth, idx_t sparse_frontier_divisor);
+	//! max_depth: longest path to report in edges (0 = unbounded); sparse_frontier_divisor: 0 always sweeps.
+	//! The graph sides are shared by the searches of a query (a copy per search was a fifth of the CPU time on
+	//! wiki-Talk: two lists of partitions with their overlays, a reference count each). pool: null, the search owns
+	//! its bitmaps
+	BidirectionalPairSearch(shared_ptr<SearchGraphSide> forward, shared_ptr<SearchGraphSide> backward, idx_t v_size,
+	                        bool track_parents, idx_t max_depth, idx_t sparse_frontier_divisor,
+	                        shared_ptr<PairSearchScratchPool> pool = nullptr);
+	~BidirectionalPairSearch();
 
 	//! Serial; false when the search is over at once (same vertex, or a vertex outside the graph)
 	bool Start(int64_t source, int64_t target, idx_t worker_count);
@@ -66,6 +130,11 @@ public:
 	idx_t Sweeps() const {
 		return sweeps;
 	}
+	//! What the search read: edges relaxed, row lookups (one per partition for every vertex expanded) and rows
+	//! tested by a sweep. A count, so it does not depend on the threads or on what else the machine runs
+	idx_t Work() const {
+		return work.load(std::memory_order_relaxed);
+	}
 
 private:
 	//! A vertex with the vertex and the packed edge it was discovered through
@@ -76,9 +145,12 @@ private:
 	};
 
 	struct Side {
-		SearchGraphSide graph;
-		//! One bit per vertex
-		vector<atomic<uint64_t>> seen;
+		const SearchGraphSide *graph = nullptr;
+		//! One bit per vertex: the search's own bitmap, or the pool's
+		atomic<uint64_t> *seen = nullptr;
+		vector<atomic<uint64_t>> own_seen;
+		//! With a pool: every vertex whose bit this side set, for the clearing at the end
+		vector<uint32_t> touched;
 		vector<uint32_t> frontier;
 		vector<vector<uint32_t>> next_lists;
 		//! Paths: the discoveries of each worker
@@ -131,7 +203,13 @@ private:
 	//! Row id of an edge from -> to of `graph`; false when there is none with a row id
 	static bool FindEdgeRowId(const SearchGraphSide &graph, uint32_t from, uint32_t to, row_t &row);
 
+	//! Clears the bits this search set in the pool's bitmaps and hands them back
+	void ReleaseScratch();
+
 	Side sides[2];
+	shared_ptr<SearchGraphSide> graphs[2];
+	shared_ptr<PairSearchScratchPool> pool;
+	unique_ptr<PairSearchScratch> scratch;
 	idx_t v_size;
 	bool track_parents;
 	idx_t max_depth;
@@ -156,6 +234,7 @@ private:
 	uint32_t target_vertex = NO_VERTEX;
 	int64_t length = -1;
 	idx_t discovered = 0;
+	atomic<idx_t> work {0};
 };
 
 } // namespace duckdb

@@ -1,0 +1,1 @@
+SF10: dropped 1 CSR indexes (pathfinding_benchmark_csr), created pathfinding_benchmark_csr WITH (reverse = true) in 0.3 s; file 533 MiB -> 533 MiB; stored state in a new read-only process: epochs=1;delta=0;tombstones=0

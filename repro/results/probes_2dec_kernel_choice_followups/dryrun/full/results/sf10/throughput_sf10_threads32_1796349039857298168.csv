@@ -1,0 +1,13 @@
+route,clients,queries,duration_s,queries_per_s,median_ms,p99_ms,mean_ms,errors,scale_factor,threads,pairs,benchmark_notes,repo_commit,events_file,peak_rss_mib
+index,1,12079,20.0,603.95,1.389,2.870,1.642,0,10,32,1024,W35 throughput SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,index_clients1.csv,137.1
+index,2,24012,20.0,1200.60,1.406,2.901,1.652,0,10,32,1024,W35 throughput SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,index_clients2.csv,149.4
+index,4,45395,20.0,2269.75,1.518,3.195,1.748,0,10,32,1024,W35 throughput SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,index_clients4.csv,166.7
+index,8,76838,20.0,3841.90,1.780,4.357,2.067,0,10,32,1024,W35 throughput SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,index_clients8.csv,188.6
+index,16,123276,20.0,6163.80,2.065,6.972,2.580,0,10,32,1024,W35 throughput SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,index_clients16.csv,207.7
+index,32,182190,20.0,9109.50,2.771,11.965,3.490,0,10,32,1024,W35 throughput SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,index_clients32.csv,264.8
+build,1,1085,20.0,54.25,18.328,21.156,18.402,0,10,32,1024,W35 throughput SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,build_clients1.csv,524.5
+build,2,2127,20.0,106.35,18.691,21.925,18.775,0,10,32,1024,W35 throughput SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,build_clients2.csv,619.6
+build,4,3397,20.0,169.85,23.365,31.047,23.522,0,10,32,1024,W35 throughput SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,build_clients4.csv,746.6
+build,8,3798,20.0,189.90,41.442,65.984,42.090,0,10,32,1024,W35 throughput SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,build_clients8.csv,1000.7
+build,16,3804,20.0,190.20,82.248,143.706,84.227,0,10,32,1024,W35 throughput SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,build_clients16.csv,1303.9
+build,32,3696,20.0,184.80,173.386,308.547,173.577,0,10,32,1024,W35 throughput SF10 repro 78a549cc dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,78a549cc7044f093c22d12ed7639435cdb095df4,build_clients32.csv,1960.5
