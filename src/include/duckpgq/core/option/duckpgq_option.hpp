@@ -43,6 +43,7 @@ int32_t GetPathFindingSparseFrontierDivisor(ClientContext &context);
 int32_t GetPathFindingFewSourcesLimit(ClientContext &context);
 int32_t GetPathFindingFewSourcesLimitPairs(ClientContext &context);
 bool GetPathFindingBothEndsLanes(ClientContext &context);
+bool GetPathFindingPairSearchDirectory(ClientContext &context);
 bool GetPathFindingPairsCostRule(ClientContext &context);
 int32_t GetPathFindingPairsCostSample(ClientContext &context);
 int32_t GetPathFindingPairsCostRatioPercent(ClientContext &context);

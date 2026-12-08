@@ -92,8 +92,9 @@ SET duckpgq_csr_index_merge_fold = false;
 statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
 
+# 66 MiB since 8 Dec (64 before): the epoch carries the directory of its partitions by vertex
 statement ok
-SET memory_limit = '64MiB';
+SET memory_limit = '66MiB';
 
 statement ok
 INSERT INTO knows VALUES (1, 2);
