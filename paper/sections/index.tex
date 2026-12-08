@@ -1,48 +1,34 @@
 \section{An MVCC-Consistent CSR Index}
 \label{sec:index}
 
-% Restructured 3 Nov 2026 around when the index pays off and its life cycle (build, change, read, fold, store),
-% against the code at 9dfa2f98 and the vocabulary of paper/STYLE.md. Facts as audited on 3 Nov; numbers marked.
+Rebuilding the CSR for every query comes with a cost, one that becomes especially expensive with frequent short queries on large graphs. 
+Therefore, we can also create a CSR index that can be persisted and does not require a rebuild between queries. 
+It is created on the edge table in \duckdb: \texttt{CREATE INDEX <index name> on <edge table> USING CSR (src, dst)}. 
+The index behaves like any other \duckdb index, following inserts and deletes, flushed to disk during checkpoints and recoverable with the WAL. 
+A transaction traverses the index in place, without checking the underlying edge table's row versions.
+Given \duckdb promises a snapshot isolation model, every transaction must see, over the index, exactly the edges the underlying table would show it. 
 
-A CSR index keeps the partitioned CSR of Section~\ref{sec:csr} between queries. It is created on the edge table
-with \texttt{CREATE INDEX knows\_csr ON knows USING CSR (src, dst)}, and from then on it is an index like any other
-in \duckdb: it follows every insert and delete of the edge table, is written at checkpoints and recovered from the
-write-ahead log, and is used whenever a path pattern matches a table that has one. Without it every query rebuilds the CSR, 22\,ms at SF10 and 263\,ms at SF300 (Section~\ref{sec:eval-index});
-the index builds it once.
-Unlike an index that returns row ids for the table to check, a
-transaction traverses the CSR index in place, without consulting the table's row versions. The index must therefore
-show a transaction the same graph that \duckdb's snapshot isolation would show it on the table. Section~\ref{sec:index-interface}
-describes what \duckdb's index interface offers for this and what it withholds. Sections~\ref{sec:index-structure}
-to~\ref{sec:index-storage} follow the index through its life, from the build and the changes that follow it, through
-reading and folding, to checkpoint and recovery. Section~\ref{sec:index-correctness} states what that view rests on and how we test it, and Section~\ref{sec:index-when} weighs the index's benefit against its costs.
-
-\subsection{What the interface gives, and what it withholds}
+\subsection{\duckdb's index interface}
 \label{sec:index-interface}
 
-\duckdb's index interface, which the \texttt{vss} and \texttt{spatial} extensions also
-use~\cite{duckdb_vss,duckdb_spatial}, provides five calls: (1) \emph{bulk build}, a parallel sink over the key columns
-and row ids of the table that produces the initial index; (2) \emph{append}, which \duckdb makes during a commit for
-the rows the transaction inserted, one call per vector of up to 2048 rows, with their keys and row ids; (3)
-\emph{delete}, made the same way for the rows the transaction deleted; (4) \emph{serialize}, which writes the index's
-bytes into \duckdb's block manager at a checkpoint and into the write-ahead log; and (5) \emph{lookup}, with which the
-planner finds the index by table and index name. \duckdb commits one transaction at a time, so the appends and deletes
-of different commits never interleave, and each call holds the index's lock.
+The index interface in \duckdb, also used by the \texttt{vss} and \texttt{spatial} extensions~\cite{duckdb_vss,duckdb_spatial}, provide the following calls: 
+(1) \emph{Bulk build}: a parallel sink over the key columns and row ids of the table. 
+(2) \emph{Append and Delete}: made during a commit for the rows inserted or deleted by the transaction. One call per vector of up to 2048 tuples, with keys and row ids. 
+(3) \emph{Serialize}: writes the index into \duckdb's block manager during a checkpoint and into the WAL. 
+(4) \emph{Lookup}: The planner finds the index by table and index name.
+\duckdb commits one transaction at a time, so calls of different commits cannot interleave.
 
-Three things the interface does not provide shape the design. It tells the index which rows changed but not
-which transaction changed them. The calls carry row ids and keys, never a transaction or commit identifier, and the
-index cannot record with an edge who is allowed to see it. The interface is built for indexes that return row ids and
-leave the visibility check to the table scan, which filters each probe through the row's versions, and a traversal
-over ten million edges cannot afford that check per edge. Nor can the index decide visibility later. The check
-\duckdb offers, \texttt{CanFetch(transaction, row)}, answers only for a live transaction, because \duckdb
-garbage-collects a row version once no active transaction can observe it. And the index learns about one table, the
-edge table. It never sees the vertex table's row ids and identifies vertices by their key, the value a path pattern
-compares, and edges by their row id in the edge table. Row ids are stable while the index exists, because
-\duckdb compacts a table's row ids only at a checkpoint and only when the table has no index other than an ART.
-
-Graph stores that own their transactions, LiveGraph and Teseo among them~\cite{zhu2020livegraph,deleo2021teseo}, keep
-a version with every edge. In \duckdb this is currently not possible, because the interface never gives the index a
-transaction id to store. The versions stay in the table, and the index asks \duckdb about them once per group of
-changes.
+A number of problems with the index interface shaped our design. 
+The first being that calls do not provide a \texttt{transaction id}, only the rows that are changed.
+The second that visibility cannot be decided later. 
+A \texttt{CanFetch(transaction, row)} only works for a live transaction, but not once the transaction has finished. 
+This is due to \duckdb discarding the row version once no active transaction can observe it.  
+The interface expects an index to return row ids and leaves visibility to the table scan. 
+However, with graph traversals on potentially millions of edges, we cannot afford this check during lookup.
+Finally, indexes are bound to a single table, in our case the edge table. 
+It therefore identifies vertices by their key and edges by their row id in the edge table. 
+On edge tables with a CSR index the row ids remain stable. 
+\duckdb compacts row ids only on tables that have no index other than an ART.
 
 \subsection{Building and changing the index}
 \label{sec:index-structure}
@@ -50,36 +36,47 @@ changes.
 \begin{figure}[t]
   \centering
   \input{figures/index_timeline}
-  \caption{The index over time. Epoch 0 is the partitioned CSR of the edges that the transaction creating the index
+  \caption{(a) The index over time. Epoch 0 is the partitioned CSR of the edges that the transaction creating the index
   could see; it is never modified. Every later commit appends its change groups $g_1, g_2, \dots$ to the log, one
   group per append or delete call, inserts in blue and deletes in red. At $b_f$ a fold builds epoch 1 from the table
   (Section~\ref{sec:index-fold}). Each tick on the axis is a commit. The transactions below the axis show which epoch and which
-  groups a transaction reads (Section~\ref{sec:index-read}).}
+  groups a transaction reads (Section~\ref{sec:index-read}). (b) What an epoch contains, and the two kinds of entry in the change log.}
   \label{fig:index-timeline}
 \end{figure}
 
-\texttt{CREATE INDEX} runs the bulk build and produces the first \emph{epoch} (Figure~\ref{fig:index-timeline}): the
-partitioned CSR of Section~\ref{sec:csr} over every edge that the creating transaction can see, the \emph{dictionary}
-that maps vertex keys to the dense ids the CSR uses, and the row id of every edge, stored next to the edge's position.
-\rev{The index accepts two plain key columns of an integer type that fits a signed 64-bit integer, and
-\texttt{CREATE INDEX} rejects keys of any other type, such as strings.}
-A path found over the index names its edges by row id and its vertices by key, as a path found on the build
-route does (Section~\ref{sec:results}), and can be joined back to both tables.
-Created \texttt{WITH (reverse = true)}, the epoch also holds the reverse partitions, and an index on an undirected edge
-table holds each edge in both directions.
+\texttt{CREATE INDEX} runs the bulk build and produces the first \emph{epoch}~(\autoref{fig:index-timeline}). 
+An epoch holds the partitioned CSR described in~\autoref{sec:csr}, consistent with the edge table as seen by the creating transaction. 
+Furthermore, an epoch also holds a dictionary to map the vertex keys to dense ids used by the CSR. 
+When the keys are already sorted without gaps, we only store the id of the key minus the smallest key. 
+If the key range is compact (up to 16 times the number of edges), a bitmap is used with one bit per key in the range and a bit test is used during lookups.  
+Otherwise we create a sorted array of the keys, finding the key using binary search. 
+The epoch 
 
-An epoch is never modified. A CSR is packed and sorted, so inserting an edge would move every edge behind it, and
-rebuilding the CSR at every commit would make each commit pay for the whole graph. Changes therefore go into a
-\emph{change log}, which a commit only appends to; the work of applying them falls on the transactions that read the
-index (Section~\ref{sec:index-read}). Each \texttt{Append} call adds one entry per inserted row, with its keys and
-its row id, and the entries of one call form a \emph{change group}; a commit that inserts more than one vector of rows
-makes several calls and several groups. Each \texttt{Delete} call forms a group as well, and because \duckdb
-executes an update of an indexed column as a delete and an insert, an update of a key column makes a delete group and
-an insert group. A deleted row that
-is in the log gets a \emph{stamp}, the number of the deleting group, on its entry. A deleted row that the epoch
-contains cannot be marked in the epoch; it gets a \emph{tombstone}, an entry that names the row and carries its
-keys. The log records nothing about which transaction or commit made a change; which entries a transaction may see is
-decided when it reads the index.
+
+
+
+% \texttt{CREATE INDEX} runs the bulk build and produces the first \emph{epoch} (Figure~\ref{fig:index-timeline}): the
+% partitioned CSR of Section~\ref{sec:csr} over every edge that the creating transaction can see, the \emph{dictionary}
+% that maps vertex keys to the dense ids the CSR uses, and the row id of every edge, stored next to the edge's position.
+% \rev{The index accepts two plain key columns of an integer type that fits a signed 64-bit integer, and
+% \texttt{CREATE INDEX} rejects keys of any other type, such as strings.}
+% A path found over the index names its edges by row id and its vertices by key, as a path found on the build
+% route does (Section~\ref{sec:results}), and can be joined back to both tables.
+% Created \texttt{WITH (reverse = true)}, the epoch also holds the reverse partitions, and an index on an undirected edge
+% table holds each edge in both directions.
+%
+% An epoch is never modified. A CSR is packed and sorted, so inserting an edge would move every edge behind it, and
+% rebuilding the CSR at every commit would make each commit pay for the whole graph. Changes therefore go into a
+% \emph{change log}, which a commit only appends to; the work of applying them falls on the transactions that read the
+% index (Section~\ref{sec:index-read}). Each \texttt{Append} call adds one entry per inserted row, with its keys and
+% its row id, and the entries of one call form a \emph{change group}; a commit that inserts more than one vector of rows
+% makes several calls and several groups. Each \texttt{Delete} call forms a group as well, and because \duckdb
+% executes an update of an indexed column as a delete and an insert, an update of a key column makes a delete group and
+% an insert group. A deleted row that
+% is in the log gets a \emph{stamp}, the number of the deleting group, on its entry. A deleted row that the epoch
+% contains cannot be marked in the epoch; it gets a \emph{tombstone}, an entry that names the row and carries its
+% keys. The log records nothing about which transaction or commit made a change; which entries a transaction may see is
+% decided when it reads the index.
 
 \subsection{Reading the index}
 \label{sec:index-read}

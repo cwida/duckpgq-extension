@@ -147,7 +147,7 @@ The worker that wins sets the distance, adds the vertex to the next frontier and
 A search with only a single destination runs from both ends when the reverse direction of the graph is available in the index or the graph is undirected.
 The forward side follows edges from the source, while the backward side follows the reverse edges from the destination. 
 Each level expands the side with the smaller, cheaper frontier.
-The search ends as soon as one side reaches a vertex seen by the other, making the shortest distance equal to $\text{forward depth} + \text{backward depth} + 1$. 
+The search ends as soon as one side reaches a vertex seen by the other, making the shortest distance equal to $\text{forward depth} + \text{backward depth}$. 
 If one side's frontier becomes empty, there is no path. 
 With an average of $b$ edges per vertex and a destination at distance $d$, a search from one end reaches about $b^d$ vertices, while two searches that meet in the middle reach about $2b^{d/2}$.
 The bidirectional search keeps only one bit per vertex for each side, which records whether that side has seen the vertex, where the search from one end keeps 13 bytes per vertex.
