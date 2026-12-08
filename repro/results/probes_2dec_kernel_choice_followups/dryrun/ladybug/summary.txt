@@ -1,0 +1,77 @@
+== sf10 (Kuzu and DuckPGQ from the rc14 sweep)
+  random_pairs         1      128     1024    16384    65536
+    ladybug          0.010    0.743    6.260      >60      >60
+    kuzu             0.006    0.659    5.473   87.799  350.442
+    duckpgq_index    0.002    0.015    0.021    0.124    0.325
+  multi_source         1       16      128     1024
+    ladybug          0.008    0.113    0.907    7.185
+    kuzu             0.005    0.066    0.541    4.278
+    duckpgq_index    0.003    0.009    0.026    0.064
+== cit-Patents (Kuzu and DuckPGQ from the rc14 sweep)
+  multi_source         1       16      128     1024
+    ladybug          0.015    0.071    0.424    3.555
+    kuzu             0.009    0.069    0.385    3.287
+    duckpgq_index    0.032    0.116    0.196    0.445
+== graph500-24 (Kuzu and DuckPGQ from the rc14 sweep)
+  random_pairs         1      128     1024    16384    65536
+    ladybug          0.010   26.265      >60      >60      >60
+    kuzu             0.401   71.038  573.407      >60      >60
+    duckpgq_index    0.003    0.799    3.168   40.917  158.500
+  multi_source         1       16      128     1024
+    ladybug          0.776   15.275      >60      >60
+    kuzu             0.370    8.957   67.539  544.208
+    duckpgq_index    0.364    5.476    2.755    9.690
+== datagen-8_4-fb (Kuzu and DuckPGQ from the rc14 sweep)
+  random_pairs         1      128     1024    16384    65536
+    ladybug          0.011   17.481      >60      >60      >60
+    kuzu             0.105   20.406  163.550      >60      >60
+    duckpgq_index    0.003    0.347    1.046   15.825   60.534
+  multi_source         1       16      128     1024
+    ladybug          0.514    8.069      >60      >60
+    kuzu             0.211    3.308   26.491  211.519
+    duckpgq_index    0.191    2.151    1.246    4.556
+== osm-oberbayern (Kuzu and DuckPGQ from the rc14 sweep)
+  random_pairs         1      128     1024    16384    65536
+    ladybug          0.677      >60      >60      >60      >60
+    kuzu             0.562   65.835  509.554      >60      >60
+    duckpgq_index    0.017    0.099    0.504    8.558   37.541
+  multi_source         1       16      128     1024
+    ladybug          0.150    3.210   26.230      >60
+    kuzu             0.216    3.263   27.207  208.382
+    duckpgq_index    0.074    0.160    0.583    4.116
+== wiki-Talk (Kuzu and DuckPGQ from the desk dry run)
+  random_pairs         1      128     1024    16384    65536
+    ladybug          0.006    0.157    1.476   26.623      >60
+    kuzu             0.035   11.321      >60      >60      >60
+    duckpgq_index    0.002    0.006    0.017    0.137    0.663
+  multi_source         1       16      128     1024
+    ladybug          0.152    2.669   18.646      >60
+    kuzu             0.048    0.991    6.497   51.716
+    duckpgq_index    0.054    0.160    0.487    1.634
+== kgs (Kuzu and DuckPGQ from the desk dry run)
+  random_pairs         1      128     1024    16384    65536
+    ladybug          0.006    2.635   14.660      >60      >60
+    kuzu             0.092    6.780   50.422      >60      >60
+    duckpgq_index    0.002    0.005    0.010    0.072    0.270
+  multi_source         1       16      128     1024
+    ladybug          0.106    1.691   14.246      >60
+    kuzu             0.034    0.567    5.392   43.421
+    duckpgq_index    0.037    0.112    0.242    0.755
+== dota-league (Kuzu and DuckPGQ from the desk dry run)
+  random_pairs         1      128     1024    16384    65536
+    ladybug          0.006    1.022    7.139      >60      >60
+    kuzu             0.054    2.235   18.002      >60      >60
+    duckpgq_index    0.002    0.004    0.008    0.067    0.395
+  multi_source         1       16      128     1024
+    ladybug          0.129    0.956    7.584   58.941
+    kuzu             0.070    0.524    4.150   31.508
+    duckpgq_index    0.017    0.032    0.051    0.119
+== datagen-7_7-zf (Kuzu and DuckPGQ from the desk dry run)
+  random_pairs         1      128     1024    16384    65536
+    ladybug          0.015   10.340      >60      >60      >60
+    kuzu             2.250      >60      >60      >60      >60
+    duckpgq_index    0.006    0.044    0.121    1.136    4.349
+  multi_source         1       16      128     1024
+    ladybug          0.708   10.377      >60      >60
+    kuzu             0.284    4.136   33.777      >60
+    duckpgq_index    0.297    1.118    2.950   10.551

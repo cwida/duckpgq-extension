@@ -1,0 +1,25 @@
+Ensuring sf10 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for sf10 in 0.09s
+== ladybug: loading sf10
+Ensuring sf10 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for sf10 in 0.09s
+Ensuring sf10 benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for sf10 in 0.09s
+   loaded in 0.6s
+   ladybug@32     ic13 params 10995116277761 1879          repeat 1:    0.017s 1/4
+   ladybug@32     ic13 params 30786325577731 10995116283168 repeat 1:    0.005s 1/4
+   ladybug@32     ic13 params 2199023255557 2199023264505  repeat 1:    0.003s 1/3
+   ladybug@32     ic13 params 21990232555527 8796093034704 repeat 1:    0.003s 1/4
+   ladybug@32     ic13 params 24189255811081 17592186060455 repeat 1:    0.002s 1/3
+   ladybug@32     bi19 params 1425 368                     repeat 1:   11.955s 10434/32150
+   ladybug@32     bi19 params 1423 645                     repeat 1:   10.389s 8052/24562
+   ladybug@32     bi19 params 1424 1379                    repeat 1:    9.643s 7571/23127
+   ladybug@32     bi19 params 1422 370                     repeat 1:    9.391s 7548/22833
+   ladybug@32     bi19 params 957 724                      repeat 1:    6.482s 5100/15863
+   ladybug@32     bi20 params 549 1879                     repeat 1:    0.089s 1263/5057
+   ladybug@32     bi20 params 542 10995116283168           repeat 1:    0.083s 1262/3872
+   ladybug@32     bi20 params 543 19791209335446           repeat 1:    0.080s 1232/3821
+   ladybug@32     bi20 params 547 24189255850107           repeat 1:    0.182s 1213/4514
+   ladybug@32     bi20 params 539 4398046553691            repeat 1:    0.087s 1216/3553
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/ldbc_queries_sf10_threads32_1796723777474254187.csv
+All 15 points agree across the systems that completed them

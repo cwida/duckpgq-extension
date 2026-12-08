@@ -1,0 +1,11 @@
+   duckdb           database_file                     s      632565760 B    17.68 B/edge
+   duckpgq_index    index_build_repeat1         2.948 s      501948408 B    14.03 B/edge
+Ensuring graphalytics_kgs benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_kgs in 0.23s
+Ensuring graphalytics_kgs benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for graphalytics_kgs in 0.22s
+Exporting graphalytics_kgs tables for Kuzu
+Loading graphalytics_kgs into Kuzu at /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/ladybug-0.23.1/graphalytics_kgs.kuzu
+Loaded Kuzu database with 35783396 edges in 4.5s
+   ladybug          load                        5.355 s      550834176 B    15.39 B/edge
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_kgs/fixed_costs_graphalytics_kgs_threads32_1796725086732902093.csv

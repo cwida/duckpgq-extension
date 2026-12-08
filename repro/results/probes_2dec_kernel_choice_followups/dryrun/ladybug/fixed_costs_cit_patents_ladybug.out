@@ -1,0 +1,11 @@
+   duckdb           database_file                     s      458240000 B    27.74 B/edge
+   duckpgq_index    index_build_repeat1         1.778 s      507884194 B    30.75 B/edge
+Ensuring graphalytics_cit_Patents benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_cit_Patents in 0.28s
+Ensuring graphalytics_cit_Patents benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for graphalytics_cit_Patents in 0.33s
+Exporting graphalytics_cit_Patents tables for Kuzu
+Loading graphalytics_cit_Patents into Kuzu at /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/ladybug-0.23.1/graphalytics_cit_Patents.kuzu
+Loaded Kuzu database with 16518947 edges in 2.4s
+   ladybug          load                        3.248 s      393195520 B    23.80 B/edge
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_cit_Patents/fixed_costs_graphalytics_cit_Patents_threads32_1796723826727511200.csv

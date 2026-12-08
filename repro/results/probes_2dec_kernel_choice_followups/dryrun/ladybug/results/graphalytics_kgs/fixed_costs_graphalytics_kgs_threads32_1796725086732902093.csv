@@ -1,0 +1,4 @@
+system,scale_factor,measure,seconds,bytes,edges,bytes_per_edge,threads,benchmark_notes,repo_commit
+duckdb,kgs,database_file,,632565760,35783396,17.68,32,fixed costs kgs Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295
+duckpgq_index,kgs,index_build_repeat1,2.948,501948408,35783396,14.03,32,fixed costs kgs Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295
+ladybug,kgs,load,5.355,550834176,35783396,15.39,32,fixed costs kgs Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295

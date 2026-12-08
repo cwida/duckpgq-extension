@@ -1,0 +1,12 @@
+system,scale_factor,shape,pairs,sources,repeat,status,query_s,reachable_count,total_len,threads,client_threads,timeout_s,benchmark_notes,repo_commit,peak_rss_mib
+ladybug@32,wiki-Talk,random_pairs,1,,1,ok,0.005617,0,0,32,32,60.0,wiki-Talk client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,wiki-Talk,random_pairs,16,,1,ok,0.016012,14,51,32,32,60.0,wiki-Talk client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,wiki-Talk,random_pairs,128,,1,ok,0.024557,125,434,32,32,60.0,wiki-Talk client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,wiki-Talk,random_pairs,1024,,1,ok,0.969934,1017,3541,32,32,60.0,wiki-Talk client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,wiki-Talk,random_pairs,2048,,1,ok,1.681851,2036,7014,32,32,60.0,wiki-Talk client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,wiki-Talk,random_pairs,16384,,1,ok,4.918496,16164,59057,32,32,60.0,wiki-Talk client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,wiki-Talk,random_pairs,65536,,1,ok,8.943248,62847,244030,32,32,60.0,wiki-Talk client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,wiki-Talk,multi_source,,1,1,ok,0.160303,2354316,9305490,32,32,60.0,wiki-Talk client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,wiki-Talk,multi_source,,16,1,ok,1.124340,37669057,153339613,32,32,60.0,wiki-Talk client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,wiki-Talk,multi_source,,128,1,ok,6.377867,275455013,1117462799,32,32,60.0,wiki-Talk client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug@32,wiki-Talk,multi_source,,1024,1,ok,43.337214,2144782306,8595209256,32,32,60.0,wiki-Talk client threads 32 Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,

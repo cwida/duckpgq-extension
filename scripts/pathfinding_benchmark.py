@@ -316,22 +316,41 @@ def run_duckdb_timed_script(sql, timeout_s):
     return timed_outputs[-1][0], timers
 
 
-#: DUCKPGQ_KUZU_FLAVOR=ladybug runs the Kuzu system on LadybugDB, the community fork of Kuzu (Python package
-#: real-ladybug, same API), under its own database files and the system label "ladybug"; default: Kuzu itself
+#: DUCKPGQ_KUZU_FLAVOR=ladybug runs the Kuzu system on LadybugDB, the community fork of Kuzu (same Python API), under
+#: its own database files and the system label "ladybug"; default: Kuzu itself. The fork's package is `ladybug`
+#: (0.23.1 on 29 Nov 2026, Python 3.11 and later); until 0.15.3 (1 Apr 2026) it was published as `real-ladybug`,
+#: which is still accepted when the newer package is absent.
 KUZU_FLAVOR = os.environ.get("DUCKPGQ_KUZU_FLAVOR", "kuzu")
 if KUZU_FLAVOR not in ("kuzu", "ladybug"):
     raise SystemExit(f"DUCKPGQ_KUZU_FLAVOR must be kuzu or ladybug, not {KUZU_FLAVOR}")
 
 
 def require_kuzu():
-    module = "real_ladybug" if KUZU_FLAVOR == "ladybug" else "kuzu"
+    modules = ("ladybug", "real_ladybug") if KUZU_FLAVOR == "ladybug" else ("kuzu",)
+    for module in modules:
+        try:
+            return importlib.import_module(module)
+        except ImportError:
+            continue
+    raise SystemExit(
+        f"The {modules[0]} Python package is required for --system kuzu with DUCKPGQ_KUZU_FLAVOR={KUZU_FLAVOR}. "
+        f"Install it with `python3 -m pip install {modules[0]}`.")
+
+
+def kuzu_store_name():
+    """Directory name of the flavor's database files. A Ladybug store is tied to the version that wrote it (0.15
+    and 0.23 do not read each other's files), so its directory carries the version; the stores of 0.15.3, the
+    version of the first probe, stay under "ladybug"."""
+    if KUZU_FLAVOR != "ladybug":
+        return KUZU_FLAVOR
     try:
-        return importlib.import_module(module)
-    except ImportError as exc:
-        raise SystemExit(
-            f"The {module} Python package is required for --system kuzu with DUCKPGQ_KUZU_FLAVOR={KUZU_FLAVOR}. "
-            f"Install it with `python3 -m pip install {'real-ladybug' if module == 'real_ladybug' else 'kuzu'}`."
-        ) from exc
+        version = str(getattr(require_kuzu(), "__version__", ""))
+    except SystemExit:
+        return KUZU_FLAVOR  # a process that never touches the system
+    return "ladybug" if version.startswith("0.15") or not version else f"ladybug-{version}"
+
+
+KUZU_STORE = kuzu_store_name()
 
 
 def require_docker():
@@ -528,7 +547,7 @@ def graphalytics_db_path(dataset):
 
 
 def graphalytics_kuzu_db_path(dataset):
-    return DATA_ROOT / "systems" / KUZU_FLAVOR / "graphalytics" / f"{graphalytics_name(dataset)}.kuzu"
+    return DATA_ROOT / "systems" / KUZU_STORE / "graphalytics" / f"{graphalytics_name(dataset)}.kuzu"
 
 
 def graphalytics_kuzu_metadata_path(dataset):
@@ -4144,7 +4163,7 @@ def read_result_files_plain(files):
 # Kuzu: the same update workload (snapshot, pairs, committed batches, query stream) on Kuzu.
 # ---------------------------------------------------------------------------------------------------------------------
 
-KUZU_ROOT = DATA_ROOT / KUZU_FLAVOR  # kuzu/ or ladybug/: the two store formats are not interchangeable
+KUZU_ROOT = DATA_ROOT / KUZU_STORE  # kuzu/, ladybug/ or ladybug-<version>/: the store formats are not interchangeable
 KUZU_MAX_DEPTH = 30  # Kuzu's default cap on the upper bound of a recursive pattern; LDBC knows paths are far shorter
 KUZU_GRAPHALYTICS_MAX_DEPTH = 1000  # lifted with CALL var_length_extend_max_depth on every connection (see kuzu_connect)
 
@@ -4246,7 +4265,7 @@ def run_update_kuzu(args):
     self_pairs = int(probe[0])
     source_key = probe[1]
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
-    work_db = WORK_ROOT / f"{sf_name(args.scale_factor)}_update_kuzu.kuzu"
+    work_db = WORK_ROOT / f"{sf_name(args.scale_factor)}_update_{KUZU_STORE}.kuzu"
     for stale in (work_db, Path(str(work_db) + ".wal")):
         if stale.exists():
             stale.unlink()
@@ -4281,7 +4300,7 @@ def run_update_kuzu(args):
                 reachable, total = (result.get_next() if result.has_next() else (0, None))
             elapsed = time.perf_counter() - t0
             rows.append({
-                "config": "kuzu", "step": step, "query_s": f"{elapsed:.6f}", "update_s": "",
+                "config": KUZU_FLAVOR, "step": step, "query_s": f"{elapsed:.6f}", "update_s": "",
                 "batch_inserts": batch_rows[step - 1]["ins"] if step else "", "batch_deletes": batch_rows[step - 1]["del"] if step else "",
                 "edges": batch_rows[step - 1]["edges"] if step else "", "pair_count": args.pairs,
                 "reachable_count": int(reachable or 0) + self_pairs, "total_len": int(total or 0),
@@ -4324,7 +4343,8 @@ def run_update_kuzu(args):
         r.update(metadata)
     results_dir = DATA_ROOT / "results" / sf_name(args.scale_factor)
     results_dir.mkdir(parents=True, exist_ok=True)
-    path = results_dir / (f"update_kuzu_{args.query_pattern}_pairs{args.pairs}_threads{args.threads}"
+    # update_kuzu_* or update_ladybug_*: the flavors' files must not pass for one another's
+    path = results_dir / (f"update_{KUZU_FLAVOR}_{args.query_pattern}_pairs{args.pairs}_threads{args.threads}"
                           f"_batch{args.batch_size}x{args.batches}_{time.time_ns()}.csv")
     with path.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()))

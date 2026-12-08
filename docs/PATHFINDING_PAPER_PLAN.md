@@ -1836,3 +1836,10 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   times faster (65,536 pairs 4.42 s -> 1.87 s), OSM Oberbayern 2.0 times at every count (35.4 s -> 17.7 s),
   cit-Patents and wiki-Talk 1.1 to 1.3 times below 65,536 pairs, the rest within 11%. Cost: index memory +4% (SF300)
   to +30% (Oberbayern), build time +0.2 s of 10 s on datagen-7_7-zf. Suite 8798 assertions in 126 test cases.
+- 8 Dec, later (author: LadybugDB joins the sweep; README of probes_2dec_kernel_choice_followups, eleventh part).
+  The fork's package is `ladybug` now, 0.23.1 of 29 Nov 2026 (the 0.15.3 of the November probe was the last
+  `real-ladybug`). Subset `ladybug` of run_all.sh: every step that measures Kuzu, once more on the fork, under a
+  Python 3.11 virtualenv; 158 steps in the full matrix. Dry run at SF10 and on the eight other graphs: all 29 steps
+  passed. Preview (one repeat, 60 s): on random pairs faster than Kuzu 0.11.3 on the validation graphs (2 to 3.5
+  times on kgs and dota-league, 72 times on wiki-Talk at 128 pairs), 1.7 to 2.9 times slower on sources x all, and
+  87 to 900 times behind the index route at 1024 pairs.

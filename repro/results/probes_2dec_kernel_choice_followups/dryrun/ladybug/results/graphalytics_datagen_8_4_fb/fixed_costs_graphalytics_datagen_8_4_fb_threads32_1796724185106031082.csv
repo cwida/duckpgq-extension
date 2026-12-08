@@ -1,0 +1,4 @@
+system,scale_factor,measure,seconds,bytes,edges,bytes_per_edge,threads,benchmark_notes,repo_commit
+duckdb,datagen-8_4-fb,database_file,,12434812928,538958354,23.07,32,fixed costs datagen-8_4-fb Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295
+duckpgq_index,datagen-8_4-fb,index_build_repeat1,72.739,8511683900,538958354,15.79,32,fixed costs datagen-8_4-fb Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295
+ladybug,datagen-8_4-fb,load,75.650,8775028736,538958354,16.28,32,fixed costs datagen-8_4-fb Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295

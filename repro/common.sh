@@ -43,6 +43,12 @@ LOG_DIR="${REPRO_DIR}/logs"
 mkdir -p "${LOG_DIR}"
 
 HARNESS="python3 ${REPO_ROOT}/scripts/pathfinding_benchmark.py"
+# LadybugDB, the community fork of Kuzu (8 Dec): the same harness with DUCKPGQ_KUZU_FLAVOR=ladybug, where the system
+# "kuzu" runs on the ladybug package (0.23.1) under database files of its own and writes rows labelled "ladybug".
+# The package needs Python 3.11 or later and the other clients run on 3.9, so these steps run under a Python 3.11
+# virtualenv that setup.sh creates (LADYBUG_VENV)
+: "${LADYBUG_VENV:=${HOME}/sweep/ladybug-venv311-v023}"
+LADYBUG_HARNESS="env DUCKPGQ_KUZU_FLAVOR=ladybug ${LADYBUG_VENV}/bin/python ${REPO_ROOT}/scripts/pathfinding_benchmark.py"
 PLOT="python3 ${REPO_ROOT}/scripts/plot_sweep_results.py"
 
 # step NAME CMD...: run CMD unless logs/NAME.done exists; log to logs/NAME.out

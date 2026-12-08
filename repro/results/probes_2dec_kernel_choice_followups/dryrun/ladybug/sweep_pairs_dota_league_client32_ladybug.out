@@ -1,0 +1,34 @@
+Ensuring graphalytics_dota_league benchmark_pairs_1 exists
+Prepared benchmark_pairs_1 for graphalytics_dota_league in 0.21s
+Ensuring graphalytics_dota_league benchmark_pairs_16 exists
+Prepared benchmark_pairs_16 for graphalytics_dota_league in 0.20s
+Ensuring graphalytics_dota_league benchmark_pairs_128 exists
+Prepared benchmark_pairs_128 for graphalytics_dota_league in 0.20s
+Ensuring graphalytics_dota_league benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_dota_league in 0.21s
+Ensuring graphalytics_dota_league benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for graphalytics_dota_league in 0.22s
+Ensuring graphalytics_dota_league benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_dota_league in 0.30s
+Ensuring graphalytics_dota_league benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_dota_league in 0.96s
+== Graphalytics dota-league: 61170 vertices, 101740626 edges, 61170 vertices with an outgoing edge (100.0%), 61170 with an incoming edge (100.0%); sources are sampled from the former, destinations from the latter
+== ladybug: loading graphalytics_dota_league
+Ensuring graphalytics_dota_league benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_dota_league in 0.20s
+Ensuring graphalytics_dota_league benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for graphalytics_dota_league in 0.21s
+   loaded in 0.5s, 101740626 edges
+   ladybug@32     random_pairs pairs=1       sources=      repeat 1:    0.007s 1/2 (100.0% of the pairs reachable)
+   ladybug@32     random_pairs pairs=16      sources=      repeat 1:    0.573s 16/32 (100.0% of the pairs reachable)
+   ladybug@32     random_pairs pairs=128     sources=      repeat 1:    2.001s 128/269 (100.0% of the pairs reachable)
+   ladybug@32     random_pairs pairs=1024    sources=      repeat 1:    6.791s 1024/2172 (100.0% of the pairs reachable)
+   ladybug@32     random_pairs pairs=2048    sources=      repeat 1:   11.317s 2048/4384 (100.0% of the pairs reachable)
+   ladybug@32     random_pairs pairs=16384   sources=      repeat 1:   59.872s 16384/34991 (100.0% of the pairs reachable)
+   ladybug@32     random_pairs pairs=65536   sources=      repeat 1:   60.976s timed_out
+   ladybug@32     multi_source pairs=        sources=1     repeat 1:    0.130s 61170/127084 (100.0% of the vertices reached per source)
+   ladybug@32     multi_source pairs=        sources=16    repeat 1:    0.625s 978720/2077292 (100.0% of the vertices reached per source)
+   ladybug@32     multi_source pairs=        sources=128   repeat 1:    4.326s 7829760/16647259 (100.0% of the vertices reached per source)
+   ladybug@32     multi_source pairs=        sources=1024  repeat 1:   33.632s 62638080/133111939 (100.0% of the vertices reached per source)
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_dota_league/sweep_pairs_graphalytics_dota_league_threads32_1796725609979847784.csv
+All 10 points agree across the systems that completed them

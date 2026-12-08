@@ -7,7 +7,7 @@ machine. The scripts wrap `scripts/pathfinding_benchmark.py` (the harness) and `
 ```
 ./setup.sh      # toolchain check, Python clients, DuckPGQ build, LDBC generator build, baseline containers
 ./prepare.sh    # LDBC SNB data at SF10, SF100, SF300, the DuckDB databases, the three Graphalytics graphs and the road network (see below for its edge list)
-./run_all.sh    # the full matrix (resumable; ~3.5 days on the paper machine), or: fixed | sweep | graphalytics | road | validation | ldbc | client | native | microbench | updates
+./run_all.sh    # the full matrix (resumable; ~3.5 days on the paper machine), or: fixed | sweep | graphalytics | road | validation | ladybug | ldbc | client | native | microbench | updates
 ./collect.sh    # paper/figures/*.pdf, paper/tables/*.tex, and the results archive in repro/results
 ```
 
@@ -19,6 +19,11 @@ the baselines' earlier rows stand; `sweep-pairs-table` and `ldbc-queries-table` 
 a point then disagree on the answer. The `validation` subset is four Graphalytics graphs that no rule, limit or
 constant of the operator was set on (wiki-Talk, kgs, dota-league, datagen-7_7-zf; `VALIDATION_DATASETS`); they
 entered the matrix on 3 Dec, after the kernel choice for pairs was fixed, and always run every system.
+
+The `ladybug` subset repeats every step that measures Kuzu on LadybugDB (step names end in `_ladybug`, rows are
+labelled `ladybug`, with client threads `ladybug@32`): the harness runs with `DUCKPGQ_KUZU_FLAVOR=ladybug` under the
+virtualenv's Python, because the package needs Python 3.11 and the other clients run on 3.9. Its database files are
+kept per version (`data/ldbc-pathfinding/ladybug-0.23.1/`).
 
 A step fails, and `run_all.sh` stops at it, when a measured row ends in an error (exit status 3 of
 `sweep-pairs`, `microbench` and `ldbc-queries`) or when two systems or configurations give different answers
@@ -46,6 +51,7 @@ graph in memory, so 64 GiB is the practical minimum for the baselines at SF300.
 | DuckPGQ | this commit, branch `pathfindingoperator-forward-port` | git; DuckDB as a submodule |
 | LDBC SNB generator | `Dtenwolde/ldbc-data-gen` @ `1add85f` | `GENERATOR_COMMIT` in `common.sh` |
 | Kuzu | 0.11.3 (embedded) | `requirements.txt` |
+| LadybugDB | 0.23.1 (embedded; the community fork of Kuzu, package `ladybug`) | `requirements-ladybug.txt`, in a Python 3.11 virtualenv (`LADYBUG_VENV`) that `setup.sh` creates |
 | Memgraph | 3.14.0 | `MEMGRAPH_IMAGE` in `common.sh` |
 | FalkorDB | 4.2.2 (image `falkordb/falkordb:latest` of 19 Oct 2026) | `FALKORDB_IMAGE`; pin by digest for a frozen rerun |
 | Neo4j | 5.26.32 Enterprise, Graph Data Science 2.13.14 | `NEO4J_IMAGE`; GDS via `NEO4J_PLUGINS` |

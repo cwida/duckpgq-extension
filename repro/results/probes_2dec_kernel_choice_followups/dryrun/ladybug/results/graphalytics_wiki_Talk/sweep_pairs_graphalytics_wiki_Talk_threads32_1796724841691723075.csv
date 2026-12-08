@@ -1,0 +1,12 @@
+system,scale_factor,shape,pairs,sources,repeat,status,query_s,reachable_count,total_len,threads,client_threads,timeout_s,benchmark_notes,repo_commit,peak_rss_mib
+ladybug,wiki-Talk,random_pairs,1,,1,ok,0.005594,0,0,32,1,60.0,sweep wiki-Talk Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,wiki-Talk,random_pairs,16,,1,ok,0.027700,14,51,32,1,60.0,sweep wiki-Talk Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,wiki-Talk,random_pairs,128,,1,ok,0.157172,125,434,32,1,60.0,sweep wiki-Talk Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,wiki-Talk,random_pairs,1024,,1,ok,1.476043,1017,3541,32,1,60.0,sweep wiki-Talk Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,wiki-Talk,random_pairs,2048,,1,ok,3.775935,2036,7014,32,1,60.0,sweep wiki-Talk Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,wiki-Talk,random_pairs,16384,,1,ok,26.623336,16164,59057,32,1,60.0,sweep wiki-Talk Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,wiki-Talk,random_pairs,65536,,1,timed_out,60.000847,,,32,1,60.0,sweep wiki-Talk Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,wiki-Talk,multi_source,,1,1,ok,0.152007,2354316,9305490,32,1,60.0,sweep wiki-Talk Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,wiki-Talk,multi_source,,16,1,ok,2.669233,37669057,153339613,32,1,60.0,sweep wiki-Talk Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,wiki-Talk,multi_source,,128,1,ok,18.646185,275455013,1117462799,32,1,60.0,sweep wiki-Talk Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,wiki-Talk,multi_source,,1024,1,timed_out,60.039875,,,32,1,60.0,sweep wiki-Talk Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,

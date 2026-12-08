@@ -1,0 +1,8 @@
+Ensuring sf10 benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for sf10 in 0.09s
+Ensuring sf10 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for sf10 in 0.09s
+Ensuring sf10 benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for sf10 in 0.09s
+== kuzu: query mean 0.0219s (min 0.0126, max 0.0371), update mean 0.4071s, wall 81.5s, final reachable 439 total 1607
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/sf10/update_ladybug_sssp_pairs1024_threads32_batch2000x190_1796726359127785289.csv

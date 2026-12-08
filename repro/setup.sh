@@ -13,6 +13,12 @@ docker info >/dev/null 2>&1 || { echo "docker daemon not reachable (sudo systemc
 echo "== python clients (versions used for the paper)"
 python3 -m pip install --user --quiet -r "${REPRO_DIR}/requirements.txt"
 
+echo "== LadybugDB client (Python 3.11 virtualenv ${LADYBUG_VENV})"
+command -v python3.11 >/dev/null || { echo "missing: python3.11 (dnf install python3.11), needed by the ladybug steps"; exit 1; }
+[ -x "${LADYBUG_VENV}/bin/python" ] || python3.11 -m venv "${LADYBUG_VENV}"
+"${LADYBUG_VENV}/bin/python" -m pip install --quiet -r "${REPRO_DIR}/requirements-ladybug.txt"
+"${LADYBUG_VENV}/bin/python" -c "import ladybug; print('ladybug', ladybug.__version__)"
+
 echo "== DuckPGQ (this checkout, submodules pinned by the repository)"
 cd "${REPO_ROOT}"
 git submodule update --init --recursive

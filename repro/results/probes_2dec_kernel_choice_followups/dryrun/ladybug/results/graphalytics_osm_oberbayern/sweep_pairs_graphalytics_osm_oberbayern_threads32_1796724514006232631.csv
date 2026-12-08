@@ -1,0 +1,12 @@
+system,scale_factor,shape,pairs,sources,repeat,status,query_s,reachable_count,total_len,threads,client_threads,timeout_s,benchmark_notes,repo_commit,peak_rss_mib
+ladybug,osm-oberbayern,random_pairs,1,,1,ok,0.676788,1,301,32,1,60.0,sweep osm-oberbayern Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,osm-oberbayern,random_pairs,16,,1,ok,7.732001,16,4050,32,1,60.0,sweep osm-oberbayern Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,osm-oberbayern,random_pairs,128,,1,timed_out,60.003399,,,32,1,60.0,sweep osm-oberbayern Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,osm-oberbayern,random_pairs,1024,,1,timed_out_inferred,0.000000,,,32,1,60.0,sweep osm-oberbayern Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,osm-oberbayern,random_pairs,2048,,1,timed_out_inferred,0.000000,,,32,1,60.0,sweep osm-oberbayern Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,osm-oberbayern,random_pairs,16384,,1,timed_out_inferred,0.000000,,,32,1,60.0,sweep osm-oberbayern Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,osm-oberbayern,random_pairs,65536,,1,timed_out_inferred,0.000000,,,32,1,60.0,sweep osm-oberbayern Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,osm-oberbayern,multi_source,,1,1,ok,0.150283,445894,114806812,32,1,60.0,sweep osm-oberbayern Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,osm-oberbayern,multi_source,,16,1,ok,3.210125,6688436,2148746619,32,1,60.0,sweep osm-oberbayern Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,osm-oberbayern,multi_source,,128,1,ok,26.230258,56182688,18427099045,32,1,60.0,sweep osm-oberbayern Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,osm-oberbayern,multi_source,,1024,1,timed_out,60.001287,,,32,1,60.0,sweep osm-oberbayern Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,

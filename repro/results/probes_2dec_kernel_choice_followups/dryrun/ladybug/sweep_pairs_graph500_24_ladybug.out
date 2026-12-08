@@ -1,0 +1,34 @@
+Ensuring graphalytics_graph500_24 benchmark_pairs_1 exists
+Prepared benchmark_pairs_1 for graphalytics_graph500_24 in 1.73s
+Ensuring graphalytics_graph500_24 benchmark_pairs_16 exists
+Prepared benchmark_pairs_16 for graphalytics_graph500_24 in 1.74s
+Ensuring graphalytics_graph500_24 benchmark_pairs_128 exists
+Prepared benchmark_pairs_128 for graphalytics_graph500_24 in 1.78s
+Ensuring graphalytics_graph500_24 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_graph500_24 in 1.98s
+Ensuring graphalytics_graph500_24 benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for graphalytics_graph500_24 in 2.28s
+Ensuring graphalytics_graph500_24 benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_graph500_24 in 5.72s
+Ensuring graphalytics_graph500_24 benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_graph500_24 in 17.52s
+== Graphalytics graph500-24: 8870942 vertices, 520759040 edges, 8870942 vertices with an outgoing edge (100.0%), 8870942 with an incoming edge (100.0%); sources are sampled from the former, destinations from the latter
+== ladybug: loading graphalytics_graph500_24
+Ensuring graphalytics_graph500_24 benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_graph500_24 in 1.97s
+Ensuring graphalytics_graph500_24 benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for graphalytics_graph500_24 in 2.03s
+   loaded in 4.1s, 520759040 edges
+   ladybug        random_pairs pairs=1       sources=      repeat 1:    0.010s 1/3 (100.0% of the pairs reachable)
+   ladybug        random_pairs pairs=16      sources=      repeat 1:    1.748s 16/55 (100.0% of the pairs reachable)
+   ladybug        random_pairs pairs=128     sources=      repeat 1:   26.265s 128/438 (100.0% of the pairs reachable)
+   ladybug        random_pairs pairs=1024    sources=      repeat 1:   60.143s timed_out
+   ladybug        random_pairs pairs=2048    sources=      repeat 1:    0.000s timed_out_inferred
+   ladybug        random_pairs pairs=16384   sources=      repeat 1:    0.000s timed_out_inferred
+   ladybug        random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   ladybug        multi_source pairs=        sources=1     repeat 1:    0.776s 8865133/30391967 (99.9% of the vertices reached per source)
+   ladybug        multi_source pairs=        sources=16    repeat 1:   15.275s 141842128/486112198 (99.9% of the vertices reached per source)
+   ladybug        multi_source pairs=        sources=128   repeat 1:   60.236s timed_out
+   ladybug        multi_source pairs=        sources=1024  repeat 1:    0.000s timed_out_inferred
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_graph500_24/sweep_pairs_graphalytics_graph500_24_threads32_1796724015462572310.csv
+All 5 points agree across the systems that completed them

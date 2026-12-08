@@ -1,0 +1,5 @@
+system,scale_factor,shape,pairs,sources,repeat,status,query_s,reachable_count,total_len,threads,client_threads,timeout_s,benchmark_notes,repo_commit,peak_rss_mib
+ladybug,cit-Patents,multi_source,,1,1,ok,0.015265,2194,10440,32,1,60.0,W30 sweep cit-Patents Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,cit-Patents,multi_source,,16,1,ok,0.070653,50006,345586,32,1,60.0,W30 sweep cit-Patents Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,cit-Patents,multi_source,,128,1,ok,0.423732,338030,2340655,32,1,60.0,W30 sweep cit-Patents Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,
+ladybug,cit-Patents,multi_source,,1024,1,ok,3.554981,2823316,19570377,32,1,60.0,W30 sweep cit-Patents Ladybug repro 53bb6ede dev-dsk-dwolde-1b-648f0152.eu-west-1.amazon.com,53bb6ede001715be1c816020bbae9e8b82dfa295,

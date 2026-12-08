@@ -449,6 +449,28 @@ What it costs (fixed-costs on the desk, one repeat; before = the same graph with
 A process that loads a stored index builds the directory in the load (not measured apart from the build).
 Suite: 8798 assertions in 126 test cases.
 
+Eleventh part (8 Dec): LadybugDB in the sweep
+---------------------------------------------
+Author, 8 Dec: add LadybugDB to the sweep; and: is there not a newer version? There is. The fork publishes as
+`ladybug` since the releases after 0.15.3 (`real-ladybug`, 1 Apr 2026): 0.23.1 on 29 Nov 2026, Python 3.11 and later,
+the same Python API. The harness takes `ladybug` first and `real_ladybug` otherwise, and keeps the stores per version.
+repro/run_all.sh: subset ladybug, 37 steps at the three scale factors (29 at SF10): fixed costs, the sweep, the
+32-client pass, the LDBC queries and the update workloads, wherever Kuzu is measured; run under the Python 3.11
+virtualenv of setup.sh (requirements-ladybug.txt). The full matrix has 158 steps.
+
+Dry run (tools/dry_run_ladybug.sh; SF10, one repeat, 60 s timeout, the desk; dryrun/ladybug/, summary.txt): all 29
+steps passed, no error rows, every point agrees. Not a measurement. Seen in it, against Kuzu 0.11.3 (the desk dry
+runs for the validation graphs, the rc14 sweep for SF10):
+  random pairs      faster than Kuzu on the validation graphs: kgs 2.6 and 3.4 times at 128 and 1024 pairs,
+                    dota-league 2.2 and 2.5 times, wiki-Talk 72 times at 128 pairs (0.16 s against 11.3 s) and 1.5 s
+                    at 1024 where Kuzu exceeds 60 s; a single pair 6 to 15 ms on every graph (Kuzu 35 ms to 2.3 s);
+                    SF10 1.1 times slower
+  sources x all     1.7 to 2.9 times slower than Kuzu on SF10, wiki-Talk, kgs, dota-league; level on cit-Patents
+                    and OSM Oberbayern
+  against the index route   2 to 5 times slower on a single pair; 87 times at 1024 pairs on wiki-Talk, about 900 on
+                    dota-league; over 60 s from 16,384 pairs on every graph but wiki-Talk
+The probe of 0.15.3 in November had it 1.5 to 2.6 times slower than Kuzu on every point with more than one search.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes

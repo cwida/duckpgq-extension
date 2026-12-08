@@ -4,7 +4,7 @@
 # machine was roughly 3.5 days, dominated by the baselines at SF300 (10 minute timeouts) and the
 # FalkorDB/Neo4j update workloads (about 30 minutes each).
 #
-# Subsets:  ./run_all.sh fixed | sweep | graphalytics | road | validation | ldbc | client | native | microbench | throughput | updates | all   (default all)
+# Subsets:  ./run_all.sh fixed | sweep | graphalytics | road | validation | ladybug | ldbc | client | native | microbench | throughput | updates | all   (default all)
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 cd "${REPO_ROOT}"
@@ -287,6 +287,49 @@ if [ "$what" = all ] || [ "$what" = updates ]; then
   for sys in kuzu memgraph falkordb; do
     step "update_${sys}_sf10_p2p"   ${HARNESS} "update-${sys}" --scale-factor 10 --threads "${THREADS}" --batch-size 2000 --batches 20 --query-pattern point_to_point --notes "W16 ${NOTE}"
   done
+fi
+
+if [ "$what" = all ] || [ "$what" = ladybug ]; then
+  # LadybugDB next to Kuzu (8 Dec): every step that measures Kuzu, once more on the fork (LADYBUG_HARNESS in
+  # common.sh; rows labelled "ladybug", "ladybug@32" with client threads; step names end in _ladybug). Kuzu's last
+  # release is 0.11.3 and the project is archived; Ladybug continues it with the same Python API and its own store
+  # format, so each graph is loaded once more. At the end of the matrix: its store of a graph is built by its first
+  # step, and nothing else waits for it.
+  LB=(--systems kuzu)
+  for sf in ${SCALE_FACTORS}; do
+    step "fixed_costs_sf${sf}_ladybug" ${LADYBUG_HARNESS} fixed-costs --scale-factor "$sf" --threads "${THREADS}" --repeats "${REPEATS}" "${LB[@]}" --notes "fixed costs SF${sf} Ladybug ${NOTE}"
+    step "sweep_pairs_sf${sf}_ladybug" ${LADYBUG_HARNESS} sweep-pairs --scale-factor "$sf" "${COMMON[@]}" "${LB[@]}" --notes "W27 sweep SF${sf} Ladybug ${NOTE}"
+    step "ldbc_queries_sf${sf}_ladybug" ${LADYBUG_HARNESS} ldbc-queries --scale-factor "$sf" "${COMMON[@]}" "${LB[@]}" --notes "W17 SF${sf} Ladybug ${NOTE}"
+  done
+  for sf in 10 100; do
+    has_sf "$sf" || continue
+    step "sweep_pairs_sf${sf}_client${CLIENT_THREADS}_ladybug" ${LADYBUG_HARNESS} sweep-pairs --scale-factor "$sf" "${COMMON[@]}" \
+      --client-threads "${CLIENT_THREADS}" "${LB[@]}" --notes "W27 SF${sf} client threads ${CLIENT_THREADS} Ladybug ${NOTE}"
+    step "ldbc_queries_sf${sf}_client${CLIENT_THREADS}_ladybug" ${LADYBUG_HARNESS} ldbc-queries --scale-factor "$sf" "${COMMON[@]}" \
+      --client-threads "${CLIENT_THREADS}" "${LB[@]}" --notes "W17 SF${sf} client threads ${CLIENT_THREADS} Ladybug ${NOTE}"
+  done
+  # cit-Patents: sources x all only, as for every system (a random pair on the citation DAG has no path)
+  step "fixed_costs_cit_patents_ladybug" ${LADYBUG_HARNESS} fixed-costs --dataset cit-Patents --threads "${THREADS}" --repeats "${REPEATS}" "${LB[@]}" --notes "fixed costs cit-Patents Ladybug ${NOTE}"
+  step "sweep_pairs_cit_patents_ladybug" ${LADYBUG_HARNESS} sweep-pairs --dataset cit-Patents "${COMMON[@]}" --pair-counts "${LB[@]}" --notes "W30 sweep cit-Patents Ladybug ${NOTE}"
+  step "sweep_pairs_cit_patents_client${CLIENT_THREADS}_ladybug" ${LADYBUG_HARNESS} sweep-pairs --dataset cit-Patents "${COMMON[@]}" --pair-counts \
+    --client-threads "${CLIENT_THREADS}" "${LB[@]}" --notes "W30 cit-Patents client threads ${CLIENT_THREADS} Ladybug ${NOTE}"
+  for ds in graph500-24 datagen-8_4-fb; do
+    name="${ds//-/_}"
+    step "fixed_costs_${name}_ladybug" ${LADYBUG_HARNESS} fixed-costs --dataset "$ds" --threads "${THREADS}" --repeats "${REPEATS}" "${LB[@]}" --notes "fixed costs ${ds} Ladybug ${NOTE}"
+    step "sweep_pairs_${name}_ladybug" ${LADYBUG_HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" "${LB[@]}" --notes "W30 sweep ${ds} Ladybug ${NOTE}"
+  done
+  for ds in ${ROAD_DATASETS} ${VALIDATION_DATASETS}; do
+    name="${ds//-/_}"
+    step "fixed_costs_${name}_ladybug" ${LADYBUG_HARNESS} fixed-costs --dataset "$ds" --threads "${THREADS}" --repeats "${REPEATS}" "${LB[@]}" --notes "fixed costs ${ds} Ladybug ${NOTE}"
+    step "sweep_pairs_${name}_ladybug" ${LADYBUG_HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" "${LB[@]}" --notes "sweep ${ds} Ladybug ${NOTE}"
+    step "sweep_pairs_${name}_client${CLIENT_THREADS}_ladybug" ${LADYBUG_HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" \
+      --client-threads "${CLIENT_THREADS}" "${LB[@]}" --notes "${ds} client threads ${CLIENT_THREADS} Ladybug ${NOTE}"
+  done
+  # The update workload on the fork (W16), as on Kuzu
+  if has_sf 10; then
+    step "update_ladybug_sf10_sssp" ${LADYBUG_HARNESS} update-kuzu --scale-factor 10 --threads "${THREADS}" --batch-size 2000 --batches 190 --query-pattern sssp --notes "W16 Ladybug ${NOTE}"
+    step "update_ladybug_sf10_p2p" ${LADYBUG_HARNESS} update-kuzu --scale-factor 10 --threads "${THREADS}" --batch-size 2000 --batches 20 --query-pattern point_to_point --notes "W16 Ladybug ${NOTE}"
+  fi
 fi
 
 echo "matrix finished; next: ./collect.sh"

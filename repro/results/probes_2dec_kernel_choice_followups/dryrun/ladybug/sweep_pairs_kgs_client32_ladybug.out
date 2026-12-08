@@ -1,0 +1,34 @@
+Ensuring graphalytics_kgs benchmark_pairs_1 exists
+Prepared benchmark_pairs_1 for graphalytics_kgs in 0.21s
+Ensuring graphalytics_kgs benchmark_pairs_16 exists
+Prepared benchmark_pairs_16 for graphalytics_kgs in 0.20s
+Ensuring graphalytics_kgs benchmark_pairs_128 exists
+Prepared benchmark_pairs_128 for graphalytics_kgs in 0.20s
+Ensuring graphalytics_kgs benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_kgs in 0.22s
+Ensuring graphalytics_kgs benchmark_pairs_2048 exists
+Prepared benchmark_pairs_2048 for graphalytics_kgs in 0.25s
+Ensuring graphalytics_kgs benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_kgs in 0.59s
+Ensuring graphalytics_kgs benchmark_pairs_65536 exists
+Prepared benchmark_pairs_65536 for graphalytics_kgs in 1.78s
+== Graphalytics kgs: 832247 vertices, 35783396 edges, 832247 vertices with an outgoing edge (100.0%), 832247 with an incoming edge (100.0%); sources are sampled from the former, destinations from the latter
+== ladybug: loading graphalytics_kgs
+Ensuring graphalytics_kgs benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_kgs in 0.23s
+Ensuring graphalytics_kgs benchmark_pairs_same_src_1024 exists
+Prepared benchmark_pairs_same_src_1024 for graphalytics_kgs in 0.22s
+   loaded in 0.6s, 35783396 edges
+   ladybug@32     random_pairs pairs=1       sources=      repeat 1:    0.006s 1/3 (100.0% of the pairs reachable)
+   ladybug@32     random_pairs pairs=16      sources=      repeat 1:    0.317s 16/53 (100.0% of the pairs reachable)
+   ladybug@32     random_pairs pairs=128     sources=      repeat 1:    1.992s 127/444 (99.2% of the pairs reachable)
+   ladybug@32     random_pairs pairs=1024    sources=      repeat 1:    4.995s 993/3487 (97.0% of the pairs reachable)
+   ladybug@32     random_pairs pairs=2048    sources=      repeat 1:    9.594s 2004/7032 (97.9% of the pairs reachable)
+   ladybug@32     random_pairs pairs=16384   sources=      repeat 1:   60.009s timed_out
+   ladybug@32     random_pairs pairs=65536   sources=      repeat 1:    0.000s timed_out_inferred
+   ladybug@32     multi_source pairs=        sources=1     repeat 1:    0.105s 819249/2917443 (98.4% of the vertices reached per source)
+   ladybug@32     multi_source pairs=        sources=16    repeat 1:    0.825s 13107984/49302157 (98.4% of the vertices reached per source)
+   ladybug@32     multi_source pairs=        sources=128   repeat 1:    5.936s 102406131/385392760 (96.1% of the vertices reached per source)
+   ladybug@32     multi_source pairs=        sources=1024  repeat 1:   45.240s 830718506/3114649910 (97.5% of the vertices reached per source)
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_kgs/sweep_pairs_graphalytics_kgs_threads32_1796725286859919008.csv
+All 9 points agree across the systems that completed them

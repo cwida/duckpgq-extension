@@ -1,0 +1,3 @@
+# LadybugDB's Python client, in the Python 3.11 virtualenv of the ladybug steps (LADYBUG_VENV in common.sh). The
+# package is `ladybug` since the releases after 0.15.3, which was published as `real-ladybug`
+ladybug==0.23.1
