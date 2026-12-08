@@ -72,6 +72,23 @@ void AppendPhaseTimingRow(const string &prefix, const string &phase, const strin
 	        << edge_count << "," << partition_count << "," << time_ms << "," << memory_bytes << "\n";
 }
 
+void AppendLevelCountRow(const string &prefix, const string &phase, const string &run_id, idx_t pair_count,
+                         idx_t vertex_count, idx_t partition_count, idx_t levels, idx_t sparse_levels,
+                         idx_t sparse_checks) {
+	auto file_name = prefix + "_level_counts.csv";
+	lock_guard<mutex> lock(phase_timing_file_lock);
+	bool write_header = !std::filesystem::exists(file_name);
+	std::ofstream outfile(file_name, std::ios::app);
+	if (!outfile.is_open()) {
+		throw IOException("Could not open path-finding level count benchmark file \"%s\"", file_name);
+	}
+	if (write_header) {
+		outfile << "Phase,RunID,PairCount,VertexCount,PartitionCount,Levels,SparseLevels,SparseChecks\n";
+	}
+	outfile << phase << "," << run_id << "," << pair_count << "," << vertex_count << "," << partition_count << ","
+	        << levels << "," << sparse_levels << "," << sparse_checks << "\n";
+}
+
 void RecordExploreTiming(vector<ExploreTiming> &into, double time_ms, idx_t thread_count, size_t vertex_count,
                          size_t edge_count, size_t partition_count, int64_t iteration) {
 	into.push_back({std::this_thread::get_id(), CurrentCoreId(), time_ms, thread_count, vertex_count, edge_count,

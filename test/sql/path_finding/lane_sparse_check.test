@@ -1,0 +1,215 @@
+# name: test/sql/path_finding/lane_sparse_check.test
+# description: the check phase of a sparse MS-BFS level (experimental_path_finding_operator_sparse_check) visits only what the level wrote; lengths and reach on the lanes give the same rows with it on and off, on a deep sparse graph and on a small-world graph, over an index with pending inserts and deletes, over the reverse partitions and with a depth bound
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET experimental_path_finding_operator = true;
+
+# The lanes for every query with more than one source, whatever its shape and whatever the graph looks like
+statement ok
+SET experimental_path_finding_operator_few_sources_limit = 0;
+
+statement ok
+SET experimental_path_finding_operator_deep_graph_levels = 0;
+
+statement ok
+SET duckpgq_csr_index_fold_ratio = 1000;
+
+# ---- A deep, sparse graph: a chain of 6000 vertices in both directions with a shortcut of 97 every 50 vertices.
+# A search has a handful of frontier vertices per level and runs for hundreds of levels.
+statement ok
+CREATE TABLE cv AS SELECT range AS id FROM range(6000);
+
+statement ok
+CREATE TABLE ce AS SELECT id AS src, id + 1 AS dst FROM cv WHERE id < 5999 UNION ALL SELECT id + 1, id FROM cv WHERE id < 5999 UNION ALL SELECT id, id + 97 FROM cv WHERE id % 50 = 0 AND id + 97 < 6000;
+
+statement ok
+CREATE INDEX ce_csr ON ce USING CSR (src, dst) WITH (reverse = true);
+
+# 40 distinct sources, one destination each
+statement ok
+CREATE TABLE cpairs AS SELECT (range * 149) % 6000 AS src, (range * 577 + 1234) % 6000 AS dst FROM range(40);
+
+statement ok
+CREATE TABLE csources AS SELECT (range * 149) % 6000 AS s FROM range(40);
+
+# ---- A small-world graph: 1190 vertices on a ring with chords; levels turn dense after the first few and sparse
+# again in the tail
+statement ok
+CREATE TABLE sv AS SELECT range AS id FROM range(1190);
+
+statement ok
+CREATE TABLE se AS SELECT id AS src, (id + 1) % 1190 AS dst FROM sv UNION ALL SELECT id, (id + 13) % 1190 FROM sv UNION ALL SELECT id, (id + 211) % 1190 FROM sv;
+
+statement ok
+CREATE INDEX se_csr ON se USING CSR (src, dst);
+
+statement ok
+CREATE TABLE spairs AS SELECT (range * 7) % 1190 AS src, (range * 37 + 5) % 1190 AS dst FROM range(600);
+
+statement ok
+CREATE TABLE ssources AS SELECT (range * 7) % 1190 AS s FROM range(40);
+
+foreach check true false
+
+statement ok
+SET experimental_path_finding_operator_sparse_check = {check};
+
+# lengths, deep graph
+statement ok
+CREATE OR REPLACE TABLE c_len_{check} AS SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_csr') AS len FROM cpairs;
+
+query I
+SELECT s LIKE '%csr=index%' AND s NOT LIKE '%shape_probe=deep%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# reach, deep graph, unbounded and with a depth bound of 40
+statement ok
+CREATE OR REPLACE TABLE c_reach_{check} AS SELECT s, r[1] AS dst, r[2] AS len FROM (SELECT s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_csr') AS r FROM csources);
+
+query I
+SELECT s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+CREATE OR REPLACE TABLE c_bound_{check} AS SELECT s, r[1] AS dst, r[2] AS len FROM (SELECT s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_csr', 40::BIGINT) AS r FROM csources);
+
+# lengths and reach, small-world graph
+statement ok
+CREATE OR REPLACE TABLE s_len_{check} AS SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|se|se_csr') AS len FROM spairs;
+
+statement ok
+CREATE OR REPLACE TABLE s_reach_{check} AS SELECT s, r[1] AS dst, r[2] AS len FROM (SELECT s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|se|se_csr') AS r FROM ssources);
+
+endloop
+
+foreach name c_len c_reach c_bound s_len s_reach
+
+query II
+SELECT (SELECT count(*) FROM (SELECT * FROM {name}_true EXCEPT ALL SELECT * FROM {name}_false)),
+       (SELECT count(*) FROM (SELECT * FROM {name}_false EXCEPT ALL SELECT * FROM {name}_true));
+----
+0	0
+
+endloop
+
+# The answers are not trivial: every chain pair has a path of many hops, the reach result is every vertex per
+# source, and the bound cuts it
+query IIII
+SELECT count(len) = 40, max(len) > 100, (SELECT count(*) FROM c_reach_true) = 40 * 6000, (SELECT max(len) FROM c_bound_true) = 40 FROM c_len_true;
+----
+true	true	true	true
+
+# ---- Pending inserts and deletes on the deep graph's index: the explore phase reads the delta partitions and skips
+# the tombstones; the sparse check folds what both wrote
+statement ok
+INSERT INTO ce SELECT id, id + 301 FROM cv WHERE id % 400 = 7 AND id + 301 < 6000;
+
+statement ok
+DELETE FROM ce WHERE src % 50 = 0 AND dst = src + 97 AND src % 300 = 0;
+
+query I
+SELECT s LIKE 'epochs=1;%' AND s NOT LIKE '%delta=0;%' AND s NOT LIKE '%tombstones=0' FROM (SELECT duckpgq_csr_index_stats('ce', 'ce_csr') AS s);
+----
+true
+
+foreach check true false
+
+statement ok
+SET experimental_path_finding_operator_sparse_check = {check};
+
+statement ok
+CREATE OR REPLACE TABLE p_len_{check} AS SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_csr') AS len FROM cpairs;
+
+statement ok
+CREATE OR REPLACE TABLE p_reach_{check} AS SELECT s, r[1] AS dst, r[2] AS len FROM (SELECT s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_csr') AS r FROM csources);
+
+endloop
+
+foreach name p_len p_reach
+
+query II
+SELECT (SELECT count(*) FROM (SELECT * FROM {name}_true EXCEPT ALL SELECT * FROM {name}_false)),
+       (SELECT count(*) FROM (SELECT * FROM {name}_false EXCEPT ALL SELECT * FROM {name}_true));
+----
+0	0
+
+endloop
+
+# The pending changes are in the answers: some lengths differ from those of the epoch alone
+query I
+SELECT count(*) > 0 FROM p_len_true p JOIN c_len_true c USING (src, dst) WHERE p.len IS DISTINCT FROM c.len;
+----
+true
+
+# ---- The reverse partitions: 2000 sources to 40 destinations runs from the destinations over the reverse side, 40
+# lanes. Compared with the same pairs on the forward side.
+statement ok
+CREATE TABLE rpairs AS SELECT a.id AS src, d.dst AS dst FROM cv a, (SELECT DISTINCT dst FROM cpairs) d WHERE a.id % 3 = 0;
+
+foreach check true false
+
+statement ok
+SET experimental_path_finding_operator_sparse_check = {check};
+
+statement ok
+CREATE OR REPLACE TABLE r_len_{check} AS SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_csr') AS len FROM rpairs;
+
+query I
+SELECT s LIKE '%orientation=reverse%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+endloop
+
+query II
+SELECT (SELECT count(*) FROM (SELECT * FROM r_len_true EXCEPT ALL SELECT * FROM r_len_false)),
+       (SELECT count(*) FROM (SELECT * FROM r_len_false EXCEPT ALL SELECT * FROM r_len_true));
+----
+0	0
+
+statement ok
+SET experimental_path_finding_operator_reverse_orientation_ratio = 0;
+
+statement ok
+CREATE OR REPLACE TABLE r_forward AS SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_csr') AS len FROM rpairs;
+
+query II
+SELECT (SELECT count(*) FROM (SELECT * FROM r_len_true EXCEPT ALL SELECT * FROM r_forward)),
+       (SELECT count(*) FROM (SELECT * FROM r_forward EXCEPT ALL SELECT * FROM r_len_true));
+----
+0	0
+
+statement ok
+RESET experimental_path_finding_operator_reverse_orientation_ratio;
+
+# ---- The sparse check ran: with the benchmark switch every lane wave writes its level counts
+statement ok
+SET experimental_path_finding_operator_sparse_check = true;
+
+statement ok
+SET experimental_path_finding_operator_benchmark_prefix = '{TEST_DIR}/lane_sparse_check';
+
+statement ok
+SET experimental_path_finding_operator_benchmark = true;
+
+statement ok
+CREATE OR REPLACE TABLE b_len AS SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_csr') AS len FROM cpairs;
+
+statement ok
+SET experimental_path_finding_operator_benchmark = false;
+
+query III
+SELECT sum(Levels) > 100, sum(SparseLevels) > 100, sum(SparseChecks) = sum(SparseLevels) FROM read_csv('{TEST_DIR}/lane_sparse_check_level_counts.csv');
+----
+true	true	true
+
+query II
+SELECT (SELECT count(*) FROM (SELECT * FROM b_len EXCEPT ALL SELECT * FROM p_len_true)),
+       (SELECT count(*) FROM (SELECT * FROM p_len_true EXCEPT ALL SELECT * FROM b_len));
+----
+0	0

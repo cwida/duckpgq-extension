@@ -1,0 +1,48 @@
+Measurement B: sparse check on (baseline) against off (no_sparse_check), lanes forced, probe off; medians of three, seconds
+First block: commit 73745f8b (lists in discovery order); B2: commit fb38f57a (lists sorted, bound on what a level wrote)
+  B  osm-oberbayern     128 pairs    on    0.655  off    1.204  1.84x faster
+  B  osm-oberbayern    1024 pairs    on    1.627  off    3.327  2.04x faster
+  B  osm-oberbayern    2048 pairs    on    2.859  off    5.530  1.93x faster
+  B  osm-oberbayern      16 sources  on    0.538  off    1.406  2.61x faster
+  B  osm-oberbayern     128 sources  on    2.545  off    2.889  1.14x faster
+  B  osm-oberbayern    1024 sources  on    9.482  off   11.212  1.18x faster
+  B  sf10              2048 pairs    on    0.024  off    0.031  1.29x faster
+  B  sf10             16384 pairs    on    0.098  off    0.109  1.11x faster
+  B  sf10             65536 pairs    on    0.266  off    0.312  1.17x faster
+  B  sf10              1024 sources  on    0.058  off    0.065  1.12x faster
+  B  sf100             2048 pairs    on    0.083  off    0.112  1.35x faster
+  B  sf100            16384 pairs    on    0.523  off    0.655  1.25x faster
+  B  sf100            65536 pairs    on    1.908  off    2.362  1.24x faster
+  B  sf100             1024 sources  on    0.378  off    0.418  1.11x faster
+  B  sf300             2048 pairs    on    0.208  off    0.270  1.30x faster
+  B  sf300            16384 pairs    on    1.676  off    1.934  1.15x faster
+  B  sf300            65536 pairs    on    5.474  off    6.628  1.21x faster
+  B  sf300             1024 sources  on    0.746  off    0.751  1.01x faster
+  B  graph500-24       2048 pairs    on    6.211  off    6.143  1.01x slower
+  B  graph500-24       1024 sources  on    9.516  off    8.984  1.06x slower
+  B2 osm-oberbayern    1024 pairs    on    1.656  off    3.336  2.01x faster
+  B2 osm-oberbayern      16 sources  on    0.492  off    1.449  2.95x faster
+  B2 osm-oberbayern     128 sources  on    2.454  off    3.055  1.24x faster
+  B2 sf300             2048 pairs    on    0.210  off    0.259  1.23x faster
+  B2 sf300            65536 pairs    on    5.490  off    6.629  1.21x faster
+  B2 sf300             1024 sources  on    0.749  off    0.725  1.03x slower
+  B2 cit-Patents         16 sources  on    0.065  off    0.174  2.68x faster
+  B2 cit-Patents        128 sources  on    0.089  off    0.188  2.11x faster
+  B2 cit-Patents       1024 sources  on    0.307  off    0.450  1.47x faster
+  B2 datagen-8_4-fb    2048 pairs    on    1.933  off    1.927  1.00x slower
+  B2 datagen-8_4-fb   16384 pairs    on   14.139  off   14.007  1.01x slower
+  B2 datagen-8_4-fb    1024 sources  on    4.227  off    4.188  1.01x slower
+  B2 graph500-24       2048 pairs    on    6.127  off    6.133  1.00x faster
+  B2 graph500-24      16384 pairs    on   41.048  off   40.856  1.00x slower
+  B2 graph500-24       1024 sources  on    9.072  off    9.116  1.00x faster
+Sparse level threshold (sparse_level_divisor), commit 73745f8b, sparse check on: medians
+  osm-oberbayern  divisor 16: 128 pairs 0.654  1024 pairs 1.652  128 sources 2.543
+  osm-oberbayern  divisor  8: 128 pairs 0.585  1024 pairs 1.444  128 sources 2.516
+  osm-oberbayern  divisor  4: 128 pairs 0.559  1024 pairs 1.329  128 sources 2.738
+  osm-oberbayern  divisor  2: 128 pairs 0.547  1024 pairs 1.296  128 sources 2.773
+  osm-oberbayern  divisor  1: 128 pairs 0.573  1024 pairs 1.249  128 sources 2.903
+  sf300           divisor 16: 2048 pairs 0.211  65536 pairs 5.537  1024 sources 0.713
+  sf300           divisor  8: 2048 pairs 0.198  65536 pairs 5.524  1024 sources 0.736
+  sf300           divisor  4: 2048 pairs 0.241  65536 pairs 5.902  1024 sources 0.700
+  sf300           divisor  2: 2048 pairs 0.288  65536 pairs 7.240  1024 sources 0.739
+  sf300           divisor  1: 2048 pairs 0.485  65536 pairs 13.246  1024 sources 1.042

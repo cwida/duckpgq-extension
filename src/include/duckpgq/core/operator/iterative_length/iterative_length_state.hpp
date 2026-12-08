@@ -202,6 +202,31 @@ public:
 	bool sparse_level = false;
 	bool row_lookup_available = true;
 	vector<uint32_t> frontier_list;
+	//! experimental_path_finding_operator_sparse_check: the check phase of a sparse level costs what the level
+	//! touched, not a pass over every vertex. A wave on a deep, sparse graph runs hundreds of levels whose frontier
+	//! is a small part of the vertices; with the pass over all of them every such level costs the whole working set.
+	//! The explore phase of a sparse level lists per task the vertices whose `next` word it made non-empty
+	//! (task_touched); the check phase folds exactly those into `seen`, lists the ones still active per task
+	//! (task_frontier, the frontier of the coming level, also set in the summary bitmap) and clears `visit` for the
+	//! frontier just expanded, which are the only non-empty words of it. Dense levels keep the pass.
+	bool sparse_check_enabled = true;
+	//! This level's check phase is the sparse one (set with sparse_level in PrepareLevel; withdrawn after the explore
+	//! phase when the level wrote 1 / SPARSE_CHECK_TOUCHED_DIVISOR of the vertices or more)
+	bool sparse_check = false;
+	static constexpr idx_t SPARSE_CHECK_TOUCHED_DIVISOR = 4;
+	//! Per explore/check task (partition x sub-range): vertices written by this level's explore phase
+	vector<vector<uint32_t>> task_touched;
+	//! Per task: vertices with a newly reached, still active lane after this level's sparse check
+	vector<vector<uint32_t>> task_frontier;
+	//! task_frontier holds the frontier of the coming level (the last check phase was sparse)
+	bool frontier_lists_valid = false;
+	//! Morsels of frontier_list whose `visit` words the sparse check clears
+	atomic<idx_t> frontier_clear_counter {0};
+	//! Levels of all waves of this state: every level, those expanded by row lookup, those checked sparsely
+	//! (benchmark switch: one row per batch in <prefix>_level_counts.csv)
+	idx_t level_count = 0;
+	idx_t sparse_level_count = 0;
+	idx_t sparse_check_count = 0;
 	vector<idx_t> worker_active_counts;
 	//! Destination sub-ranges per partition in the parallel phases (1 = one task per partition); chosen in Start()
 	idx_t sub_ranges = 1;
@@ -227,6 +252,8 @@ private:
 	void BeginWave();
 	void BeginIteration();
 	void PrepareLevel(idx_t active_total);
+	//! The check phase of a sparse level on one worker (sparse_check)
+	void RunSparseCheck(idx_t worker_id, std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next);
 	void SubRange(const LocalCSR &local_csr, idx_t sub_idx, idx_t &begin, idx_t &end) const;
 	//! The explore phase of the FLAT_* variants on one worker
 	void RunFlatExplore(const std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next);

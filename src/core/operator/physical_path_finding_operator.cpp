@@ -1699,7 +1699,25 @@ public:
 		// lengths with destination lists (LaneWaveState) and reach (ReachLaneWaveState, each lane recording every
 		// vertex it reaches), each behind its switch, more groups than the few-sources limit; paths keep the
 		// per-source kernel for its parent pointers
+		// The limit depends on the query's shape unless _few_sources_limit fixes it: a group searched from both
+		// ends costs far less than a search to a destination list or to every vertex, so pairs stay with the
+		// per-source kernel to many more sources
 		auto few_sources_limit = GetPathFindingFewSourcesLimit(context);
+		const char *limit_shape = "explicit";
+		if (few_sources_limit < 0) {
+			if (reach) {
+				few_sources_limit = GetPathFindingFewSourcesLimitReach(context);
+				limit_shape = "reach";
+			} else if (AllGroupsFromBothEnds()) {
+				few_sources_limit = GetPathFindingFewSourcesLimitPairs(context);
+				limit_shape = "pairs";
+			} else {
+				few_sources_limit = GetPathFindingFewSourcesLimitLengths(context);
+				limit_shape = "lengths";
+			}
+		}
+		RecordStrategy(context, "few_sources_limit", std::to_string(few_sources_limit));
+		RecordStrategy(context, "few_sources_shape", limit_shape);
 		bool lane_kernel = false;
 		if (gstate.mode == PathFindingOperatorMode::ITERATIVE_LENGTH) {
 			lane_kernel = GetPathFindingLaneWaves(context);
@@ -1863,6 +1881,37 @@ private:
 		}
 		RecordStrategy(context, "shape_probe_us", std::to_string(micros.count()));
 		return shape.Deep();
+	}
+
+	//! Whether the per-source kernel would search every group from both ends: what EnableBidirectionalSearches and
+	//! TryEnableBidirectional accept, asked before the groups' states exist (the states are built for one kernel).
+	//! One input row per group stands for one destination.
+	bool AllGroupsFromBothEnds() const {
+		if (!gstate.settings.bidirectional_pair || !gstate.settings.target_early_termination ||
+		    gstate.mode == PathFindingOperatorMode::REACH) {
+			return false;
+		}
+		auto group_count = gstate.source_group_sources.size();
+		if (group_count == 0 || gstate.source_group_row_counts.size() != group_count) {
+			return false;
+		}
+		for (auto rows : gstate.source_group_row_counts) {
+			if (rows != 1) {
+				return false;
+			}
+		}
+		auto &csr_state = *gstate.local_csr_state;
+		bool reverse = gstate.search_orientation == PathFindingSearchOrientation::REVERSE;
+		SearchGraphSide own {reverse ? csr_state.reverse_partition_csrs : csr_state.partition_csrs,
+		                     SearchDeltaCSRs(gstate), SearchSuppressed(gstate)};
+		SearchGraphSide opposite;
+		if (reverse) {
+			opposite = {csr_state.partition_csrs, csr_state.partition_delta_csrs, csr_state.partition_suppressed};
+		} else {
+			opposite = {csr_state.reverse_partition_csrs, csr_state.reverse_partition_delta_csrs,
+			            csr_state.reverse_partition_suppressed};
+		}
+		return !opposite.csrs.empty() && opposite.HasRowLookup() && own.HasRowLookup();
 	}
 
 	//! Groups with one destination are searched from both ends when the other direction of the graph is at hand:

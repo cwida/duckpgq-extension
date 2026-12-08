@@ -1,0 +1,5 @@
+system,scale_factor,measure,seconds,bytes,edges,bytes_per_edge,threads,benchmark_notes,repo_commit
+duckdb,graph500-24,database_file,,10336350208,520759040,19.85,32,D CREATE INDEX graph500-24 rc14,fb38f57a71c4eaeab7ee595e6907862f65a5581b
+duckpgq_index,graph500-24,index_build_repeat1,63.247,9255709288,520759040,17.77,32,D CREATE INDEX graph500-24 rc14,fb38f57a71c4eaeab7ee595e6907862f65a5581b
+duckpgq_index,graph500-24,index_build_repeat2,61.994,9255709288,520759040,17.77,32,D CREATE INDEX graph500-24 rc14,fb38f57a71c4eaeab7ee595e6907862f65a5581b
+duckpgq_index,graph500-24,index_build_repeat3,62.028,9255709288,520759040,17.77,32,D CREATE INDEX graph500-24 rc14,fb38f57a71c4eaeab7ee595e6907862f65a5581b

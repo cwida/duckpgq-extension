@@ -1725,3 +1725,21 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   Umbra with its navigational index 0.016 s, Umbra without a stored index 2.21 s; index creation 0.086 s against
   2.3 to 2.7 s) and the CSR ablation (graph500-24, 2048 pairs, 32 threads: partitioned 6.14 s, flat variants 12.1 to
   28.7 s).
+- 1 to 2 Dec (alternatives to the deep-graph probe, my-beans-yz5j; numbers and method in
+  repro/results/probes_1dec_traversal_choice/README.txt; desk machine, rc14 binary against the branch in one
+  session; not matrix results). Kept (author, 2 Dec): (1) the sparse check of the lane kernel: the check phase of a
+  level expanded by row lookup touches only what the level wrote (`sparse_check`, default true). Lanes forced, probe
+  off: OSM Oberbayern 1024 pairs 1.63 s against 3.33 s, Germany 100 pairs 18.9 s against 46.3 s, SF300 65,536 pairs
+  5.47 s against 6.63 s, cit-Patents 128 sources x all 0.089 s against 0.188 s, the dense graphs level. (2) Three
+  few-sources limits by query shape in place of 16 for all: pairs searched from both ends 512, other lengths 8,
+  reach 8 (`few_sources_limit` -1 by default, overrides when set). Against rc14 on the sweep's points: 128 pairs 65
+  times faster on graph500-24 and 22 times on datagen-8_4-fb, 16 sources x all 4.7 and 4.6 times, LDBC pairs from
+  1024 on 1.1 to 1.4 times, SF10 16 sources x all 1.4 times slower (10 to 14 ms), graph500-24 pairs from 1024 on 2
+  to 4% slower (cause not established), the LDBC queries within 2%, the same answers on every point. Known limit of
+  (2): no fixed pairs limit fits every graph (dense graphs: single-source at every count, 65,536 pairs on
+  graph500-24 1.49 s against 144.9 s on the lanes; LDBC: lanes from 256 to 1024; Germany: lanes at 100, where the
+  limit of 512 now costs 66.8 s against 18.9 s). Discarded: the shape statistic of the index epoch (same verdicts as
+  the per-query probe on eight graphs, but the probe costs under half a millisecond). The deep-graph probe stays:
+  on Oberbayern the rule's single-source searches remain 1.45 to 4.5 times faster than the lanes with the sparse
+  check. The gap to Umbra's navigational index on a road network (about 30 to 50 times on pairs) is not a goal of
+  this index. Every DuckPGQ number of the rc14 sweep predates these two changes.

@@ -1,0 +1,20 @@
+== verdicts (1024 pairs and 128 sources x all; limit 16 for every shape, partition limit off)
+  sf10            epoch: not_deep deep:0/wide:56/exhausted:8     median levels  3, run   6.46 ms | query probe, pairs: not_deep deep:0/wide:2/exhausted:0    0.18 ms; sources: not_deep deep:0/wide:2/exhausted:0   | answers same
+  sf100           epoch: not_deep deep:0/wide:63/exhausted:1     median levels  3, run   7.25 ms | query probe, pairs: not_deep deep:0/wide:2/exhausted:0    0.22 ms; sources: not_deep deep:0/wide:2/exhausted:0   | answers same
+  sf300           epoch: not_deep deep:0/wide:63/exhausted:1     median levels  3, run  10.29 ms | query probe, pairs: not_deep deep:0/wide:2/exhausted:0    0.39 ms; sources: not_deep deep:0/wide:2/exhausted:0   | answers same
+  cit-Patents     epoch: not_deep deep:0/wide:4/exhausted:31     median levels  4, run  36.57 ms | query probe, pairs: not_deep deep:0/wide:0/exhausted:2    0.06 ms; sources: not_deep deep:0/wide:0/exhausted:2   | answers same
+  datagen-8_4-fb  epoch: not_deep deep:0/wide:64/exhausted:0     median levels  2, run  11.64 ms | query probe, pairs: not_deep deep:0/wide:2/exhausted:0    0.46 ms; sources: not_deep deep:0/wide:2/exhausted:0   | answers same
+  graph500-24     epoch: not_deep deep:0/wide:64/exhausted:0     median levels  2, run  10.74 ms | query probe, pairs: not_deep deep:0/wide:2/exhausted:0    0.41 ms; sources: not_deep deep:0/wide:2/exhausted:0   | answers same
+  osm-oberbayern  epoch: deep     deep:62/wide:0/exhausted:2     median levels 16, run   4.46 ms | query probe, pairs: deep     deep:2/wide:0/exhausted:0    0.20 ms; sources: deep     deep:2/wide:0/exhausted:0   | answers same
+  germany, epoch: deep deep:63/wide:0/exhausted:1, levels 16, run 57.40 ms, kernel per_source, 100 pairs 67.1 s, answer 89|97218
+  germany, query: deep deep:2/wide:0/exhausted:0, levels 16, run 1.13 ms, kernel per_source, 100 pairs 67.3 s, answer 89|97218
+== CREATE INDEX, seconds, three repeats (fixed-costs)
+  sf300        rc14   5.729 5.797 5.785   median 5.785
+  sf300        branch 5.749 5.778 5.776   median 5.776
+  graph500-24  rc14   63.247 61.994 62.028   median 62.028
+  graph500-24  branch 61.777 62.100 62.032   median 62.032
+== fold of 20,000 inserted edges, seconds (CLI timer), three repeats
+  sf300        rc14   0.189 0.188 0.187   median 0.188   
+  sf300        branch 0.195 0.195 0.196   median 0.195   
+  graph500-24  rc14   0.190 0.191 0.190   median 0.190   
+  graph500-24  branch 0.201 0.198 0.201   median 0.201   

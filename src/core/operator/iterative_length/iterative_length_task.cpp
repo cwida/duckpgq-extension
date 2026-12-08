@@ -172,9 +172,12 @@ void Explore(const std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next
 //! The explore phase of one partition on a sparse level: every active vertex is looked up in the partition (row
 //! buckets, about two rows per bucket) and its edges into the partition's destination range are relaxed. Writes stay
 //! within the partition, as in the sweep, so partitions remain the parallel unit.
+//! `touched` (may be null) receives every vertex whose `next` word this call makes non-empty: `next` is all zero when
+//! a level starts and only this task writes the words of its destination range, so each vertex is listed once.
 template <bool FILTER>
 void ExploreSparse(const std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next, const LocalCSR &local_csr,
-                   const uint64_t *suppressed, const vector<uint32_t> &frontier, idx_t dst_begin, idx_t dst_end) {
+                   const uint64_t *suppressed, const vector<uint32_t> &frontier, idx_t dst_begin, idx_t dst_end,
+                   vector<uint32_t> *touched) {
 	for (auto source_vertex : frontier) {
 		uint32_t start_edges;
 		uint32_t end_edges;
@@ -189,23 +192,30 @@ void ExploreSparse(const std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT>
 			if (IsSuppressed(suppressed, offset)) {
 				continue;
 			}
-			next[local_csr.e[offset] + local_csr.start_vertex] |= lanes;
+			auto target = local_csr.e[offset] + local_csr.start_vertex;
+			auto &line = next[target];
+			if (touched && line.none()) {
+				touched->push_back(NumericCast<uint32_t>(target));
+			}
+			line |= lanes;
 		}
 	}
 }
 
 void RunExplore(IterativeLengthState &state, const std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next,
                 const LocalCSR &local_csr, const uint64_t *suppressed, idx_t dst_begin, idx_t dst_end,
-                bool whole_partition) {
+                bool whole_partition, vector<uint32_t> *touched) {
 	// Dense levels sweep the partition's rows without consulting the bitmap: when most vertices have an active lane
 	// the per-source bit test only costs (SF10, 65536 pairs: 10% slower with it); the bitmap's job is the frontier
 	// list of a sparse level
 	const uint64_t *active = state.use_frontier_bitmap && state.bitmap_filter ? state.active_bitmap : nullptr;
 	if (state.sparse_level) {
 		if (whole_partition) {
-			ExploreSparse<false>(visit, next, local_csr, suppressed, state.frontier_list, dst_begin, dst_end);
+			ExploreSparse<false>(visit, next, local_csr, suppressed, state.frontier_list, dst_begin, dst_end,
+			                     touched);
 		} else {
-			ExploreSparse<true>(visit, next, local_csr, suppressed, state.frontier_list, dst_begin, dst_end);
+			ExploreSparse<true>(visit, next, local_csr, suppressed, state.frontier_list, dst_begin, dst_end,
+			                    touched);
 		}
 		return;
 	}
@@ -372,14 +382,41 @@ void IterativeLengthState::BeginIteration() {
 	std::fill(worker_changed.begin(), worker_changed.end(), 0);
 	worker_active_counts.assign(worker_count, 0);
 	sparse_level = false;
+	sparse_check = false;
 }
 
 //! Chooses the sweep or the row-lookup expansion for the coming level from the number of active vertices, and
 //! lists them from the summary bitmap when looking up
 void IterativeLengthState::PrepareLevel(idx_t active_total) {
+	// The lists of the last sparse check are the coming frontier; a dense check leaves it in the bitmap only
+	bool from_lists = frontier_lists_valid;
+	frontier_lists_valid = false;
+	level_count++;
 	sparse_level = row_lookup_available && use_frontier_bitmap && active_bitmap && sparse_level_divisor > 0 &&
 	               active_total * sparse_level_divisor < static_cast<idx_t>(v_size);
 	if (!sparse_level) {
+		return;
+	}
+	sparse_level_count++;
+	// The flat explore variants (the ablation of the partitioned CSR) do not list what they write
+	sparse_check = sparse_check_enabled && explore_variant == ExploreVariant::PARTITIONED;
+	if (sparse_check) {
+		auto tasks = local_csrs.size() * sub_ranges;
+		if (task_touched.size() != tasks) {
+			task_touched.assign(tasks, vector<uint32_t>());
+		}
+		for (auto &touched : task_touched) {
+			touched.clear();
+		}
+		frontier_clear_counter = 0;
+	}
+	if (from_lists) {
+		// No scan of the bitmap: the check phase listed the frontier while it folded the level
+		frontier_list.clear();
+		frontier_list.reserve(active_total);
+		for (auto &list : task_frontier) {
+			frontier_list.insert(frontier_list.end(), list.begin(), list.end());
+		}
 		return;
 	}
 	frontier_list.clear();
@@ -473,12 +510,18 @@ void IterativeLengthState::RunPhase(idx_t worker_id) {
 			auto suppressed_bits = partition_idx < static_cast<int64_t>(suppressed.size()) && suppressed[partition_idx]
 			                           ? suppressed[partition_idx]->data()
 			                           : nullptr;
-			RunExplore(*this, visit, next, *local_csr, suppressed_bits, dst_begin, dst_end, whole);
+			auto touched = sparse_check ? &task_touched[NumericCast<idx_t>(task_idx)] : nullptr;
+			RunExplore(*this, visit, next, *local_csr, suppressed_bits, dst_begin, dst_end, whole, touched);
 			// Edges committed after the epoch, for the same destination range
 			if (partition_idx < static_cast<int64_t>(delta_csrs.size()) && delta_csrs[partition_idx]) {
-				RunExplore(*this, visit, next, *delta_csrs[partition_idx], nullptr, dst_begin, dst_end, whole);
+				RunExplore(*this, visit, next, *delta_csrs[partition_idx], nullptr, dst_begin, dst_end, whole,
+				           touched);
 			}
 		}
+		return;
+	}
+	if (sparse_check) {
+		RunSparseCheck(worker_id, visit, next);
 		return;
 	}
 	bool local_change = false;
@@ -504,6 +547,65 @@ void IterativeLengthState::RunPhase(idx_t worker_id) {
 		} else {
 			local_change |= CheckChange(seen, next, visit, active_bitmap, range_begin, range_end, active_count,
 			                            lane_active, [](idx_t, const std::bitset<LANE_LIMIT> &) {});
+		}
+	}
+	worker_changed[worker_id] = local_change ? 1 : 0;
+	worker_active_counts[worker_id] = active_count;
+}
+
+//! The check phase of a sparse level. A task folds the vertices its explore task wrote: the same per-vertex step as
+//! CheckChange, over the list instead of the range. The vertices still active are listed for the coming level and
+//! their summary bits set (the bits of the frontier just expanded were cleared before the phase, AdvancePhase).
+//! Then the workers clear `visit` for that frontier in morsels: after any check phase the only non-empty words of
+//! the array a level reads are those of its frontier, so the array is all zero again when it becomes `next`.
+void IterativeLengthState::RunSparseCheck(idx_t worker_id, std::bitset<LANE_LIMIT> *visit,
+                                          std::bitset<LANE_LIMIT> *next) {
+	static constexpr idx_t CLEAR_MORSEL = 4096;
+	bool local_change = false;
+	idx_t active_count = 0;
+	auto task_count = static_cast<int64_t>(task_touched.size());
+	auto level = NumericCast<int32_t>(iter);
+	while (true) {
+		auto task_idx = partition_counter.fetch_add(1);
+		if (task_idx >= task_count) {
+			break;
+		}
+		auto &frontier = task_frontier[NumericCast<idx_t>(task_idx)];
+		frontier.clear();
+		// In vertex order, as a scan of the bitmap lists them: the coming level looks every frontier vertex up in
+		// every partition, and its rows and lane words are laid out by vertex (graph500-24, 1024 sources x all:
+		// 6% slower in discovery order)
+		auto &touched = task_touched[NumericCast<idx_t>(task_idx)];
+		std::sort(touched.begin(), touched.end());
+		for (auto vertex : touched) {
+			auto &line = next[vertex];
+			// A lane that found everything it looked for stops propagating (Then et al.)
+			line &= lane_active;
+			line &= ~seen[vertex];
+			if (line.none()) {
+				continue;
+			}
+			seen[vertex] |= line;
+			if (reach_recorder) {
+				reach_recorder->Record(worker_id, vertex, level, line);
+			}
+			frontier.push_back(vertex);
+			// The word may hold vertices of the neighbouring task's range
+			reinterpret_cast<std::atomic<uint64_t> *>(active_bitmap + (vertex >> 6))
+			    ->fetch_or(uint64_t(1) << (vertex & 63), std::memory_order_relaxed);
+		}
+		active_count += frontier.size();
+		local_change |= !frontier.empty();
+	}
+	auto frontier_size = frontier_list.size();
+	while (true) {
+		auto begin = frontier_clear_counter.fetch_add(CLEAR_MORSEL);
+		if (begin >= frontier_size) {
+			break;
+		}
+		auto end = std::min(frontier_size, begin + CLEAR_MORSEL);
+		for (idx_t i = begin; i < end; i++) {
+			visit[frontier_list[i]].reset();
 		}
 	}
 	worker_changed[worker_id] = local_change ? 1 : 0;
@@ -588,6 +690,8 @@ bool IterativeLengthState::AdvancePhase() {
 	}
 	if (phase == Phase::PREPARE) {
 		MarkLaneSources();
+		// A new wave: its first frontier is in the bitmap
+		frontier_lists_valid = false;
 		BeginIteration();
 		// The first level has at most one active vertex per lane
 		PrepareLevel(active);
@@ -599,6 +703,29 @@ bool IterativeLengthState::AdvancePhase() {
 		}
 		phase = Phase::CHECK;
 		partition_counter = 0;
+		if (sparse_check) {
+			// A level that wrote a large part of the vertices (a small frontier of high degree: the first levels on
+			// a dense graph) is folded by the pass over every vertex: listing and sorting what it wrote would cost
+			// more (graph500-24 and datagen-8_4-fb, 1024 pairs and more: 3 to 7% slower without this bound)
+			idx_t touched_total = 0;
+			for (auto &touched : task_touched) {
+				touched_total += touched.size();
+			}
+			if (touched_total * SPARSE_CHECK_TOUCHED_DIVISOR >= static_cast<idx_t>(v_size)) {
+				sparse_check = false;
+			}
+		}
+		if (sparse_check) {
+			sparse_check_count++;
+			// The summary bits of the frontier just expanded go before the check phase sets those of the coming
+			// one (a vertex may be in both, for different lanes); the frontier is a small part of the vertices
+			for (auto vertex : frontier_list) {
+				active_bitmap[vertex >> 6] &= ~(uint64_t(1) << (vertex & 63));
+			}
+			if (task_frontier.size() != task_touched.size()) {
+				task_frontier.assign(task_touched.size(), vector<uint32_t>());
+			}
+		}
 		return true;
 	}
 	bool any_change = false;
@@ -608,6 +735,8 @@ bool IterativeLengthState::AdvancePhase() {
 		active_total += worker_active_counts[i];
 	}
 	change = any_change;
+	// BeginIteration resets the level's flags; the lists are the coming frontier when this check was the sparse one
+	frontier_lists_valid = sparse_check;
 	DetectReached();
 	if (change) {
 		BeginIteration();
@@ -646,6 +775,9 @@ void IterativeLengthState::Finished() {
 		return;
 	}
 	AppendBatchPhaseTiming(timing_label, ElapsedMs(phase_start_time));
+	AppendLevelCountRow(benchmark_output_prefix, timing_label, benchmark_run_id, pairs->size(),
+	                    NumericCast<idx_t>(v_size), local_csrs.size(), level_count, sparse_level_count,
+	                    sparse_check_count);
 	auto heavy_partition_fraction = std::to_string(GetHeavyPartitionFraction(context));
 	auto light_partition_multiplier = std::to_string(GetLightPartitionMultiplier(context));
 	auto file_name = benchmark_output_prefix + "_explore_timing_" + benchmark_run_id + "_threads_" +

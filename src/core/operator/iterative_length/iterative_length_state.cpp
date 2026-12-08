@@ -21,6 +21,7 @@ IterativeLengthState::IterativeLengthState(const shared_ptr<PathFindingBatch> &b
 	sub_range_tasks = settings.sub_range_tasks;
 	explore_variant = settings.explore_variant;
 	sparse_level_divisor = settings.sparse_level_divisor;
+	sparse_check_enabled = settings.sparse_check;
 	reach_dense_divisor = settings.reach_dense_divisor;
 	// Row lookup needs the sparse-row form of every partition; partitions assembled from streaming segments are swept
 	for (auto &local_csr : local_csrs) {
