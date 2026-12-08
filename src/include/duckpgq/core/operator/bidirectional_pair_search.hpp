@@ -88,9 +88,11 @@ struct PairSampleCounts {
 	double graph = 0;
 	double searches = 1;
 	double lane_limit = 256;
+	//! The lanes are counted as one pass over the graph, whatever the levels (groups with several destinations)
+	bool one_level = false;
 
 	bool SaysLanes(double work_sum, double level_sum) const {
-		auto mean_levels = std::max(1.0, std::min(lane_limit, level_sum / searches));
+		auto mean_levels = one_level ? 1.0 : std::max(1.0, std::min(lane_limit, level_sum / searches));
 		return lane_limit * work_sum / searches > graph * mean_levels;
 	}
 	void Add(idx_t work_delta, idx_t level_delta) {

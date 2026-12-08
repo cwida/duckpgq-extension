@@ -37,7 +37,7 @@ for graph in graphs:
         query = lines[timed + 1]
         assert "FROM pathfinding_index_pairs)" in query, query
         script = lines[:timed - 1]  # the header and the pair table, without the harness's warm run
-        script.append("CREATE TEMP TABLE split_base AS SELECT src, dst, row_number() OVER () - 1 AS i FROM pathfinding_index_pairs;")
+        script.append("CREATE TEMP TABLE split_base AS SELECT src, dst, row_number() OVER (ORDER BY src, dst) - 1 AS i FROM pathfinding_index_pairs;")
         points = [("pairs", "pathfinding_index_pairs", None)]
         for d in DESTINATIONS:
             script.append(f"CREATE TEMP TABLE split_d{d} AS SELECT s.src AS src, b.dst AS dst FROM split_base b "

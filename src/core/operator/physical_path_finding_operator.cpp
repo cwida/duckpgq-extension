@@ -305,15 +305,10 @@ public:
 		phase_start_time = std::chrono::steady_clock::now();
 		worker_count = ChooseWorkerCount();
 		if (bidirectional) {
-			int64_t target = -1;
-			targets.ForEach([&](uint32_t value) { target = value; });
-			pair_search = make_uniq<BidirectionalPairSearch>(own_side, opposite_side, NumericCast<idx_t>(v_size),
-			                                                 track_parents, max_depth, sparse_frontier_divisor,
-			                                                 pair_scratch_pool);
-			if (sample_counts) {
-				pair_search->SetSampleCounts(sample_counts);
+			if (split_targets.empty()) {
+				targets.ForEach([&](uint32_t value) { split_targets.push_back(value); });
 			}
-			return pair_search->Start(source, target, worker_count);
+			return StartNextPair();
 		}
 		next_lists.assign(worker_count, {});
 		AllocateArrays();
@@ -402,7 +397,11 @@ public:
 	//! The serial step between levels: the next frontier is the union of what every worker discovered
 	bool AdvanceLevel() {
 		if (pair_search) {
-			return pair_search->AdvanceLevel();
+			if (pair_search->AdvanceLevel()) {
+				return true;
+			}
+			// This destination is answered: the next one of the group, if any
+			return FinishPair() && StartNextPair();
 		}
 		if (next_lists.size() == 1) {
 			frontier_list.swap(next_lists[0]);
@@ -481,36 +480,14 @@ public:
 	//! destination; paths, the path of every reached destination (dense vertex ids, mapped to keys at the scatter);
 	//! reach, every reached (vertex, distance). After this the arrays can go.
 	void ExtractResults() {
-		if (pair_search) {
-			// The search from both ends has one destination: its length and path are the group's results
-			auto length = pair_search->Length();
-			search_work = pair_search->Work();
-			search_levels = pair_search->Levels();
-			if (pair_search->Abandoned()) {
-				// A search of a sample that was stopped: the group has no result yet and runs again with the
-				// remaining groups (ReturnToLaneMode)
-				sample_abandoned = true;
-				pair_search.reset();
+		if (bidirectional) {
+			// Searches from both ends record their results as they end (FinishPair). A search of a stopped sample
+			// has none, and a sampled group may have run only some of its destinations: both keep their
+			// destinations and run again (ReturnToLaneMode, ContinueSplit)
+			if (sample_abandoned || split_next < split_targets.size()) {
 				return;
 			}
-			if (concurrent_groups <= 1) {
-				// A query of one search reports what it did: levels of both sides, vertices discovered, sweeps
-				RecordStrategy(context, "bidirectional_levels", std::to_string(pair_search->Levels()));
-				RecordStrategy(context, "bidirectional_discovered", std::to_string(pair_search->Discovered()));
-				RecordStrategy(context, "bidirectional_sweeps", std::to_string(pair_search->Sweeps()));
-			}
-			targets.ForEach([&](uint32_t target) {
-				if (length < 0) {
-					return;
-				}
-				target_distance.Set(target, length);
-				if (track_parents) {
-					auto offset = path_values.size();
-					pair_search->AppendPath(path_values, path_valid);
-					path_index[target] = {offset, path_values.size() - offset};
-				}
-			});
-			pair_search.reset();
+			target_distance.Seal();
 			targets.Release();
 			results_extracted = true;
 			return;
@@ -718,13 +695,20 @@ public:
 	//! A sampled group whose search was abandoned (the cost rule's sample stopped): a lane again, with its
 	//! destination pending, as it was before it left lane mode
 	void ReturnToLaneMode() {
-		D_ASSERT(!lane_mode && sample_abandoned);
+		D_ASSERT(!lane_mode);
 		lane_mode = true;
 		pending_targets.clear();
-		targets.ForEach([&](uint32_t target) { pending_targets.push_back(target); });
+		if (split_targets.empty()) {
+			targets.ForEach([&](uint32_t target) { pending_targets.push_back(target); });
+		} else {
+			// The destinations its searches from both ends did not answer; the distances found stay
+			pending_targets.assign(split_targets.begin() + NumericCast<int64_t>(split_next), split_targets.end());
+		}
 		targets.Release();
 		remaining_targets.store(0, std::memory_order_relaxed);
-		target_distance.Clear();
+		vector<uint32_t>().swap(split_targets);
+		split_next = 0;
+		split_limit = 0;
 		bidirectional = false;
 		results_extracted = false;
 		sample_abandoned = false;
@@ -735,6 +719,32 @@ public:
 	}
 	bool SampleAbandoned() const {
 		return sample_abandoned;
+	}
+
+	//! A group with several destinations runs as one search from both ends per destination, one after the other
+	//! (the scheduler's split of a group: the pairs cost rule). limit: only the first so many destinations (the
+	//! rule's sample), 0 for all. False when the group cannot be searched from both ends.
+	bool EnableSplit(const shared_ptr<SearchGraphSide> &own, const shared_ptr<SearchGraphSide> &opposite,
+	                 const shared_ptr<PairSearchScratchPool> &pool, idx_t limit) {
+		if (lane_mode || reach_mode || track_parents || !target_early_termination ||
+		    remaining_targets.load(std::memory_order_relaxed) < 1) {
+			return false;
+		}
+		own_side = own;
+		opposite_side = opposite;
+		pair_scratch_pool = pool;
+		bidirectional = true;
+		split_limit = limit;
+		return true;
+	}
+	//! Every destination of the group has been searched
+	bool SplitDone() const {
+		return bidirectional && !split_targets.empty() && split_next >= split_targets.size();
+	}
+	//! A sampled group runs the destinations its sample left
+	void ContinueSplit() {
+		split_limit = 0;
+		sample_counts.reset();
 	}
 
 	//! A group built as a lane becomes a search of the per-source kernel (pairs trial: the groups of the sample, and
@@ -798,9 +808,14 @@ public:
 	vector<uint32_t> parent_vertex;
 	vector<uint64_t> parent_edge;
 	vector<shared_ptr<DataChunk>> output_chunks;
-	//! The group's one destination is searched from both ends (TryEnableBidirectional); the search exists from
-	//! Start() to ExtractResults() and replaces the per-vertex arrays below
+	//! The group's destinations are searched from both ends, one search each (TryEnableBidirectional for a group
+	//! with one destination, EnableSplit for more); a search exists from StartNextPair() to FinishPair() and
+	//! replaces the per-vertex arrays below
 	bool bidirectional = false;
+	//! The destinations in the order they are searched, the next one, and how many this run may search (0: all)
+	vector<uint32_t> split_targets;
+	idx_t split_next = 0;
+	idx_t split_limit = 0;
 	shared_ptr<SearchGraphSide> own_side;
 	shared_ptr<SearchGraphSide> opposite_side;
 	shared_ptr<PairSearchScratchPool> pair_scratch_pool;
@@ -823,6 +838,59 @@ public:
 private:
 	//! A frontier this small is cheaper to expand by vertex lookups than by a sweep over the partitions.
 	//! Partitions assembled from streaming segments have no row lookup, so they are always swept.
+	//! Starts the search from both ends for the next destination; false when none is left for this run, or the
+	//! sample it reports to has stopped
+	bool StartNextPair() {
+		auto limit = split_limit > 0 ? std::min<idx_t>(split_limit, split_targets.size()) : split_targets.size();
+		while (split_next < limit) {
+			pair_search = make_uniq<BidirectionalPairSearch>(own_side, opposite_side, NumericCast<idx_t>(v_size),
+			                                                 track_parents, max_depth, sparse_frontier_divisor,
+			                                                 pair_scratch_pool);
+			if (sample_counts) {
+				pair_search->SetSampleCounts(sample_counts);
+			}
+			if (pair_search->Start(source, split_targets[split_next], worker_count)) {
+				return true;
+			}
+			// Answered without a level (the source itself, an endpoint outside the graph), or the sample has stopped
+			if (!FinishPair()) {
+				return false;
+			}
+		}
+		return false;
+	}
+
+	//! Records the result of the search that ended and goes to the next destination; false when the search was
+	//! abandoned (a stopped sample): its destination stays unanswered
+	bool FinishPair() {
+		search_work += pair_search->Work();
+		search_levels += pair_search->Levels();
+		if (pair_search->Abandoned()) {
+			sample_abandoned = true;
+			pair_search.reset();
+			return false;
+		}
+		auto target = split_targets[split_next];
+		auto length = pair_search->Length();
+		if (concurrent_groups <= 1 && split_targets.size() == 1) {
+			// A query of one search reports what it did: levels of both sides, vertices discovered, sweeps
+			RecordStrategy(context, "bidirectional_levels", std::to_string(pair_search->Levels()));
+			RecordStrategy(context, "bidirectional_discovered", std::to_string(pair_search->Discovered()));
+			RecordStrategy(context, "bidirectional_sweeps", std::to_string(pair_search->Sweeps()));
+		}
+		if (length >= 0) {
+			target_distance.Set(target, length);
+			if (track_parents) {
+				auto offset = path_values.size();
+				pair_search->AppendPath(path_values, path_valid);
+				path_index[target] = {offset, path_values.size() - offset};
+			}
+		}
+		pair_search.reset();
+		split_next++;
+		return true;
+	}
+
 	bool UseSparseExpansion() const {
 		if (!row_lookup_available) {
 			return false;
@@ -2325,8 +2393,10 @@ public:
 		bool by_group = false;
 		if (string(limit_shape) == "lengths" && lane_kernel && group_count > 1 &&
 		    gstate.mode == PathFindingOperatorMode::ITERATIVE_LENGTH && BothEndsAvailable()) {
+			// With the cost rule also a query whose groups all have several destinations: the rule decides which
+			// of them run as searches from both ends (ScheduleSplitRule)
 			auto pair_groups = PairGroupCount();
-			by_group = pair_groups > 0 && pair_groups < group_count;
+			by_group = pair_groups < group_count && (pair_groups > 0 || GetPathFindingPairsCostSplit(context));
 		}
 		if (by_group) {
 			lane_waves = true; // every group is built as a lane; those that run per source leave lane mode
@@ -2613,6 +2683,10 @@ private:
 	//! of them for a sample and a wave, otherwise the lanes unless the probe finds a deep graph. The other groups:
 	//! per source up to _few_sources_limit_lengths, above it the lanes unless the probe finds a deep graph.
 	void ScheduleByGroupShape(vector<shared_ptr<SourceGroupedIterativeLengthState>> ordered_groups) {
+		if (GetPathFindingPairsCostSplit(context) && PreparePairSides()) {
+			ScheduleSplitRule(std::move(ordered_groups));
+			return;
+		}
 		auto &wave_order = gstate.source_group_wave_order;
 		vector<shared_ptr<SourceGroupedIterativeLengthState>> pairs;
 		vector<shared_ptr<SourceGroupedIterativeLengthState>> others;
@@ -2652,6 +2726,197 @@ private:
 		vector<shared_ptr<Event>> batch_events;
 		ScheduleGroupLists(per_source, lanes, batch_events, "");
 		ScheduleBatchEvents(std::move(batch_events));
+	}
+
+	//! What the stages of ScheduleSplitRule share: the groups in the order of the waves, their destination counts,
+	//! which of them the sample ran, and the sample's counts
+	struct SplitRun {
+		vector<shared_ptr<SourceGroupedIterativeLengthState>> groups;
+		vector<idx_t> destinations;
+		vector<bool> sampled;
+		shared_ptr<PairSampleCounts> counts;
+	};
+
+	//! The pairs cost rule for a query that has source groups with several destinations (8 Dec;
+	//! experimental_path_finding_operator_pairs_cost_split, on by default). Such a group was
+	//! one search from its source (a lane from two sources on). A search from both ends per destination is far
+	//! cheaper where the pairs cost rule chooses the per-source kernel: 16,384 pairs over 8192 sources on
+	//! graph500-24 take 0.21 s as pairs and 20.6 s as lanes; on LDBC the lanes win. The rule's sample is taken
+	//! over the destinations of the query (up to _pairs_cost_sample searches from both ends, spread over the
+	//! groups); a group with d > 1 destinations then runs as d searches from both ends when
+	//!     SPLIT_MARGIN x d x mean work x min(groups, LANE_LIMIT) <= (edges + vertices) x ratio
+	//! that is, when the groups of a batch would together read less than half of what the graph holds (the margin
+	//! is 2: at an equal count the split was twice as slow as the lanes on datagen-8_4-fb and dota-league, 256
+	//! sources x 200 destinations, and the choice flipped between repeats; at twice the count the two ways were
+	//! level on graph500-22 and kgs: a search from both ends reads by row lookup, a batch by a sweep). A batch reads the
+	//! graph at least once whatever its levels; with the levels in the comparison, as for pairs, a batch is
+	//! overrated several times on dense graphs, which decides wrongly where the margin is thin (256 sources x 200
+	//! destinations: up to 2.5 times slower than the lanes). The bound also covers one search from the source,
+	//! which reads at most the graph. The other groups run as before: a lane, or per source from the source on a
+	//! deep graph (the probe) or within _few_sources_limit_lengths. Groups with one destination follow the rule
+	//! of SchedulePairsCostRule (with the levels).
+	void ScheduleSplitRule(vector<shared_ptr<SourceGroupedIterativeLengthState>> ordered_groups) {
+		auto &wave_order = gstate.source_group_wave_order;
+		auto run = make_shared_ptr<SplitRun>();
+		run->groups = std::move(ordered_groups);
+		auto group_count = run->groups.size();
+		idx_t total = 0;
+		idx_t fewest = NumericLimits<idx_t>::Maximum();
+		for (idx_t position = 0; position < group_count; position++) {
+			auto group_idx = wave_order.empty() ? position : wave_order[position];
+			auto destinations = std::max<idx_t>(1, gstate.source_group_row_counts[group_idx]);
+			run->destinations.push_back(destinations);
+			total += destinations;
+			fewest = std::min(fewest, destinations);
+		}
+		// At most half of the query's searches, spread over the groups
+		auto wanted = std::max<idx_t>(1, std::min<idx_t>(PairsCostSample(), (total + 1) / 2));
+		auto sampled_groups = std::min<idx_t>(group_count, wanted);
+		auto quota = (wanted + sampled_groups - 1) / sampled_groups;
+		run->sampled.assign(group_count, false);
+		run->counts = make_shared_ptr<PairSampleCounts>();
+		vector<shared_ptr<SourceGroupedIterativeLengthState>> sample;
+		idx_t searches = 0;
+		for (idx_t s = 0; s < sampled_groups; s++) {
+			auto position = s * group_count / sampled_groups;
+			auto &group = run->groups[position];
+			group->LeaveLaneMode();
+			auto limit = std::min<idx_t>(run->destinations[position], quota);
+			if (!group->EnableSplit(pair_own_side, pair_opposite_side, pair_scratch_pool, limit)) {
+				group->ReturnToLaneMode();
+				continue;
+			}
+			group->sample_counts = run->counts;
+			run->sampled[position] = true;
+			searches += limit;
+			sample.push_back(group);
+		}
+		// The sample stops once even the groups with the fewest destinations would run on the lanes
+		run->counts->one_level = fewest > 1;
+		run->counts->graph =
+		    SearchGraphSize() * static_cast<double>(GetPathFindingPairsCostRatioPercent(context)) / 100.0;
+		run->counts->searches = static_cast<double>(std::max<idx_t>(1, searches));
+		run->counts->lane_limit = static_cast<double>(std::min<idx_t>(group_count, LANE_LIMIT) * fewest) *
+		                          (fewest > 1 ? SPLIT_MARGIN : 1.0);
+		vector<shared_ptr<Event>> sample_events;
+		ScheduleSourceSearches(sample, sample_events, "pairs_cost_sample_");
+		auto self = shared_from_this();
+		auto choice_stage = make_shared_ptr<PathFindingStageEvent>(
+		    *pipeline, [this, self, run](PathFindingStageEvent &stage) { FinishSplitRule(run, stage); });
+		ScheduleBatchEvents(std::move(sample_events), choice_stage);
+	}
+
+	//! How much less than the graph the split groups of a batch must read (ScheduleSplitRule)
+	static constexpr double SPLIT_MARGIN = 2.0;
+
+	void FinishSplitRule(const shared_ptr<SplitRun> &run, PathFindingStageEvent &stage) {
+		auto group_count = run->groups.size();
+		double work = 0;
+		double levels = 0;
+		idx_t stopped = 0;
+		for (idx_t position = 0; position < group_count; position++) {
+			if (run->sampled[position]) {
+				auto &group = run->groups[position];
+				work += static_cast<double>(group->search_work);
+				levels += static_cast<double>(group->search_levels);
+				stopped += group->SampleAbandoned();
+			}
+		}
+		auto searches = run->counts->searches;
+		auto mean_work = work / searches;
+		auto mean_levels = std::max(1.0, std::min(static_cast<double>(LANE_LIMIT), levels / searches));
+		auto graph = SearchGraphSize();
+		auto ratio = static_cast<double>(GetPathFindingPairsCostRatioPercent(context)) / 100.0;
+		auto batch = static_cast<double>(std::min<idx_t>(group_count, LANE_LIMIT));
+		// Pairs: a batch counted once per level. Several destinations: the most a group may have and still run as
+		// searches from both ends, a batch counted as one pass
+		bool pairs_per_source = false;
+		double split_limit = 0;
+		if (stopped == 0) {
+			auto unbounded = static_cast<double>(NumericLimits<int32_t>::Maximum());
+			pairs_per_source = mean_work * batch <= graph * ratio * mean_levels;
+			split_limit =
+			    mean_work > 0 ? std::min(unbounded, graph * ratio / (SPLIT_MARGIN * mean_work * batch)) : unbounded;
+		}
+		auto runs_as_pairs = [&](idx_t destinations) {
+			return destinations == 1 ? pairs_per_source : static_cast<double>(destinations) <= split_limit;
+		};
+		idx_t pair_groups = 0;
+		idx_t other_groups = 0;
+		idx_t split_groups = 0;
+		idx_t unsplit_groups = 0;
+		for (idx_t position = 0; position < group_count; position++) {
+			auto destinations = run->destinations[position];
+			if (destinations == 1) {
+				pair_groups++;
+				continue;
+			}
+			other_groups++;
+			if (runs_as_pairs(destinations)) {
+				split_groups++;
+			} else {
+				unsplit_groups++;
+			}
+		}
+		// The groups that stay one search from the source: lanes, or per source within the limit or on a deep graph
+		auto others_limit = GetPathFindingFewSourcesLimitLengths(context);
+		bool others_above = others_limit <= 0 || unsplit_groups > NumericCast<idx_t>(others_limit);
+		bool deep = unsplit_groups > 0 && others_above && ProbeDeepGraph(SearchPartitionCSRs());
+		bool others_lanes = others_above && !deep;
+		vector<shared_ptr<SourceGroupedIterativeLengthState>> pair_searches;
+		vector<shared_ptr<SourceGroupedIterativeLengthState>> from_source;
+		vector<shared_ptr<SourceGroupedIterativeLengthState>> lanes;
+		for (idx_t position = 0; position < group_count; position++) {
+			auto &group = run->groups[position];
+			auto destinations = run->destinations[position];
+			bool sampled = run->sampled[position];
+			if (sampled && group->SplitDone() && !group->SampleAbandoned()) {
+				continue; // the sample answered the group
+			}
+			if (runs_as_pairs(destinations)) {
+				if (sampled) {
+					group->ContinueSplit();
+				} else {
+					group->LeaveLaneMode();
+					if (!group->EnableSplit(pair_own_side, pair_opposite_side, pair_scratch_pool, 0)) {
+						from_source.push_back(group); // no destination in the graph: a search that ends at once
+						continue;
+					}
+				}
+				pair_searches.push_back(group);
+				continue;
+			}
+			if (sampled) {
+				group->ReturnToLaneMode();
+			}
+			if (destinations == 1 || others_lanes) {
+				lanes.push_back(group);
+			} else {
+				group->LeaveLaneMode();
+				from_source.push_back(group);
+			}
+		}
+		RecordStrategy(context, "pair_groups", std::to_string(pair_groups));
+		RecordStrategy(context, "other_groups", std::to_string(other_groups));
+		RecordStrategy(context, "pair_groups_kernel", "pairs_cost_rule");
+		RecordStrategy(context, "other_groups_kernel",
+		               unsplit_groups == 0 ? "pair_searches"
+		                                   : (string(split_groups > 0 ? "pair_searches+" : "") +
+		                                      (others_lanes ? "lane_waves" : "per_source")));
+		RecordStrategy(context, "pairs_cost_sample", std::to_string(static_cast<idx_t>(searches)));
+		RecordStrategy(context, "pairs_cost_sample_stopped", std::to_string(stopped));
+		RecordStrategy(context, "pairs_cost_sample_work", std::to_string(static_cast<idx_t>(work)));
+		RecordStrategy(context, "pairs_cost_sample_levels", std::to_string(static_cast<idx_t>(levels)));
+		RecordStrategy(context, "pairs_cost_choice", runs_as_pairs(1) ? "per_source" : "lane_waves");
+		RecordStrategy(context, "pairs_cost_split_limit", std::to_string(static_cast<idx_t>(split_limit)));
+		RecordStrategy(context, "pairs_cost_split_groups", std::to_string(split_groups));
+		vector<shared_ptr<Event>> batch_events;
+		ScheduleSourceSearches(pair_searches, batch_events, "pairs_cost_");
+		ScheduleSourceSearches(from_source, batch_events, "other_groups_");
+		if (!lanes.empty()) {
+			ScheduleLaneWaves(lanes, batch_events, "pairs_cost_");
+		}
+		stage.ScheduleNext(std::move(batch_events));
 	}
 
 	//! Events for groups built as lanes: `per_source` leave lane mode and run on the per-source kernel (from both
@@ -2972,6 +3237,21 @@ private:
 		if (!gstate.settings.bidirectional_pair || gstate.mode == PathFindingOperatorMode::REACH) {
 			return;
 		}
+		idx_t enabled = 0;
+		if (PreparePairSides()) {
+			for (auto &state : searches) {
+				enabled += state->TryEnableBidirectional(pair_own_side, pair_opposite_side, pair_scratch_pool);
+			}
+		}
+		RecordStrategy(context, label + "bidirectional_searches", std::to_string(enabled));
+	}
+
+	//! The two directions of the graph and the pool of seen bitmaps for the searches from both ends of the query;
+	//! false when the other direction is not at hand with row lookup
+	bool PreparePairSides() const {
+		if (!gstate.settings.bidirectional_pair || gstate.mode == PathFindingOperatorMode::REACH) {
+			return false;
+		}
 		// One copy of each direction and one pool of seen bitmaps for all searches of the query
 		if (!pair_opposite_side) {
 			if (!pair_own_side) {
@@ -2986,13 +3266,7 @@ private:
 			pair_sides_usable = !pair_opposite_side->csrs.empty() && pair_opposite_side->HasRowLookup() &&
 			                    pair_own_side->HasRowLookup();
 		}
-		idx_t enabled = 0;
-		if (pair_sides_usable) {
-			for (auto &state : searches) {
-				enabled += state->TryEnableBidirectional(pair_own_side, pair_opposite_side, pair_scratch_pool);
-			}
-		}
-		RecordStrategy(context, label + "bidirectional_searches", std::to_string(enabled));
+		return pair_sides_usable;
 	}
 
 	//! The directories of the index for the two sides: a search then asks only the partitions that hold edges of a

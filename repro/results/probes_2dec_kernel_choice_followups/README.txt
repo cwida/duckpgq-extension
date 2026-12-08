@@ -616,6 +616,72 @@ give the same answers on the lanes and on the per-source kernel (N = 1024).
 The split wins where the pairs cost rule chooses the per-source kernel, and by more the fewer destinations a
 source has.
 
+Sixteenth part (8 Dec): the split rule
+--------------------------------------
+The pairs cost rule decides for source groups with several destinations too (ScheduleSplitRule; setting
+pairs_cost_split, on by default, effective with pairs_cost_rule; no_pairs_cost_split in the harness). A query with
+such groups, two or more groups, and both directions of the graph at hand: the rule's sample is taken over the
+destinations of the query (up to 32 searches from both ends, at most half of the query's, spread over the groups);
+a group with d > 1 destinations runs as d searches from both ends, one after the other, when
+    2 x d x mean work x min(groups, 256) <= edges + vertices
+that is, when the groups of a batch of lanes would together read less than half of what the graph holds. The other
+groups stay one search from their source: a lane, or per source on a deep graph (the probe). Groups with one
+destination follow the pairs rule as before (a batch counted once per level). The sample stops once even the
+groups with the fewest destinations would not be split; what its searches found stays, and the rest of a sampled
+group runs whichever way is chosen. Pure pair queries are not touched (SchedulePairsCostRule).
+
+Three forms were measured (k sources x 200 destinations, 13 graphs; lengths/splL_ref_*, spl1_ref_*, spl_ref_*):
+  a batch counted once per level, as for pairs, and d x work also at most the graph (one search from the source)
+                    256 sources x 200: dota-league 2.5, datagen-8_4-fb 2.1, datagen-7_7-zf 1.5 times slower than the
+                    lanes; 1024 sources (250 groups of 820 in the reverse orientation): kgs 2.8, graph500-24 1.65;
+                    OSM Oberbayern at 2 and 4 sources 4.4 and 3.1 times slower (the sample of 32 searches cost more
+                    than the query). The quantity of the pairs rule overrates a batch about by its levels on dense
+                    graphs (fourth part: predicted 0.001 to 0.003, measured 0.01 to 0.04); for pairs the margin is
+                    hundreds of times, here it is thin
+  a batch counted as one pass (it reads the graph at least once)
+                    those points back on the lanes; at an equal count the choice flipped between repeats and the
+                    split was twice as slow (datagen-8_4-fb at 256 sources: limit 180 to 217 against 200
+                    destinations, 0.64 s against 0.34 s; dota-league 2.3 times); level at twice the count
+                    (graph500-22 1.13 times slower, kgs 1.15 times faster), 2.3 times faster at 2.5 times (graph500-24)
+  one pass and a margin of 2 (kept)   read off those points: the boundary sits where a wrong call costs about 15%
+
+Kept form, k sources x 200 destinations (lengths/summary_split_lengths.txt; against the default before, the lanes
+from two sources on; 91 points, same answers):
+  graph500-24       2 to 64 sources 7.1 to 14.8 times faster (2 sources 0.507 s -> 0.040 s), 256 sources 2.4 times
+  kgs               2 to 64 sources 3.0 to 3.6 times;  graph500-22  2 to 16 sources 2.9 to 3.5, 64 sources 1.5
+  cit-Patents       2 to 64 sources 2.0 to 3.4 times;  datagen-7_7-zf  2 to 16 sources 2.0 to 2.3
+  datagen-8_4-fb    2 to 64 sources 1.4 to 1.7 times;  wiki-Talk  2 to 16 sources 1.6 to 2.3;  dota-league 1.1 to 1.35
+  from there on the lanes, within 5% of before; OSM Oberbayern per source, within 10% (256 sources 1.56 times faster)
+  LDBC              the lanes at every point; the sample costs 0 to 6% from 16 sources; at 2 to 8 sources 1 to 3 ms
+                    on SF10 to SF100 (at most 1.27 times) and 12 to 18 ms on SF300 (1.20 to 1.34 times, 0.055 s
+                    against 0.041 s): a sampled search reports at the end of a level
+  wrong             cit-Patents at 256 and 1024 sources: split, 1.76 and 4.2 times slower (0.088 s against 0.050 s,
+                    0.30 s against 0.072 s). No pair is reachable there: the lanes die out in sparse levels and a
+                    batch costs less than a pass over the graph
+  given up by the margin   datagen-7_7-zf at 64 sources (0.40 s on the lanes, 0.22 s split)
+Kept form, the regrouped lists of the fifteenth part (split_rule/, summary_split_rule.txt; tools/run_split.py now
+orders the pairs before it regroups them, so a run's lists are the same every time; the answers are checked against
+the per-source kernel of the same run: equal on every point):
+  99 of 104 points within 1.2 times of the faster way. graph500-24 23 to 124 times faster than before (16,384 pairs,
+  d = 2: 20.6 s -> 0.166 s), graph500-22, the datagen graphs, cit-Patents, wiki-Talk, kgs 3.9 to 46 times, dota-league
+  1.5 to 7.5; faster than the same pairs over distinct sources by 1.1 to 2.4 times (fewer groups). LDBC: the lanes,
+  0 to 19% for the sample, two points at 1.22 and 1.32 times with the first form (SF100, 16,384 pairs).
+  Not split and as before: OSM Oberbayern at d = 2 and 4 (a split would be 2.1 and 1.3 times faster), datagen-7_7-zf
+  at 16,384 pairs and d = 16 (1.39 s; a split about 0.4 s).
+IC13, BI19 and BI20 at SF100 and SF300 (default/split_ldbc_*): within 4% of the build of 3 Dec, same answers.
+
+What this rule is and is not: its quantities are counted on the query's own graph and nothing is set per graph;
+the margin of 2 and the one-pass count for d > 1 were shaped on these 13 graphs, and no graph was held out for it
+(for the pairs rule six were). 65,536 pairs on cit-Patents, profiled: the search 30% of the CPU time, lock traffic
+21%, the allocator 9%.
+
+Harness: shape grouped (--group-destinations; n pairs over n / d sources with d destinations of their own) and
+configuration no_pairs_cost_split; kgs, harness run (split_rule/harness/): 16,384 pairs with d = 2, 0.049 s against
+0.861 s, same answers. run_all.sh: microbench_pairs_split_<graph> on every graph that has microbench_pairs_rule_*
+and on cit-Patents, 11 steps; 177 steps in the full matrix.
+Tests: pairs_cost_split.test (both choices, a sample that takes part of a group, mixed queries, the switch).
+Suite: 8936 assertions in 128 test cases.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes

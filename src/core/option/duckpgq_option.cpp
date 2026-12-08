@@ -159,6 +159,13 @@ const vector<DuckPGQSetting> &Settings() {
 	     "built with every epoch of the index, in memory). false: every partition is asked for the "
 	     "vertex's row, as up to 8 Dec (the directory is still built)",
 	     LogicalType::BOOLEAN, Value(true)},
+	    {"experimental_path_finding_operator_pairs_cost_split",
+	     "With _pairs_cost_rule: a source group with several destinations runs as one search from both "
+	     "ends per destination when the rule's sample (taken over the destinations of the query) says "
+	     "that the groups of a batch of lanes would together read less than half of what the graph "
+	     "holds (edges + vertices); otherwise it stays one search from its source, a lane from two "
+	     "sources on. false: such groups are always one search from their source, as up to 8 Dec",
+	     LogicalType::BOOLEAN, Value(true)},
 	    {"experimental_path_finding_operator_pairs_cost_sample",
 	     "Source groups of the sample of _pairs_cost_rule", LogicalType::INTEGER, Value(32)},
 	    {"experimental_path_finding_operator_pairs_cost_ratio_percent",
@@ -461,6 +468,11 @@ bool GetPathFindingPairSearchDirectory(ClientContext &context) {
 
 bool GetPathFindingPairsCostRule(ClientContext &context) {
 	return GetSetting<bool>(context, "experimental_path_finding_operator_pairs_cost_rule");
+}
+
+bool GetPathFindingPairsCostSplit(ClientContext &context) {
+	return GetSetting<bool>(context, "experimental_path_finding_operator_pairs_cost_rule") &&
+	       GetSetting<bool>(context, "experimental_path_finding_operator_pairs_cost_split");
 }
 
 int32_t GetPathFindingPairsCostSample(ClientContext &context) {

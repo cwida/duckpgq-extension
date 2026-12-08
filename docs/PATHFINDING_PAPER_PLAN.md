@@ -1868,3 +1868,15 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   other four graphs level. Suite 8851 assertions in 127 test cases. Paper, section 3.3: "looked up in every
   partition" holds for the multi-source traversal and for the build route; over the index both single-source
   searches use the directory.
+- 8 Dec, late (author: a source with several destinations may be worth searches from both ends; README fifteenth
+  and sixteenth part). Measured first: the same pairs regrouped as sources with 2 to 16 destinations ran 4 to 100
+  times slower than as pairs on the non-LDBC graphs. The pairs cost rule now decides for these groups too
+  (`pairs_cost_split`, on): its sample is taken over the query's destinations, and a group with d destinations runs
+  as d searches from both ends when the groups of a batch would together read less than half of what the graph
+  holds. Regrouped lists: graph500-24 23 to 124 times faster, the other dense graphs 3.9 to 46 times, LDBC on the
+  lanes with 0 to 19% for the sample; k sources x 200 destinations: 1.4 to 15 times faster up to 64 sources on eight
+  graphs. Known misses: cit-Patents with tens of thousands of searches (1.8 and 4.2 times slower), road graphs at 2
+  to 4 destinations not split. The margin of 2 was read off these graphs and no graph was held out. Harness shape
+  `grouped`, configuration `no_pairs_cost_split`; sweep steps `microbench_pairs_split_*`, 177 steps. Suite 8936
+  assertions in 128 test cases. Paper, section 3.4: three cases (pairs; sources with several destinations: split or
+  lanes; deep graph).

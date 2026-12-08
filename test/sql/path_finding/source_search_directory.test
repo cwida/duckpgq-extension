@@ -138,9 +138,12 @@ SELECT s LIKE '%source_search_directory=index;%' FROM (SELECT duckpgq_path_findi
 ----
 true
 
-# ---- The lanes are not affected by the directory: the same lengths (two or more sources, the default)
+# ---- The lanes are not affected by the directory: the same lengths (two or more sources, without the cost rule)
 statement ok
 RESET experimental_path_finding_operator_few_sources_limit;
+
+statement ok
+SET experimental_path_finding_operator_pairs_cost_rule = false;
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists) got JOIN expected_changed USING (k) WHERE got.len IS DISTINCT FROM expected_changed.len;

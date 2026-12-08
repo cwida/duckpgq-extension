@@ -136,8 +136,12 @@ true
 statement ok
 RESET experimental_path_finding_operator_bidirectional_pair;
 
-# ---- Several destinations per source: 9 sources x 20 destinations run on the lanes, and so do 2; one source runs
-# per source
+# ---- Several destinations per source, without the cost rule (with it the rule decides which groups run as
+# searches from both ends, pairs_cost_split.test): 9 sources x 20 destinations run on the lanes, and so do 2; one
+# source runs per source
+statement ok
+SET experimental_path_finding_operator_pairs_cost_rule = false;
+
 statement ok
 CREATE TABLE lists AS SELECT s.k, s.src, d.id AS dst FROM (SELECT k, src FROM pairs WHERE k < 9) s, (SELECT id FROM pv WHERE id % 60 = 3) d;
 
@@ -168,6 +172,9 @@ query I
 SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_groups=1;%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
 ----
 true
+
+statement ok
+RESET experimental_path_finding_operator_pairs_cost_rule;
 
 # ---- Reach: 9 sources on the lanes, 8 per source, the same rows
 statement ok

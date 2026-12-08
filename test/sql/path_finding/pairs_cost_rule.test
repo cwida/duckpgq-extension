@@ -168,14 +168,14 @@ SELECT s LIKE '%source_group_kernel=by_group_shape%' AND s LIKE '%pair_groups=90
 ----
 true
 
-# 200 pairs (fewer than a sample and one batch: per source) beside the 300 on the lanes
+# 200 pairs beside the 300: the rule's sample is taken over the destinations of all 500 groups
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed_many WHERE k % 2000 < 500) got JOIN mixed_many_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_many_expected.len;
 ----
 0
 
 query I
-SELECT s LIKE '%pair_groups=200;%' AND s LIKE '%other_groups=300;%' AND s LIKE '%pair_groups_kernel=per_source;%' AND s LIKE '%other_groups_kernel=lane_waves;%' AND s NOT LIKE '%pairs_cost_sample%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+SELECT s LIKE '%pair_groups=200;%' AND s LIKE '%other_groups=300;%' AND s LIKE '%pair_groups_kernel=pairs_cost_rule;%' AND s LIKE '%pairs_cost_sample=32;%' AND s LIKE '%pairs_cost_split_groups=%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
 ----
 true
 
