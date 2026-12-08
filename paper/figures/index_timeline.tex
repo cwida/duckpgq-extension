@@ -1,4 +1,5 @@
-% Figure: epochs, the change log in commit groups, and transactions' snapshots on a time axis. Column width (8.2 cm).
+% Figure: (a) epochs, the change log in commit groups, and transactions' snapshots on a time axis;
+% (b) what an epoch holds and the two kinds of entry in the change log. Column width (8.2 cm).
 \begin{tikzpicture}[
   font=\tiny,
   >={Stealth[length=3.5pt,width=3pt]},
@@ -8,12 +9,19 @@
   del/.style={grp, fill=red!10, draw=red!60!black},
   lbl/.style={font=\tiny, text=black!60, inner sep=0.8pt},
   tick/.style={black!60},
+  % panel (b): the parts of an epoch and the entries of the log
+  part/.style={draw=ixorange, fill=white, rounded corners=1pt, align=left, inner sep=1.6pt, text width=2.08cm,
+               minimum height=7.4mm, anchor=north west},
+  entry/.style={rounded corners=1pt, align=left, inner sep=1.6pt, text width=2.95cm, minimum height=7.4mm,
+                anchor=north west},
 ]
+% ---- (a) the index over time
+\node[lbl, anchor=north west, text=black] at (0,1.78) {\textbf{(a)}};
 % time axis
 \draw[->, black!50] (0,0) -- (8.2,0);
 \node[lbl, anchor=north east] at (8.2,-0.02) {commits, in commit order};
 % epoch 0
-\node[epoch, anchor=south west, text width=1.75cm] (e0) at (0,0.3) {\textbf{epoch 0}\\ CSR, dictionary,\\ row ids; bound $b_0$};
+\node[epoch, anchor=south west, text width=1.75cm] (e0) at (0,0.3) {\textbf{epoch 0}\\ its parts: (b)\\ bound $b_0$};
 \draw[tick] (e0.south east) -- ++(0,-0.3) node[lbl, below] {$b_0$};
 % change groups g1..g6
 \foreach \i/\t/\s in {1/$g_1$/ins,2/$g_2$/ins,3/$g_3$/del,4/$g_4$/ins,5/$g_5$/ins,6/$g_6$/del} {
@@ -30,10 +38,24 @@
 \draw[tick] ($(g2.south east)+(0.05,0)$) -- ++(0,-0.3) node[lbl, below] {$T_c$};
 \draw[tick] ($(g6.south east)+(0.05,0)$) -- ++(0,-0.3) node[lbl, below] {$T_b$};
 % transactions
-\node[lbl, font=\scriptsize, anchor=north west, text width=8.1cm, align=left] at (0,-0.55) {%
+\node[lbl, font=\scriptsize, anchor=north west, text width=8.1cm, align=left] (txt) at (0,-0.55) {%
   A transaction's bound is its start in the commit order; it sees only the commits before it.\\
   $T_f$ (after $g_4$) folds: epoch 1 is the table as $T_f$ sees it, exactly $g_1$--$g_4$.\\
   $T_b$ (after $g_6$): epoch 1 + overlay with $g_5$ visible and $g_6$ applied; $g_1$--$g_4$ are inside epoch 1.\\
   $T_c$ (after $g_2$, still running after the fold): epoch 0 + overlay with $g_1$ and $g_2$ visible; epoch 0 is
   retained until the next fold.};
+% ---- (b) what an epoch holds, and the entries of the change log
+\begin{scope}[shift={($(txt.south west)+(0,-0.22)$)}]
+  \node[lbl, anchor=north west, text=black] at (0,0) {\textbf{(b)} an epoch holds};
+  \node[lbl, anchor=north west, text=black] at (4.95,0) {an entry of the change log is};
+  % the epoch and its four parts
+  \draw[draw=ixorange, fill=ixorange!12, rounded corners=1.2pt] (0,-0.30) rectangle (4.70,-2.06);
+  \node[part] at (0.09,-0.39) {\textbf{partitions}: the CSR of Fig.~\ref{fig:partitioned-csr}, and its reverse when asked for};
+  \node[part] at (2.40,-0.39) {\textbf{dictionary}: vertex key $\to$ id, the ids in key order};
+  \node[part] at (0.09,-1.23) {\textbf{row ids}: for every edge, its row in the edge table};
+  \node[part] at (2.40,-1.23) {\textbf{partition list}: for every vertex, the partitions that hold its edges};
+  % the two kinds of log entry
+  \node[entry, draw=opblue, fill=opblue!12] at (4.95,-0.39) {\textbf{an inserted edge}: its keys, row id and group; once deleted, a stamp: the group that deleted it};
+  \node[entry, draw=red!60!black, fill=red!10] at (4.95,-1.23) {\textbf{a tombstone}, for a deleted edge of the epoch: its row id and keys, and the group that deleted it};
+\end{scope}
 \end{tikzpicture}
