@@ -423,7 +423,7 @@ void AlterPropertyGraphFunction::AlterPropertyGraphFunc(ClientContext &context, 
 		}
 	}
 	graph.verified = verified;
-	CreatePropertyGraphFunction::StorePropertyGraph(context, connection, graph, true);
+	CreatePropertyGraphFunction::StorePropertyGraph(context, graph);
 }
 
 } // namespace duckdb

@@ -461,13 +461,9 @@ void CreatePropertyGraphFunction::CreatePropertyGraphFunc(ClientContext &context
 
 	duckpgq_state->InitializeInternalTable(context);
 	auto new_conn = make_shared_ptr<Connection>(*context.db);
-	auto retrieve_query = new_conn->Query("SELECT * FROM __duckpgq_internal where property_graph = " +
-	                                      DuckPGQSQL::StringLiteral(pg_info->property_graph_name) + ";");
-	if (retrieve_query->HasError()) {
-		throw TransactionException(retrieve_query->GetError());
-	}
-	bool replace_existing = false;
-	if (retrieve_query->RowCount() > 0) {
+	// The registry of this connection includes the graphs created and dropped earlier in its transaction.
+	auto &registry = duckpgq_state->registered_property_graphs;
+	if (registry.find(pg_info->property_graph_name) != registry.end()) {
 		if (pg_info->on_conflict == OnCreateConflict::ERROR_ON_CONFLICT) {
 			throw Exception(ExceptionType::INVALID,
 			                "Property graph " + pg_info->property_graph_name + " is already registered");
@@ -475,7 +471,6 @@ void CreatePropertyGraphFunction::CreatePropertyGraphFunc(ClientContext &context
 		if (pg_info->on_conflict == OnCreateConflict::IGNORE_ON_CONFLICT) {
 			return; // Do nothing and silently return
 		}
-		replace_existing = pg_info->on_conflict == OnCreateConflict::REPLACE_ON_CONFLICT;
 	}
 
 	// Verify the data before anything is registered, so that a failed CREATE leaves no trace and CREATE OR REPLACE
@@ -484,7 +479,7 @@ void CreatePropertyGraphFunction::CreatePropertyGraphFunc(ClientContext &context
 	for (auto &edge_table : pg_info->edge_tables) {
 		pg_info->verified &= VerifyEdgeTable(context, *new_conn, edge_table);
 	}
-	StorePropertyGraph(context, *new_conn, *pg_info, replace_existing);
+	StorePropertyGraph(context, *pg_info);
 }
 
 bool CreatePropertyGraphFunction::VerifyEdgeTable(ClientContext &context, Connection &connection,
@@ -498,8 +493,7 @@ bool CreatePropertyGraphFunction::VerifyEdgeTable(ClientContext &context, Connec
 	return source_verified && destination_verified;
 }
 
-void CreatePropertyGraphFunction::StorePropertyGraph(ClientContext &context, Connection &connection,
-                                                     CreatePropertyGraphInfo &info, bool replace_existing) {
+vector<string> CreatePropertyGraphFunction::PropertyGraphRows(const CreatePropertyGraphInfo &info) {
 	auto pg_info = &info;
 	// Every name is written as an escaped string literal: graph, table, label and column names may contain quotes.
 	auto graph_name = DuckPGQSQL::StringLiteral(pg_info->property_graph_name);
@@ -564,28 +558,11 @@ void CreatePropertyGraphFunction::StorePropertyGraph(ClientContext &context, Con
 		rows.push_back("(" + StringUtil::Join(fields, ", ") + ")");
 	}
 
-	// Replace the stored rows in one transaction, so that a failure keeps the previous definition.
-	connection.BeginTransaction();
-	if (replace_existing) {
-		auto delete_query =
-		    connection.Query("DELETE FROM __duckpgq_internal WHERE property_graph = " + graph_name + ";");
-		if (delete_query->HasError()) {
-			connection.Rollback();
-			throw TransactionException(delete_query->GetError());
-		}
-	}
-	auto insert_query = connection.Query("INSERT INTO __duckpgq_internal VALUES " + StringUtil::Join(rows, ", ") + ";");
-	if (insert_query->HasError()) {
-		connection.Rollback();
-		throw TransactionException(insert_query->GetError());
-	}
-	connection.Commit();
+	return rows;
+}
 
-	// Register the graph only once it is persisted, so that a failed CREATE leaves no graph behind.
-	for (auto &local_client_context : ConnectionManager::Get(*context.db).GetConnectionList()) {
-		auto local_state = GetDuckPGQState(*local_client_context);
-		local_state->registered_property_graphs[pg_info->property_graph_name] = pg_info->Copy();
-	}
+void CreatePropertyGraphFunction::StorePropertyGraph(ClientContext &context, CreatePropertyGraphInfo &info) {
+	GetDuckPGQState(context)->StagePropertyGraph(info.property_graph_name, info.Copy());
 }
 
 //------------------------------------------------------------------------------

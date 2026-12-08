@@ -22,6 +22,12 @@ public:
 	void EnsureInitialized(ClientContext &context);
 	static void InitializeInternalTable(ClientContext &context);
 	void QueryEnd() override;
+	//! Sets graph [name] in this connection's registry, or removes it when [info] is null. Other connections and
+	//! __duckpgq_internal get the change when the transaction commits; a rollback undoes it.
+	void StagePropertyGraph(const string &name, unique_ptr<CreateInfo> info);
+	void TransactionBegin(MetaTransaction &transaction, ClientContext &context) override;
+	void TransactionCommit(MetaTransaction &transaction, ClientContext &context) override;
+	void TransactionRollback(MetaTransaction &transaction, ClientContext &context) override;
 	CreatePropertyGraphInfo *GetPropertyGraph(const string &pg_name);
 	//! Looks up a graph by name and, when the name is qualified, checks the catalog/schema it was created in.
 	CreatePropertyGraphInfo *GetPropertyGraph(ClientContext &context, const QualifiedName &pg_name);
@@ -57,6 +63,11 @@ private:
 	std::atomic<int32_t> next_csr_id {0};
 
 	static void CreateInternalTable(Connection &connection);
+	//! Writes the committed state of the graphs in [changed] to __duckpgq_internal in one transaction.
+	void PersistPropertyGraphs(ClientContext &context, const case_insensitive_map_t<unique_ptr<CreateInfo>> &changed);
+
+	//! Graphs changed by the active transaction, with their definition before it (null: did not exist)
+	case_insensitive_map_t<unique_ptr<CreateInfo>> undo_log;
 
 	std::mutex initialization_lock;
 	std::atomic<bool> initialized {false};

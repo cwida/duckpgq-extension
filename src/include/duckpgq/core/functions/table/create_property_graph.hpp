@@ -70,10 +70,11 @@ public:
 	static bool VerifyEdgeTable(ClientContext &context, Connection &connection,
 	                            const shared_ptr<PropertyGraphTable> &edge_table);
 
-	//! Registers the graph in every connection and persists it in __duckpgq_internal, replacing the stored rows of a
-	//! graph with the same name when [replace_existing] is set.
-	static void StorePropertyGraph(ClientContext &context, Connection &connection, CreatePropertyGraphInfo &info,
-	                               bool replace_existing);
+	//! Registers the graph, replacing one with the same name, in the transaction of [context]: other connections and
+	//! __duckpgq_internal get it when the transaction commits.
+	static void StorePropertyGraph(ClientContext &context, CreatePropertyGraphInfo &info);
+	//! The rows of __duckpgq_internal that describe the graph, as SQL tuples.
+	static vector<string> PropertyGraphRows(const CreatePropertyGraphInfo &info);
 
 	static unique_ptr<GlobalTableFunctionState> CreatePropertyGraphInit(ClientContext &context,
 	                                                                    TableFunctionInitInput &input);

@@ -1,7 +1,10 @@
 #include "duckpgq_state.hpp"
 
 #include "duckdb/catalog/catalog.hpp"
+#include "duckdb/main/connection_manager.hpp"
 #include "duckdb/main/database_manager.hpp"
+#include "duckpgq/core/functions/table/create_property_graph.hpp"
+#include "duckpgq/core/utils/duckpgq_sql.hpp"
 #include "duckdb/planner/binder.hpp"
 
 namespace duckdb {
@@ -256,6 +259,92 @@ void DuckPGQState::QueryEnd() {
 	}
 	csr_to_delete.clear();
 	next_csr_id = 0;
+}
+
+void DuckPGQState::StagePropertyGraph(const string &name, unique_ptr<CreateInfo> info) {
+	auto entry = registered_property_graphs.find(name);
+	// Only the first change of a graph in a transaction records its pre-image.
+	if (undo_log.find(name) == undo_log.end()) {
+		undo_log[name] = entry == registered_property_graphs.end() ? nullptr : entry->second->Copy();
+	}
+	if (info) {
+		registered_property_graphs[name] = std::move(info);
+	} else if (entry != registered_property_graphs.end()) {
+		registered_property_graphs.erase(entry);
+	}
+}
+
+void DuckPGQState::TransactionBegin(MetaTransaction &, ClientContext &) {
+	undo_log.clear();
+}
+
+void DuckPGQState::TransactionCommit(MetaTransaction &, ClientContext &context) {
+	if (undo_log.empty()) {
+		return;
+	}
+	auto changed = std::move(undo_log);
+	undo_log.clear();
+	// Persist before publishing: a connection that initializes its state meanwhile loads the graphs from the table.
+	PersistPropertyGraphs(context, changed);
+	for (auto &other_context : ConnectionManager::Get(*context.db).GetConnectionList()) {
+		if (other_context.get() == &context) {
+			continue;
+		}
+		auto other_state = other_context->registered_state->Get<DuckPGQState>("duckpgq");
+		if (!other_state) {
+			continue;
+		}
+		for (auto &change : changed) {
+			auto entry = registered_property_graphs.find(change.first);
+			if (entry == registered_property_graphs.end()) {
+				other_state->registered_property_graphs.erase(change.first);
+			} else {
+				other_state->registered_property_graphs[change.first] = entry->second->Copy();
+			}
+		}
+	}
+}
+
+void DuckPGQState::TransactionRollback(MetaTransaction &, ClientContext &) {
+	for (auto &change : undo_log) {
+		if (change.second) {
+			registered_property_graphs[change.first] = std::move(change.second);
+		} else {
+			registered_property_graphs.erase(change.first);
+		}
+	}
+	undo_log.clear();
+}
+
+void DuckPGQState::PersistPropertyGraphs(ClientContext &context,
+                                         const case_insensitive_map_t<unique_ptr<CreateInfo>> &changed) {
+	// The user's transaction has already committed and its context is still busy, so a separate connection writes the
+	// rows. A failure here cannot undo that commit; it is reported as the error of the committing statement.
+	Connection connection(*context.db);
+	connection.BeginTransaction();
+	auto run = [&](const string &query) {
+		auto result = connection.Query(query);
+		if (result->HasError()) {
+			connection.Rollback();
+			throw TransactionException("Could not persist the property graphs of the committed transaction: %s",
+			                           result->GetError());
+		}
+	};
+	for (auto &change : changed) {
+		// Graph names are case-insensitive, like the keys of the registry.
+		run("DELETE FROM __duckpgq_internal WHERE lower(property_graph) = lower(" +
+		    DuckPGQSQL::StringLiteral(change.first) + ")");
+		auto entry = registered_property_graphs.find(change.first);
+		if (entry == registered_property_graphs.end()) {
+			continue;
+		}
+		auto rows = CreatePropertyGraphFunction::PropertyGraphRows(entry->second->Cast<CreatePropertyGraphInfo>());
+		if (rows.empty()) {
+			continue;
+		}
+		run("INSERT INTO __duckpgq_internal VALUES " + StringUtil::Join(rows, ", "));
+	}
+	connection.Commit();
 }
 
 QualifiedName DuckPGQState::ResolvePropertyGraphName(ClientContext &context, const QualifiedName &pg_name) {
