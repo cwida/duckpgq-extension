@@ -51,8 +51,19 @@ static string PGQSQLDegreeStatisticExpression(const string &aggregate_function, 
 	return PGQSQLDegreeStatisticExpression(aggregate_function, aggregate_function, is_in_degree, argument);
 }
 
-static string PGQSQLDegreeStatisticsCTE(const shared_ptr<PropertyGraphTable> &pg_table, const Identifier &degree_column,
-                                        bool is_in_degree) {
+static string PGQSQLColumnList(const vector<Identifier> &columns, const string &table_alias = "") {
+	string result;
+	for (idx_t i = 0; i < columns.size(); i++) {
+		if (i > 0) {
+			result += ", ";
+		}
+		result += DuckPGQSQL::Column(columns[i], table_alias);
+	}
+	return result;
+}
+
+static string PGQSQLDegreeStatisticsCTE(const shared_ptr<PropertyGraphTable> &pg_table,
+                                        const vector<Identifier> &degree_columns, bool is_in_degree) {
 	std::ostringstream query;
 	query << "SELECT " << PGQSQLDegreeStatisticExpression("avg", is_in_degree) << ", "
 	      << PGQSQLDegreeStatisticExpression("min", is_in_degree) << ", "
@@ -60,35 +71,50 @@ static string PGQSQLDegreeStatisticsCTE(const shared_ptr<PropertyGraphTable> &pg
 	      << PGQSQLDegreeStatisticExpression("approx_quantile", "q25", is_in_degree, "0.25") << ", "
 	      << PGQSQLDegreeStatisticExpression("approx_quantile", "q50", is_in_degree, "0.5") << ", "
 	      << PGQSQLDegreeStatisticExpression("approx_quantile", "q75", is_in_degree, "0.75") << " FROM (SELECT "
-	      << DuckPGQSQL::Identifier(degree_column) << ", count(*) AS "
+	      << PGQSQLColumnList(degree_columns) << ", count(*) AS "
 	      << DuckPGQSQL::Identifier(PGQSQLDegreeColumn(is_in_degree)) << " FROM "
 	      << DuckPGQSQL::TableRef(*pg_table, string("degree_source")) << " GROUP BY "
-	      << DuckPGQSQL::Identifier(degree_column) << ") AS degree_groups";
+	      << PGQSQLColumnList(degree_columns) << ") AS degree_groups";
 	return query.str();
 }
 
+// Number of distinct non-NULL key values, over all columns of the key.
 static string PGQSQLDistinctCount(const shared_ptr<PropertyGraphTable> &pg_table, bool is_source) {
-	auto column_to_count = is_source ? pg_table->source_fk[0] : pg_table->destination_fk[0];
+	auto &columns_to_count = is_source ? pg_table->source_fk : pg_table->destination_fk;
 	std::ostringstream query;
-	query << "(SELECT count(DISTINCT " << DuckPGQSQL::Column(column_to_count, string("edge_count")) << ") FROM "
-	      << DuckPGQSQL::TableRef(*pg_table, string("edge_count")) << ")";
+	query << "(SELECT count(*) FROM (SELECT DISTINCT " << PGQSQLColumnList(columns_to_count, "edge_count") << " FROM "
+	      << DuckPGQSQL::TableRef(*pg_table, string("edge_count")) << " WHERE ";
+	for (idx_t i = 0; i < columns_to_count.size(); i++) {
+		if (i > 0) {
+			query << " AND ";
+		}
+		query << DuckPGQSQL::Column(columns_to_count[i], string("edge_count")) << " IS NOT NULL";
+	}
+	query << ") AS distinct_keys)";
 	return query.str();
 }
 
+// Number of vertices that no edge references, matching on all columns of the key.
 static string PGQSQLIsolatedNodes(shared_ptr<PropertyGraphTable> &pg_table, bool is_source) {
 	auto table_reference = is_source ? pg_table->source_reference : pg_table->destination_reference;
 	auto table_schema = is_source ? pg_table->source_schema : pg_table->destination_schema;
 	auto table_catalog = is_source ? pg_table->source_catalog : pg_table->destination_catalog;
-	auto pk_reference = is_source ? pg_table->source_pk[0] : pg_table->destination_pk[0];
-	auto fk_reference = is_source ? pg_table->source_fk[0] : pg_table->destination_fk[0];
+	auto &pk_references = is_source ? pg_table->source_pk : pg_table->destination_pk;
+	auto &fk_references = is_source ? pg_table->source_fk : pg_table->destination_fk;
+	D_ASSERT(!pk_references.empty() && pk_references.size() == fk_references.size());
 
 	std::ostringstream query;
-	query << "(SELECT count(" << DuckPGQSQL::Column(pk_reference, string("vertex_table")) << ") FROM "
+	query << "(SELECT count(" << DuckPGQSQL::Column(pk_references[0], string("vertex_table")) << ") FROM "
 	      << DuckPGQSQL::TableRef(table_catalog, table_schema, table_reference, string("vertex_table")) << " LEFT JOIN "
-	      << DuckPGQSQL::TableRef(*pg_table, string("edge_table")) << " ON "
-	      << DuckPGQSQL::Column(pk_reference, string("vertex_table")) << " = "
-	      << DuckPGQSQL::Column(fk_reference, string("edge_table")) << " WHERE "
-	      << DuckPGQSQL::Column(fk_reference, string("edge_table")) << " IS NULL)";
+	      << DuckPGQSQL::TableRef(*pg_table, string("edge_table")) << " ON ";
+	for (idx_t i = 0; i < pk_references.size(); i++) {
+		if (i > 0) {
+			query << " AND ";
+		}
+		query << DuckPGQSQL::Column(pk_references[i], string("vertex_table")) << " = "
+		      << DuckPGQSQL::Column(fk_references[i], string("edge_table"));
+	}
+	query << " WHERE " << DuckPGQSQL::Column(fk_references[0], string("edge_table")) << " IS NULL)";
 	return query.str();
 }
 
@@ -118,9 +144,9 @@ static string PGQSQLVertexTableCTE(const shared_ptr<PropertyGraphTable> &vertex_
 
 static string PGQSQLEdgeTableCTE(shared_ptr<PropertyGraphTable> &edge_table) {
 	std::ostringstream query;
-	query << "WITH in_degrees AS (" << PGQSQLDegreeStatisticsCTE(edge_table, edge_table->destination_fk[0], true)
-	      << "), out_degrees AS (" << PGQSQLDegreeStatisticsCTE(edge_table, edge_table->source_fk[0], false)
-	      << ") SELECT " << PGQSQLStringAlias(edge_table->table_name.GetIdentifierName(), "table_name") << ", "
+	query << "WITH in_degrees AS (" << PGQSQLDegreeStatisticsCTE(edge_table, edge_table->destination_fk, true)
+	      << "), out_degrees AS (" << PGQSQLDegreeStatisticsCTE(edge_table, edge_table->source_fk, false) << ") SELECT "
+	      << PGQSQLStringAlias(edge_table->table_name.GetIdentifierName(), "table_name") << ", "
 	      << PGQSQLBooleanAlias(false, "is_vertex_table") << ", "
 	      << PGQSQLStringAlias(edge_table->source_reference.GetIdentifierName(), "source_table") << ", "
 	      << PGQSQLStringAlias(edge_table->destination_reference.GetIdentifierName(), "destination_table") << ", "
@@ -235,7 +261,8 @@ SummarizePropertyGraphFunction::CreateGroupBySubquery(const shared_ptr<PropertyG
 unique_ptr<CommonTableExpressionInfo>
 SummarizePropertyGraphFunction::CreateDegreeStatisticsCTE(const shared_ptr<PropertyGraphTable> &pg_table,
                                                           const string &degree_column, bool is_in_degree) {
-	return DuckPGQSQL::ParseCTE(PGQSQLDegreeStatisticsCTE(pg_table, Identifier(degree_column), is_in_degree));
+	return DuckPGQSQL::ParseCTE(
+	    PGQSQLDegreeStatisticsCTE(pg_table, vector<Identifier> {Identifier(degree_column)}, is_in_degree));
 }
 
 unique_ptr<ParsedExpression> SummarizePropertyGraphFunction::GetDegreeStatistics(const string &aggregate_function,
