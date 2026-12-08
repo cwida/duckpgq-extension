@@ -4,6 +4,7 @@
 #include <duckpgq/core/functions/table.hpp>
 #include <duckpgq/core/parser/duckpgq_parser.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
+#include "duckpgq/core/utils/duckpgq_sql.hpp"
 #include "duckdb/main/connection_manager.hpp"
 
 namespace duckdb {
@@ -53,7 +54,8 @@ void DropPropertyGraphFunction::DropPropertyGraphFunc(ClientContext &context, Ta
 	}
 
 	auto new_conn = make_shared_ptr<Connection>(*context.db);
-	new_conn->Query("DELETE FROM __duckpgq_internal where property_graph = '" + pg_info->property_graph_name + "'");
+	new_conn->Query("DELETE FROM __duckpgq_internal where property_graph = " +
+	                DuckPGQSQL::StringLiteral(pg_info->property_graph_name));
 }
 
 //------------------------------------------------------------------------------
