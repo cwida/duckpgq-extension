@@ -565,6 +565,33 @@ road subset and the four validation graphs (default, per-source kernel, lanes; 2
 index route), beside microbench_crossover_sf* for LDBC: 166 steps in the full matrix.
 Suite: 8808 assertions in 126 test cases.
 
+Fourteenth part (8 Dec): the directory in searches from the source
+------------------------------------------------------------------
+Author, 8 Dec: would the partition directory not be useful for single-source searches too? In a sparse level a
+search from its source asked every partition for the row of each frontier vertex, as the search from both ends did
+before the tenth part. It now asks the partitions the index's directory lists for the vertex, then the partitions
+with a delta (ExpandVertex; the directory is attached to the query's graph side when the groups are built; strategy
+string source_search_directory=index|none; the setting pair_search_directory switches both uses). Dense levels sweep
+the partitions and are not affected; the lanes are not affected. Test: source_search_directory.test (lengths to
+several destinations, reach and paths, with every level sparse and at the default, edges and deletions in the
+delta, a fold).
+
+tools/run_single_directory.sh (per-source kernel forced, directory on against off in one build; 1, 4 and 16 sources
+x 200 destinations and x all vertices; index route, 32 threads, three repeats; lengths/sdir_*, summary_limit.txt
+second table; same answers):
+  OSM Oberbayern    1.29 to 1.34 times faster on all six points (one source x all 0.081 s -> 0.062 s): every level
+                    is sparse. Less than the pairs' 2.0 times: a search from one end covers the component
+  datagen-7_7-zf    (201 partitions) 1.07 to 1.11 times at 1 and 4 sources, 1.37 and 1.41 times at 16 (2.74 s ->
+                    2.00 s and 1.95 s): with fewer threads per search more levels are sparse
+  wiki-Talk         level to 1.14 times faster (one point 1.6 times, 16 ms -> 10 ms)
+  SF100, graph500-22   within 7% either way
+  cit-Patents       level: three runs (lengths/first, second, and the one kept) swing both ways at 16 to 60 ms
+Where it shows in the defaults: one source, paths, and sources that the probe keeps per source. OSM Oberbayern,
+k sources x 200 destinations under the default (lengths/lim_ref_*, measured with this change in the build): 1.2 to
+1.9 times faster than the per-source kernel before it (64 sources 0.295 s -> 0.159 s). BI19 at SF100 and SF300 1.05
+and 1.06 times faster (default/limit_ldbc_*).
+Suite: 8851 assertions in 127 test cases.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes

@@ -1862,3 +1862,9 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   within 6%. A lane wave with a source id outside the graph no longer fails. Sweep: `microbench_lengths_crossover_*`
   for the eight non-LDBC graphs, 166 steps. Paper, section 3.4: "sources with several destinations run on the
   multi-source traversal from two sources on; a deep graph (probe) keeps them single-source".
+- 8 Dec, night (author: the directory for single-source searches too; README fourteenth part). The sparse levels of
+  a search from its source ask only the partitions the index's directory lists for a vertex. Per-source kernel
+  forced, on against off: OSM Oberbayern 1.3 times faster on every point, datagen-7_7-zf 1.07 to 1.41 times, the
+  other four graphs level. Suite 8851 assertions in 127 test cases. Paper, section 3.3: "looked up in every
+  partition" holds for the multi-source traversal and for the build route; over the index both single-source
+  searches use the directory.

@@ -153,7 +153,8 @@ const vector<DuckPGQSetting> &Settings() {
 	     "deep graph, as up to 3 Dec (microbenchmark no_pairs_cost_rule)",
 	     LogicalType::BOOLEAN, Value(true)},
 	    {"experimental_path_finding_operator_pair_search_directory",
-	     "A search from both ends looks a vertex up only in the partitions that hold edges of it, by the "
+	     "A search from both ends, and a search from its source in its sparse levels, looks a vertex up "
+	     "only in the partitions that hold edges of it, by the "
 	     "directory of the CSR index (two bytes per vertex and partition with a row, four per vertex; "
 	     "built with every epoch of the index, in memory). false: every partition is asked for the "
 	     "vertex's row, as up to 8 Dec (the directory is still built)",

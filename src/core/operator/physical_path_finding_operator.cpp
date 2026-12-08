@@ -943,6 +943,30 @@ private:
 
 	//! Sparse expansion: one frontier vertex, looked up in every partition and its delta companion
 	void ExpandVertex(idx_t vertex, idx_t worker_id) {
+		if (graph->directory && vertex + 1 < graph->directory->offsets.size()) {
+			// The partitions that hold edges of the vertex (the directory of the CSR index), then those with a delta
+			auto &directory = *graph->directory;
+			auto begin = directory.offsets[vertex];
+			auto end = directory.offsets[vertex + 1];
+			auto from = NumericCast<uint32_t>(vertex);
+			uint32_t start_edges;
+			uint32_t end_edges;
+			for (auto entry = begin; entry < end; entry++) {
+				idx_t partition_idx = directory.partitions[entry];
+				auto &local_csr = *local_csrs[partition_idx];
+				if (local_csr.GetRowEdges(vertex, start_edges, end_edges)) {
+					RelaxRow(local_csr, start_edges, end_edges, SuppressedOf(partition_idx), from, partition_idx, false,
+					         worker_id);
+				}
+			}
+			for (auto partition_idx : graph->delta_indices) {
+				auto &delta = *delta_csrs[partition_idx];
+				if (delta.GetRowEdges(vertex, start_edges, end_edges)) {
+					RelaxRow(delta, start_edges, end_edges, nullptr, from, partition_idx, true, worker_id);
+				}
+			}
+			return;
+		}
 		for (idx_t partition_idx = 0; partition_idx < local_csrs.size(); partition_idx++) {
 			auto &local_csr = *local_csrs[partition_idx];
 			uint32_t start_edges;
@@ -2338,6 +2362,9 @@ public:
 		vector<shared_ptr<SourceGroupedIterativeLengthState>> states(group_count);
 		pair_own_side = make_shared_ptr<SearchGraphSide>(
 		    SearchGraphSide {partition_csrs, SearchDeltaCSRs(gstate), SearchSuppressed(gstate)});
+		// The sparse levels of a search from the source look a vertex up by the index's directory as well
+		pair_own_side->FillDeltaIndices();
+		RecordStrategy(context, "source_search_directory", AttachDirectory(*pair_own_side) ? "index" : "none");
 		auto &group_side = pair_own_side;
 		ParallelFor(group_count, gstate.num_threads, [&](idx_t begin, idx_t end, idx_t) {
 			for (idx_t group_idx = begin; group_idx < end; group_idx++) {
@@ -2974,18 +3001,30 @@ private:
 		if (!GetPathFindingPairSearchDirectory(context) || !gstate.index_snapshot) {
 			return;
 		}
-		auto &snapshot = *gstate.index_snapshot;
 		idx_t attached = 0;
 		for (auto side : {pair_own_side.get(), pair_opposite_side.get()}) {
-			for (auto &directory : {snapshot.directory, snapshot.reverse_directory}) {
-				if (directory && directory->BuiltFor(side->csrs)) {
-					side->directory = directory;
-					attached++;
-					break;
-				}
-			}
+			attached += AttachDirectory(*side);
 		}
 		RecordStrategy(context, "pair_directory", attached == 2 ? "index" : (attached == 1 ? "one_side" : "none"));
+	}
+
+	//! The index's directory for one direction of the graph; false when there is none for these partitions or the
+	//! setting is off
+	bool AttachDirectory(SearchGraphSide &side) const {
+		if (side.directory) {
+			return true;
+		}
+		if (!GetPathFindingPairSearchDirectory(context) || !gstate.index_snapshot) {
+			return false;
+		}
+		auto &snapshot = *gstate.index_snapshot;
+		for (auto &directory : {snapshot.directory, snapshot.reverse_directory}) {
+			if (directory && directory->BuiltFor(side.csrs)) {
+				side.directory = directory;
+				return true;
+			}
+		}
+		return false;
 	}
 
 	//! Events for the per-source searches: in rounds bounded by the working-set cap (default), or every
