@@ -4,7 +4,7 @@
 Rebuilding the CSR for every query comes with a cost, one that becomes especially expensive with frequent short queries on large graphs. 
 Therefore, we can also create a CSR index that can be persisted and does not require a rebuild between queries. 
 It is created on the edge table in \duckdb: \texttt{CREATE INDEX <index name> on <edge table> USING CSR (src, dst)}. 
-The index behaves like any other \duckdb index, following inserts and deletes, flushed to disk during checkpoints and recoverable with the WAL. 
+The index behaves like any other \duckdb index, following inserts and deletes, flushed to disk during checkpoints, recoverable with the WAL, and its memory is counted against \duckdb's memory limit. 
 A transaction traverses the index in place, without checking the underlying edge table's row versions.
 Given \duckdb promises a snapshot isolation model, every transaction must see, over the index, exactly the edges the underlying table would show it. 
 
@@ -45,75 +45,70 @@ On edge tables with a CSR index the row ids remain stable.
 \end{figure}
 
 \texttt{CREATE INDEX} runs the bulk build and produces the first \emph{epoch}~(\autoref{fig:index-timeline}). 
-An epoch holds the partitioned CSR described in~\autoref{sec:csr}, consistent with the edge table as seen by the creating transaction. 
-Furthermore, an epoch also holds a dictionary to map the vertex keys to dense ids used by the CSR. 
-When the keys are already sorted without gaps, we only store the id of the key minus the smallest key. 
-If the key range is compact (up to 16 times the number of edges), a bitmap is used with one bit per key in the range and a bit test is used during lookups.  
-Otherwise we create a sorted array of the keys, finding the key using binary search. 
-The epoch 
+An epoch holds four structures, as seen in~\autoref{fig:index-timeline}. 
+The partitioned CSR, described in~\autoref{sec:csr}, is consistent with the edge table as seen by the creating transaction. 
+A dictionary is used to map the vertex keys to dense ids used by the CSR. 
+When the keys are without gap, we compute the dense id by taking the key and subtracting the smallest key id. 
+If the key range is compact (up to 16 times the number of edges), a bitmap is used with one bit per key in the range.
+A bit test is used during lookups in combination with a running count per word plus a popcount.  
+Otherwise, we create a sorted array of the keys, finding the key using binary search. 
+The epoch stores the row ids for the edges in the edge table. 
+The partition list stores a list of partitions that hold edges per vertex. 
 
+The epoch can also hold the reverse partitions if specified during creation. 
+The index accepts two key columns of type integer up to 64-bit and does not allow string columns. 
 
-
-
-% \texttt{CREATE INDEX} runs the bulk build and produces the first \emph{epoch} (Figure~\ref{fig:index-timeline}): the
-% partitioned CSR of Section~\ref{sec:csr} over every edge that the creating transaction can see, the \emph{dictionary}
-% that maps vertex keys to the dense ids the CSR uses, and the row id of every edge, stored next to the edge's position.
-% \rev{The index accepts two plain key columns of an integer type that fits a signed 64-bit integer, and
-% \texttt{CREATE INDEX} rejects keys of any other type, such as strings.}
-% A path found over the index names its edges by row id and its vertices by key, as a path found on the build
-% route does (Section~\ref{sec:results}), and can be joined back to both tables.
-% Created \texttt{WITH (reverse = true)}, the epoch also holds the reverse partitions, and an index on an undirected edge
-% table holds each edge in both directions.
-%
-% An epoch is never modified. A CSR is packed and sorted, so inserting an edge would move every edge behind it, and
-% rebuilding the CSR at every commit would make each commit pay for the whole graph. Changes therefore go into a
-% \emph{change log}, which a commit only appends to; the work of applying them falls on the transactions that read the
-% index (Section~\ref{sec:index-read}). Each \texttt{Append} call adds one entry per inserted row, with its keys and
-% its row id, and the entries of one call form a \emph{change group}; a commit that inserts more than one vector of rows
-% makes several calls and several groups. Each \texttt{Delete} call forms a group as well, and because \duckdb
-% executes an update of an indexed column as a delete and an insert, an update of a key column makes a delete group and
-% an insert group. A deleted row that
-% is in the log gets a \emph{stamp}, the number of the deleting group, on its entry. A deleted row that the epoch
-% contains cannot be marked in the epoch; it gets a \emph{tombstone}, an entry that names the row and carries its
-% keys. The log records nothing about which transaction or commit made a change; which entries a transaction may see is
-% decided when it reads the index.
+As a CSR is dense and sorted, an epoch is never modified. 
+Otherwise, inserting one edge would move all edges behind it.
+Changes to the graph therefore go into a change log. 
+A commit only appends to the change log, while future transactions read the change log and apply its changes on top of the CSR (\autoref{sec:index-read}).
+Each append call adds one entry per inserted row, with its keys and row id. 
+The rows changed by one call, an append or a delete, form a \emph{change group}. 
+Updates are represented as a delete and an insert in \duckdb, forming one group for each call. 
+The changes of one group are committed together, so a transaction sees either all of them or none. 
+A deleted edge that is still in the log gets a stamp with the change group id that deleted it. 
+A deleted edge in an epoch gets a tombstone in the log, the entry is added with its row id and keys and the change group id that deleted it. 
+The change log does not record which transaction made a change.
+Whether a transaction sees a group is decided once per group, when it reads a index.
 
 \subsection{Reading the index}
 \label{sec:index-read}
 
-A transaction that runs a path query reads a \emph{snapshot}, the epoch plus an \emph{overlay} that corrects it for
-the changes the transaction is allowed to see. The epoch stores its edges at fixed positions in its partitions
-(Section~\ref{sec:csr}), and the overlay has two parts. The first is a bitmap with one bit per edge position, set
-for the epoch edges that are deleted from the transaction's point of view. The second holds the inserted edges the
-transaction is allowed to see, in a small CSR of their own with the same destination ranges as the epoch. A traversal step over the epoch's partition of a range skips the suppressed positions and includes the inserted
-edges of the same range \rev{(in Algorithm~\ref{alg:msbfs-level}, line 2 also visits the overlay's rows of the range and
-line 4 skips the suppressed positions).}
 
-Which changes a transaction is allowed to see is a question of \duckdb's snapshot isolation. A transaction sees the
-rows that were committed before it started, and nothing that was committed later or never ($T_c$ in
-Figure~\ref{fig:index-timeline} sees $g_1$ and $g_2$, $T_b$ sees all six groups). The index answers that question with \texttt{CanFetch}, once per change group. The edges of one group were inserted, or deleted, by one commit of one transaction, so a transaction sees either
-all of the group's changes or none of them. For an insert group the index calls \texttt{CanFetch} on one of the
-group's edges that has not been deleted since; the answer holds for the whole group. For a delete group it calls
-\texttt{CanFetch} on one of the deleted edges whose insert the transaction sees; if that edge is no longer fetchable,
-the transaction sees the whole delete group. Because commits are serialized and groups are numbered in commit order,
-the groups a transaction sees are the first $n$ groups of the log for some $n$, except the groups of failed commits,
-which no transaction sees.
 
-Two kinds of entry have no group to decide for them, the edges of an insert group that were all deleted again and,
-after a restart, the loaded entries (Section~\ref{sec:index-storage}); the index asks \texttt{CanFetch} about those
-per row. The epoch, $n$ and those per-row answers determine the snapshot, and the index keeps the snapshot it built
-last under that key. A transaction whose key matches receives it, which is the usual case for every transaction that
-starts between two commits; the \texttt{CanFetch} calls are made even then, because the key needs them.
-
-Building the overlay costs one version check per group and one pass over the visible inserted edges, which places each
-of them in its destination range. The entries carry their dictionary ids, and the pass needs no dictionary lookup per
-edge; a key that is not in the epoch's dictionary, a new vertex, gets an id above the epoch's vertex count. A tombstone is placed by a lookup from its keys through the dictionary and the partition; in an undirected index the
-lookup also finds the mirrored edge, and both directions are suppressed. The cost of a snapshot thus grows with the
-number of groups, inserted edges and tombstones since the last fold. A transaction holds the index's lock shared while it builds its snapshot, and a commit, which takes the lock exclusively (Section~\ref{sec:index-interface}), waits for the snapshots that are being built.
-
-A transaction that has changed the edge table itself sees rows that no other transaction may see, and the log holds
-only committed changes. Such a transaction builds a \emph{private epoch} from its own view of the table, a full build
-inside its query, and nothing it builds is shared.
+% A transaction that runs a path query reads a \emph{snapshot}, the epoch plus an \emph{overlay} that corrects it for
+% the changes the transaction is allowed to see. The epoch stores its edges at fixed positions in its partitions
+% (Section~\ref{sec:csr}), and the overlay has two parts. The first is a bitmap with one bit per edge position, set
+% for the epoch edges that are deleted from the transaction's point of view. The second holds the inserted edges the
+% transaction is allowed to see, in a small CSR of their own with the same destination ranges as the epoch. A traversal step over the epoch's partition of a range skips the suppressed positions and includes the inserted
+% edges of the same range \rev{(in Algorithm~\ref{alg:msbfs-level}, line 2 also visits the overlay's rows of the range and
+% line 4 skips the suppressed positions).}
+%
+% Which changes a transaction is allowed to see is a question of \duckdb's snapshot isolation. A transaction sees the
+% rows that were committed before it started, and nothing that was committed later or never ($T_c$ in
+% Figure~\ref{fig:index-timeline} sees $g_1$ and $g_2$, $T_b$ sees all six groups). The index answers that question with \texttt{CanFetch}, once per change group. The edges of one group were inserted, or deleted, by one commit of one transaction, so a transaction sees either
+% all of the group's changes or none of them. For an insert group the index calls \texttt{CanFetch} on one of the
+% group's edges that has not been deleted since; the answer holds for the whole group. For a delete group it calls
+% \texttt{CanFetch} on one of the deleted edges whose insert the transaction sees; if that edge is no longer fetchable,
+% the transaction sees the whole delete group. Because commits are serialized and groups are numbered in commit order,
+% the groups a transaction sees are the first $n$ groups of the log for some $n$, except the groups of failed commits,
+% which no transaction sees.
+%
+% Two kinds of entry have no group to decide for them, the edges of an insert group that were all deleted again and,
+% after a restart, the loaded entries (Section~\ref{sec:index-storage}); the index asks \texttt{CanFetch} about those
+% per row. The epoch, $n$ and those per-row answers determine the snapshot, and the index keeps the snapshot it built
+% last under that key. A transaction whose key matches receives it, which is the usual case for every transaction that
+% starts between two commits; the \texttt{CanFetch} calls are made even then, because the key needs them.
+%
+% Building the overlay costs one version check per group and one pass over the visible inserted edges, which places each
+% of them in its destination range. The entries carry their dictionary ids, and the pass needs no dictionary lookup per
+% edge; a key that is not in the epoch's dictionary, a new vertex, gets an id above the epoch's vertex count. A tombstone is placed by a lookup from its keys through the dictionary and the partition; in an undirected index the
+% lookup also finds the mirrored edge, and both directions are suppressed. The cost of a snapshot thus grows with the
+% number of groups, inserted edges and tombstones since the last fold. A transaction holds the index's lock shared while it builds its snapshot, and a commit, which takes the lock exclusively (Section~\ref{sec:index-interface}), waits for the snapshots that are being built.
+%
+% A transaction that has changed the edge table itself sees rows that no other transaction may see, and the log holds
+% only committed changes. Such a transaction builds a \emph{private epoch} from its own view of the table, a full build
+% inside its query, and nothing it builds is shared.
 
 \subsection{Folding the log into a new epoch}
 \label{sec:index-fold}
