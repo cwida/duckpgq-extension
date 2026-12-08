@@ -592,6 +592,30 @@ k sources x 200 destinations under the default (lengths/lim_ref_*, measured with
 and 1.06 times faster (default/limit_ldbc_*).
 Suite: 8851 assertions in 127 test cases.
 
+Fifteenth part (8 Dec): a source's few destinations as searches from both ends, measured
+-----------------------------------------------------------------------------------------
+Step 3 of the author's point (a source with several destinations may be worth a search from both ends per
+destination). The harness's k x d shape gives every source the same d destinations (few distinct destinations: the
+reverse orientation), so tools/run_split.py regroups the N random pairs of the harness's table: row i takes the
+source of row (i // d) * d; N / d sources with d random destinations each (today one search from the source: a
+lane from two sources on, per source by the probe on OSM Oberbayern), against the N pairs as they are (N searches
+from both ends under the pairs cost rule: what a split of the grouped list would run). N = 1024 and 16,384, d = 2,
+4, 8, 16; index route, 32 threads, medians of three; split/split_<graph>.csv, summary_split.txt. The grouped lists
+give the same answers on the lanes and on the per-source kernel (N = 1024).
+
+  as pairs faster than grouped at 67 of 104 points:
+  graph500-24       100 / 53 / 28 / 15 times at d = 2 / 4 / 8 / 16 and 16,384 pairs (0.21 s against 20.6 / 11.0 /
+                    5.8 / 3.1 s); 19 to 40 times at 1024 pairs
+  graph500-22       36 / 17 / 8.9 / 4.3 times;  datagen-8_4-fb  21 / 11 / 5.9 / 3.0;  datagen-7_7-zf  18 / 10 / 5.3 / 2.7
+  cit-Patents       16 / 8.8 / 4.7 / 2.6;  wiki-Talk  16 / 7.5 / 3.7 / 1.8;  kgs  12 / 5.8 / 3.2 / 2.0
+  dota-league       4.2 / 2.2 / 1.2 times, and 1.47 times slower at d = 16 (0.072 s against 0.049 s)
+  OSM Oberbayern    2.1 and 1.3 times faster at d = 2 and 4, 1.4 and 2.5 times slower at d = 8 and 16: one search
+                    from the source covers every destination
+  LDBC              grouped faster at every point: 1.06 to 1.8 times at 1024 pairs, 1.3 to 10.9 times at 16,384
+                    (the pairs run on the lanes there; grouped they are fewer lanes)
+The split wins where the pairs cost rule chooses the per-source kernel, and by more the fewer destinations a
+source has.
+
 Reading
 -------
 The trial removes the one large error of the fixed rule (dense graphs above 512 pairs, 19 to 91 times) and makes
