@@ -1,0 +1,36 @@
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_datagen_7_7_zf in 1.01s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_datagen_7_7_zf in 1.00s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_datagen_7_7_zf in 1.01s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_1024 exists
+Prepared benchmark_pairs_1024 for graphalytics_datagen_7_7_zf in 0.99s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_datagen_7_7_zf in 6.42s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_datagen_7_7_zf in 6.45s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_datagen_7_7_zf in 6.47s
+Ensuring graphalytics_datagen_7_7_zf benchmark_pairs_16384 exists
+Prepared benchmark_pairs_16384 for graphalytics_datagen_7_7_zf in 6.47s
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     grouped      pairs=1024    sources=512   repeat 1:    0.073s 950/5504
+   baseline                     grouped      pairs=1024    sources=256   repeat 1:    0.063s 941/5485
+   baseline                     grouped      pairs=1024    sources=128   repeat 1:    0.064s 922/5355
+   baseline                     grouped      pairs=1024    sources=64    repeat 1:    0.064s 930/5425
+   baseline                     grouped      pairs=16384   sources=8192  repeat 1:    0.463s 15104/87277
+   baseline                     grouped      pairs=16384   sources=4096  repeat 1:    0.423s 15109/87523
+   baseline                     grouped      pairs=16384   sources=2048  repeat 1:    0.417s 15131/87693
+   baseline                     grouped      pairs=16384   sources=1024  repeat 1:    1.368s 15097/87636
+== duckpgq_index [no_pairs_cost_split] loaded in 0.1s (index pathfinding_benchmark_csr)
+   no_pairs_cost_split          grouped      pairs=1024    sources=512   repeat 1:    0.698s 950/5504
+   no_pairs_cost_split          grouped      pairs=1024    sources=256   repeat 1:    0.389s 941/5485
+   no_pairs_cost_split          grouped      pairs=1024    sources=128   repeat 1:    0.361s 922/5355
+   no_pairs_cost_split          grouped      pairs=1024    sources=64    repeat 1:    0.388s 930/5425
+   no_pairs_cost_split          grouped      pairs=16384   sources=8192  repeat 1:    9.134s 15104/87277
+   no_pairs_cost_split          grouped      pairs=16384   sources=4096  repeat 1:    5.210s 15109/87523
+   no_pairs_cost_split          grouped      pairs=16384   sources=2048  repeat 1:    2.670s 15131/87693
+   no_pairs_cost_split          grouped      pairs=16384   sources=1024  repeat 1:    1.358s 15097/87636
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_datagen_7_7_zf/microbench_graphalytics_datagen_7_7_zf_threads32_1796744210245819151.csv
+All 8 points agree across configurations 

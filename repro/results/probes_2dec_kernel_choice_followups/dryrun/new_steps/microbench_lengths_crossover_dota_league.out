@@ -1,0 +1,40 @@
+Ensuring graphalytics_dota_league benchmark_pairs_all_pairs_s2_t200 exists
+Prepared benchmark_pairs_all_pairs_s2_t200 for graphalytics_dota_league in 0.20s
+Ensuring graphalytics_dota_league benchmark_pairs_all_pairs_s4_t200 exists
+Prepared benchmark_pairs_all_pairs_s4_t200 for graphalytics_dota_league in 0.21s
+Ensuring graphalytics_dota_league benchmark_pairs_all_pairs_s8_t200 exists
+Prepared benchmark_pairs_all_pairs_s8_t200 for graphalytics_dota_league in 0.21s
+Ensuring graphalytics_dota_league benchmark_pairs_all_pairs_s16_t200 exists
+Prepared benchmark_pairs_all_pairs_s16_t200 for graphalytics_dota_league in 0.22s
+Ensuring graphalytics_dota_league benchmark_pairs_all_pairs_s32_t200 exists
+Prepared benchmark_pairs_all_pairs_s32_t200 for graphalytics_dota_league in 0.25s
+Ensuring graphalytics_dota_league benchmark_pairs_all_pairs_s64_t200 exists
+Prepared benchmark_pairs_all_pairs_s64_t200 for graphalytics_dota_league in 0.27s
+Ensuring graphalytics_dota_league benchmark_pairs_all_pairs_s256_t200 exists
+Prepared benchmark_pairs_all_pairs_s256_t200 for graphalytics_dota_league in 0.83s
+== duckpgq_index [baseline] loaded in 0.1s (index pathfinding_benchmark_csr)
+   baseline                     all_pairs    pairs=400     sources=2     repeat 1:    0.014s 400/781
+   baseline                     all_pairs    pairs=800     sources=4     repeat 1:    0.014s 800/1579
+   baseline                     all_pairs    pairs=1600    sources=8     repeat 1:    0.015s 1600/3127
+   baseline                     all_pairs    pairs=3200    sources=16    repeat 1:    0.017s 3200/6417
+   baseline                     all_pairs    pairs=6400    sources=32    repeat 1:    0.016s 6400/13076
+   baseline                     all_pairs    pairs=12800   sources=64    repeat 1:    0.027s 12800/26774
+   baseline                     all_pairs    pairs=51200   sources=256   repeat 1:    0.032s 51200/110248
+== duckpgq_index [single_source_kernel] loaded in 0.1s (index pathfinding_benchmark_csr)
+   single_source_kernel         all_pairs    pairs=400     sources=2     repeat 1:    0.027s 400/781
+   single_source_kernel         all_pairs    pairs=800     sources=4     repeat 1:    0.038s 800/1579
+   single_source_kernel         all_pairs    pairs=1600    sources=8     repeat 1:    0.065s 1600/3127
+   single_source_kernel         all_pairs    pairs=3200    sources=16    repeat 1:    0.121s 3200/6417
+   single_source_kernel         all_pairs    pairs=6400    sources=32    repeat 1:    0.241s 6400/13076
+   single_source_kernel         all_pairs    pairs=12800   sources=64    repeat 1:    0.436s 12800/26774
+   single_source_kernel         all_pairs    pairs=51200   sources=256   repeat 1:    1.665s 51200/110248
+== duckpgq_index [multi_source_dedup] loaded in 0.1s (index pathfinding_benchmark_csr)
+   multi_source_dedup           all_pairs    pairs=400     sources=2     repeat 1:    0.019s 400/781
+   multi_source_dedup           all_pairs    pairs=800     sources=4     repeat 1:    0.019s 800/1579
+   multi_source_dedup           all_pairs    pairs=1600    sources=8     repeat 1:    0.021s 1600/3127
+   multi_source_dedup           all_pairs    pairs=3200    sources=16    repeat 1:    0.023s 3200/6417
+   multi_source_dedup           all_pairs    pairs=6400    sources=32    repeat 1:    0.026s 6400/13076
+   multi_source_dedup           all_pairs    pairs=12800   sources=64    repeat 1:    0.027s 12800/26774
+   multi_source_dedup           all_pairs    pairs=51200   sources=256   repeat 1:    0.035s 51200/110248
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_dota_league/microbench_graphalytics_dota_league_threads32_1796744165356432567.csv
+All 7 points agree across configurations 

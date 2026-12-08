@@ -1,0 +1,40 @@
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_all_pairs_s2_t200 exists
+Prepared benchmark_pairs_all_pairs_s2_t200 for graphalytics_datagen_8_4_fb in 1.48s
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_all_pairs_s4_t200 exists
+Prepared benchmark_pairs_all_pairs_s4_t200 for graphalytics_datagen_8_4_fb in 1.55s
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_all_pairs_s8_t200 exists
+Prepared benchmark_pairs_all_pairs_s8_t200 for graphalytics_datagen_8_4_fb in 1.61s
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_all_pairs_s16_t200 exists
+Prepared benchmark_pairs_all_pairs_s16_t200 for graphalytics_datagen_8_4_fb in 1.91s
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_all_pairs_s32_t200 exists
+Prepared benchmark_pairs_all_pairs_s32_t200 for graphalytics_datagen_8_4_fb in 2.20s
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_all_pairs_s64_t200 exists
+Prepared benchmark_pairs_all_pairs_s64_t200 for graphalytics_datagen_8_4_fb in 2.93s
+Ensuring graphalytics_datagen_8_4_fb benchmark_pairs_all_pairs_s256_t200 exists
+Prepared benchmark_pairs_all_pairs_s256_t200 for graphalytics_datagen_8_4_fb in 7.28s
+== duckpgq_index [baseline] loaded in 0.2s (index pathfinding_benchmark_csr)
+   baseline                     all_pairs    pairs=400     sources=2     repeat 1:    0.120s 400/1310
+   baseline                     all_pairs    pairs=800     sources=4     repeat 1:    0.155s 800/2628
+   baseline                     all_pairs    pairs=1600    sources=8     repeat 1:    0.142s 1600/5245
+   baseline                     all_pairs    pairs=3200    sources=16    repeat 1:    0.164s 3200/10349
+   baseline                     all_pairs    pairs=6400    sources=32    repeat 1:    0.136s 6400/20680
+   baseline                     all_pairs    pairs=12800   sources=64    repeat 1:    0.218s 12800/40997
+   baseline                     all_pairs    pairs=51200   sources=256   repeat 1:    0.327s 51200/164100
+== duckpgq_index [single_source_kernel] loaded in 0.2s (index pathfinding_benchmark_csr)
+   single_source_kernel         all_pairs    pairs=400     sources=2     repeat 1:    0.251s 400/1310
+   single_source_kernel         all_pairs    pairs=800     sources=4     repeat 1:    0.480s 800/2628
+   single_source_kernel         all_pairs    pairs=1600    sources=8     repeat 1:    0.892s 1600/5245
+   single_source_kernel         all_pairs    pairs=3200    sources=16    repeat 1:    1.772s 3200/10349
+   single_source_kernel         all_pairs    pairs=6400    sources=32    repeat 1:    3.384s 6400/20680
+   single_source_kernel         all_pairs    pairs=12800   sources=64    repeat 1:    5.853s 12800/40997
+   single_source_kernel         all_pairs    pairs=51200   sources=256   repeat 1:   20.506s 51200/164100
+== duckpgq_index [multi_source_dedup] loaded in 0.2s (index pathfinding_benchmark_csr)
+   multi_source_dedup           all_pairs    pairs=400     sources=2     repeat 1:    0.205s 400/1310
+   multi_source_dedup           all_pairs    pairs=800     sources=4     repeat 1:    0.227s 800/2628
+   multi_source_dedup           all_pairs    pairs=1600    sources=8     repeat 1:    0.255s 1600/5245
+   multi_source_dedup           all_pairs    pairs=3200    sources=16    repeat 1:    0.254s 3200/10349
+   multi_source_dedup           all_pairs    pairs=6400    sources=32    repeat 1:    0.279s 6400/20680
+   multi_source_dedup           all_pairs    pairs=12800   sources=64    repeat 1:    0.292s 12800/40997
+   multi_source_dedup           all_pairs    pairs=51200   sources=256   repeat 1:    0.324s 51200/164100
+Wrote /local/home/dwolde/bootstrap/duckpgq-extension/.claude/worktrees/traversal-choice/data/ldbc-pathfinding/results/graphalytics_datagen_8_4_fb/microbench_graphalytics_datagen_8_4_fb_threads32_1796743858615894722.csv
+All 7 points agree across configurations 
