@@ -71,3 +71,27 @@ statement error
 from summarize_property_graph(pgdoesnotexist) order by table_name;
 ----
 Binder Error: Property graph pgdoesnotexist does not exist
+
+# Composite keys: every statistic uses all key columns, so vertices (1, 1) and (1, 2), which agree on the first key
+# column, are counted apart. The edges start at (1, 1) and (1, 2) and both end at (1, 1); (1, 2) has no incoming edge.
+statement ok
+CREATE TABLE cv (a INT, b INT);
+
+statement ok
+INSERT INTO cv VALUES (1, 1), (1, 2);
+
+statement ok
+CREATE TABLE ce (sa INT, sb INT, da INT, db INT);
+
+statement ok
+INSERT INTO ce VALUES (1, 1, 1, 1), (1, 2, 1, 1);
+
+statement ok
+CREATE PROPERTY GRAPH composite_pg VERTEX TABLES (cv)
+EDGE TABLES (ce SOURCE KEY (sa, sb) REFERENCES cv (a, b) DESTINATION KEY (da, db) REFERENCES cv (a, b));
+
+query IIIIIIIIIIIIIIIIIIIIII
+FROM summarize_property_graph(composite_pg) ORDER BY table_name;
+----
+ce	false	cv	cv	NULL	2	2	1	0	1	2.0	2	2	2	2	2	1.0	1	1	1	1	1
+cv	true	NULL	NULL	2	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL
