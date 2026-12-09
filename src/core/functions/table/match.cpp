@@ -4,6 +4,8 @@
 #include "duckpgq/core/parser/duckpgq_grammar.hpp"
 
 #include "duckpgq/core/utils/duckpgq_sql.hpp"
+#include "duckpgq/core/utils/foreign_key.hpp"
+#include "duckdb/catalog/catalog_entry/duck_table_entry.hpp"
 #include "duckpgq/core/option/duckpgq_option.hpp"
 #include "duckpgq/core/operator/partitioned_csr_geometry.hpp"
 #include "duckdb/common/string_util.hpp"
@@ -859,6 +861,15 @@ void PGQMatchFunction::AddPathFinding(unique_ptr<SelectNode> &select_node,
 	if (GetPathFindingOption(context) && operator_results.empty() &&
 	    (edge_type == PGQMatchType::MATCH_EDGE_RIGHT || edge_type == PGQMatchType::MATCH_EDGE_ANY)) {
 		auto index_name = CSRIndex::FindForEdgeTable(context, *edge_table, edge_type == PGQMatchType::MATCH_EDGE_ANY);
+		// duckpgq_csr_index_requires_foreign_key (probe, 9 Dec): the index holds every edge row, also one whose
+		// vertex row is missing, which the build route's join with the vertex table drops. With the setting the
+		// index is taken only when foreign keys hold both ends of the edge table; otherwise the query builds its CSR.
+		if (!index_name.empty() && GetCSRIndexRequiresForeignKey(context)) {
+			auto edge_entry = CSRIndex::FindTable(context, *edge_table);
+			if (!edge_entry || !EdgeEndsHeldByForeignKeys(*edge_entry, *edge_table)) {
+				index_name.clear();
+			}
+		}
 		if (!index_name.empty() && edge_table->source_pk.size() == 1 && edge_table->destination_pk.size() == 1) {
 			// The index identifies vertices by key, so the pairs are the endpoint keys rather than row ids
 			auto result_index = operator_results.size();

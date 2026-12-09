@@ -94,6 +94,11 @@ const vector<DuckPGQSetting> &Settings() {
 	     "A CSR index also folds when its readers have spent as long building snapshots of the change log since "
 	     "the last fold as a fold takes; duckpgq_csr_index_fold_ratio stays the upper bound on the log",
 	     LogicalType::BOOLEAN, Value(false)},
+	    {"duckpgq_csr_index_requires_foreign_key",
+	     "Probe: a path query uses a CSR index only when FOREIGN KEY constraints hold both ends of the edge table "
+	     "(source keys -> source vertex table, destination keys -> destination vertex table); without them the "
+	     "query builds its CSR, whose join with the vertex table drops an edge that has no vertex row",
+	     LogicalType::BOOLEAN, Value(false)},
 	    {"duckpgq_csr_index_merge_fold_verify",
 	     "Test switch: after a merge fold, also build the epoch from the table and fail unless both hold the same "
 	     "edges",
@@ -428,6 +433,10 @@ double_t GetCSRIndexRenumberRatio(ClientContext &context) {
 
 bool GetCSRIndexFoldByCost(ClientContext &context) {
 	return GetSetting<bool>(context, "duckpgq_csr_index_fold_by_cost");
+}
+
+bool GetCSRIndexRequiresForeignKey(ClientContext &context) {
+	return GetSetting<bool>(context, "duckpgq_csr_index_requires_foreign_key");
 }
 
 bool GetCSRIndexMergeFoldVerify(ClientContext &context) {

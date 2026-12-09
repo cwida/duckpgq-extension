@@ -31,6 +31,7 @@ bool GetCSRIndexSnapshotFastPath(ClientContext &context);
 
 bool GetCSRIndexMergeFold(ClientContext &context);
 
+bool GetCSRIndexRequiresForeignKey(ClientContext &context);
 bool GetCSRIndexMergeFoldVerify(ClientContext &context);
 
 double_t GetCSRIndexRenumberRatio(ClientContext &context);
