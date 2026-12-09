@@ -1,0 +1,334 @@
+# name: test/sql/path_finding/csr_index_requires_foreign_key.test
+# description: duckpgq_csr_index_requires_foreign_key (a probe, default false): a path query takes a CSR index only when foreign keys hold both ends of the edge table. An edge whose vertex row is missing (inserted without it, or left behind by a deleted vertex) is a hop on the index route and is dropped by the join of the build route; with the setting and no foreign key the query takes the build route and answers like a database without the index; with the foreign keys DuckDB rejects both changes and the index is used, across a fold, a checkpoint and a restart.
+# group: [path_finding]
+
+require duckpgq
+
+load {TEST_DIR}/csr_index_requires_foreign_key.db
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET experimental_path_finding_operator = true;
+
+statement ok
+SET duckpgq_csr_index_fold_ratio = 1000;
+
+query I
+SELECT current_setting('duckpgq_csr_index_requires_foreign_key');
+----
+false
+
+# ---- No foreign key. pe_i has a CSR index, pe_b is the same table without one
+statement ok
+CREATE TABLE pv(id BIGINT);
+
+statement ok
+INSERT INTO pv VALUES (1), (2), (3);
+
+statement ok
+CREATE TABLE pe_i(src BIGINT, dst BIGINT);
+
+statement ok
+CREATE TABLE pe_b(src BIGINT, dst BIGINT);
+
+statement ok
+INSERT INTO pe_i VALUES (1, 3);
+
+statement ok
+INSERT INTO pe_b VALUES (1, 3);
+
+statement ok
+CREATE INDEX pe_i_csr ON pe_i USING CSR (src, dst);
+
+statement ok
+CREATE PROPERTY GRAPH g_i VERTEX TABLES (pv LABEL V)
+EDGE TABLES (pe_i SOURCE KEY (src) REFERENCES pv(id) DESTINATION KEY (dst) REFERENCES pv(id) LABEL E);
+
+statement ok
+CREATE PROPERTY GRAPH g_b VERTEX TABLES (pv LABEL V)
+EDGE TABLES (pe_b SOURCE KEY (src) REFERENCES pv(id) DESTINATION KEY (dst) REFERENCES pv(id) LABEL E);
+
+# Case (a): 1 -> 9 and 9 -> 2 are inserted, 9 has no vertex row
+statement ok
+INSERT INTO pe_i VALUES (1, 9), (9, 2);
+
+statement ok
+INSERT INTO pe_b VALUES (1, 9), (9, 2);
+
+# Setting off: the index route walks through 9
+query I
+SELECT len FROM GRAPH_TABLE (g_i MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 2) COLUMNS (path_length(p) AS len));
+----
+2
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# ... the build route does not
+query I
+SELECT count(*) FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 2) COLUMNS (path_length(p) AS len));
+----
+0
+
+# Setting on, no foreign key: the build route, and the answers of the table without an index
+statement ok
+SET duckpgq_csr_index_requires_foreign_key = true;
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (g_i MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 2) COLUMNS (path_length(p) AS len));
+----
+0
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=built%';
+----
+true
+
+query II
+SELECT * FROM (SELECT dst, len FROM GRAPH_TABLE (g_i MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V) COLUMNS (b.id AS dst, path_length(p) AS len)) EXCEPT ALL SELECT dst, len FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V) COLUMNS (b.id AS dst, path_length(p) AS len)));
+----
+
+query II
+SELECT dst, len FROM GRAPH_TABLE (g_i MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V) COLUMNS (b.id AS dst, path_length(p) AS len)) ORDER BY dst;
+----
+1	0
+3	1
+
+# Paths as well
+query I
+SELECT count(*) FROM GRAPH_TABLE (g_i MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 2) COLUMNS (vertices(p) AS vs));
+----
+0
+
+# Case (b): the vertex row of 9 exists, then it is deleted while its edges stay
+statement ok
+INSERT INTO pv VALUES (9);
+
+query I
+SELECT len FROM GRAPH_TABLE (g_i MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 2) COLUMNS (path_length(p) AS len));
+----
+2
+
+statement ok
+DELETE FROM pv WHERE id = 9;
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (g_i MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 2) COLUMNS (path_length(p) AS len));
+----
+0
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 2) COLUMNS (path_length(p) AS len));
+----
+0
+
+# Setting off again: the index route still finds the path through the missing vertex
+statement ok
+SET duckpgq_csr_index_requires_foreign_key = false;
+
+query I
+SELECT len FROM GRAPH_TABLE (g_i MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 2) COLUMNS (path_length(p) AS len));
+----
+2
+
+statement ok
+SET duckpgq_csr_index_requires_foreign_key = true;
+
+# ---- With foreign keys on both ends: the index is taken and DuckDB rejects both changes
+statement ok
+CREATE TABLE kv(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO kv VALUES (1), (2), (3), (9);
+
+statement ok
+CREATE TABLE ke(eid BIGINT, src BIGINT REFERENCES kv(id), dst BIGINT REFERENCES kv(id));
+
+statement ok
+INSERT INTO ke VALUES (1, 1, 3), (2, 1, 9), (3, 9, 2);
+
+statement ok
+CREATE INDEX ke_csr ON ke USING CSR (src, dst);
+
+statement ok
+CREATE PROPERTY GRAPH g_k VERTEX TABLES (kv LABEL V)
+EDGE TABLES (ke SOURCE KEY (src) REFERENCES kv(id) DESTINATION KEY (dst) REFERENCES kv(id) LABEL E);
+
+query I
+SELECT len FROM GRAPH_TABLE (g_k MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 2) COLUMNS (path_length(p) AS len));
+----
+2
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement error
+INSERT INTO ke VALUES (4, 1, 7);
+----
+<REGEX>:.*Violates foreign key constraint.*does not exist in the referenced table.*
+
+statement error
+DELETE FROM kv WHERE id = 9;
+----
+<REGEX>:.*Violates foreign key constraint.*still referenced by a foreign key.*
+
+# A foreign key on one end only is not enough
+statement ok
+CREATE TABLE he(src BIGINT REFERENCES kv(id), dst BIGINT);
+
+statement ok
+INSERT INTO he VALUES (1, 3), (1, 9), (9, 2);
+
+statement ok
+CREATE INDEX he_csr ON he USING CSR (src, dst);
+
+statement ok
+CREATE PROPERTY GRAPH g_h VERTEX TABLES (kv LABEL V)
+EDGE TABLES (he SOURCE KEY (src) REFERENCES kv(id) DESTINATION KEY (dst) REFERENCES kv(id) LABEL E);
+
+query I
+SELECT len FROM GRAPH_TABLE (g_h MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 2) COLUMNS (path_length(p) AS len));
+----
+2
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=built%';
+----
+true
+
+# A vertex and its edge in one transaction; an edge delete; an update of a key column (the edge gets a new row
+# id, as without the foreign key); a delete and re-insert of the same edge in one transaction
+statement ok
+BEGIN;
+
+statement ok
+INSERT INTO kv VALUES (5);
+
+statement ok
+INSERT INTO ke VALUES (5, 2, 5);
+
+statement ok
+COMMIT;
+
+query I
+SELECT len FROM GRAPH_TABLE (g_k MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 5) COLUMNS (path_length(p) AS len));
+----
+3
+
+statement ok
+UPDATE ke SET dst = 2 WHERE eid = 1;
+
+query I
+SELECT list(rowid || ':' || eid || ':' || src || '->' || dst ORDER BY rowid) FROM ke;
+----
+['1:2:1->9', '2:3:9->2', '3:5:2->5', '4:1:1->2']
+
+query I
+SELECT len FROM GRAPH_TABLE (g_k MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 5) COLUMNS (path_length(p) AS len));
+----
+2
+
+statement ok
+BEGIN;
+
+statement ok
+DELETE FROM ke WHERE eid = 1;
+
+statement ok
+INSERT INTO ke VALUES (1, 1, 2);
+
+statement ok
+COMMIT;
+
+query I
+SELECT list(rowid || ':' || eid || ':' || src || '->' || dst ORDER BY rowid) FROM ke;
+----
+['1:2:1->9', '2:3:9->2', '3:5:2->5', '5:1:1->2']
+
+query I
+SELECT len FROM GRAPH_TABLE (g_k MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 5) COLUMNS (path_length(p) AS len));
+----
+2
+
+statement ok
+DELETE FROM ke WHERE eid = 1;
+
+query I
+SELECT len FROM GRAPH_TABLE (g_k MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 5) COLUMNS (path_length(p) AS len));
+----
+3
+
+# A limit of DuckDB's foreign keys: the last edge of a vertex and its row cannot go in one transaction
+statement ok
+BEGIN;
+
+statement ok
+DELETE FROM ke WHERE eid = 5;
+
+statement error
+DELETE FROM kv WHERE id = 5;
+----
+<REGEX>:.*still referenced by a foreign key.*
+
+statement ok
+ROLLBACK;
+
+# Fold, checkpoint, restart: the index is used and the constraints hold
+statement ok
+SELECT duckpgq_csr_index_fold('ke', 'ke_csr');
+
+query I
+SELECT len FROM GRAPH_TABLE (g_k MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 5) COLUMNS (path_length(p) AS len));
+----
+3
+
+statement ok
+CHECKPOINT;
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET experimental_path_finding_operator = true;
+
+statement ok
+SET duckpgq_csr_index_requires_foreign_key = true;
+
+query I
+SELECT len FROM GRAPH_TABLE (g_k MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 5) COLUMNS (path_length(p) AS len));
+----
+3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement error
+INSERT INTO ke VALUES (4, 1, 7);
+----
+<REGEX>:.*Violates foreign key constraint.*
+
+statement error
+DELETE FROM kv WHERE id = 9;
+----
+<REGEX>:.*Violates foreign key constraint.*
+
+# The table without a foreign key still takes the build route after the restart
+query I
+SELECT count(*) FROM GRAPH_TABLE (g_i MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 2) COLUMNS (path_length(p) AS len));
+----
+0
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=built%';
+----
+true
