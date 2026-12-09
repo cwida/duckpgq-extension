@@ -74,41 +74,46 @@ Whether a transaction sees a group is decided once per group, when it reads a in
 \subsection{Reading the index}
 \label{sec:index-read}
 
+A transaction executing a path query reads a \emph{snapshot}, the epoch plus an \emph{overlay} with the changes from the log that the transaction sees. 
+The epoch is shared by every transaction and stays unchanged.
+Only the overlay is built for a specific snapshot.
+It consists of two parts, one for each kind of entry in the change log.
+The first part is a tombstone bitmap with one bit set per deleted edge in a partition.
+The second part holds the inserted edges, in the form of a small CSR per destination range. 
+An inserted edge can have a vertex whose key is not in the epoch's dictionary. 
+The overlay assigns that vertex the next id after the epoch's last one, leaving the ids of the epoch unchanged.
+Both parts are split by the same destination ranges as the epoch's partitions. 
+A traversal step over a range therefore reads the epoch's partition and skips edges marked in the tombstone bitmap. 
+Additionally, it reads the overlay's edges for that range (see~\autoref{alg:msbfs-level} lines 2 and 4).
+An index with reverse partitions also holds both parts for the reverse side. 
+
+In \duckdb's snapshot isolation model, transactions see the rows committed before it has started, and nothing committed later or never committed. 
+In~\autoref{fig:index-timeline}, $T_c$ sees $g_1$ and $g_2$, and $T_b$ sees all six groups. 
+The change log of the index can hold inserts or deletes the current transaction is not allowed to see. 
+Therefore, we check visibility using \texttt{CanFetch} on a single row of a change group.
+The answer, visible or not, then holds for the entire group. 
+For insert groups, we use a row with no deletion stamp, if fetchable the transaction sees the group.
+An edge with a stamp cannot answer for its group.
+If its row cannot be fetched, that is either because the transaction does not see the insert or because it sees the delete. 
+For delete groups, we use a deleted edge whose insert the transaction sees. 
+If the row can no longer be fetched, the transaction sees the delete. 
+Two kinds of entry are decided row-by-row, namely edges of an insert group that all carry a deletion stamp or entries loaded after a restart which are stored without a change group id. 
+
+The index stores the visibility answers per change group id, which can be used to check by future transactions.
+Only groups that are not seen by earlier transactions need to be checked, because a transaction that starts later sees every group that an earlier one saw.
+
+The index stores the snapshot it built last. 
+If a transaction reads the same epoch and detects no visibility changes it takes the snapshot without building an overlay. 
+If there are changes for a transaction, it builds an overlay. 
+This is one lookup per tombstone it sees and one pass over the inserted edges it sees to sort them into their destination ranges.
+The cost of a snapshot therefore grows with the size of the changes since the last fold (see~\autoref{sec:index-fold}). 
+A transaction holds a shared lock on the index only while it builds its snapshot, not during the search. 
+A commit takes the lock exclusively, and therefore waits only for snapshots that are being built.
+A transaction with uncommitted changes of its own sees rows that no other transaction can see. 
+In that case, it builds a private epoch using its own view of the edge table, which is a full build for every path query, and shares nothing. 
 
 
-% A transaction that runs a path query reads a \emph{snapshot}, the epoch plus an \emph{overlay} that corrects it for
-% the changes the transaction is allowed to see. The epoch stores its edges at fixed positions in its partitions
-% (Section~\ref{sec:csr}), and the overlay has two parts. The first is a bitmap with one bit per edge position, set
-% for the epoch edges that are deleted from the transaction's point of view. The second holds the inserted edges the
-% transaction is allowed to see, in a small CSR of their own with the same destination ranges as the epoch. A traversal step over the epoch's partition of a range skips the suppressed positions and includes the inserted
-% edges of the same range \rev{(in Algorithm~\ref{alg:msbfs-level}, line 2 also visits the overlay's rows of the range and
-% line 4 skips the suppressed positions).}
-%
-% Which changes a transaction is allowed to see is a question of \duckdb's snapshot isolation. A transaction sees the
-% rows that were committed before it started, and nothing that was committed later or never ($T_c$ in
-% Figure~\ref{fig:index-timeline} sees $g_1$ and $g_2$, $T_b$ sees all six groups). The index answers that question with \texttt{CanFetch}, once per change group. The edges of one group were inserted, or deleted, by one commit of one transaction, so a transaction sees either
-% all of the group's changes or none of them. For an insert group the index calls \texttt{CanFetch} on one of the
-% group's edges that has not been deleted since; the answer holds for the whole group. For a delete group it calls
-% \texttt{CanFetch} on one of the deleted edges whose insert the transaction sees; if that edge is no longer fetchable,
-% the transaction sees the whole delete group. Because commits are serialized and groups are numbered in commit order,
-% the groups a transaction sees are the first $n$ groups of the log for some $n$, except the groups of failed commits,
-% which no transaction sees.
-%
-% Two kinds of entry have no group to decide for them, the edges of an insert group that were all deleted again and,
-% after a restart, the loaded entries (Section~\ref{sec:index-storage}); the index asks \texttt{CanFetch} about those
-% per row. The epoch, $n$ and those per-row answers determine the snapshot, and the index keeps the snapshot it built
-% last under that key. A transaction whose key matches receives it, which is the usual case for every transaction that
-% starts between two commits; the \texttt{CanFetch} calls are made even then, because the key needs them.
-%
-% Building the overlay costs one version check per group and one pass over the visible inserted edges, which places each
-% of them in its destination range. The entries carry their dictionary ids, and the pass needs no dictionary lookup per
-% edge; a key that is not in the epoch's dictionary, a new vertex, gets an id above the epoch's vertex count. A tombstone is placed by a lookup from its keys through the dictionary and the partition; in an undirected index the
-% lookup also finds the mirrored edge, and both directions are suppressed. The cost of a snapshot thus grows with the
-% number of groups, inserted edges and tombstones since the last fold. A transaction holds the index's lock shared while it builds its snapshot, and a commit, which takes the lock exclusively (Section~\ref{sec:index-interface}), waits for the snapshots that are being built.
-%
-% A transaction that has changed the edge table itself sees rows that no other transaction may see, and the log holds
-% only committed changes. Such a transaction builds a \emph{private epoch} from its own view of the table, a full build
-% inside its query, and nothing it builds is shared.
+
 
 \subsection{Folding the log into a new epoch}
 \label{sec:index-fold}
