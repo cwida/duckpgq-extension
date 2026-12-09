@@ -217,6 +217,9 @@ struct CSRIndexTombstone {
 	uint32_t excluded_epoch = NumericLimits<uint32_t>::Maximum();
 	//! Change group of the TryDelete call, see CSRIndexDeltaEdge::group; 0 means "decide per row"
 	uint32_t group = 0;
+	//! `group` of a tombstone whose delete was reverted (a commit that failed after the index logged the delete):
+	//! never applied, dropped by the next compaction, never persisted
+	static constexpr uint32_t DEAD_GROUP = NumericLimits<uint32_t>::Maximum();
 	//! The deleted edge's keys when the delete carried them: its epoch position is then found in the source's row of
 	//! the destination's partition (29 Oct; before, every reader scanned all of the epoch's row ids after a commit
 	//! with deletes, 46% of the CPU of 16 readers at SF300). Entries loaded from storage have no keys and keep the scan.
@@ -482,6 +485,12 @@ private:
 	                                           idx_t tombstone_count, bool shareable, CSRIndexReadScope &scope) const;
 	//! Rebuilds delta_row_index from delta; the index lock must be held
 	void RebuildDeltaRowIndexLocked() const;
+	//! The largest row id of the newest epoch (-1 without one), computed once per epoch; the index lock must be held
+	row_t NewestEpochMaxRowLocked() const;
+	//! Whether the epoch has the edge src -> dst (dense ids of its dictionary) with this row id
+	static bool EpochHoldsEdge(const CSRIndexEpoch &epoch, idx_t src, idx_t dst, row_t row);
+	//! Marks the tombstones of this row dead: its delete was reverted; the index lock must be held
+	void CancelTombstonesLocked(row_t row) const;
 	//! Bytes of the change log on the heap: the capacity of `delta` and `tombstones` and the nodes and buckets of
 	//! `delta_row_index`; the index lock must be held
 	idx_t ChangeLogBytesLocked() const;
@@ -522,6 +531,15 @@ private:
 	//! unaccounted entries, so the pending log is the sizes minus these)
 	mutable idx_t newest_covered_delta = 0;
 	mutable idx_t newest_excluded_tombstones = 0;
+	//! NewestEpochMaxRowLocked: the generation the value was computed for
+	mutable bool max_row_known = false;
+	mutable uint32_t max_row_generation = 0;
+	mutable row_t max_row = -1;
+	//! CancelTombstonesLocked: the live tombstones by row, built when a delete is reverted and valid while the
+	//! tombstone list has this size and compaction count
+	mutable unordered_map<row_t, vector<idx_t>> tombstone_rows;
+	mutable idx_t tombstone_rows_size = DConstants::INVALID_INDEX;
+	mutable uint64_t tombstone_rows_compactions = 0;
 	//! Pending log size below which no automatic fold runs: 0, or set by PostponeAutomaticFold until a fold installs
 	mutable idx_t fold_retry_pending = 0;
 	//! Next change group id handed to an Append or TryDelete call (commits are serialized, so ids follow commit order)
