@@ -9,6 +9,7 @@
 #pragma once
 #include "duckpgq/common.hpp"
 #include "duckdb/function/table_function.hpp"
+#include "duckdb/parser/parser_extension.hpp"
 #include <duckpgq/parser/parsed_data/create_property_graph_info.hpp>
 #include "duckdb/catalog/catalog_entry/table_catalog_entry.hpp"
 
@@ -24,9 +25,12 @@ public:
 	}
 
 	struct CreatePropertyGraphBindData : public TableFunctionData {
-		explicit CreatePropertyGraphBindData(CreatePropertyGraphInfo *pg_info) : create_pg_info(pg_info) {
+		CreatePropertyGraphBindData(unique_ptr<ParserExtensionParseData> parse_data_p, CreatePropertyGraphInfo &pg_info)
+		    : parse_data(std::move(parse_data_p)), create_pg_info(&pg_info) {
 		}
 
+		//! Owns the statement [create_pg_info] points into, so a prepared statement can run after later statements.
+		unique_ptr<ParserExtensionParseData> parse_data;
 		CreatePropertyGraphInfo *create_pg_info;
 	};
 

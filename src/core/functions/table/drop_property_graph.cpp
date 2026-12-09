@@ -17,14 +17,15 @@ unique_ptr<FunctionData> DropPropertyGraphFunction::DropPropertyGraphBind(Client
 	return_types.emplace_back(LogicalType::VARCHAR);
 	auto duckpgq_state = GetDuckPGQState(context);
 
-	auto duckpgq_parse_data = dynamic_cast<DuckPGQParseData *>(duckpgq_state->parse_data.get());
-
-	if (!duckpgq_parse_data) {
+	// The bind data takes the statement: the connection's parse data is replaced by the next statement it plans.
+	auto parse_data = std::move(duckpgq_state->parse_data);
+	if (!parse_data) {
 		return {};
 	}
-	auto statement = dynamic_cast<DropStatement *>(duckpgq_parse_data->statement.get());
-	auto info = dynamic_cast<DropPropertyGraphInfo *>(statement->info.get());
-	return make_uniq<DropPropertyGraphBindData>(info);
+	auto &duckpgq_parse_data = parse_data->Cast<DuckPGQParseData>();
+	auto &statement = duckpgq_parse_data.statement->Cast<DropStatement>();
+	auto &info = statement.info->Cast<DropPropertyGraphInfo>();
+	return make_uniq<DropPropertyGraphBindData>(std::move(parse_data), info);
 }
 
 unique_ptr<GlobalTableFunctionState> DropPropertyGraphFunction::DropPropertyGraphInit(ClientContext &,
