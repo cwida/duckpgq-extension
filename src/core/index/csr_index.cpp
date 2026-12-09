@@ -704,6 +704,9 @@ void CSRIndex::ClearStateLocked() const {
 	epochs.clear();
 	delta.clear();
 	tombstones.clear();
+	tombstone_rows.clear();
+	tombstone_rows_size = DConstants::INVALID_INDEX;
+	max_row_known = false;
 	newest_covered_delta = 0;
 	newest_excluded_tombstones = 0;
 	delta_row_index.clear();
@@ -915,10 +918,12 @@ void CSRIndex::CompactChangeLogLocked() const {
 	}
 	vector<CSRIndexTombstone> new_tombstones;
 	for (auto &tombstone : tombstones) {
-		if (tombstone.excluded_epoch > oldest_generation) {
+		if (tombstone.excluded_epoch > oldest_generation && tombstone.group != CSRIndexTombstone::DEAD_GROUP) {
 			new_tombstones.push_back(tombstone);
 		}
 	}
+	tombstone_rows.clear();
+	tombstone_rows_size = DConstants::INVALID_INDEX;
 	delta = std::move(new_delta);
 	tombstones = std::move(new_tombstones);
 	RebuildDeltaRowIndexLocked();
@@ -1342,6 +1347,9 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	for (idx_t i = 0; i < tombstone_rows.size(); i++) {
 		if (tombstone_positions[i] == DConstants::INVALID_INDEX) {
 			continue; // a row no retained epoch contains
+		}
+		if (tombstone_groups[i] == CSRIndexTombstone::DEAD_GROUP) {
+			continue; // its delete was reverted
 		}
 		// An epoch row is visible to every reader of the epoch, so it is not fetchable exactly when the reader sees
 		// the deleting commit
@@ -2454,6 +2462,84 @@ void ReadKeys(Vector &input, idx_t count, vector<int64_t> &keys, vector<uint8_t>
 
 } // namespace
 
+row_t CSRIndex::NewestEpochMaxRowLocked() const {
+	if (epochs.empty()) {
+		return -1;
+	}
+	auto &epoch = *epochs.back();
+	if (max_row_known && max_row_generation == epoch.generation) {
+		return max_row;
+	}
+	auto &partition_row_ids = epoch.partition_row_ids;
+	auto thread_count = std::max<idx_t>(1, TaskScheduler::GetScheduler(db.GetDatabase()).NumberOfThreads());
+	vector<row_t> thread_max(thread_count, -1);
+	ParallelFor(partition_row_ids.size(), thread_count, [&](idx_t begin, idx_t end, idx_t thread_idx) {
+		row_t largest = -1;
+		for (idx_t partition_idx = begin; partition_idx < end; partition_idx++) {
+			if (!partition_row_ids[partition_idx]) {
+				continue;
+			}
+			auto &rows = *partition_row_ids[partition_idx];
+			for (idx_t offset = 0; offset < rows.size(); offset++) {
+				largest = std::max<row_t>(largest, rows[offset]);
+			}
+		}
+		thread_max[thread_idx] = std::max(thread_max[thread_idx], largest);
+	});
+	max_row = -1;
+	for (auto value : thread_max) {
+		max_row = std::max(max_row, value);
+	}
+	max_row_generation = epoch.generation;
+	max_row_known = true;
+	return max_row;
+}
+
+bool CSRIndex::EpochHoldsEdge(const CSRIndexEpoch &epoch, idx_t src, idx_t dst, row_t row) {
+	auto width = epoch.partition_width;
+	if (width == 0) {
+		return false;
+	}
+	auto partition_idx = dst / width;
+	if (partition_idx >= epoch.csr->forward_partitions.size() || partition_idx >= epoch.partition_row_ids.size() ||
+	    !epoch.partition_row_ids[partition_idx]) {
+		return false;
+	}
+	auto &forward = *epoch.csr->forward_partitions[partition_idx];
+	auto row_idx = forward.FindSparseRow(src);
+	if (row_idx == std::numeric_limits<idx_t>::max() || row_idx + 1 >= forward.row_offsets.size()) {
+		return false;
+	}
+	auto &rows = *epoch.partition_row_ids[partition_idx];
+	for (idx_t o = forward.row_offsets[row_idx]; o < forward.row_offsets[row_idx + 1]; o++) {
+		if (rows[o] == row) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void CSRIndex::CancelTombstonesLocked(row_t row) const {
+	if (tombstone_rows_size != tombstones.size() || tombstone_rows_compactions != log_compactions) {
+		tombstone_rows.clear();
+		for (idx_t i = 0; i < tombstones.size(); i++) {
+			if (tombstones[i].group != CSRIndexTombstone::DEAD_GROUP) {
+				tombstone_rows[tombstones[i].row].push_back(i);
+			}
+		}
+		tombstone_rows_size = tombstones.size();
+		tombstone_rows_compactions = log_compactions;
+	}
+	auto found = tombstone_rows.find(row);
+	if (found == tombstone_rows.end()) {
+		return;
+	}
+	for (auto position : found->second) {
+		tombstones[position].group = CSRIndexTombstone::DEAD_GROUP;
+	}
+	tombstone_rows.erase(found);
+}
+
 ErrorData CSRIndex::Append(IndexLock &l, DataChunk &chunk, Vector &row_ids) {
 	l.AssertHeld(*this);
 	EnsureLoadedLocked(l);
@@ -2484,12 +2570,36 @@ ErrorData CSRIndex::Append(IndexLock &l, DataChunk &chunk, Vector &row_ids) {
 		auto id = dictionary->Lookup(key);
 		return id == DConstants::INVALID_INDEX ? NumericLimits<uint32_t>::Maximum() : NumericCast<uint32_t>(id);
 	};
+	// A row the newest epoch holds is not a new edge: DuckDB reverts a delete of a commit that failed late by
+	// appending the row again (IndexRemovalType::REVERT_MAIN_INDEX). Row ids of committed rows are not reused, so
+	// such an append can only be that revert. Logged as an edge, the row was in the overlay twice, a merge fold
+	// wrote both into the next epoch, and a later delete of the row removed one of them (9 Dec). Rows above the
+	// epoch's largest row id are new without a look-up.
+	auto newest_epoch = epochs.empty() ? nullptr : epochs.back().get();
+	auto epoch_max_row = NewestEpochMaxRowLocked();
 	for (idx_t row = 0; row < count; row++) {
 		if (!src_valid[row] || !dst_valid[row]) {
 			continue;
 		}
 		auto row_id = row_data[row_format.sel->get_index(row)];
 		auto previous = delta_row_index.find(row_id);
+		if (previous != delta_row_index.end() &&
+		    delta[previous->second].covered_epoch != NumericLimits<uint32_t>::Maximum() &&
+		    delta[previous->second].group != CSRIndexDeltaEdge::DEAD_GROUP) {
+			// A delta row that an epoch has taken in: the revert of its delete
+			delta[previous->second].deleted_group = 0;
+			CancelTombstonesLocked(row_id);
+			continue;
+		}
+		if (previous == delta_row_index.end() && newest_epoch && row_id <= epoch_max_row) {
+			auto src_id = resolve(src_keys[row]);
+			auto dst_id = resolve(dst_keys[row]);
+			if (src_id != NumericLimits<uint32_t>::Maximum() && dst_id != NumericLimits<uint32_t>::Maximum() &&
+			    EpochHoldsEdge(*newest_epoch, src_id, dst_id, row_id)) {
+				CancelTombstonesLocked(row_id);
+				continue;
+			}
+		}
 		if (previous != delta_row_index.end()) {
 			// The row id is reused: its previous append was reverted (a commit that failed after the index logged it)
 			// and the revert reached the index as a delete. That entry must never become visible, which it would once
@@ -2868,7 +2978,7 @@ vector<uint8_t> CSRIndex::SerializeState() const {
 	}
 	vector<row_t> pending_tombstones;
 	for (auto &tombstone : tombstones) {
-		if (tombstone.excluded_epoch > epoch.generation) {
+		if (tombstone.excluded_epoch > epoch.generation && tombstone.group != CSRIndexTombstone::DEAD_GROUP) {
 			pending_tombstones.push_back(tombstone.row);
 		}
 	}

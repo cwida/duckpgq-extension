@@ -1880,3 +1880,17 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   `grouped`, configuration `no_pairs_cost_split`; sweep steps `microbench_pairs_split_*`, 177 steps. Suite 8936
   assertions in 128 test cases. Paper, section 3.4: three cases (pairs; sources with several destinations: split or
   lanes; deep graph).
+- 9 Dec (author: a finding from reading, a delete reverted after a late commit failure; the sweep of 8 Dec runs on
+  c98aa632 without this fix). Confirmed by running it. DuckDB reverts the delete of a commit that fails inside the
+  undo-buffer commit by appending the row to the index again (IndexRemovalType::REVERT_MAIN_INDEX*); the CSR index
+  logged that as a new edge beside the epoch's. While the row lived, readers saw the edge twice (no effect on
+  lengths). A merge fold, the default, then wrote both into the next epoch (4 edges for a table of 3), and a later
+  committed delete of the row removed one: the deleted edge stayed traversable. A fold that scans the table was not
+  affected, and without a fold the stale tombstone of the failed commit hid the edge by accident. Fix: an append of
+  a row the newest epoch holds (its keys and row id are looked up in the epoch; rows above the epoch's largest row
+  id are new without a look-up) logs no edge and cancels the tombstones of the reverted delete (dead tombstones:
+  never applied, dropped at compaction, not persisted); a delta row an epoch has taken in is undeleted. Test
+  csr_index_failed_commit_delete.test (merge fold and scan fold; an edge of the epoch, one a fold took in, one
+  still in the log). Cost: one pass over the epoch's row ids at the first append after each fold, on all threads;
+  not measured. Suite 9035 assertions in 129 test cases. Paper: the index's claim about failed commits covers
+  reverted inserts and, with this commit, reverted deletes; the sweep's numbers do not exercise either.
