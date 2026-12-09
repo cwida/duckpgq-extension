@@ -1,0 +1,156 @@
+# name: test/sql/conformance/G100_element_id.test
+# description: 6.6: ELEMENT_ID of an element variable identifies the element it is bound to within the property graph (G100)
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE Person(id INT PRIMARY KEY, name VARCHAR); INSERT INTO Person VALUES (1, 'A'), (2, 'B'), (3, 'C');
+
+statement ok
+CREATE TABLE School(id INT PRIMARY KEY, name VARCHAR); INSERT INTO School VALUES (10, 'VU'), (11, 'UvA');
+
+statement ok
+CREATE TABLE knows(src INT, dst INT); INSERT INTO knows VALUES (1, 2), (2, 3);
+
+statement ok
+CREATE TABLE studyAt(pid INT, sid INT); INSERT INTO studyAt VALUES (1, 10), (2, 10), (3, 11);
+
+statement ok
+CREATE PROPERTY GRAPH pg
+VERTEX TABLES (Person LABEL Person, School LABEL School)
+EDGE TABLES (
+    knows SOURCE KEY (src) REFERENCES Person (id) DESTINATION KEY (dst) REFERENCES Person (id) LABEL Knows,
+    studyAt SOURCE KEY (pid) REFERENCES Person (id) DESTINATION KEY (sid) REFERENCES School (id) LABEL StudyAt
+);
+
+# The id of a vertex or an edge is the main label of its element table and its rowid (the type is
+# implementation-defined, 6.6).
+query III
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (a.name, element_id(a) AS ea, element_id(k) AS ek)) ORDER BY 1;
+----
+A	{'label': Person, 'rowid': 0}	{'label': Knows, 'rowid': 0}
+B	{'label': Person, 'rowid': 1}	{'label': Knows, 'rowid': 1}
+
+# Without AS the column is named after the call.
+query I
+SELECT "element_id(b)".rowid FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (element_id(b))) ORDER BY 1;
+----
+1
+2
+
+# Two variables bound to the same element have equal ids.
+query III
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person), (c:Person)-[s:StudyAt]->(sc:School) WHERE element_id(b) = element_id(c) COLUMNS (a.name, c.name, sc.name)) ORDER BY 1;
+----
+A	B	VU
+B	C	UvA
+
+# Elements of different tables have different ids, also when their rowids are equal.
+query II
+FROM GRAPH_TABLE (pg MATCH (p:Person)-[s:StudyAt]->(sc:School) WHERE element_id(p).rowid = element_id(sc).rowid COLUMNS (p.name, element_id(p) = element_id(sc) AS same));
+----
+A	false
+
+# A repeated variable denotes one element (4.7.4), so its ids agree.
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person), (b)-[s:StudyAt]->(sc:School) COLUMNS (b.name, element_id(b) = element_id(b) AND element_id(sc) <> element_id(b) AS ok)) ORDER BY 1;
+----
+B	true
+C	true
+
+# ELEMENT_ID nested in an expression of COLUMNS, and in the graph-table WHERE.
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) WHERE element_id(k).rowid > 0 COLUMNS (a.name, element_id(a).rowid + element_id(b).rowid AS s));
+----
+B	3
+
+# In an element-local WHERE.
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person WHERE element_id(a).rowid = 1)-[k:Knows]->(b:Person) COLUMNS (a.name, b.name));
+----
+B	C
+
+# Vertex-join elimination keeps a vertex whose id is used: b is joined only through its key otherwise.
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (k.dst, element_id(b).rowid AS rb)) ORDER BY 1;
+----
+2	1
+3	2
+
+# On the optional side of ?, the id is NULL when the edge is not matched.
+query III
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->?(b:Person) COLUMNS (a.name, element_id(k) AS ek, element_id(b) AS eb)) ORDER BY 1;
+----
+A	{'label': Knows, 'rowid': 0}	{'label': Person, 'rowid': 1}
+B	{'label': Knows, 'rowid': 1}	{'label': Person, 'rowid': 2}
+C	NULL	NULL
+
+# With a label disjunction each element gets the id of the table it is a row of; all ids are distinct.
+query III
+SELECT count(*), count(DISTINCT e), count(DISTINCT e.label) FROM GRAPH_TABLE (pg MATCH (x:Person|School) COLUMNS (element_id(x) AS e));
+----
+5	5	2
+
+# Inside the WHERE of a quantified edge the edge variable denotes the one edge the condition is evaluated for.
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows WHERE element_id(k).rowid = 1]->{1,3}(b:Person) COLUMNS (a.name, b.name));
+----
+B	C
+
+# Elsewhere the variable of a quantified edge is bound to a list of edges, and ELEMENT_ID needs a single element
+# (6.6).
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->{1,3}(b:Person) COLUMNS (element_id(k)));
+----
+Binder Error: element_id(k): k is the variable of a quantified edge
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->{1,3}(b:Person) WHERE element_id(k) IS NOT NULL COLUMNS (a.name));
+----
+Binder Error: element_id(k): k is the variable of a quantified edge
+
+# The argument must be a variable of the MATCH.
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (element_id(o)));
+----
+Binder Error: element_id(o): o is neither an element variable nor a path variable of the MATCH
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (element_id(a.name)));
+----
+element_id takes one argument, an element variable or a path variable
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (element_id(a, b)));
+----
+element_id takes one argument, an element variable or a path variable
+
+# Not supported yet: an undirected edge is matched without its rowid.
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]-(b:Person) COLUMNS (element_id(k)));
+----
+Not implemented Error: element_id(k) of the undirected edge k is not supported yet
+
+# The ids of the vertices of an undirected edge are supported.
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]-(b:Person) WHERE a.id = 2 COLUMNS (element_id(a).rowid AS ra, element_id(b).rowid AS rb)) ORDER BY 2;
+----
+1	0
+1	2
+
+# element_id of a path variable keeps its DuckPGQ meaning, the list of rowids along the path.
+query II
+FROM GRAPH_TABLE (pg MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->(b:Person) COLUMNS (a.name, element_id(p))) ORDER BY 1;
+----
+A	[0, 0, 1]
+B	[1, 1, 2]
+
+# ... and only as a whole column.
+statement error
+FROM GRAPH_TABLE (pg MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->(b:Person) WHERE len(element_id(p)) = 3 COLUMNS (a.name));
+----
+Not implemented Error: element_id(p) of the path variable p is only supported as a whole column of the COLUMNS clause

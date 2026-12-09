@@ -15,6 +15,8 @@ feature IDs they exercise. Each test file states the clause it is derived from.
 | Default match mode (ID022) | `REPEATABLE ELEMENTS`. Vertices and edges may repeat within a match. |
 | Element identity | A graph element is a row of one vertex or edge table; `rowid` is its identity. Every element pattern therefore binds to exactly one table. |
 | Element pattern without a label | Standard: matches any element. DuckPGQ: an occurrence of a variable that is labelled elsewhere in the `MATCH` takes that label (4.7.4); otherwise a named element whose variable is a registered label uses that label (historical reading, `(a)` is `(a:a)`); otherwise the table is inferred when exactly one vertex table, or exactly one edge table connecting the endpoint tables in the pattern's direction, exists. Anything else is a binder error. |
+| `ELEMENT_ID` of an element variable (6.6) | `STRUCT(label VARCHAR, rowid BIGINT)`: the main label of the element table and the element's `rowid`. NULL for an unmatched element on the optional side of `?`. |
+| `MATCHNUM()` (6.7) | `row_number() OVER ()` of the translated `SELECT`, a `BIGINT`. With a label disjunction over several tables, branch `b` of `n` numbers its matches `(r - 1) * n + b`. |
 | Tie-breaking in `ANY SHORTEST` | Whichever path the breadth-first search reaches first; not stable across runs. |
 | Edge tables with a `source` equal to the `destination` table | Undirected patterns `-[e]-` match each edge in both directions. |
 
@@ -65,8 +67,8 @@ grammar, rejected by the binder with a clear error), **no**.
 | G038, G048 to G051 | Parenthesised path patterns, subpath variables and modes | parse | |
 | G060, G061 | Bounded / unbounded quantifiers | partial | `{0,0}` is accepted but must be rejected (10.7 SR 3) |
 | G039, G080 to G082 | Simplified path pattern expression `-/ /->` | no | |
-| G100 | `ELEMENT_ID` | partial | Path variables only |
-| G800 to G803 | `PATH_NAME`, `ELEMENT_NUMBER`, `PATH_LENGTH`, `MATCHNUM` | partial | `PATH_LENGTH` only |
+| G100 | `ELEMENT_ID` | partial | Vertex and edge variables, in `COLUMNS`, `WHERE` and element-local `WHERE`; the variable of a quantified edge is rejected (a group variable). Not on an undirected edge `-[e]-`, which is matched without its `rowid` (issue #355). On a path variable only as a whole column of `COLUMNS` |
+| G800 to G803 | `PATH_NAME`, `ELEMENT_NUMBER`, `PATH_LENGTH`, `MATCHNUM` | partial | `PATH_LENGTH` and `MATCHNUM` (G803) only. `MATCHNUM()` is rejected outside `COLUMNS` |
 | G110 to G113 | `IS DIRECTED`, `IS LABELED`, `IS SOURCE OF`, `IS DESTINATION OF` | no | |
 | G114, G115 | `ALL_DIFFERENT`, `SAME` | no | |
 | G810, G811 | `IS BOUND` | no | |
@@ -79,6 +81,7 @@ grammar, rejected by the binder with a clear error), **no**.
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
 
+- `ELEMENT_ID(x)` of a vertex or edge variable (6.6, G100) and `MATCHNUM()` (6.7, G803; issue #384). An element id is the element table's main label with the `rowid`, so equal for the same element and different across tables; a vertex whose id is used is kept by vertex-join elimination. `element_id` of a name that is no variable of the MATCH now says so. Adds `G100_element_id.test` and `G803_matchnum.test`.
 - A variable declared more than once denotes the same element (4.7.4): an occurrence without a label takes the label declared elsewhere in the `MATCH`, and labels of different tables for one variable are a binder error instead of an empty result. Adds `G000_repeated_variables.test`.
 - A sublabel on an edge pattern with a `WHERE` or a quantifier, `-[w:intern WHERE ...]->` and `-[k:colleague]->{1,2}`, was ignored and matched every edge of the table. It is now part of the element-local `WHERE`, so under a quantifier it restricts the edges of the walk (G073). Adds `G073_label_name.test`.
 - Property references are checked wherever they occur, not only as a bare column in `COLUMNS`: inside functions and aggregates, in `WHERE` and in element-local `WHERE`. The error names the properties the element exports (6.5, G090; issue #198). Adds `G090_property_reference.test`.

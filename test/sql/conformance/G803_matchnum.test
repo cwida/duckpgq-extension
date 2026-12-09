@@ -1,0 +1,81 @@
+# name: test/sql/conformance/G803_matchnum.test
+# description: 6.7: MATCHNUM() numbers the matches of the graph pattern, a distinct number per match (G803)
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE Person(id INT PRIMARY KEY, name VARCHAR); INSERT INTO Person VALUES (1, 'A'), (2, 'B'), (3, 'C');
+
+statement ok
+CREATE TABLE School(id INT PRIMARY KEY, name VARCHAR); INSERT INTO School VALUES (10, 'VU'), (11, 'UvA');
+
+statement ok
+CREATE TABLE knows(src INT, dst INT); INSERT INTO knows VALUES (1, 2), (2, 3);
+
+statement ok
+CREATE TABLE studyAt(pid INT, sid INT); INSERT INTO studyAt VALUES (1, 10), (2, 10), (3, 11);
+
+statement ok
+CREATE PROPERTY GRAPH pg
+VERTEX TABLES (Person LABEL Person, School LABEL School)
+EDGE TABLES (
+    knows SOURCE KEY (src) REFERENCES Person (id) DESTINATION KEY (dst) REFERENCES Person (id) LABEL Knows,
+    studyAt SOURCE KEY (pid) REFERENCES Person (id) DESTINATION KEY (sid) REFERENCES School (id) LABEL StudyAt
+);
+
+# Which number a match gets is not determined (9.1), so the tests only check that every match has a number of its
+# own: as many distinct, non-NULL numbers as there are matches.
+query III
+SELECT count(*), count(m), count(DISTINCT m) FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (MATCHNUM() AS m, a.name));
+----
+2	2	2
+
+# The matches are those that satisfy the graph-table WHERE.
+query II
+SELECT count(*), count(DISTINCT m) FROM GRAPH_TABLE (pg MATCH (a:Person), (b:Person) WHERE a.id < b.id COLUMNS (matchnum() AS m));
+----
+3	3
+
+# Without AS the column is named after the call.
+query II
+SELECT count(*), count(DISTINCT "matchnum()") FROM GRAPH_TABLE (pg MATCH (a:Person), (b:Person) COLUMNS (matchnum()));
+----
+9	9
+
+# In an expression.
+query II
+SELECT count(*), count(DISTINCT m) FROM GRAPH_TABLE (pg MATCH (a:Person)-[s:StudyAt]->(sc:School) COLUMNS (matchnum() * 10 AS m));
+----
+3	3
+
+# A label disjunction over several tables is translated once per table; the numbers stay distinct across them.
+query II
+SELECT count(*), count(DISTINCT m) FROM GRAPH_TABLE (pg MATCH (a:Person)-[e:Knows|StudyAt]->(b:Person|School) COLUMNS (matchnum() AS m, b.name));
+----
+5	5
+
+# With a quantified edge, one number per match of the endpoints.
+query II
+SELECT count(*), count(DISTINCT m) FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->{1,3}(b:Person) COLUMNS (matchnum() AS m, a.name, b.name));
+----
+3	3
+
+# MATCHNUM() belongs to a whole match and is only available in COLUMNS (6.7).
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) WHERE matchnum() > 1 COLUMNS (a.name));
+----
+Binder Error: MATCHNUM() can only be used in the COLUMNS clause of GRAPH_TABLE
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person WHERE matchnum() > 1)-[k:Knows]->(b:Person) COLUMNS (a.name));
+----
+Binder Error: MATCHNUM() can only be used in the COLUMNS clause of GRAPH_TABLE
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (matchnum(a) AS m));
+----
+Binder Error: MATCHNUM() takes no arguments
