@@ -82,10 +82,11 @@ ALTER PROPERTY GRAPH g ALTER {VERTEX | EDGE} TABLE t ALTER LABEL l DROP PROPERTI
   table could not be checked) has all its edge tables checked again on every ALTER, so it becomes verified once those
   tables are readable or dropped; an incomplete edge in an existing edge table then keeps it unverified rather than
   failing the ALTER.
-- ALTER is not transactional, like CREATE and DROP PROPERTY GRAPH: the new definition is registered in every
-  connection and written to `__duckpgq_internal` on a separate connection, so a `ROLLBACK` does not undo it, and an
-  element table over a table created in the rolled-back transaction is left dangling. Concurrent ALTERs of one graph
-  are not serialised; the last one to finish wins.
+- ALTER takes part in the transaction, like CREATE and DROP PROPERTY GRAPH: the new definition is visible at once in
+  the connection that ran it, and is published to the other connections and written to `__duckpgq_internal` (on a
+  separate connection) when the transaction commits; a `ROLLBACK` restores the previous definition
+  (`DuckPGQState::StagePropertyGraph` and its transaction hooks). Concurrent changes of one graph in different
+  transactions are not detected as a conflict; the last one to commit wins.
 - `ADD LABEL` and `DROP LABEL` are not supported. The statement is transformed into an `AlterPropertyGraphInfo`
   (derived from `CreatePropertyGraphInfo`) and planned onto `AlterPropertyGraphFunction`, which builds the altered
   definition from the registered graph and stores it the way `CREATE OR REPLACE` does.

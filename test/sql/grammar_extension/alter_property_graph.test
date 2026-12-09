@@ -616,7 +616,7 @@ SELECT * FROM GRAPH_TABLE (gq MATCH (p:Person)-[k:Knows]->(q:Person));
 ----
 The label Knows is not registered in property graph gq
 
-# ALTER is not transactional (see docs/GRAMMAR_EXTENSION.md): ROLLBACK does not undo it.
+# ALTER takes part in the transaction (see docs/GRAMMAR_EXTENSION.md): ROLLBACK undoes it.
 statement ok
 BEGIN;
 
@@ -625,6 +625,15 @@ ALTER PROPERTY GRAPH gq DROP VERTEX TABLES (city);
 
 statement ok
 ROLLBACK;
+
+query I
+SELECT table_name FROM __duckpgq_internal WHERE property_graph = 'gq' ORDER BY ALL;
+----
+city
+person
+
+statement ok
+ALTER PROPERTY GRAPH gq DROP VERTEX TABLES (city);
 
 query I
 SELECT table_name FROM __duckpgq_internal WHERE property_graph = 'gq';
