@@ -4,7 +4,7 @@
 # machine was roughly 3.5 days, dominated by the baselines at SF300 (10 minute timeouts) and the
 # FalkorDB/Neo4j update workloads (about 30 minutes each).
 #
-# Subsets:  ./run_all.sh fixed | sweep | graphalytics | road | validation | ladybug | ldbc | client | native | microbench | throughput | updates | all   (default all)
+# Subsets:  ./run_all.sh fixed | sweep | graphalytics | road | validation | ladybug | ldbc | client | native | microbench | throughput | updates | all   (default all); foreign_key is run on its own
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 cd "${REPO_ROOT}"
@@ -358,6 +358,23 @@ if [ "$what" = all ] || [ "$what" = ladybug ]; then
     step "update_ladybug_sf10_sssp" ${LADYBUG_HARNESS} update-kuzu --scale-factor 10 --threads "${THREADS}" --batch-size 2000 --batches 190 --query-pattern sssp --notes "W16 Ladybug ${NOTE}"
     step "update_ladybug_sf10_p2p" ${LADYBUG_HARNESS} update-kuzu --scale-factor 10 --threads "${THREADS}" --batch-size 2000 --batches 20 --query-pattern point_to_point --notes "W16 Ladybug ${NOTE}"
   fi
+fi
+
+if [ "$what" = foreign_key ]; then
+  # 9 Dec: the update workloads on an edge table with FOREIGN KEY REFERENCES person(id) on both keys (fk) and on the
+  # same table re-created without constraints (plain); see probes_9dec_foreign_key. Not part of `all`: run after the
+  # matrix, on the matrix's build (./run_all.sh foreign_key). Index route only; the parameters of the matrix's steps.
+  for schema in plain fk; do
+    step "update_sf10_sssp_${schema}" ${HARNESS} update-run --scale-factor 10 --threads "${THREADS}" --batch-size 2000 --batches 190 --query-pattern sssp --configs index_auto --knows-schema "${schema}" --notes "W16 foreign key ${schema} ${NOTE}"
+    has_sf 100 && step "update_sf100_sssp_${schema}" ${HARNESS} update-run --scale-factor 100 --threads "${THREADS}" --batch-size 10000 --batches 150 --query-pattern sssp --configs index_auto --knows-schema "${schema}" --notes "W16 foreign key ${schema} ${NOTE}"
+    for readers in 4 16; do
+      step "concurrent_sf10_r${readers}_index_${schema}" ${HARNESS} update-concurrent --scale-factor 10 --threads "${THREADS}" --batch-size 2000 --batches 190 --readers "$readers" --writer-pause-ms 200 --routes index --knows-schema "${schema}" --tag "fk_${schema}" --notes "W16 concurrent foreign key ${schema} ${NOTE}"
+    done
+    has_sf 100 && step "concurrent_sf100_r16_index_${schema}" ${HARNESS} update-concurrent --scale-factor 100 --threads "${THREADS}" --batch-size 2000 --batches 100 --readers 16 --writer-pause-ms 200 --routes index --knows-schema "${schema}" --tag "fk_${schema}" --notes "W16 concurrent SF100 foreign key ${schema} ${NOTE}"
+    has_sf 300 && step "concurrent_sf300_r16_index_${schema}" ${HARNESS} update-concurrent --scale-factor 300 --threads "${THREADS}" --batch-size 2000 --batches 60 --readers 16 --writer-pause-ms 200 --routes index --knows-schema "${schema}" --tag "fk_${schema}" --notes "W16 concurrent SF300 foreign key ${schema} ${NOTE}"
+  done
+  # The correctness check of the matrix (both routes in one read transaction) with the keys declared
+  step "concurrent_sf10_r4_check_fk" ${HARNESS} update-concurrent --scale-factor 10 --threads "${THREADS}" --batch-size 2000 --batches 190 --readers 4 --writer-pause-ms 200 --fold-ratio 0.01 --knows-schema fk --notes "W16 correctness check, both routes, foreign key ${NOTE}"
 fi
 
 echo "matrix finished; next: ./collect.sh"
