@@ -1,0 +1,28 @@
+1. Update stream: 190 commits of 2000 knows operations, a query after each (index route, index_auto)
+   scale   schema   commit ms median   commit ms p99   commit s total   query ms median   index build s   answers
+   SF10    stored             9.0            11.0             1.78              35.0           1.289   same in all runs  (runs: 3)
+   SF10    plain              9.0            11.0             1.70              35.0           0.169   same in all runs  (runs: 3)
+   SF10    fk                15.0            18.0             2.99              36.0           0.172   same in all runs  (runs: 3)
+   SF10    fk against plain: commit median 1.67x slower, commit total 1.75x slower, query median 1.03x slower
+   SF100   plain             14.0            21.0             2.73              17.0           1.514   same in all runs  (runs: 3)
+   SF100   fk                24.0            48.0             4.88              17.0           1.505   same in all runs  (runs: 3)
+   SF100   fk against plain: commit median 1.71x slower, commit total 1.79x slower, query median 1.00x faster
+
+2. Concurrent readers beside one writer (index route, 200 ms pause between commits)
+   point          schema   commit ms median   commit ms p99   reader queries   queries per s   query ms median   query ms p99   mismatches/errors
+   SF10 r4        plain             12.0            21.7            20081           494.4               3.7           16.2   ['mismatches=0 errors=0']  (runs: 3)
+   SF10 r4        fk                22.3            36.5            20768           485.8               3.7           14.1   ['mismatches=0 errors=0']  (runs: 3)
+   SF10 r4 fk against plain: commit median 1.86x slower, commit p99 1.68x slower, reader queries 1.03 of plain, query median 1.00x faster
+   SF10 r16       plain             22.3            48.5            60509          1391.6               5.5           22.4   ['mismatches=0 errors=0']  (runs: 3)
+   SF10 r16       fk                34.1            61.4            62874          1380.7               5.5           23.1   ['mismatches=0 errors=0']  (runs: 3)
+   SF10 r16 fk against plain: commit median 1.53x slower, commit p99 1.27x slower, reader queries 1.04 of plain, query median 1.00x faster
+   SF100 r16       plain             44.8            90.8             9224           366.5              23.2           56.3   ['mismatches=0 errors=0']  (runs: 3)
+   SF100 r16       fk                81.8           149.3            10075           351.4              23.5           57.0   ['mismatches=0 errors=0']  (runs: 3)
+   SF100 r16 fk against plain: commit median 1.83x slower, commit p99 1.64x slower, reader queries 1.09 of plain, query median 1.01x slower
+
+3. Bulk load, CREATE INDEX, memory, file size; 4. 65,536 random pairs over the index (SF100)
+   scale   schema   primary key s   load s   CREATE INDEX s   duckdb_memory MiB   file MiB   65,536 pairs s   answer
+   SF10    plain           0.000     0.04             0.16                39.0      533.3                    ['']  (runs: 3)
+   SF10    fk              0.024     2.52             0.16                42.5      533.3                    ['']  (runs: 3)
+   SF100   plain           0.000     0.45             1.46               369.4     3854.0            1.900   ['31274,118174']  (runs: 3)
+   SF100   fk              0.065    35.27             1.45               377.2     3854.0            1.911   ['31274,118174']  (runs: 3)

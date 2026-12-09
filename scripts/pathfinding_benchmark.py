@@ -3780,6 +3780,43 @@ def parse_kind_row(block):
     return rows[0]
 
 
+KNOWS_SCHEMAS = ("stored", "plain", "fk")
+
+
+def apply_knows_schema(work_db, variant):
+    """The SNB schema of a working copy with or without declared keys (the foreign-key probe of 9 Dec).
+    stored: the copy as it is. fk: person(id) PRIMARY KEY and both knows keys FOREIGN KEY REFERENCES person(id).
+    plain: person_knows_person re-created and re-filled the same way without constraints, so that the two differ in
+    the constraints only. DuckDB adds a PRIMARY KEY with ALTER TABLE but no FOREIGN KEY ("No support for adding
+    FOREIGN_KEY constraints with ALTER TABLE"), so the keys are declared at CREATE TABLE and the rows are loaded
+    into the constrained table, in their stored order. The CSR index goes with the dropped table; the caller
+    creates it again. Returns the seconds of the load into the new table."""
+    if variant == "stored":
+        return None
+    columns, _ = run_duckdb(BENCH_DUCKDB, work_db, "SELECT column_name || ' ' || data_type FROM duckdb_columns() "
+                            "WHERE table_name = 'person_knows_person' ORDER BY column_index;", quiet=True)
+    definitions = []
+    for line in columns.strip().splitlines()[1:]:
+        name = line.split(" ", 1)[0]
+        reference = " REFERENCES person(id)" if variant == "fk" and name in ("person1id", "person2id") else ""
+        definitions.append(line.strip().strip('"') + reference)
+    if len(definitions) < 2:
+        raise RuntimeError(f"person_knows_person has no columns in {work_db}: {columns}")
+    primary_key = "ALTER TABLE person ADD PRIMARY KEY (id);" if variant == "fk" else ""
+    run_duckdb(BENCH_DUCKDB, work_db, f"""
+LOAD {sql_string(DUCKPGQ_EXTENSION)};
+CREATE TABLE knows_schema_stage AS SELECT * FROM person_knows_person;
+DROP TABLE person_knows_person;
+{primary_key}
+CREATE TABLE person_knows_person({", ".join(definitions)});
+""", quiet=True)
+    _, load_s = run_duckdb(BENCH_DUCKDB, work_db, f"LOAD {sql_string(DUCKPGQ_EXTENSION)};\n"
+                           "INSERT INTO person_knows_person SELECT * FROM knows_schema_stage;", quiet=True)
+    run_duckdb(BENCH_DUCKDB, work_db, f"LOAD {sql_string(DUCKPGQ_EXTENSION)};\nDROP TABLE knows_schema_stage;\nCHECKPOINT;",
+               quiet=True)
+    return load_s
+
+
 def run_update_config(config, args, options, batch_rows, run_metadata):
     base_db = db_path(args.scale_factor)
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
@@ -3788,6 +3825,7 @@ def run_update_config(config, args, options, batch_rows, run_metadata):
         if stale.exists():
             stale.unlink()
     shutil.copyfile(base_db, work_db)
+    apply_knows_schema(work_db, getattr(args, "knows_schema", "stored"))
     statements = update_run_statements(config, args, options, batch_rows, work_db)
     started = time.time()
     timers, blocks = run_update_script(statements, args.timeout)
@@ -3968,6 +4006,10 @@ def run_update_concurrent(args):
         if stale.exists():
             stale.unlink()
     shutil.copyfile(db_path(args.scale_factor), work_db)
+    if args.knows_schema != "stored":
+        # The re-created table has no CSR index: the driver creates it before the clock starts
+        apply_knows_schema(work_db, args.knows_schema)
+        args.recreate_index = True
     results_dir = DATA_ROOT / "results" / sf_name(args.scale_factor)
     results_dir.mkdir(parents=True, exist_ok=True)
     output = results_dir / (f"concurrent_{args.query_pattern}_pairs{args.pairs}_threads{args.threads}_readers{args.readers}"
@@ -7340,6 +7382,9 @@ def main():
                                help="duckpgq_csr_index_fold_ratio for index_auto (default: the extension's default)")
     update_parser.add_argument("--configs", nargs="+", choices=UPDATE_CONFIGS, default=list(UPDATE_CONFIGS))
     update_parser.add_argument("--notes", default="")
+    update_parser.add_argument("--knows-schema", choices=KNOWS_SCHEMAS, default="stored",
+                               help="fk: person(id) PRIMARY KEY and both knows keys FOREIGN KEY REFERENCES person(id) "
+                                    "in the working copy; plain: the table re-created the same way without them")
     update_parser.add_argument("--verify", action=argparse.BooleanOptionalAction, default=True)
     update_parser.add_argument("--timeout", type=int, default=3600)
     update_parser.set_defaults(func=run_update_benchmark)
@@ -7362,6 +7407,8 @@ def main():
     concurrent_parser.add_argument("--timeout", type=int, default=7200)
     concurrent_parser.add_argument("--set", action="append", default=[], dest="settings",
                                    help="a setting name=value for every connection of the driver (repeatable)")
+    concurrent_parser.add_argument("--knows-schema", choices=KNOWS_SCHEMAS, default="stored",
+                                   help="as for update-run; the driver then creates the CSR index before the clock")
     concurrent_parser.add_argument("--recreate-index", action="store_true",
                                    help="drop and create the CSR index before the clock starts")
     concurrent_parser.add_argument("--tag", default="", help="a word for the output file name")
