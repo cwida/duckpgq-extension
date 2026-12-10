@@ -9,11 +9,12 @@
 #pragma once
 #include "duckpgq/common.hpp"
 #include "duckdb/function/table_function.hpp"
-#include <duckpgq/parser/parsed_data/create_property_graph_info.hpp>
-#include "duckdb/catalog/catalog_entry/table_catalog_entry.hpp"
 
 namespace duckdb {
 
+//! describe_property_graph(graph): one row per element table of the graph, with its labels, keys and properties.
+//! DESCRIBE PROPERTY GRAPH rewrites to it. The supported description of a graph, so that clients do not have to
+//! read __duckpgq_internal.
 class DescribePropertyGraphFunction : public TableFunction {
 public:
 	DescribePropertyGraphFunction()
@@ -24,14 +25,11 @@ public:
 	}
 
 	struct DescribePropertyGraphBindData : public TableFunctionData {
-		explicit DescribePropertyGraphBindData(CreatePropertyGraphInfo *pg_info) : describe_pg_info(pg_info) {
-		}
-		CreatePropertyGraphInfo *describe_pg_info;
+		vector<vector<Value>> rows;
 	};
 
 	struct DescribePropertyGraphGlobalData : public GlobalTableFunctionState {
-		DescribePropertyGraphGlobalData() = default;
-		bool done = false;
+		idx_t offset = 0;
 	};
 
 	static unique_ptr<FunctionData> DescribePropertyGraphBind(ClientContext &context, TableFunctionBindInput &input,
