@@ -1,0 +1,198 @@
+# name: test/sql/scalar/strongly_connected_component.test
+# description: Testing the strongly connected component implementation
+# group: [scalar]
+
+require duckpgq
+
+# The SQL/PGQ grammar is connection-local and must be activated explicitly.
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# Cycle 0 -> 1 -> 2 -> 0, a one-way edge 2 -> 3 into the cycle 3 <-> 4, an isolated vertex 5 and a vertex 6 with only
+# a self loop. A component is identified by the lowest rowid among its members.
+statement ok
+CREATE TABLE Person(id BIGINT, name VARCHAR);
+INSERT INTO Person VALUES (0, 'a'), (1, 'b'), (2, 'c'), (3, 'd'), (4, 'e'), (5, 'f'), (6, 'g');
+
+statement ok
+CREATE TABLE follows(src BIGINT, dst BIGINT);
+INSERT INTO follows VALUES (0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 3), (6, 6);
+
+statement ok
+CREATE PROPERTY GRAPH pg
+VERTEX TABLES (Person)
+EDGE TABLES (
+   follows SOURCE KEY (src) REFERENCES Person (id)
+           DESTINATION KEY (dst) REFERENCES Person (id)
+);
+
+query II
+SELECT id, componentId FROM strongly_connected_component(pg, person, follows) ORDER BY id;
+----
+0	0
+1	0
+2	0
+3	3
+4	3
+5	5
+6	6
+
+# The weakly connected components of the same graph merge the first two strongly connected components
+query I
+SELECT count(DISTINCT componentId) FROM weakly_connected_component(pg, person, follows);
+----
+3
+
+# Edge direction matters: a path without a cycle back puts every vertex in its own component
+statement ok
+CREATE TABLE follows_path(src BIGINT, dst BIGINT);
+INSERT INTO follows_path VALUES (0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6);
+
+statement ok
+CREATE PROPERTY GRAPH pg_path
+VERTEX TABLES (Person)
+EDGE TABLES (
+   follows_path SOURCE KEY (src) REFERENCES Person (id)
+                DESTINATION KEY (dst) REFERENCES Person (id)
+);
+
+query II
+SELECT id, componentId FROM strongly_connected_component(pg_path, person, follows_path) ORDER BY id;
+----
+0	0
+1	1
+2	2
+3	3
+4	4
+5	5
+6	6
+
+# The component id is a rowid of the vertex table, not its key: here keys and rowids differ
+statement ok
+CREATE TABLE City(name VARCHAR);
+INSERT INTO City VALUES ('Utrecht'), ('Delft'), ('Amsterdam'), ('Leiden');
+
+statement ok
+CREATE TABLE road(from_city VARCHAR, to_city VARCHAR);
+INSERT INTO road VALUES ('Utrecht', 'Delft'), ('Delft', 'Leiden'), ('Leiden', 'Delft'), ('Amsterdam', 'Utrecht');
+
+statement ok
+CREATE PROPERTY GRAPH roads
+VERTEX TABLES (City)
+EDGE TABLES (
+   road SOURCE KEY (from_city) REFERENCES City (name)
+        DESTINATION KEY (to_city) REFERENCES City (name)
+);
+
+query II
+SELECT s.name, c.name
+FROM strongly_connected_component(roads, city, road) s
+JOIN (SELECT rowid AS rid, name FROM City) c ON c.rid = s.componentId
+ORDER BY s.name;
+----
+Amsterdam	Amsterdam
+Delft	Delft
+Leiden	Delft
+Utrecht	Utrecht
+
+# A graph without edges
+statement ok
+CREATE TABLE no_follows(src BIGINT, dst BIGINT);
+
+statement ok
+CREATE PROPERTY GRAPH pg_empty
+VERTEX TABLES (Person)
+EDGE TABLES (
+   no_follows SOURCE KEY (src) REFERENCES Person (id)
+              DESTINATION KEY (dst) REFERENCES Person (id)
+);
+
+query II
+SELECT count(*), count(DISTINCT componentId) FROM strongly_connected_component(pg_empty, person, no_follows);
+----
+7	7
+
+# Long cycle and long path: the traversal is iterative, so depth does not overflow the stack
+statement ok
+CREATE TABLE Node AS SELECT range AS id FROM range(200000);
+
+statement ok
+CREATE TABLE ring AS SELECT id AS src, (id + 1) % 200000 AS dst FROM Node;
+
+statement ok
+CREATE TABLE line AS SELECT id AS src, id + 1 AS dst FROM Node WHERE id < 199999;
+
+statement ok
+CREATE PROPERTY GRAPH big
+VERTEX TABLES (Node)
+EDGE TABLES (
+   ring SOURCE KEY (src) REFERENCES Node (id) DESTINATION KEY (dst) REFERENCES Node (id),
+   line SOURCE KEY (src) REFERENCES Node (id) DESTINATION KEY (dst) REFERENCES Node (id)
+);
+
+query III
+SELECT count(*), count(DISTINCT componentId), max(componentId) FROM strongly_connected_component(big, node, ring);
+----
+200000	1	0
+
+query II
+SELECT count(*), count(DISTINCT componentId) FROM strongly_connected_component(big, node, line);
+----
+200000	200000
+
+# Planted components: 4000 cycles of 50 vertices, plus 400000 random edges that only go from a lower to a higher
+# cycle, so they create no new cycle. The components are exactly the cycles, each with its lowest id.
+statement ok
+CREATE TABLE planted AS
+  SELECT id AS src, (id // 50) * 50 + (id % 50 + 1) % 50 AS dst FROM Node
+  UNION ALL
+  SELECT least(a, b) * 50 + hash(4 * i + 2) % 50, greatest(a, b) * 50 + hash(4 * i + 3) % 50
+  FROM (SELECT range AS i, (hash(4 * range) % 4000)::BIGINT AS a, (hash(4 * range + 1) % 4000)::BIGINT AS b
+        FROM range(400000))
+  WHERE a <> b;
+
+statement ok
+CREATE PROPERTY GRAPH pg_planted
+VERTEX TABLES (Node)
+EDGE TABLES (
+   planted SOURCE KEY (src) REFERENCES Node (id) DESTINATION KEY (dst) REFERENCES Node (id)
+);
+
+query III
+SELECT count(*), count(DISTINCT componentId), count(*) FILTER (WHERE componentId <> (id // 50) * 50)
+FROM strongly_connected_component(pg_planted, node, planted);
+----
+200000	4000	0
+
+# Edges between two different vertex tables are rejected
+statement ok
+CREATE TABLE Company(id BIGINT);
+INSERT INTO Company VALUES (0), (1);
+
+statement ok
+CREATE TABLE works_at(person_id BIGINT, company_id BIGINT);
+INSERT INTO works_at VALUES (0, 0), (1, 1);
+
+statement ok
+CREATE PROPERTY GRAPH pg_bipartite
+VERTEX TABLES (Person, Company)
+EDGE TABLES (
+   works_at SOURCE KEY (person_id) REFERENCES Person (id)
+            DESTINATION KEY (company_id) REFERENCES Company (id)
+);
+
+statement error
+SELECT * FROM strongly_connected_component(pg_bipartite, person, works_at);
+----
+requires an edge table whose source and destination are the same vertex table
+
+# The vertex table must be the source of the edge table
+statement error
+SELECT * FROM strongly_connected_component(pg_bipartite, company, works_at);
+----
+is not a source of edge table
+
+statement error
+SELECT * FROM strongly_connected_component(pg_bipartite, works_at, works_at);
+----
+Exact label 'works_at' found, but it is not a vertex table
