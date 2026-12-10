@@ -19,15 +19,20 @@
 #include "duckdb/parser/tableref/joinref.hpp"
 #include "duckdb/parser/tableref/subqueryref.hpp"
 #include "duckpgq/common.hpp"
+#include "duckpgq/core/utils/memory_reservation.hpp"
 
 namespace duckdb {
 
 class CSR {
 public:
-	CSR() = default;
+	explicit CSR(ClientContext &context) : memory(context) {
+	}
 	~CSR() {
 		delete[] v;
 	}
+
+	//! The bytes of v, e, edge_ids and the weights, counted against memory_limit.
+	DuckPGQMemoryReservation memory;
 
 	atomic<int64_t> *v {};
 

@@ -6,6 +6,7 @@
 
 #include <duckpgq/core/functions/scalar.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
+#include <duckpgq/core/utils/memory_reservation.hpp>
 
 namespace duckdb {
 
@@ -69,6 +70,8 @@ static void IterativeLengthBidirectionalFunction(DataChunk &args, ExpressionStat
 	auto result_data = FlatVector::GetDataMutable<int64_t>(result);
 
 	// create temp SIMD arrays
+	DuckPGQMemoryReservation memory(info.context);
+	memory.Reserve<std::bitset<LANE_LIMIT>>(6 * v_size);
 	vector<std::bitset<LANE_LIMIT>> src_seen(v_size);
 	vector<std::bitset<LANE_LIMIT>> src_visit1(v_size);
 	vector<std::bitset<LANE_LIMIT>> src_visit2(v_size);

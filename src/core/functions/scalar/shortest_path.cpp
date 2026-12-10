@@ -8,6 +8,7 @@
 
 #include <duckpgq/core/functions/scalar.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
+#include <duckpgq/core/utils/memory_reservation.hpp>
 
 namespace duckdb {
 
@@ -78,6 +79,11 @@ static void ShortestPathFunction(DataChunk &args, ExpressionState &state, Vector
 	ValidityMask &result_validity = FlatVector::ValidityMutable(result);
 
 	// create temp SIMD arrays
+	DuckPGQMemoryReservation memory(info.context);
+	memory.Reserve<std::bitset<LANE_LIMIT>>(3 * v_size);
+	// parents_v and parents_e: per vertex a vector of LANE_LIMIT parents
+	memory.Reserve<std::vector<int64_t>>(2 * v_size);
+	memory.Reserve<int64_t>(2 * v_size * LANE_LIMIT);
 	vector<std::bitset<LANE_LIMIT>> seen(v_size);
 	vector<std::bitset<LANE_LIMIT>> visit1(v_size);
 	vector<std::bitset<LANE_LIMIT>> visit2(v_size);
@@ -269,7 +275,22 @@ struct BoundedSearch {
 	vector<int64_t> level_pos;
 	vector<int64_t> level_parent;
 
-	void Resize(int64_t v_size_p) {
+	//! The bytes of the per-vertex buffers below.
+	DuckPGQMemoryReservation memory;
+
+	void Resize(ClientContext &context, int64_t v_size_p) {
+		// Free the old buffers first, and mark them unusable until the new reservation succeeded
+		v_size = -1;
+		stamp = {};
+		bfs_dist = {};
+		pending_pos = {};
+		pending_parent = {};
+		index_in_lower = {};
+		bfs_parent_v = {};
+		bfs_parent_e = {};
+		memory = DuckPGQMemoryReservation(context);
+		memory.Reserve<idx_t>(v_size_p);
+		memory.Reserve<int64_t>((store_paths ? 6 : 1) * v_size_p);
 		v_size = v_size_p;
 		auto size = NumericCast<idx_t>(v_size);
 		stamp.assign(size, 0);
@@ -303,7 +324,7 @@ struct BoundedSearch {
 		}
 		has_search = false;
 		if (v_size != v_size_p) {
-			Resize(v_size_p);
+			Resize(context, v_size_p);
 		} else {
 			for (auto n : bfs_touched) {
 				bfs_dist[n] = -1;
@@ -430,6 +451,8 @@ struct BoundedSearchLocalState : public FunctionLocalState {
 	explicit BoundedSearchLocalState(bool store_paths) : search(store_paths) {
 	}
 	BoundedSearch search;
+	//! The bytes of visit, next and seen.
+	DuckPGQMemoryReservation lane_memory;
 	vector<std::bitset<LANE_LIMIT>> visit;
 	vector<std::bitset<LANE_LIMIT>> next;
 	vector<std::bitset<LANE_LIMIT>> seen;
@@ -550,6 +573,11 @@ void BoundedLengthLanes(BoundedInput &input, BoundedSearchLocalState &state, idx
 	auto &next = state.next;
 	auto &seen = state.seen;
 	if (visit.size() != NumericCast<idx_t>(v_size)) {
+		visit = {};
+		next = {};
+		seen = {};
+		state.lane_memory = DuckPGQMemoryReservation(input.context);
+		state.lane_memory.Reserve<std::bitset<LANE_LIMIT>>(3 * v_size);
 		visit.assign(NumericCast<idx_t>(v_size), 0);
 		next.assign(NumericCast<idx_t>(v_size), 0);
 		seen.assign(NumericCast<idx_t>(v_size), 0);

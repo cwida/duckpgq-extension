@@ -11,7 +11,7 @@
 
 namespace duckdb {
 
-static void CsrInitializeVertex(DuckPGQState &context, int32_t id, int64_t v_size) {
+static void CsrInitializeVertex(ClientContext &client, DuckPGQState &context, int32_t id, int64_t v_size) {
 	lock_guard<mutex> csr_init_lock(context.csr_lock);
 
 	auto csr_entry = context.csr_list.find(id);
@@ -21,11 +21,12 @@ static void CsrInitializeVertex(DuckPGQState &context, int32_t id, int64_t v_siz
 		}
 	}
 	try {
-		auto csr = make_uniq<CSR>();
+		auto csr = make_uniq<CSR>(client);
 		// extra 2 spaces required for CSR padding
 		// data contains a vector of elements so will need an anonymous function to
 		// apply the first element id is repeated across, can I access the value
 		// directly?
+		csr->memory.Reserve<std::atomic<int64_t>>(v_size + 2);
 		csr->v = new std::atomic<int64_t>[v_size + 2];
 		csr->vsize = v_size + 2;
 
@@ -47,6 +48,8 @@ static void CsrInitializeEdge(DuckPGQState &context, int32_t id, int64_t v_size,
 	if (csr_entry->second->initialized_e) {
 		return;
 	}
+	// e and edge_ids
+	csr_entry->second->memory.Reserve<int64_t>(2 * e_size);
 	try {
 		csr_entry->second->e.resize(e_size, 0);
 		csr_entry->second->edge_ids.resize(e_size, 0);
@@ -69,8 +72,10 @@ static void CsrInitializeWeight(DuckPGQState &context, int32_t id, int64_t e_siz
 	}
 	try {
 		if (weight_type == PhysicalType::INT64) {
+			csr_entry->second->memory.Reserve<int64_t>(e_size);
 			csr_entry->second->w.resize(e_size, 0);
 		} else if (weight_type == PhysicalType::DOUBLE) {
+			csr_entry->second->memory.Reserve<double>(e_size);
 			csr_entry->second->w_double.resize(e_size, 0);
 		} else {
 			throw NotImplementedException("Unrecognized weight type detected.");
@@ -100,7 +105,7 @@ static void CreateCsrVertexFunction(DataChunk &args, ExpressionState &state, Vec
 		}
 	}
 	if (!csr) {
-		CsrInitializeVertex(*duckpgq_state, info.id, input_size);
+		CsrInitializeVertex(info.context, *duckpgq_state, info.id, input_size);
 		lock_guard<mutex> csr_lookup_lock(duckpgq_state->csr_lock);
 		auto csr_entry = duckpgq_state->csr_list.find(info.id);
 		if (csr_entry == duckpgq_state->csr_list.end() || !csr_entry->second) {
@@ -135,7 +140,14 @@ static void CreateCsrEdgeFunction(DataChunk &args, ExpressionState &state, Vecto
 
 	auto csr_entry = duckpgq_state->csr_list.find(info.id);
 	if (!csr_entry->second->initialized_e) {
-		CsrInitializeEdge(*duckpgq_state, info.id, vertex_size, edge_size);
+		try {
+			CsrInitializeEdge(*duckpgq_state, info.id, vertex_size, edge_size);
+		} catch (OutOfMemoryException &) {
+			// Do not keep a CSR without edges (and its reservation) beyond this query
+			lock_guard<mutex> csr_delete_lock(duckpgq_state->csr_lock);
+			duckpgq_state->csr_to_delete.insert(info.id);
+			throw;
+		}
 	}
 	if (info.weight_type == LogicalType::SQLNULL) {
 		TernaryExecutor::Execute<int64_t, int64_t, int64_t, int32_t>(
@@ -149,7 +161,13 @@ static void CreateCsrEdgeFunction(DataChunk &args, ExpressionState &state, Vecto
 	}
 	auto weight_type = args.data[7].GetType().InternalType();
 	if (!csr_entry->second->initialized_w) {
-		CsrInitializeWeight(*duckpgq_state, info.id, edge_size, weight_type);
+		try {
+			CsrInitializeWeight(*duckpgq_state, info.id, edge_size, weight_type);
+		} catch (OutOfMemoryException &) {
+			lock_guard<mutex> csr_delete_lock(duckpgq_state->csr_lock);
+			duckpgq_state->csr_to_delete.insert(info.id);
+			throw;
+		}
 	}
 	UnifiedVectorFormat src_data, dst_data, edge_id_data, weight_data;
 	args.data[4].ToUnifiedFormat(src_data);
