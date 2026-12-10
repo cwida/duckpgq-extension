@@ -264,7 +264,8 @@ public:
 
 	//! Translates a MATCH whose elements each bind to one element table into a SELECT; consumes ref.
 	static unique_ptr<SelectNode> TranslateMatch(ClientContext &context, DuckPGQState &duckpgq_state,
-	                                             MatchExpression &ref, CreatePropertyGraphInfo &pg_table);
+	                                             MatchExpression &ref, CreatePropertyGraphInfo &pg_table,
+	                                             const string &matchnum_sql);
 
 	static unique_ptr<SubqueryRef> GenerateSubpathPatternSubquery(unique_ptr<PathPattern> &path_pattern,
 	                                                              CreatePropertyGraphInfo *pg_table,
