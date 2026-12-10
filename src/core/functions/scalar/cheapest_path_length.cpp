@@ -13,8 +13,9 @@ namespace duckdb {
 template <typename T, int16_t lane_limit>
 static int16_t InitialiseBellmanFord(const DataChunk &args, int64_t input_size, const UnifiedVectorFormat &vdata_src,
                                      const int64_t *src_data, const UnifiedVectorFormat &vdata_target,
-                                     idx_t result_size, vector<vector<T>> &dists) {
-	dists.resize(input_size, std::vector<T>(lane_limit, std::numeric_limits<T>::max() / 2));
+                                     idx_t result_size, vector<T> &dists) {
+	// One flat array of input_size x lane_limit distances: the lanes of vertex v are dists[v * lane_limit, ...).
+	dists.assign((idx_t)input_size * lane_limit, std::numeric_limits<T>::max() / 2);
 
 	// The lane of a row is its position inside the batch. Rows with a NULL source or destination get no search, but
 	// they must not shift the lanes of the valid rows behind them (the lane used to be counted over valid rows only
@@ -25,14 +26,14 @@ static int16_t InitialiseBellmanFord(const DataChunk &args, int64_t input_size, 
 		auto src_index = vdata_src.sel->get_index(i);
 		auto dst_index = vdata_target.sel->get_index(i);
 		if (vdata_src.validity.RowIsValid(src_index) && vdata_target.validity.RowIsValid(dst_index)) {
-			dists[src_data[src_index]][lane] = 0;
+			dists[(idx_t)src_data[src_index] * lane_limit + lane] = 0;
 		}
 	}
 	return rows;
 }
 
 template <typename T>
-int64_t UpdateOneLane(T &n_dist, T v_dist, T weight) {
+bool UpdateOneLane(T &n_dist, T v_dist, T weight) {
 	T new_dist = v_dist + weight;
 	bool better = new_dist < n_dist;
 	T min = better ? new_dist : n_dist;
@@ -40,16 +41,13 @@ int64_t UpdateOneLane(T &n_dist, T v_dist, T weight) {
 	return better;
 }
 
-template <typename T>
-bool UpdateLanes(vector<vector<T>> &dists, T v, T n, T weight) {
-	std::vector<T> &v_dists = dists[v];
-	std::vector<T> &n_dists = dists[n];
-	size_t num_lanes = dists[v].size();
-	size_t lane_idx = 0;
+template <typename T, int16_t lane_limit>
+bool UpdateLanes(vector<T> &dists, int64_t v, int64_t n, T weight) {
+	const T *v_dists = dists.data() + (idx_t)v * lane_limit;
+	T *n_dists = dists.data() + (idx_t)n * lane_limit;
 	bool xor_diff = false;
-	while (lane_idx < num_lanes) {
+	for (idx_t lane_idx = 0; lane_idx < (idx_t)lane_limit; lane_idx++) {
 		xor_diff |= UpdateOneLane<T>(n_dists[lane_idx], v_dists[lane_idx], weight);
-		++lane_idx;
 	}
 	return xor_diff;
 }
@@ -59,11 +57,10 @@ int16_t TemplatedBatchBellmanFord(CSR *csr, DataChunk &args, int64_t input_size,
                                   const int64_t *src_data, const UnifiedVectorFormat &vdata_target,
                                   const int64_t *target_data, const std::vector<T> &weight_array, int16_t result_size,
                                   T *result_data, ValidityMask &result_validity, ClientContext &context) {
-	// dists: per vertex a vector of lane_limit distances
+	// dists: input_size x lane_limit distances in one flat array
 	DuckPGQMemoryReservation memory(context);
-	memory.Reserve<std::vector<T>>(input_size);
 	memory.Reserve<T>(input_size * lane_limit);
-	vector<vector<T>> dists;
+	vector<T> dists;
 	int16_t curr_batch_size =
 	    InitialiseBellmanFord<T, lane_limit>(args, input_size, vdata_src, src_data, vdata_target, result_size, dists);
 	//! Worklist of the vertices whose distance improved in some lane since their edges were last relaxed. A pass
@@ -101,7 +98,7 @@ int16_t TemplatedBatchBellmanFord(CSR *csr, DataChunk &args, int64_t input_size,
 			for (auto index = (int64_t)csr->v[v]; index < (int64_t)csr->v[v + 1]; index++) {
 				auto n = (int64_t)csr->e[index];
 				//! Get weight of (v,n)
-				if (UpdateLanes<T>(dists, v, n, weight_array[index]) && !queued[n]) {
+				if (UpdateLanes<T, lane_limit>(dists, v, n, weight_array[index]) && !queued[n]) {
 					queued[n] = true;
 					next.push_back(n);
 				}
@@ -118,7 +115,7 @@ int16_t TemplatedBatchBellmanFord(CSR *csr, DataChunk &args, int64_t input_size,
 		}
 
 		const auto &target_entry = target_data[target_index];
-		auto resulting_distance = dists[target_entry][i - result_size];
+		auto resulting_distance = dists[(idx_t)target_entry * lane_limit + (i - result_size)];
 
 		if (resulting_distance == std::numeric_limits<T>::max() / 2) {
 			result_validity.SetInvalid(i);
