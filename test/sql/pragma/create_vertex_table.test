@@ -24,10 +24,35 @@ select count(*) from v;
 ----
 5
 
-statement error
-pragma create_vertex_table(know, src, dst, group, id);
+# Names are quoted, so a keyword, a mixed-case name and a qualified name all work
+statement ok
+pragma create_vertex_table(know, src, dst, "group", id);
+
+query I
+select count(*) from "group";
 ----
-Parser Error: syntax error at or near "group"
+5
+
+statement ok
+pragma create_vertex_table(main.know, src, dst, "Mixed Vertices", "Vertex Id");
+
+query I
+select count("Vertex Id") from "Mixed Vertices";
+----
+5
+
+statement ok
+pragma create_vertex_table(memory.main.know, src, dst, main.v_qualified, id);
+
+query I
+select count(*) from memory.main.v_qualified;
+----
+5
+
+statement error
+pragma create_vertex_table(otherschema.know, src, dst, v_other, id);
+----
+Catalog Error: Table with name "otherschema.know" does not exist because schema "otherschema" does not exist.
 
 statement error
 pragma create_vertex_table(know, nonexistingcolumn, dst, v2, id);

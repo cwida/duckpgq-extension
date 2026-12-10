@@ -13,12 +13,36 @@
 #include "duckdb/parser/tableref/subqueryref.hpp"
 #include "duckdb/catalog/catalog.hpp"
 #include "duckdb/catalog/catalog_entry/table_catalog_entry.hpp"
+#include "duckdb/catalog/entry_lookup_info.hpp"
 
 namespace duckdb {
 
+static QualifiedName PropertyGraphTableName(const PropertyGraphTable &table) {
+	return QualifiedName(table.catalog_name, table.schema_name, table.table_name);
+}
+
 optional_ptr<TableCatalogEntry> GetPropertyGraphTableEntry(ClientContext &context, const PropertyGraphTable &table) {
-	return Catalog::GetEntry<TableCatalogEntry>(
-	    context, QualifiedName(table.catalog_name, table.schema_name, table.table_name), OnEntryNotFound::RETURN_NULL);
+	return Catalog::GetEntry<TableCatalogEntry>(context, PropertyGraphTableName(table), OnEntryNotFound::RETURN_NULL);
+}
+
+optional_ptr<TableCatalogEntry> TryGetTableEntry(ClientContext &context, const QualifiedName &name) {
+	optional_ptr<CatalogEntry> entry;
+	try {
+		entry =
+		    Catalog::GetEntry(context, EntryLookupInfo(CatalogType::TABLE_ENTRY, name), OnEntryNotFound::RETURN_NULL);
+	} catch (CatalogException &) {
+		return nullptr;
+	} catch (BinderException &) {
+		return nullptr;
+	}
+	if (!entry || entry->type != CatalogType::TABLE_ENTRY) {
+		return nullptr;
+	}
+	return &entry->Cast<TableCatalogEntry>();
+}
+
+optional_ptr<TableCatalogEntry> TryGetPropertyGraphTableEntry(ClientContext &context, const PropertyGraphTable &table) {
+	return TryGetTableEntry(context, PropertyGraphTableName(table));
 }
 
 // Function to get DuckPGQState from ClientContext
@@ -36,30 +60,13 @@ shared_ptr<DuckPGQState> GetDuckPGQState(ClientContext &context, bool throw_not_
 	return state;
 }
 
-// Function to get PropertyGraphInfo from DuckPGQState
-CreatePropertyGraphInfo *GetPropertyGraphInfo(const shared_ptr<DuckPGQState> &duckpgq_state, const string &pg_name) {
-	auto property_graph = duckpgq_state->registered_property_graphs.find(pg_name);
-	if (property_graph == duckpgq_state->registered_property_graphs.end()) {
-		throw Exception(ExceptionType::INVALID, "Property graph " + pg_name + " not found");
-	}
-	return dynamic_cast<CreatePropertyGraphInfo *>(property_graph->second.get());
-}
-
-// Function to validate the source node and edge table
-shared_ptr<PropertyGraphTable> ValidateSourceNodeAndEdgeTable(CreatePropertyGraphInfo *pg_info,
-                                                              const std::string &node_label,
-                                                              const std::string &edge_label) {
-	auto source_node_pg_entry = pg_info->GetTableByLabel(node_label, true, true);
-	if (!source_node_pg_entry->is_vertex_table) {
-		throw Exception(ExceptionType::INVALID, node_label + " is an edge table, expected a vertex table");
-	}
-	auto edge_pg_entry = pg_info->GetTableByLabel(edge_label, true, false);
-	if (edge_pg_entry->is_vertex_table) {
-		throw Exception(ExceptionType::INVALID, edge_label + " is a vertex table, expected an edge table");
-	}
+shared_ptr<PropertyGraphTable> ValidateSourceNodeAndEdgeTable(ClientContext &context, const string &graph_name,
+                                                              const string &node_label, const string &edge_label) {
+	auto &pg_info = *GetDuckPGQState(context)->GetPropertyGraph(context, QualifiedName::Parse(graph_name));
+	auto source_node_pg_entry = pg_info.GetTableByLabel(node_label, true, true);
+	auto edge_pg_entry = pg_info.GetTableByLabel(edge_label, true, false);
 	if (!edge_pg_entry->IsSourceTable(source_node_pg_entry->table_name)) {
-		throw Exception(ExceptionType::INVALID,
-		                "Vertex table " + node_label + " is not a source of edge table " + edge_label);
+		throw BinderException("Vertex table %s is not a source of edge table %s", node_label, edge_label);
 	}
 	return edge_pg_entry;
 }
@@ -72,8 +79,8 @@ unique_ptr<SelectNode> CreateSelectNode(const shared_ptr<PropertyGraphTable> &ed
 	      << DuckPGQSQL::Column(string("temp"), string("__x")) << ", " << DuckPGQSQL::Identifier(function_name)
 	      << "(0, " << DuckPGQSQL::Column(string("rowid"), edge_pg_entry->source_reference) << ")) AS "
 	      << DuckPGQSQL::Identifier(function_alias) << " FROM "
-	      << DuckPGQSQL::TableRef(*edge_pg_entry->source_pg_table, edge_pg_entry->source_reference)
-	      << " CROSS JOIN (SELECT multiply(0, count(csr_cte.temp)) AS temp FROM csr_cte) AS __x";
+	      << DuckPGQSQL::TableRef(*edge_pg_entry->source_pg_table, edge_pg_entry->source_reference) << " CROSS JOIN "
+	      << DuckPGQSQL::CSRCountTableRef("csr_cte", "__x");
 
 	auto select_statement = DuckPGQSQL::ParseSelect(query.str());
 	return unique_ptr_cast<QueryNode, SelectNode>(std::move(select_statement->node));
@@ -103,11 +110,16 @@ unique_ptr<BaseTableRef> CreateBaseTableRef(const string &table_name, const stri
 
 unique_ptr<ColumnRefExpression> CreateColumnRefExpression(const string &column_name, const string &table_name,
                                                           const string &alias) {
+	return CreateColumnRefExpression(Identifier(column_name), table_name, alias);
+}
+
+unique_ptr<ColumnRefExpression> CreateColumnRefExpression(const Identifier &column_name, const string &table_name,
+                                                          const string &alias) {
 	unique_ptr<ColumnRefExpression> column_ref;
 	if (table_name.empty()) {
-		column_ref = make_uniq<ColumnRefExpression>(Identifier(column_name));
+		column_ref = make_uniq<ColumnRefExpression>(column_name);
 	} else {
-		column_ref = make_uniq<ColumnRefExpression>(Identifier(column_name), Identifier(table_name));
+		column_ref = make_uniq<ColumnRefExpression>(column_name, Identifier(table_name));
 	}
 	if (!alias.empty()) {
 		column_ref->SetAlias(Identifier(alias));

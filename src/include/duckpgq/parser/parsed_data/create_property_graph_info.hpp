@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <vector>
 #include "duckdb/catalog/catalog_entry/column_dependency_manager.hpp"
+#include "duckdb/common/exception/binder_exception.hpp"
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/common/unordered_set.hpp"
 #include "duckdb/parser/column_definition.hpp"
@@ -158,8 +159,8 @@ public:
 				return table_entry->second;
 			}
 			if (error_not_found) {
-				throw Exception(ExceptionType::INVALID, "Exact label '" + label + "' found, but it is not a " +
-				                                            (is_vertex_table ? "vertex" : "edge") + " table.");
+				throw BinderException("Exact label '" + label + "' found, but it is not a " +
+				                      (is_vertex_table ? "vertex" : "edge") + " table.");
 			}
 			return nullptr;
 		}
@@ -176,11 +177,10 @@ public:
 				continue;
 			}
 			if (pg_table->table_name == label) {
-				throw Exception(
-				    ExceptionType::INVALID,
+				throw BinderException(
 				    "Table '" + label +
-				        "' found in the property graph, but does not have the correct label. Did you mean the label '" +
-				        pg_table->main_label + "' instead?");
+				    "' found in the property graph, but does not have the correct label. Did you mean the label '" +
+				    pg_table->main_label + "' instead?");
 			}
 
 			// Use int64_t for the distance calculations
@@ -201,15 +201,15 @@ public:
 
 		// If a close label match is found, suggest it in the error message
 		if (min_distance < std::numeric_limits<size_t>::max() && error_not_found) {
-			throw Exception(ExceptionType::INVALID, "Label '" + label + "' not found. Did you mean the " +
-			                                            (is_vertex_table ? "vertex" : "edge") + " label '" +
-			                                            StringUtil::Lower(closest_label) + "'?");
+			throw BinderException("Label '" + label + "' not found. Did you mean the " +
+			                      (is_vertex_table ? "vertex" : "edge") + " label '" +
+			                      StringUtil::Lower(closest_label) + "'?");
 		}
 
 		// If no match is found and error_not_found is true, throw an error
 		if (error_not_found) {
-			throw Exception(ExceptionType::INVALID, "Label '" + label + "' not found in the property graph for a " +
-			                                            (is_vertex_table ? "vertex" : "edge") + " table.");
+			throw BinderException("Label '" + label + "' not found in the property graph for a " +
+			                      (is_vertex_table ? "vertex" : "edge") + " table.");
 		}
 
 		// Return nullptr if no match is found and error_not_found is false

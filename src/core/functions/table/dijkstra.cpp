@@ -15,7 +15,7 @@ unique_ptr<TableRef> DijkstraFunction::DijkstraBindReplace(ClientContext &contex
 			throw InvalidInputException("dijkstra: the graph, labels and weight property must not be NULL");
 		}
 	}
-	auto pg_name = StringUtil::Lower(StringValue::Get(input.inputs[0]));
+	auto pg_name = StringValue::Get(input.inputs[0]);
 	auto node_table = StringUtil::Lower(StringValue::Get(input.inputs[1]));
 	auto edge_table = StringUtil::Lower(StringValue::Get(input.inputs[2]));
 	auto weight_property = StringValue::Get(input.inputs[3]);
@@ -24,9 +24,7 @@ unique_ptr<TableRef> DijkstraFunction::DijkstraBindReplace(ClientContext &contex
 		throw InvalidInputException("dijkstra: the source vertex must not be NULL");
 	}
 
-	auto duckpgq_state = GetDuckPGQState(context);
-	auto pg_info = GetPropertyGraphInfo(duckpgq_state, pg_name);
-	auto edge_pg_entry = ValidateSourceNodeAndEdgeTable(pg_info, node_table, edge_table);
+	auto edge_pg_entry = ValidateSourceNodeAndEdgeTable(context, pg_name, node_table, edge_table);
 	if (!edge_pg_entry->source_pg_table->SameTableIdentity(*edge_pg_entry->destination_pg_table)) {
 		throw InvalidInputException("dijkstra: edge table %s connects two different vertex tables; its source and "
 		                            "destination must be the same vertex table",
@@ -67,9 +65,9 @@ unique_ptr<TableRef> DijkstraFunction::DijkstraBindReplace(ClientContext &contex
 	      << DuckPGQSQL::Column(string("temp"), string("__x")) << ", dijkstra(0, "
 	      << DuckPGQSQL::Column(string("source"), string("__s")) << ", "
 	      << DuckPGQSQL::Column(string("rowid"), string("__v")) << ", " << (integer_weights ? "true" : "false")
-	      << ")) AS distance FROM " << DuckPGQSQL::TableRef(vertex_table, string("__v"))
-	      << " CROSS JOIN (SELECT multiply(0, count(csr_cte.temp)) AS temp FROM csr_cte) AS __x"
-	      << " CROSS JOIN (SELECT (SELECT " << DuckPGQSQL::Column(string("rowid"), string("__src")) << " FROM "
+	      << ")) AS distance FROM " << DuckPGQSQL::TableRef(vertex_table, string("__v")) << " CROSS JOIN "
+	      << DuckPGQSQL::CSRCountTableRef("csr_cte", "__x") << " CROSS JOIN (SELECT (SELECT "
+	      << DuckPGQSQL::Column(string("rowid"), string("__src")) << " FROM "
 	      << DuckPGQSQL::TableRef(vertex_table, string("__src")) << " WHERE "
 	      << DuckPGQSQL::Column(key, string("__src")) << " = " << source_key.ToSQLString() << ") AS source) AS __s";
 	auto select_statement = DuckPGQSQL::ParseSelect(query.str());

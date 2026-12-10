@@ -30,17 +30,6 @@ static Value IdentifierList(const vector<Identifier> &identifiers) {
 	return Value::LIST(LogicalType::VARCHAR, std::move(values));
 }
 
-//! The table behind an element table, or nullptr when it no longer exists or is no longer a table.
-static optional_ptr<TableCatalogEntry> TryGetElementTable(ClientContext &context, const PropertyGraphTable &table) {
-	try {
-		return GetPropertyGraphTableEntry(context, table);
-	} catch (CatalogException &) {
-		return nullptr;
-	} catch (BinderException &) {
-		return nullptr;
-	}
-}
-
 //! Adds the catalog and schema of [table]: those of the table its name resolves to, or the stored qualification
 //! when it no longer resolves to one (an unqualified name is stored without them).
 static void AddTableQualification(vector<Value> &row, const PropertyGraphTable &table,
@@ -89,7 +78,7 @@ static Value PropertyList(const PropertyGraphTable &table, optional_ptr<TableCat
 static void AddEndpoint(ClientContext &context, vector<Value> &row, const PropertyGraphTable &edge, bool source) {
 	auto &vertex = source ? edge.source_pg_table : edge.destination_pg_table;
 	if (vertex) {
-		AddTableQualification(row, *vertex, TryGetElementTable(context, *vertex));
+		AddTableQualification(row, *vertex, TryGetPropertyGraphTableEntry(context, *vertex));
 		row.push_back(Value(vertex->table_name.GetIdentifierName()));
 		row.push_back(Value(vertex->main_label.GetIdentifierName()));
 	} else {
@@ -110,7 +99,7 @@ static vector<Value> ElementRow(ClientContext &context, const CreatePropertyGrap
 	row.push_back(NullableValue(graph_name.Catalog()));
 	row.push_back(NullableValue(graph_name.Schema()));
 	row.push_back(Value::BOOLEAN(table.is_vertex_table));
-	auto entry = TryGetElementTable(context, table);
+	auto entry = TryGetPropertyGraphTableEntry(context, table);
 	AddTableQualification(row, table, entry);
 	row.push_back(Value(table.table_name.GetIdentifierName()));
 	row.push_back(Value(table.main_label.GetIdentifierName()));

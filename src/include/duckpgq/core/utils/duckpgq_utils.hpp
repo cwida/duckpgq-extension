@@ -14,12 +14,18 @@ class TableCatalogEntry;
 
 // Function to get DuckPGQState from ClientContext
 shared_ptr<DuckPGQState> GetDuckPGQState(ClientContext &context, bool throw_error_not_found = false);
-//! The catalog entry of the table a property graph table refers to, or null when it is not a table (e.g. a view)
+//! The catalog entry of the table an element table refers to, or null when nothing has its name. Throws a
+//! CatalogException when the name is not a table (e.g. a view), a BinderException when its catalog does not exist.
 optional_ptr<TableCatalogEntry> GetPropertyGraphTableEntry(ClientContext &context, const PropertyGraphTable &table);
-CreatePropertyGraphInfo *GetPropertyGraphInfo(const shared_ptr<DuckPGQState> &duckpgq_state, const string &pg_name);
-shared_ptr<PropertyGraphTable> ValidateSourceNodeAndEdgeTable(CreatePropertyGraphInfo *pg_info,
-                                                              const std::string &node_table,
-                                                              const std::string &edge_table);
+//! The table [name] resolves to, or null when there is none: also when it is a view or its catalog does not exist
+optional_ptr<TableCatalogEntry> TryGetTableEntry(ClientContext &context, const QualifiedName &name);
+//! TryGetTableEntry for the table an element table refers to
+optional_ptr<TableCatalogEntry> TryGetPropertyGraphTableEntry(ClientContext &context, const PropertyGraphTable &table);
+//! The edge table [edge_label] of the property graph [graph_name] (qualified or not), checked to have the vertex table
+//! [node_label] as its source: the input of a graph algorithm. Throws a BinderException when any of them does not
+//! exist.
+shared_ptr<PropertyGraphTable> ValidateSourceNodeAndEdgeTable(ClientContext &context, const string &graph_name,
+                                                              const string &node_label, const string &edge_label);
 unique_ptr<SelectNode> CreateSelectNode(const shared_ptr<PropertyGraphTable> &edge_pg_entry,
                                         const string &function_name, const string &function_alias);
 unique_ptr<TableRef> CreateTableFunctionSubquery(unique_ptr<SelectNode> select_node,
@@ -27,6 +33,8 @@ unique_ptr<TableRef> CreateTableFunctionSubquery(unique_ptr<SelectNode> select_n
                                                  const string &alias);
 unique_ptr<BaseTableRef> CreateBaseTableRef(const string &table_name, const string &alias = "");
 unique_ptr<ColumnRefExpression> CreateColumnRefExpression(const string &column_name, const string &table_name = "",
+                                                          const string &alias = "");
+unique_ptr<ColumnRefExpression> CreateColumnRefExpression(const Identifier &column_name, const string &table_name = "",
                                                           const string &alias = "");
 
 } // namespace duckdb

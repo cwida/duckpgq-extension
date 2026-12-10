@@ -43,49 +43,8 @@
 
 namespace duckdb {
 
-static Identifier PGQIdentifier(const string &value) {
-	return Identifier(value);
-}
-
-static Identifier PGQIdentifier(const Identifier &value) {
-	return value;
-}
-
 static void SetExpressionAlias(ParsedExpression &expr, const string &alias) {
-	expr.SetAlias(PGQIdentifier(alias));
-}
-
-static unique_ptr<ColumnRefExpression> PGQColumnRef(const string &column_name, const string &table_name) {
-	return make_uniq<ColumnRefExpression>(PGQIdentifier(column_name), PGQIdentifier(table_name));
-}
-
-static unique_ptr<ColumnRefExpression> PGQColumnRef(const Identifier &column_name, const string &table_name) {
-	return make_uniq<ColumnRefExpression>(column_name, PGQIdentifier(table_name));
-}
-
-static unique_ptr<ColumnRefExpression> PGQColumnRef(const string &table_name, const string &column_name,
-                                                    bool qualified) {
-	(void)qualified;
-	vector<Identifier> column_names;
-	column_names.push_back(PGQIdentifier(table_name));
-	column_names.push_back(PGQIdentifier(column_name));
-	return make_uniq<ColumnRefExpression>(std::move(column_names));
-}
-
-static unique_ptr<ColumnRefExpression> PGQColumnRef(const string &table_name, const Identifier &column_name,
-                                                    bool qualified) {
-	vector<Identifier> column_names;
-	column_names.push_back(PGQIdentifier(table_name));
-	column_names.push_back(column_name);
-	return make_uniq<ColumnRefExpression>(std::move(column_names));
-}
-
-static string DuckPGQSQLCountTable(const PropertyGraphTable &table, const string &table_alias,
-                                   const Identifier &primary_key) {
-	std::ostringstream query;
-	query << "SELECT count(" << DuckPGQSQL::Column(primary_key, table_alias) << ") FROM "
-	      << DuckPGQSQL::TableRef(table, table_alias);
-	return query.str();
+	expr.SetAlias(Identifier(alias));
 }
 
 static void PGQAppendCrossJoin(unique_ptr<TableRef> &from_clause, unique_ptr<TableRef> new_ref) {
@@ -262,7 +221,7 @@ static bool PGQNormalizeStructExtract(unique_ptr<ParsedExpression> &expression,
 		return false;
 	}
 	auto field = children[1]->Cast<ConstantExpression>().GetLiteral().ToValue();
-	expression = PGQColumnRef(alias, field.GetValue<string>(), true);
+	expression = CreateColumnRefExpression(field.GetValue<string>(), alias);
 	return true;
 }
 
@@ -296,7 +255,7 @@ static void PGQResolveBarePropertyRef(vector<Identifier> &column_names,
 		throw BinderException("Property %s is ambiguous: it is a property of %s; qualify it with an element variable",
 		                      property.GetIdentifierName(), StringUtil::Join(owners, ", "));
 	}
-	column_names = {PGQIdentifier(owners[0]), *owner_column};
+	column_names = {Identifier(owners[0]), *owner_column};
 }
 
 // Rewrites the property references in [expression], <element variable>.<property name> or a bare <property name>,
@@ -481,7 +440,7 @@ void AppendPropertyColRefs(const PropertyGraphTable &tbl, const string &alias,
                            vector<unique_ptr<ColumnRefExpression>> &col_refs) {
 	col_refs.reserve(col_refs.size() + tbl.column_names.size());
 	for (idx_t i = 0; i < tbl.column_names.size(); i++) {
-		auto col_ref = PGQColumnRef(alias, tbl.column_names[i], true);
+		auto col_ref = CreateColumnRefExpression(tbl.column_names[i], alias);
 		const auto &property_name = tbl.PropertyName(i);
 		if (property_name != tbl.column_names[i]) {
 			col_ref->SetAlias(property_name);
@@ -608,7 +567,7 @@ static bool PGQSameVertexTable(const shared_ptr<PropertyGraphTable> &reference,
 // an edge table between two different vertex tables.
 static string PGQPathFindingVertexCount(const PropertyGraphTable &edge_table, const string &binding) {
 	if (IsSameGraphVertexReference(edge_table)) {
-		return DuckPGQSQLCountTable(*edge_table.source_pg_table, binding, edge_table.source_pk[0]);
+		return DuckPGQSQL::CountTable(*edge_table.source_pg_table, binding, edge_table.source_pk[0]);
 	}
 	return PathFindingVertexCountSQL(edge_table);
 }
@@ -901,8 +860,8 @@ unique_ptr<ParsedExpression> PGQMatchFunction::CreateMatchJoinExpression(vector<
 		throw BinderException("Vertex columns and edge columns size mismatch");
 	}
 	for (idx_t i = 0; i < vertex_keys.size(); i++) {
-		auto vertex_colref = PGQColumnRef(vertex_keys[i], vertex_alias);
-		auto edge_colref = PGQColumnRef(edge_keys[i], edge_alias);
+		auto vertex_colref = CreateColumnRefExpression(vertex_keys[i], vertex_alias);
+		auto edge_colref = CreateColumnRefExpression(edge_keys[i], edge_alias);
 		conditions.push_back(make_uniq<ComparisonExpression>(ExpressionType::COMPARE_EQUAL, std::move(vertex_colref),
 		                                                     std::move(edge_colref)));
 	}
@@ -938,11 +897,6 @@ SubPath *PGQMatchFunction::GetSubPath(const unique_ptr<PathReference> &path_refe
 		return reinterpret_cast<SubPath *>(path_reference.get());
 	}
 	throw InternalException("Unknown path reference type detected");
-}
-
-unique_ptr<SubqueryRef> PGQMatchFunction::CreateCountCTESubquery(const PathFindingCSR &csr) {
-	return DuckPGQSQL::ParseSubqueryRef(
-	    "SELECT multiply(0, count(" + csr.cte_name + ".temp)) AS temp FROM " + csr.cte_name, csr.count_alias);
 }
 
 // Throws unless every column [expression] references is a column of the edge [edge_binding] (or unqualified).
@@ -1179,8 +1133,8 @@ PGQMatchFunction::GenerateShortestPathCTE(CreatePropertyGraphInfo &pg_table, Sub
 	query << (reversed ? ")" : "") << " AS path, " << DuckPGQSQL::Column(string("rowid"), previous_binding)
 	      << " AS src_rowid, " << DuckPGQSQL::Column(string("rowid"), next_binding) << " AS dst_rowid FROM "
 	      << DuckPGQSQL::TableRef(*previous_vertex_table, previous_binding) << " CROSS JOIN "
-	      << DuckPGQSQL::TableRef(*next_vertex_table, next_binding) << " CROSS JOIN (SELECT multiply(0, count("
-	      << csr.cte_name << ".temp)) AS temp FROM " << csr.cte_name << ") AS " << csr.count_alias;
+	      << DuckPGQSQL::TableRef(*next_vertex_table, next_binding) << " CROSS JOIN "
+	      << DuckPGQSQL::CSRCountTableRef(csr.cte_name, csr.count_alias);
 	if (heterogeneous) {
 		query << " CROSS JOIN (SELECT (" << PathFindingSourceCountSQL(*edge_table) << ") AS n) AS __pgq_offset";
 	}
@@ -1262,7 +1216,7 @@ PGQMatchFunction::CreatePathFindingFunction(vector<unique_ptr<PathReference>> &p
 					                             ? string("shortest_path_cte")
 					                             : "shortest_path_cte" + std::to_string(shortest_path_idx);
 					csrs.shortest_path_ctes[edge_element->variable_binding] = shortest_path_cte_name;
-					final_select_node->cte_map.map[PGQIdentifier(shortest_path_cte_name)] =
+					final_select_node->cte_map.map[Identifier(shortest_path_cte_name)] =
 					    GenerateShortestPathCTE(pg_table, edge_subpath, previous_vertex_element, next_vertex_element,
 					                            path_finding_conditions, csr);
 					path_finding_conditions.clear();
@@ -1270,13 +1224,15 @@ PGQMatchFunction::CreatePathFindingFunction(vector<unique_ptr<PathReference>> &p
 					                   DuckPGQSQL::ParseFromTableRef(shortest_path_cte_name));
 
 					conditions.push_back(make_uniq<ComparisonExpression>(
-					    ExpressionType::COMPARE_EQUAL, PGQColumnRef(string("src_rowid"), shortest_path_cte_name),
-					    PGQColumnRef(string("rowid"), previous_vertex_element->variable_binding)));
+					    ExpressionType::COMPARE_EQUAL,
+					    CreateColumnRefExpression(string("src_rowid"), shortest_path_cte_name),
+					    CreateColumnRefExpression(string("rowid"), previous_vertex_element->variable_binding)));
 					conditions.push_back(make_uniq<ComparisonExpression>(
-					    ExpressionType::COMPARE_EQUAL, PGQColumnRef(string("dst_rowid"), shortest_path_cte_name),
-					    PGQColumnRef(string("rowid"), next_vertex_element->variable_binding)));
+					    ExpressionType::COMPARE_EQUAL,
+					    CreateColumnRefExpression(string("dst_rowid"), shortest_path_cte_name),
+					    CreateColumnRefExpression(string("rowid"), next_vertex_element->variable_binding)));
 				}
-				auto shortest_path_ref = PGQColumnRef(string("path"), shortest_path_cte_name);
+				auto shortest_path_ref = CreateColumnRefExpression(string("path"), shortest_path_cte_name);
 				if (!final_list) {
 					final_list = std::move(shortest_path_ref);
 				} else {
@@ -1308,7 +1264,7 @@ PGQMatchFunction::CreatePathFindingFunction(vector<unique_ptr<PathReference>> &p
 				if (!final_list) {
 					auto single_vertex_children = vector<unique_ptr<ParsedExpression>>();
 					single_vertex_children.push_back(
-					    PGQColumnRef(string("rowid"), previous_vertex_element->variable_binding));
+					    CreateColumnRefExpression(string("rowid"), previous_vertex_element->variable_binding));
 					final_list = make_uniq<FunctionExpression>("list_value", std::move(single_vertex_children));
 				}
 				previous_vertex_element = next_vertex_element;
@@ -1316,9 +1272,9 @@ PGQMatchFunction::CreatePathFindingFunction(vector<unique_ptr<PathReference>> &p
 				continue;
 			}
 		}
-		auto previous_rowid = PGQColumnRef(string("rowid"), previous_vertex_element->variable_binding);
-		auto edge_rowid = PGQColumnRef(string("rowid"), edge_element->variable_binding);
-		auto next_rowid = PGQColumnRef(string("rowid"), next_vertex_element->variable_binding);
+		auto previous_rowid = CreateColumnRefExpression(string("rowid"), previous_vertex_element->variable_binding);
+		auto edge_rowid = CreateColumnRefExpression(string("rowid"), edge_element->variable_binding);
+		auto next_rowid = CreateColumnRefExpression(string("rowid"), next_vertex_element->variable_binding);
 		auto starting_list_children = vector<unique_ptr<ParsedExpression>>();
 
 		if (!final_list) {
@@ -1430,7 +1386,8 @@ void PGQMatchFunction::AddPathFinding(unique_ptr<SelectNode> &select_node,
 		return;
 	}
 	if (!csr.joined_in_main_query) {
-		PGQAppendCrossJoin(select_node->from_table, CreateCountCTESubquery(csr));
+		PGQAppendCrossJoin(select_node->from_table,
+		                   DuckPGQSQL::ParseSubqueryRef(DuckPGQSQL::CSRCountQuery(csr.cte_name), csr.count_alias));
 		csr.joined_in_main_query = true;
 	}
 	//! END
@@ -1611,8 +1568,8 @@ void PGQMatchFunction::ProcessPathList(vector<unique_ptr<PathReference>> &path_l
 				if (previous_vertex_table == next_vertex_table) {
 					conditions.push_back(make_uniq<ComparisonExpression>(
 					    ExpressionType::COMPARE_EQUAL,
-					    PGQColumnRef(string("rowid"), previous_vertex_element->variable_binding),
-					    PGQColumnRef(string("rowid"), next_vertex_element->variable_binding)));
+					    CreateColumnRefExpression(string("rowid"), previous_vertex_element->variable_binding),
+					    CreateColumnRefExpression(string("rowid"), next_vertex_element->variable_binding)));
 				} else {
 					// Vertices of different tables are never the same vertex.
 					conditions.push_back(ConstantExpression::Boolean(false));
@@ -2287,7 +2244,7 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 
 	auto subquery = make_uniq<SelectStatement>();
 	subquery->node = std::move(node);
-	auto result = make_uniq<SubqueryRef>(std::move(subquery), PGQIdentifier(ref->alias));
+	auto result = make_uniq<SubqueryRef>(std::move(subquery), Identifier(ref->alias));
 	return std::move(result);
 }
 
@@ -2661,15 +2618,8 @@ optional_ptr<TableCatalogEntry> VertexEliminationPlanner::LookupTable(const Prop
 	if (cached != table_cache.end()) {
 		return cached->second;
 	}
-	optional_ptr<TableCatalogEntry> result;
-	try {
-		result = GetPropertyGraphTableEntry(context, table);
-	} catch (CatalogException &) {
-		// Views and tables outside the catalog cannot be checked for constraints: keep the join.
-		result = nullptr;
-	} catch (BinderException &) {
-		result = nullptr;
-	}
+	// Views and tables outside the catalog cannot be checked for constraints: the join is kept.
+	auto result = TryGetPropertyGraphTableEntry(context, table);
 	table_cache[cache_key] = result;
 	return result;
 }
@@ -2844,7 +2794,7 @@ void VertexEliminationPlanner::RewriteExpression(unique_ptr<ParsedExpression> &e
 	}
 	auto &key_name = names[1].GetIdentifierName();
 	unique_ptr<ParsedExpression> replacement =
-	    PGQColumnRef(replacement_column->second, plan->second.representative_alias);
+	    CreateColumnRefExpression(replacement_column->second, plan->second.representative_alias);
 	auto cast_type = plan->second.cast_type.find(key_name);
 	if (cast_type != plan->second.cast_type.end()) {
 		replacement = make_uniq<CastExpression>(cast_type->second, std::move(replacement));
@@ -2877,17 +2827,18 @@ void VertexEliminationPlanner::EmitJoinConditions(vector<unique_ptr<ParsedExpres
 			auto representative_column = plan->second.representative_column[key_name];
 			// A NULL edge key never joined with the vertex; keep dropping it.
 			if (plan->second.nullable_keys.find(key_name) != plan->second.nullable_keys.end()) {
-				conditions.push_back(
-				    make_uniq<OperatorExpression>(ExpressionType::OPERATOR_IS_NOT_NULL,
-				                                  PGQColumnRef(representative_column, representative.edge_alias)));
+				conditions.push_back(make_uniq<OperatorExpression>(
+				    ExpressionType::OPERATOR_IS_NOT_NULL,
+				    CreateColumnRefExpression(representative_column, representative.edge_alias)));
 			}
 			// The other edges meet the representative at the vertex key.
 			for (idx_t i = 1; i < info.edge_references.size(); i++) {
 				auto &reference = info.edge_references[i];
 				auto position = KeyPosition(reference.vertex_keys, key);
 				conditions.push_back(make_uniq<ComparisonExpression>(
-				    ExpressionType::COMPARE_EQUAL, PGQColumnRef(reference.edge_keys[position], reference.edge_alias),
-				    PGQColumnRef(representative_column, representative.edge_alias)));
+				    ExpressionType::COMPARE_EQUAL,
+				    CreateColumnRefExpression(reference.edge_keys[position], reference.edge_alias),
+				    CreateColumnRefExpression(representative_column, representative.edge_alias)));
 			}
 		}
 	}
