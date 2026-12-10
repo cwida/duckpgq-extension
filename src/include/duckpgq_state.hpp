@@ -35,6 +35,8 @@ public:
 	//! Fills in the default catalog and schema, deciding whether a lone qualifier is a schema or a catalog.
 	static QualifiedName ResolvePropertyGraphName(ClientContext &context, const QualifiedName &pg_name);
 	CSR *GetCSR(int32_t id);
+	//! Like GetCSR, but returns nullptr when no CSR with this id exists. Takes csr_lock for the lookup.
+	optional_ptr<CSR> TryGetCSR(int32_t id);
 
 	void RetrievePropertyGraphs(const shared_ptr<Connection> &context);
 	void ProcessPropertyGraphs(ClientContext &context, unique_ptr<QueryResult> &property_graphs, bool is_vertex);
