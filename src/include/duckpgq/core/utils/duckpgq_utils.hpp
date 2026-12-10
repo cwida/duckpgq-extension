@@ -20,8 +20,10 @@ CreatePropertyGraphInfo *GetPropertyGraphInfo(const shared_ptr<DuckPGQState> &du
 shared_ptr<PropertyGraphTable> ValidateSourceNodeAndEdgeTable(CreatePropertyGraphInfo *pg_info,
                                                               const std::string &node_table,
                                                               const std::string &edge_table);
+//! SELECT of every source vertex's key and [function_name](csr_id, rowid) AS [function_alias], made to depend on the
+//! CSR CTE csr_cte
 unique_ptr<SelectNode> CreateSelectNode(const shared_ptr<PropertyGraphTable> &edge_pg_entry,
-                                        const string &function_name, const string &function_alias);
+                                        const string &function_name, const string &function_alias, int32_t csr_id);
 unique_ptr<TableRef> CreateTableFunctionSubquery(unique_ptr<SelectNode> select_node,
                                                  unique_ptr<CommonTableExpressionInfo> cte, const string &cte_name,
                                                  const string &alias);
