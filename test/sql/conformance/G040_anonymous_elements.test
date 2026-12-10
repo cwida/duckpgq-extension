@@ -146,9 +146,17 @@ B	A
 B	C
 C	B
 
-# DuckPGQ binds each element to one table, so an anonymous element must be resolvable to exactly one table.
+# DuckPGQ binds each element to one table, so an anonymous element must be resolvable to exactly one table. Here the
+# labelled edge decides it: StudyAt starts at a Person.
+query I
+FROM GRAPH_TABLE (pg MATCH ()-[s:StudyAt]->(b:School) COLUMNS (b.name)) ORDER BY 1;
+----
+UvA
+VU
+VU
+
 statement error
-FROM GRAPH_TABLE (pg MATCH ()-[s:StudyAt]->(b:School) COLUMNS (b.name));
+FROM GRAPH_TABLE (pg MATCH ()-[]->(b:School) COLUMNS (b.name));
 ----
 Binder Error: Vertex pattern () has no label and property graph pg has 2 vertex tables (Person, School); specify a label
 
@@ -190,3 +198,187 @@ statement error
 FROM GRAPH_TABLE (single MATCH (a:Person)-[]->(b:Person) COLUMNS (a.name, e.src));
 ----
 Binder Error
+
+# A vertex pattern without a label next to a labelled edge pattern binds to the vertex table that the edge table can
+# end at on that side (issue 441).
+statement ok
+CREATE TABLE Company(id INT, name VARCHAR); INSERT INTO Company VALUES (10, 'Acme'), (11, 'Bolt');
+
+statement ok
+CREATE TABLE City(id INT, name VARCHAR); INSERT INTO City VALUES (20, 'Delft'), (21, 'Ede');
+
+statement ok
+CREATE TABLE worksAt(pid INT, cid INT); INSERT INTO worksAt VALUES (1, 10), (2, 11);
+
+statement ok
+CREATE TABLE livesIn(pid INT, cid INT); INSERT INTO livesIn VALUES (1, 20), (3, 21);
+
+statement ok
+CREATE PROPERTY GRAPH social
+VERTEX TABLES (Person LABEL Person, Company LABEL Company, City LABEL City)
+EDGE TABLES (
+    knows SOURCE KEY (src) REFERENCES Person (id) DESTINATION KEY (dst) REFERENCES Person (id) LABEL Knows,
+    worksAt SOURCE KEY (pid) REFERENCES Person (id) DESTINATION KEY (cid) REFERENCES Company (id) LABEL WorksAt,
+    livesIn SOURCE KEY (pid) REFERENCES Person (id) DESTINATION KEY (cid) REFERENCES City (id) LABEL LivesIn
+);
+
+# The vertex after an edge pointing right is its destination.
+query II
+FROM GRAPH_TABLE (social MATCH (a:Person)-[w:WorksAt]->(c) COLUMNS (a.name, c.name)) ORDER BY 1;
+----
+A	Acme
+B	Bolt
+
+# The vertex before an edge pointing left is its destination.
+query II
+FROM GRAPH_TABLE (social MATCH (c)<-[w:WorksAt]-(a:Person) COLUMNS (c.name, a.name)) ORDER BY 1;
+----
+Acme	A
+Bolt	B
+
+# The vertex before an edge pointing right is its source.
+query II
+FROM GRAPH_TABLE (social MATCH (p)-[l:LivesIn]->(c:City) COLUMNS (p.name, c.name)) ORDER BY 1;
+----
+A	Delft
+C	Ede
+
+# Every vertex of a path can be resolved this way, also next to a quantified edge.
+query III
+FROM GRAPH_TABLE (social MATCH (x)-[k:Knows]->(y)-[w:WorksAt]->(c) COLUMNS (x.name, y.name, c.name));
+----
+A	B	Bolt
+
+query II
+FROM GRAPH_TABLE (social MATCH (a:Person)-[k:Knows]->{1,2}(b) COLUMNS (a.name, b.name)) ORDER BY 1, 2;
+----
+A	B
+A	C
+B	C
+
+query II
+FROM GRAPH_TABLE (social MATCH (a:Person)-[w:WorksAt]->?(c) COLUMNS (a.name, c.name)) ORDER BY 1;
+----
+A	Acme
+B	Bolt
+C	NULL
+
+# An inferred vertex works like a labelled one: in a shortest path, in ELEMENT_ID and in COLUMNS (*).
+query III
+FROM GRAPH_TABLE (social MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->*(b) COLUMNS (a.name, b.name, path_length(p)))
+ORDER BY 1, 2;
+----
+A	A	0
+A	B	1
+A	C	2
+B	B	0
+B	C	1
+C	C	0
+
+query II
+FROM GRAPH_TABLE (social MATCH (a:Person)-[w:WorksAt]->(c) COLUMNS (a.name, element_id(c))) ORDER BY 1;
+----
+A	{'label': Company, 'rowid': 0}
+B	{'label': Company, 'rowid': 1}
+
+query IIIIII
+FROM GRAPH_TABLE (social MATCH (a:Person)-[w:WorksAt]->(c) COLUMNS (*)) ORDER BY ALL;
+----
+10	Acme	10	1	1	A
+11	Bolt	11	2	2	B
+
+# Occurrences of one variable denote one element (4.7.4): the edges next to all of them narrow its table together.
+query III
+FROM GRAPH_TABLE (social MATCH (a)-[w:WorksAt]->(c), (a)-[l:LivesIn]->(d) COLUMNS (a.name, c.name, d.name));
+----
+A	Acme	Delft
+
+# Here each occurrence of c alone is ambiguous ({Person, Company} and {Person, City}); together they give Person.
+query III
+SELECT DISTINCT * FROM GRAPH_TABLE (social
+    MATCH (c)-[w:WorksAt]-(x)<-[w2:WorksAt]-(p), (c)-[l:LivesIn]-(y)<-[l2:LivesIn]-(q)
+    COLUMNS (c.name AS c, x.name AS x, y.name AS y));
+----
+A	Acme	Delft
+
+statement error
+FROM GRAPH_TABLE (social MATCH (a:Person)-[w:WorksAt]->(c), (c)-[l:LivesIn]->(d:City) COLUMNS (c.name));
+----
+Binder Error: Vertex pattern (c) has no label and no vertex table of property graph social is an endpoint of -[w:WorksAt]->, -[l:LivesIn]-> in that direction
+
+# An undirected edge can end at either table; a labelled vertex at its other end decides which.
+query II
+FROM GRAPH_TABLE (social MATCH (c)-[w:WorksAt]-(a:Person) COLUMNS (c.name, a.name)) ORDER BY 1;
+----
+Acme	A
+Bolt	B
+
+statement error
+FROM GRAPH_TABLE (social MATCH (c)-[w:WorksAt]-(x) COLUMNS (c.name));
+----
+Binder Error: Vertex pattern (c) has no label and is ambiguous: vertex tables Person, Company are all endpoints of -[w:WorksAt]-; specify a label
+
+query II
+FROM GRAPH_TABLE (social MATCH (a:Person)-[k:Knows]-(b) COLUMNS (a.name, b.name)) ORDER BY 1, 2;
+----
+A	B
+B	A
+B	C
+C	B
+
+# No vertex table fits an edge in the wrong direction, nor <-[]->, which needs an edge each way, between two tables.
+statement error
+FROM GRAPH_TABLE (social MATCH (a:Person)<-[w:WorksAt]-(c) COLUMNS (c.name));
+----
+Binder Error: Vertex pattern (c) has no label and no vertex table of property graph social is an endpoint of <-[w:WorksAt]- in that direction
+
+statement error
+FROM GRAPH_TABLE (social MATCH (a:Person)<-[w:WorksAt]->(c) COLUMNS (c.name));
+----
+Binder Error: Vertex pattern (c) has no label and no vertex table of property graph social is an endpoint of <-[w:WorksAt]-> in that direction
+
+# The same holds for an unlabeled <-[]->: no edge table connects two different tables in both directions.
+statement error
+FROM GRAPH_TABLE (social MATCH (a:Person)<-[]->(c:Company) COLUMNS (c.name));
+----
+Binder Error: Edge pattern <-[]-> has no label and no edge table of property graph social connects Person and Company in that direction
+
+# With a label disjunction on the edge, each table of the disjunction decides the vertex of its own branch.
+query II rowsort
+FROM GRAPH_TABLE (social MATCH (a:Person)-[e:WorksAt|LivesIn]->(c) COLUMNS (a.name, c.name));
+----
+A	Acme
+A	Delft
+B	Bolt
+C	Ede
+
+# A branch of a label disjunction in which no vertex table fits the unlabeled vertex matches no rows, as a branch whose
+# labelled tables do not connect.
+query II rowsort
+FROM GRAPH_TABLE (social MATCH (a:Company)<-[e:WorksAt|Knows]-(p) COLUMNS (a.name, p.name));
+----
+Acme	A
+Bolt	B
+
+query II rowsort
+FROM GRAPH_TABLE (social MATCH (a:Person|Company)-[w:WorksAt]->(c) COLUMNS (a.name, c.name));
+----
+A	Acme
+B	Bolt
+
+statement error
+FROM GRAPH_TABLE (social MATCH (a:Company|City)-[e:WorksAt|LivesIn]->(c) COLUMNS (c.name));
+----
+Binder Error: No combination of the labels of the label disjunctions in the pattern is connected by the edge tables of property graph social
+
+# An unsupported path mode is reported before an element that cannot be resolved, in whichever pattern it is.
+statement error
+FROM GRAPH_TABLE (social MATCH (x)-[]->(y), TRAIL (a:Person)-[k:Knows]->{1,2}(b:Person) COLUMNS (a.name));
+----
+Not implemented Error: Path modes other than WALK have not been implemented yet.
+
+# An unlabeled edge tells nothing about its endpoints.
+statement error
+FROM GRAPH_TABLE (social MATCH (a:Person)-[]->(c) COLUMNS (c.name));
+----
+Binder Error: Vertex pattern (c) has no label and property graph social has 3 vertex tables (Person, Company, City); specify a label

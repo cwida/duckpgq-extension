@@ -14,7 +14,7 @@ feature IDs they exercise. Each test file states the clause it is derived from.
 |---|---|
 | Default match mode (ID022) | `REPEATABLE ELEMENTS`. Vertices and edges may repeat within a match. |
 | Element identity | A graph element is a row of one vertex or edge table; `rowid` is its identity. Every element pattern therefore binds to exactly one table. |
-| Element pattern without a label | Standard: matches any element. DuckPGQ: an occurrence of a variable that is labelled elsewhere in the `MATCH` takes that label (4.7.4); otherwise a named element whose variable is a registered label uses that label (historical reading, `(a)` is `(a:a)`); otherwise the table is inferred when exactly one vertex table, or exactly one edge table connecting the endpoint tables in the pattern's direction, exists. Anything else is a binder error. |
+| Element pattern without a label | Standard: matches any element. DuckPGQ: an occurrence of a variable that is labelled elsewhere in the `MATCH` takes that label (4.7.4); otherwise a named element whose variable is a registered label uses that label (historical reading, `(a)` is `(a:a)`); otherwise the table is inferred. A vertex next to a labelled edge binds to the only vertex table that every such edge table can end at on that side in the pattern's direction (with the labelled vertex at the edge's other end taken into account, and the edges next to all occurrences of a variable together); a vertex with no labelled edge next to it binds to the only vertex table of the graph; an edge binds to the only edge table connecting its endpoint tables in the pattern's direction (for `<-[]->`, which is matched as an edge in each direction, in both). With a label disjunction, each combination of tables infers its own, and a combination in which no table fits a vertex is left out like one that no edge table connects. Anything else is a binder error. |
 | `ELEMENT_ID` of an element variable (6.6) | `STRUCT(label VARCHAR, rowid BIGINT)`: the main label of the element table and the element's `rowid`. NULL for an unmatched element on the optional side of `?`. |
 | `MATCHNUM()` (6.7) | `row_number() OVER ()` of the translated `SELECT`, a `BIGINT`. With a label disjunction over several tables, branch `b` of `n` numbers its matches `(r - 1) * n + b`. |
 | Tie-breaking in `ANY SHORTEST` | Whichever path the breadth-first search reaches first; not stable across runs. |
@@ -40,7 +40,7 @@ grammar, rejected by the binder with a clear error), **no**.
 | **G001** | `REPEATABLE ELEMENTS` match mode | yes | Default; not spelled out in the grammar yet |
 | G002, G003 | `DIFFERENT EDGES`, explicit `REPEATABLE ELEMENTS` | no | |
 | **G034** | Path concatenation | yes | |
-| **G040** | Vertex pattern | yes | Anonymous `()` binds to the only vertex table; with several vertex tables a label is required |
+| **G040** | Vertex pattern | yes | A vertex without a label binds to the only vertex table a labelled edge next to it can end at, or else to the only vertex table of the graph; otherwise a label is required |
 | **G042** | Basic full edge patterns `-[]->`, `<-[]-`, `-[]-` | yes | Anonymous `-[]->` binds to the only edge table that connects its endpoints in that direction |
 | G043 | Complete full edge patterns `<-[]->`, `~[]~`, `<~[]~`, `~[]~>` | partial | `<-[]->` only, and not with a quantifier |
 | G044, G045 | Abbreviated edge patterns `->`, `<-`, `-`, `<->` | yes | Anonymous edges; `~` undirected spellings are not accepted (no undirected edge tables) |
@@ -80,6 +80,8 @@ grammar, rejected by the binder with a clear error), **no**.
 ## Progress log
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
+
+- A vertex pattern without a label, `(a:Person)-[w:WorksAt]->(c)`, binds to the vertex table that the labelled edges next to it can end at, in a graph with several vertex tables (10.6, G040; issue #441). No fitting table, or more than one, is a binder error naming the edges; in a label disjunction, a combination without a fitting table is left out. Extends `G040_anonymous_elements.test`.
 
 - `ELEMENT_ID(x)` of a vertex or edge variable (6.6, G100) and `MATCHNUM()` (6.7, G803; issue #384). An element id is the element table's main label with the `rowid`, so equal for the same element and different across tables; a vertex whose id is used is kept by vertex-join elimination. `element_id` of a name that is no variable of the MATCH now says so. Adds `G100_element_id.test` and `G803_matchnum.test`.
 - A variable declared more than once denotes the same element (4.7.4): an occurrence without a label takes the label declared elsewhere in the `MATCH`, and labels of different tables for one variable are a binder error instead of an empty result. Adds `G000_repeated_variables.test`.
