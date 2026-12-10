@@ -1,0 +1,145 @@
+# name: test/sql/path_finding/path_vertices_are_keys.test
+# description: vertices(p) and element_id(p) name a vertex by its key on every route: over a CSR index, when the CSR is built for the query, and in the SQL translation (operator off). The keys here are not the rows' positions (30, 10, 20, 40 in that order), which is what made the routes differ until 10 Dec: the index returned [10, 20, 30, 40], the other two [1, 2, 0, 3]. Edges stay row ids: an edge table has no key. A key that is not an integer leaves the row ids.
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET experimental_path_finding_operator = true;
+
+# Keys in an order that is not the row order
+statement ok
+CREATE TABLE v(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO v VALUES (30), (10), (20), (40), (50);
+
+# e_i has a CSR index, e_b is the same table without one; the edges are not in path order either
+statement ok
+CREATE TABLE e_i(src BIGINT REFERENCES v(id), dst BIGINT REFERENCES v(id));
+
+statement ok
+CREATE TABLE e_b(src BIGINT REFERENCES v(id), dst BIGINT REFERENCES v(id));
+
+statement ok
+INSERT INTO e_i VALUES (30, 40), (10, 20), (20, 30);
+
+statement ok
+INSERT INTO e_b SELECT * FROM e_i;
+
+statement ok
+CREATE INDEX e_i_csr ON e_i USING CSR (src, dst);
+
+statement ok
+CREATE PROPERTY GRAPH g_i VERTEX TABLES (v LABEL V)
+EDGE TABLES (e_i SOURCE KEY (src) REFERENCES v(id) DESTINATION KEY (dst) REFERENCES v(id) LABEL E);
+
+statement ok
+CREATE PROPERTY GRAPH g_b VERTEX TABLES (v LABEL V)
+EDGE TABLES (e_b SOURCE KEY (src) REFERENCES v(id) DESTINATION KEY (dst) REFERENCES v(id) LABEL E);
+
+# ---- Over the index
+query IIII
+SELECT len, vs, es, eid FROM GRAPH_TABLE (g_i MATCH p = ANY SHORTEST (a:V WHERE a.id = 10)-[x:E]->*(b:V WHERE b.id = 40)
+    COLUMNS (path_length(p) AS len, vertices(p) AS vs, edges(p) AS es, element_id(p) AS eid));
+----
+3	[10, 20, 30, 40]	[1, 2, 0]	[10, 1, 20, 2, 30, 0, 40]
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# ---- The CSR built for the query: the same
+query IIII
+SELECT len, vs, es, eid FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (a:V WHERE a.id = 10)-[x:E]->*(b:V WHERE b.id = 40)
+    COLUMNS (path_length(p) AS len, vertices(p) AS vs, edges(p) AS es, element_id(p) AS eid));
+----
+3	[10, 20, 30, 40]	[1, 2, 0]	[10, 1, 20, 2, 30, 0, 40]
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=built%';
+----
+true
+
+# Every destination of a source, a source with itself, and no path: the two routes give the same rows
+query III
+SELECT dst, vs, es FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (a:V WHERE a.id = 20)-[x:E]->*(b:V)
+    COLUMNS (b.id AS dst, vertices(p) AS vs, edges(p) AS es)) ORDER BY dst;
+----
+20	[20]	[]
+30	[20, 30]	[2]
+40	[20, 30, 40]	[2, 0]
+
+query III
+SELECT * FROM (SELECT dst, vs, es FROM GRAPH_TABLE (g_i MATCH p = ANY SHORTEST (a:V)-[x:E]->*(b:V)
+    COLUMNS (a.id AS src, b.id AS dst, vertices(p) AS vs, edges(p) AS es))
+EXCEPT ALL SELECT dst, vs, es FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (a:V)-[x:E]->*(b:V)
+    COLUMNS (a.id AS src, b.id AS dst, vertices(p) AS vs, edges(p) AS es)));
+----
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (a:V)-[x:E]->*(b:V) COLUMNS (vertices(p) AS vs));
+----
+11
+
+# ---- The SQL translation (operator off): the same
+statement ok
+SET experimental_path_finding_operator = false;
+
+query IIII
+SELECT len, vs, es, eid FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (a:V WHERE a.id = 10)-[x:E]->*(b:V WHERE b.id = 40)
+    COLUMNS (path_length(p) AS len, vertices(p) AS vs, edges(p) AS es, element_id(p) AS eid));
+----
+3	[10, 20, 30, 40]	[1, 2, 0]	[10, 1, 20, 2, 30, 0, 40]
+
+query III
+SELECT dst, vs, es FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (a:V WHERE a.id = 20)-[x:E]->*(b:V)
+    COLUMNS (b.id AS dst, vertices(p) AS vs, edges(p) AS es)) ORDER BY dst;
+----
+20	[20]	[]
+30	[20, 30]	[2]
+40	[20, 30, 40]	[2, 0]
+
+statement ok
+SET experimental_path_finding_operator = true;
+
+# ---- A key that is not an integer: no index is possible, and the path keeps the row ids of its vertices
+statement ok
+CREATE TABLE sv(name VARCHAR PRIMARY KEY);
+
+statement ok
+INSERT INTO sv VALUES ('c'), ('a'), ('b');
+
+statement ok
+CREATE TABLE se(src VARCHAR REFERENCES sv(name), dst VARCHAR REFERENCES sv(name));
+
+statement ok
+INSERT INTO se VALUES ('a', 'b'), ('b', 'c');
+
+statement ok
+CREATE PROPERTY GRAPH g_s VERTEX TABLES (sv LABEL V)
+EDGE TABLES (se SOURCE KEY (src) REFERENCES sv(name) DESTINATION KEY (dst) REFERENCES sv(name) LABEL E);
+
+query II
+SELECT len, vs FROM GRAPH_TABLE (g_s MATCH p = ANY SHORTEST (a:V WHERE a.name = 'a')-[x:E]->*(b:V WHERE b.name = 'c')
+    COLUMNS (path_length(p) AS len, vertices(p) AS vs));
+----
+2	[1, 2, 0]
+
+# ---- The function itself: every entry a vertex, or the vertices at the even positions; NULL and empty lists
+query IIII
+SELECT duckpgq_path_vertex_keys([1, 2, 0, 3], ['', '', 'v', 'id'], ['', '', 'v', 'id'], false),
+       duckpgq_path_vertex_keys([1, 7, 2], ['', '', 'v', 'id'], ['', '', 'v', 'id'], true),
+       duckpgq_path_vertex_keys(NULL::BIGINT[], ['', '', 'v', 'id'], ['', '', 'v', 'id'], false),
+       duckpgq_path_vertex_keys([]::BIGINT[], ['', '', 'v', 'id'], ['', '', 'v', 'id'], false);
+----
+[10, 20, 30, 40]	[10, 7, 20]	NULL	[]
+
+statement error
+SELECT duckpgq_path_vertex_keys([99], ['', '', 'v', 'id'], ['', '', 'v', 'id'], false);
+----
+<REGEX>:.*path vertices have no visible row.*
