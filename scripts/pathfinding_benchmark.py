@@ -1636,7 +1636,7 @@ def drop_index_without_options(database, index_name, options, threads):
     if not options:
         return False
     out = run_duckdb(BENCH_DUCKDB, None,
-                     f"LOAD {sql_string(DUCKPGQ_EXTENSION)}; ATTACH {sql_string(database)} AS ldbc (READ_ONLY); "
+                     f"LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()} ATTACH {sql_string(database)} AS ldbc (READ_ONLY); "
                      f"SELECT 'definition', sql FROM duckdb_indexes() WHERE database_name = 'ldbc' "
                      f"AND index_name = {sql_string(index_name)};", quiet=True)[0]
     definition = next((line for line in out.splitlines() if line.startswith("definition")), None)
@@ -1645,7 +1645,7 @@ def drop_index_without_options(database, index_name, options, threads):
         return False
     print(f"Replacing index {index_name}: it was created without WITH ({options})")
     run_duckdb(BENCH_DUCKDB, None,
-               f"LOAD {sql_string(DUCKPGQ_EXTENSION)}; SET threads={threads}; ATTACH {sql_string(database)} AS ldbc; "
+               f"LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()} SET threads={threads}; ATTACH {sql_string(database)} AS ldbc; "
                f"DROP INDEX ldbc.main.{index_name}; CHECKPOINT ldbc;", quiet=True)
     return True
 
@@ -1887,7 +1887,7 @@ FROM lengths;
 
 def setup_sql(options):
     return f"""
-LOAD {sql_string(DUCKPGQ_EXTENSION)};
+LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()}
 SET threads={options.threads};
 SET experimental_path_finding_operator=true;
 ATTACH {sql_string(options.attached_db)} AS ldbc;
@@ -3686,6 +3686,8 @@ def update_run_statements(config, args, options, batch_rows, work_db):
         statements.append((tag, step, sql.strip()))
 
     add("setup", 0, f"LOAD {sql_string(DUCKPGQ_EXTENSION)};")
+    if foreign_key_setting_sql():
+        add("setup", 0, foreign_key_setting_sql().strip())
     add("setup", 0, f"SET threads={args.threads};")
     add("setup", 0, "SET experimental_path_finding_operator=true;")
     add("setup", 0, f"ATTACH {sql_string(work_db)} AS ldbc;")
@@ -3781,6 +3783,36 @@ def parse_kind_row(block):
 
 
 KNOWS_SCHEMAS = ("stored", "plain", "fk")
+# The CSR index requires a foreign key on each key column by default (duckpgq_csr_index_requires_foreign_key, 10 Dec).
+# The benchmark databases declare no keys, so the harness switches the requirement off in every DuckPGQ session
+# unless the working copy was given the keys (--knows-schema fk). The read-only numbers do not depend on it: the
+# index and the queries are the same with and without the keys (probes_9dec_foreign_key).
+FOREIGN_KEY_REQUIRED = False
+_FOREIGN_KEY_SETTING_KNOWN = None
+
+
+def foreign_key_setting_known():
+    """Whether the extension under test has the setting (builds before 10 Dec do not)"""
+    global _FOREIGN_KEY_SETTING_KNOWN
+    if _FOREIGN_KEY_SETTING_KNOWN is None:
+        result = subprocess.run([str(BENCH_DUCKDB), "-unsigned", "-csv", "-c",
+                                 f"LOAD {sql_string(DUCKPGQ_EXTENSION)}; SELECT count(*) FROM duckdb_settings() "
+                                 "WHERE name = 'duckpgq_csr_index_requires_foreign_key';"],
+                                cwd=REPO_ROOT, text=True, capture_output=True)
+        _FOREIGN_KEY_SETTING_KNOWN = result.returncode == 0 and result.stdout.strip().splitlines()[-1:] == ["1"]
+    return _FOREIGN_KEY_SETTING_KNOWN
+
+
+def foreign_key_setting_sql():
+    if not foreign_key_setting_known():
+        return ""
+    return f" SET GLOBAL duckpgq_csr_index_requires_foreign_key = {'true' if FOREIGN_KEY_REQUIRED else 'false'};"
+
+
+def foreign_key_driver_arguments():
+    if not foreign_key_setting_known():
+        return []
+    return ["--set", f"duckpgq_csr_index_requires_foreign_key={'true' if FOREIGN_KEY_REQUIRED else 'false'}"]
 
 
 def apply_knows_schema(work_db, variant):
@@ -3791,6 +3823,8 @@ def apply_knows_schema(work_db, variant):
     FOREIGN_KEY constraints with ALTER TABLE"), so the keys are declared at CREATE TABLE and the rows are loaded
     into the constrained table, in their stored order. The CSR index goes with the dropped table; the caller
     creates it again. Returns the seconds of the load into the new table."""
+    global FOREIGN_KEY_REQUIRED
+    FOREIGN_KEY_REQUIRED = variant == "fk"
     if variant == "stored":
         return None
     columns, _ = run_duckdb(BENCH_DUCKDB, work_db, "SELECT column_name || ' ' || data_type FROM duckdb_columns() "
@@ -3804,15 +3838,15 @@ def apply_knows_schema(work_db, variant):
         raise RuntimeError(f"person_knows_person has no columns in {work_db}: {columns}")
     primary_key = "ALTER TABLE person ADD PRIMARY KEY (id);" if variant == "fk" else ""
     run_duckdb(BENCH_DUCKDB, work_db, f"""
-LOAD {sql_string(DUCKPGQ_EXTENSION)};
+LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()}
 CREATE TABLE knows_schema_stage AS SELECT * FROM person_knows_person;
 DROP TABLE person_knows_person;
 {primary_key}
 CREATE TABLE person_knows_person({", ".join(definitions)});
 """, quiet=True)
-    _, load_s = run_duckdb(BENCH_DUCKDB, work_db, f"LOAD {sql_string(DUCKPGQ_EXTENSION)};\n"
+    _, load_s = run_duckdb(BENCH_DUCKDB, work_db, f"LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()}\n"
                            "INSERT INTO person_knows_person SELECT * FROM knows_schema_stage;", quiet=True)
-    run_duckdb(BENCH_DUCKDB, work_db, f"LOAD {sql_string(DUCKPGQ_EXTENSION)};\nDROP TABLE knows_schema_stage;\nCHECKPOINT;",
+    run_duckdb(BENCH_DUCKDB, work_db, f"LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()}\nDROP TABLE knows_schema_stage;\nCHECKPOINT;",
                quiet=True)
     return load_s
 
@@ -4022,6 +4056,7 @@ def run_update_concurrent(args):
            "--fold-ratio", str(args.fold_ratio)]
     for setting in args.settings:
         cmd += ["--set", setting]
+    cmd += foreign_key_driver_arguments()
     if args.recreate_index:
         cmd.append("--recreate-index")
     # Optional cap on the workers per query (the kernels no longer need one: they run as event chains)
@@ -4103,6 +4138,7 @@ def throughput(args):
                    "--output", str(events), "--pair-table", pair_table, "--index-name", CSR_INDEX_NAME,
                    "--threads", str(args.threads), "--readers", str(clients), "--mode", "throughput",
                    "--duration-s", str(args.duration_s), "--no-build" if route == "index" else "--no-index"]
+            cmd += foreign_key_driver_arguments()
             result = subprocess.run(cmd, cwd=REPO_ROOT, text=True, capture_output=True, timeout=args.timeout)
             if result.returncode != 0:
                 sys.stdout.write(result.stdout)
@@ -5618,7 +5654,7 @@ class DuckPGQSystem(GraphDBSystem):
             # The configuration's settings apply at CREATE INDEX too (partition geometry is frozen there)
             settings = "".join(f"SET {name}={value}; " for name, value in self.settings.items()) if self.index_suffix else ""
             drop_index_without_options(self.database, self.index_name, self.default_index_options(), self.threads)
-            run_duckdb(BENCH_DUCKDB, None, f"LOAD {sql_string(DUCKPGQ_EXTENSION)}; SET threads={self.threads}; {settings}"
+            run_duckdb(BENCH_DUCKDB, None, f"LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()} SET threads={self.threads}; {settings}"
                                           f"ATTACH {sql_string(self.database)} AS ldbc; "
                                           f"CREATE INDEX IF NOT EXISTS {self.index_name} ON ldbc.{self.index_table} "
                                           f"USING CSR (person1id, person2id){self.index_with_clause()};", quiet=True)
@@ -5689,7 +5725,7 @@ class DuckPGQSystem(GraphDBSystem):
             query = f"{select}0::BIGINT, 0::BIGINT, {sql_string(self.index_key)}{result} FROM pathfinding_index_pairs);"
         warm_up = query + "\n" if warm else ""
         settings = "".join(f"SET {name}={value};\n" for name, value in self.settings.items())
-        return f"""LOAD {sql_string(DUCKPGQ_EXTENSION)};
+        return f"""LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()}
 SET threads={self.threads};
 SET experimental_path_finding_operator=true;
 {settings}ATTACH {sql_string(self.database)} AS ldbc (READ_ONLY);
@@ -5767,7 +5803,7 @@ class DuckPGQNativeSystem(DuckPGQSystem):
     def script(self, rowid_pairs, key_pairs, warm):
         reach = "/*reach*/" in rowid_pairs
         query = self.recursive_query(rowid_pairs, reach) if self.native_route == "recursive" else self.scalar_query(rowid_pairs, reach)
-        return f"""LOAD {sql_string(DUCKPGQ_EXTENSION)};
+        return f"""LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()}
 SET threads={self.threads};
 ATTACH {sql_string(self.database)} AS ldbc (READ_ONLY);
 .timer on
@@ -6722,7 +6758,7 @@ def refresh_indexes(args):
     database = db_path(scale_factor)
     if not database.exists():
         raise SystemExit(f"Missing database {database}: run prepare first")
-    load = f"LOAD {sql_string(DUCKPGQ_EXTENSION)}; "
+    load = f"LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()} "
     listed = run_duckdb(BENCH_DUCKDB, None,
                         load + f"ATTACH {sql_string(database)} AS ldbc (READ_ONLY); "
                         "SELECT 'csr_index', schema_name, index_name FROM duckdb_indexes() WHERE database_name = 'ldbc' "
@@ -6776,10 +6812,10 @@ def fixed_costs(args):
     record("duckdb", "database_file", nbytes=os.path.getsize(database), edges=edges)
     # CSR index: creation time (fresh) and bytes in memory, repeated
     for repeat in range(1, args.repeats + 1):
-        run_duckdb(BENCH_DUCKDB, None, f"LOAD {sql_string(DUCKPGQ_EXTENSION)}; ATTACH {sql_string(database)} AS ldbc; "
+        run_duckdb(BENCH_DUCKDB, None, f"LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()} ATTACH {sql_string(database)} AS ldbc; "
                                       f"DROP INDEX IF EXISTS ldbc.{CSR_INDEX_NAME};", quiet=True)
         # Dot commands need the CLI's stdin, as the timed queries of the sweep do
-        script = f"""LOAD {sql_string(DUCKPGQ_EXTENSION)};
+        script = f"""LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()}
 SET threads={args.threads};
 ATTACH {sql_string(database)} AS ldbc;
 USE ldbc;

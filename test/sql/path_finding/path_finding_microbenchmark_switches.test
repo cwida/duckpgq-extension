@@ -6,6 +6,10 @@ require duckpgq
 
 load {TEST_DIR}/path_finding_microbenchmark_switches.db
 
+# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
 

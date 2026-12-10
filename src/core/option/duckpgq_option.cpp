@@ -95,11 +95,14 @@ const vector<DuckPGQSetting> &Settings() {
 	     "the last fold as a fold takes; duckpgq_csr_index_fold_ratio stays the upper bound on the log",
 	     LogicalType::BOOLEAN, Value(false)},
 	    {"duckpgq_csr_index_requires_foreign_key",
-	     "Probe: CREATE INDEX ... USING CSR fails unless each key column of the edge table has a FOREIGN KEY, and "
-	     "a path query uses a CSR index only when FOREIGN KEY constraints hold both ends of the edge table "
-	     "(source keys -> source vertex table, destination keys -> destination vertex table); without them the "
-	     "query builds its CSR, whose join with the vertex table drops an edge that has no vertex row",
-	     LogicalType::BOOLEAN, Value(false)},
+	     "CREATE INDEX ... USING CSR fails unless each key column of the edge table has a FOREIGN KEY, and a path "
+	     "query uses a CSR index only when FOREIGN KEY constraints hold both ends of the edge table (source keys "
+	     "-> source vertex table, destination keys -> destination vertex table); without them the query builds "
+	     "its CSR, whose join with the vertex table drops an edge that has no vertex row. With the keys DuckDB "
+	     "refuses an edge without its vertex row and the delete of a vertex row that edges reference, so every "
+	     "edge in the index has both of its vertices. false: the index is created and used without the keys, as "
+	     "up to 10 Dec (an edge whose vertex row is missing is then a hop on the index route only)",
+	     LogicalType::BOOLEAN, Value(true)},
 	    {"duckpgq_csr_index_merge_fold_verify",
 	     "Test switch: after a merge fold, also build the epoch from the table and fail unless both hold the same "
 	     "edges",

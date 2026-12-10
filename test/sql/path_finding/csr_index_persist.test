@@ -6,6 +6,10 @@ require duckpgq
 
 load {TEST_DIR}/csr_index_persist.db
 
+# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
 # The SQL/PGQ grammar is connection-local and must be activated explicitly.
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -51,6 +55,9 @@ CHECKPOINT;
 restart
 
 statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
@@ -93,6 +100,9 @@ statement ok
 DELETE FROM knows WHERE src = 9;
 
 restart
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -147,6 +157,9 @@ INSERT INTO likes VALUES (9, 13);
 restart
 
 statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
@@ -186,6 +199,9 @@ statement ok
 CHECKPOINT;
 
 restart
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];

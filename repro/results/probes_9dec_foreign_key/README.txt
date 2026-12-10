@@ -87,6 +87,24 @@ Measurements (three runs each; per run the median over its commits or queries, t
 4. 65,536 random pairs over the index at SF100: 1.900 s without, 1.911 s with (medians of three after a warm run),
    the same answer (31,274 reachable pairs, lengths summing to 118,174).
 
+After the probe (10 Dec)
+  CREATE INDEX (779b8de1). With the setting, CREATE INDEX ... USING CSR fails unless each key column of the edge
+  table has a FOREIGN KEY, with a message that names the column, says to declare the keys at CREATE TABLE and how to
+  create the index without them. The fallback of the route choice alone left an index that is built, kept in memory
+  and maintained on every commit and never used. CREATE INDEX names no vertex table, so that the keys reference the
+  vertex tables of the graph stays the route choice's check. A key present at creation stays: ALTER TABLE ... DROP
+  CONSTRAINT is not implemented and a column that carries a foreign key cannot be dropped.
+  Default on (author, 10 Dec: "flip the switch and report those numbers in the paper"). The 46 test files that
+  create a CSR index on tables without keys switch the requirement off at their top (they test the index's
+  mechanics); csr_index_requires_foreign_key.test has the keys. The harness says in every DuckPGQ session whether
+  the requirement holds: off for the benchmark databases, which declare no keys, on for --knows-schema fk; a build
+  that does not know the setting is left alone (the sweep's binary). Every DuckPGQ subcommand of the harness ran
+  once at SF10 after the change (microbench, update-run, update-concurrent, throughput, ldbc-queries, sweep-pairs,
+  fixed-costs, refresh-indexes): exit 0, no mismatches. Suite: 9086 assertions in 129 test cases.
+  For the paper: the read-only numbers of the sweep of 8 Dec (c98aa632, no keys) stand, since the index and the
+  queries are the same with and without the keys; the update numbers are those of the foreign_key subset of
+  run_all.sh, to be run on the sweep machine after the matrix.
+
 Reading
   The requirement closes the difference: with the setting, a query either runs on an edge table DuckDB keeps free
   of incomplete edges or takes the build route, whose join drops them. Queries cost the same. The price is on the

@@ -6,6 +6,10 @@ require duckpgq
 
 load {TEST_DIR}/csr_index_memory_limit.db
 
+# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
 # The SQL/PGQ grammar is connection-local and must be activated explicitly.
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -77,6 +81,9 @@ could not free up enough memory for the new limit
 # ---- The explicit fold: one epoch fits 64 MiB, the retained one plus a new one do not. The index comes from the
 # checkpoint here (the insert's commit loads it)
 restart
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -151,6 +158,9 @@ CHECKPOINT;
 
 # ---- The load after a restart: the stored epoch does not fit 32 MiB
 restart
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];

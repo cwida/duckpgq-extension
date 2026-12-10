@@ -1,5 +1,5 @@
 # name: test/sql/path_finding/csr_index_requires_foreign_key.test
-# description: duckpgq_csr_index_requires_foreign_key (a probe, default false): a path query takes a CSR index only when foreign keys hold both ends of the edge table. An edge whose vertex row is missing (inserted without it, or left behind by a deleted vertex) is a hop on the index route and is dropped by the join of the build route; with the setting and no foreign key the query takes the build route and answers like a database without the index; with the foreign keys DuckDB rejects both changes and the index is used, across a fold, a checkpoint and a restart.
+# description: duckpgq_csr_index_requires_foreign_key (default true): a path query takes a CSR index only when foreign keys hold both ends of the edge table. An edge whose vertex row is missing (inserted without it, or left behind by a deleted vertex) is a hop on the index route and is dropped by the join of the build route; with the setting and no foreign key the query takes the build route and answers like a database without the index; with the foreign keys DuckDB rejects both changes and the index is used, across a fold, a checkpoint and a restart.
 # group: [path_finding]
 
 require duckpgq
@@ -15,10 +15,14 @@ SET experimental_path_finding_operator = true;
 statement ok
 SET duckpgq_csr_index_fold_ratio = 1000;
 
+# On by default; the first part shows what the requirement prevents and runs without it
 query I
 SELECT current_setting('duckpgq_csr_index_requires_foreign_key');
 ----
-false
+true
+
+statement ok
+SET duckpgq_csr_index_requires_foreign_key = false;
 
 # ---- No foreign key. pe_i has a CSR index, pe_b is the same table without one
 statement ok
