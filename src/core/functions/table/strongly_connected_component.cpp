@@ -26,10 +26,11 @@ StronglyConnectedComponentFunction::StronglyConnectedComponentBindReplace(Client
 		                            edge_pg_entry->destination_reference.GetIdentifierName());
 	}
 
-	auto select_node = CreateSelectNode(edge_pg_entry, "strongly_connected_component", "componentId");
+	auto csr_id = duckpgq_state->NextCSRId();
+	auto select_node = CreateSelectNode(edge_pg_entry, "strongly_connected_component", "componentId", csr_id);
 
-	return CreateTableFunctionSubquery(std::move(select_node),
-	                                   CreateDirectedCSRCTE(edge_pg_entry, "src", "edge", "dst"), "csr_cte", "scc");
+	return CreateTableFunctionSubquery(
+	    std::move(select_node), CreateDirectedCSRCTE(edge_pg_entry, "src", "edge", "dst", csr_id), "csr_cte", "scc");
 }
 
 //------------------------------------------------------------------------------
