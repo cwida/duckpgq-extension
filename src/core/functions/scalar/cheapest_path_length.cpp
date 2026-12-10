@@ -66,15 +66,45 @@ int16_t TemplatedBatchBellmanFord(CSR *csr, DataChunk &args, int64_t input_size,
 	vector<vector<T>> dists;
 	int16_t curr_batch_size =
 	    InitialiseBellmanFord<T, lane_limit>(args, input_size, vdata_src, src_data, vdata_target, result_size, dists);
-	bool changed = true;
-	while (changed) {
-		changed = false;
-		//! For every v in the input
-		for (int64_t v = 0; v < input_size; v++) {
+	//! Worklist of the vertices whose distance improved in some lane since their edges were last relaxed. A pass
+	//! relaxes only the edges of the vertices in `frontier` and collects the vertices it improves in `next`, so a pass
+	//! costs the edges of the changed vertices instead of all edges, and the number of passes no longer depends on the
+	//! order in which the vertex rows are stored. `queued` marks a vertex that is waiting in `frontier` or `next`: a
+	//! vertex that improves while it still waits in `frontier` is relaxed with its new distance there and is not added
+	//! again.
+	//! `queued` keeps a vertex from appearing twice in `frontier` or in `next`, so each holds at most input_size.
+	memory.Reserve<int64_t>(2 * input_size);
+	memory.Reserve(NumericCast<idx_t>(input_size) / 8 + 1);
+	vector<int64_t> frontier;
+	vector<int64_t> next;
+	frontier.reserve(NumericCast<idx_t>(input_size));
+	next.reserve(NumericCast<idx_t>(input_size));
+	vector<bool> queued(input_size, false);
+	for (idx_t i = result_size; i < (idx_t)(result_size + curr_batch_size); i++) {
+		auto src_index = vdata_src.sel->get_index(i);
+		auto target_index = vdata_target.sel->get_index(i);
+		if (!vdata_src.validity.RowIsValid(src_index) || !vdata_target.validity.RowIsValid(target_index)) {
+			continue;
+		}
+		auto src = src_data[src_index];
+		if (!queued[src]) {
+			queued[src] = true;
+			next.push_back(src);
+		}
+	}
+	while (!next.empty()) {
+		std::swap(frontier, next);
+		next.clear();
+		for (auto v : frontier) {
+			queued[v] = false;
 			//! Loop through all the n neighbours of v
 			for (auto index = (int64_t)csr->v[v]; index < (int64_t)csr->v[v + 1]; index++) {
+				auto n = (int64_t)csr->e[index];
 				//! Get weight of (v,n)
-				changed = UpdateLanes<T>(dists, v, csr->e[index], weight_array[index]) | changed;
+				if (UpdateLanes<T>(dists, v, n, weight_array[index]) && !queued[n]) {
+					queued[n] = true;
+					next.push_back(n);
+				}
 			}
 		}
 	}
