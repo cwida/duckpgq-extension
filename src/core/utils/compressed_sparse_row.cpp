@@ -271,15 +271,18 @@ unique_ptr<SubqueryExpression> GetCountEdgeTable(const shared_ptr<PropertyGraphT
 unique_ptr<CommonTableExpressionInfo> CreateDirectedCSRCTE(const shared_ptr<PropertyGraphTable> &edge_table,
                                                            const string &prev_binding, const string &edge_binding,
                                                            const string &next_binding, int32_t csr_id,
-                                                           const string &edge_query) {
+                                                           const string &edge_query, const string &weight_sql) {
 	std::ostringstream query;
 	query << "SELECT create_csr_edge(" << csr_id << ", ("
 	      << CSRCountTableSQL(*edge_table->source_pg_table, prev_binding, edge_table->source_pk[0]) << "), CAST(("
 	      << CSRDirectedCSRVertexSQL(*edge_table, prev_binding, csr_id, edge_query) << ") AS BIGINT), ("
 	      << CSRCountEdgeTableSQL(*edge_table, edge_query) << "), " << DuckPGQSQL::Column(string("rowid"), prev_binding)
 	      << ", " << DuckPGQSQL::Column(string("rowid"), next_binding) << ", "
-	      << DuckPGQSQL::Column(string("rowid"), edge_binding) << ") AS temp FROM "
-	      << CSREdgeTableRefSQL(*edge_table, edge_query, edge_binding) << " INNER JOIN "
+	      << DuckPGQSQL::Column(string("rowid"), edge_binding);
+	if (!weight_sql.empty()) {
+		query << ", " << weight_sql;
+	}
+	query << ") AS temp FROM " << CSREdgeTableRefSQL(*edge_table, edge_query, edge_binding) << " INNER JOIN "
 	      << DuckPGQSQL::TableRef(*edge_table->source_pg_table, prev_binding) << " ON "
 	      << DuckPGQSQL::Column(edge_table->source_fk[0], edge_binding) << " = "
 	      << DuckPGQSQL::Column(edge_table->source_pk[0], prev_binding) << " INNER JOIN "

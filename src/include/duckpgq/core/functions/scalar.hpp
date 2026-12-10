@@ -8,6 +8,7 @@ struct CoreScalarFunctions {
 		RegisterCheapestPathLengthScalarFunction(loader);
 		RegisterCSRCreationScalarFunctions(loader);
 		RegisterCSRDeletionScalarFunction(loader);
+		RegisterDijkstraScalarFunction(loader);
 		RegisterGetCSRWTypeScalarFunction(loader);
 		RegisterIterativeLengthScalarFunction(loader);
 		RegisterIterativeLength2ScalarFunction(loader);
@@ -23,6 +24,7 @@ private:
 	static void RegisterCheapestPathLengthScalarFunction(ExtensionLoader &loader);
 	static void RegisterCSRCreationScalarFunctions(ExtensionLoader &loader);
 	static void RegisterCSRDeletionScalarFunction(ExtensionLoader &loader);
+	static void RegisterDijkstraScalarFunction(ExtensionLoader &loader);
 	static void RegisterGetCSRWTypeScalarFunction(ExtensionLoader &loader);
 	static void RegisterIterativeLengthScalarFunction(ExtensionLoader &loader);
 	static void RegisterIterativeLength2ScalarFunction(ExtensionLoader &loader);

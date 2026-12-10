@@ -404,4 +404,13 @@ CSR *DuckPGQState::GetCSR(int32_t id) {
 	return csr_entry->second.get();
 }
 
+optional_ptr<CSR> DuckPGQState::TryGetCSR(int32_t id) {
+	lock_guard<mutex> guard(csr_lock);
+	auto csr_entry = csr_list.find(id);
+	if (csr_entry == csr_list.end()) {
+		return nullptr;
+	}
+	return csr_entry->second.get();
+}
+
 } // namespace duckdb

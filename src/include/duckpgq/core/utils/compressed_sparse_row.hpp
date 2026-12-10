@@ -74,10 +74,12 @@ string CSRFilteredEdgesSQL(const PropertyGraphTable &edge_table, const string &e
 unique_ptr<CommonTableExpressionInfo> CreateUndirectedCSRCTE(const shared_ptr<PropertyGraphTable> &edge_table,
                                                              const unique_ptr<SelectNode> &select_node,
                                                              int32_t csr_id = 0, const string &edge_query = "");
+// A non-empty weight_sql (an expression over edge_binding of type BIGINT or DOUBLE) gives every edge that weight.
 unique_ptr<CommonTableExpressionInfo> CreateDirectedCSRCTE(const shared_ptr<PropertyGraphTable> &edge_table,
                                                            const string &prev_binding, const string &edge_binding,
                                                            const string &next_binding, int32_t csr_id = 0,
-                                                           const string &edge_query = "");
+                                                           const string &edge_query = "",
+                                                           const string &weight_sql = "");
 
 // Path-finding over an edge table between two different vertex tables numbers the vertices of both tables in one
 // range: a source vertex keeps its rowid, a destination vertex gets count(source table) + its rowid.

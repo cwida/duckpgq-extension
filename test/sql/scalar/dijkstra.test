@@ -1,0 +1,331 @@
+# name: test/sql/scalar/dijkstra.test
+# description: dijkstra table function: cheapest path lengths from one source vertex over weighted edges
+# group: [scalar]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE Student(id BIGINT, name VARCHAR);
+
+statement ok
+INSERT INTO Student VALUES (0, 'Daniel'), (1, 'Tavneet'), (2, 'Gabor'), (3, 'Peter'), (4, 'David');
+
+statement ok
+CREATE TABLE know(src BIGINT, dst BIGINT, w INTEGER, wd DOUBLE, label VARCHAR);
+
+statement ok
+INSERT INTO know VALUES (0, 1, 5, 0.5, 'a'), (0, 2, 2, 0.25, 'a'), (0, 3, 9, 0.125, 'a'), (3, 0, 1, 1.0, 'a'),
+    (1, 2, 1, 1.0, 'a'), (1, 3, 1, 1.0, 'a'), (2, 3, 3, 1.0, 'a'), (4, 3, 4, 1.0, 'a');
+
+statement ok
+CREATE PROPERTY GRAPH pg
+VERTEX TABLES (Student)
+EDGE TABLES (know SOURCE KEY (src) REFERENCES Student (id)
+                  DESTINATION KEY (dst) REFERENCES Student (id));
+
+# Integer weights give BIGINT distances. 0->3 costs 9 directly but 5 through 2; nothing reaches 4.
+query II
+SELECT id, distance FROM dijkstra('pg', 'student', 'know', 'w', 0) ORDER BY id;
+----
+0	0
+1	5
+2	2
+3	5
+4	NULL
+
+query T
+SELECT typeof(distance) FROM dijkstra('pg', 'student', 'know', 'w', 0) LIMIT 1;
+----
+BIGINT
+
+# Another source; the edges are directed, so 3 reaches 0 only through the edge 3->0.
+query II
+SELECT id, distance FROM dijkstra('pg', 'student', 'know', 'w', 3) ORDER BY id;
+----
+0	1
+1	6
+2	3
+3	0
+4	NULL
+
+# A source without outgoing paths to the others reaches only itself, and 4 reaches everything through 3.
+query II
+SELECT id, distance FROM dijkstra('pg', 'student', 'know', 'w', 4) ORDER BY id;
+----
+0	5
+1	10
+2	7
+3	4
+4	0
+
+# Floating-point weights give DOUBLE distances; here the direct edge 0->3 is the cheapest.
+query II
+SELECT id, distance FROM dijkstra('pg', 'student', 'know', 'wd', 0) ORDER BY id;
+----
+0	0.0
+1	0.5
+2	0.25
+3	0.125
+4	NULL
+
+query T
+SELECT typeof(distance) FROM dijkstra('pg', 'student', 'know', 'wd', 0) LIMIT 1;
+----
+DOUBLE
+
+# Bare identifiers are accepted like in the other graph algorithm table functions.
+query II
+SELECT id, distance FROM dijkstra(pg, student, know, w, 1) ORDER BY id;
+----
+0	2
+1	0
+2	1
+3	1
+4	NULL
+
+# The result can be joined and filtered like any table.
+query TI
+SELECT s.name, d.distance FROM dijkstra('pg', 'student', 'know', 'w', 0) d JOIN Student s USING (id)
+WHERE d.distance > 2 ORDER BY s.name;
+----
+Peter	5
+Tavneet	5
+
+# Errors: a weight that is not a property, a weight that is not a number, an unknown or NULL source,
+# an edge label in place of the vertex label, an unknown graph.
+statement error
+SELECT * FROM dijkstra('pg', 'student', 'know', 'nope', 0);
+----
+nope is not a property of edge table know
+
+statement error
+SELECT * FROM dijkstra('pg', 'student', 'know', 'label', 0);
+----
+the weight property label has type VARCHAR; it must be a number
+
+statement error
+SELECT * FROM dijkstra('pg', 'student', 'know', 'w', 42);
+----
+the source vertex does not exist
+
+statement error
+SELECT * FROM dijkstra('pg', 'student', 'know', 'w', NULL);
+----
+the source vertex must not be NULL
+
+statement error
+SELECT * FROM dijkstra('pg', 'know', 'know', 'w', 0);
+----
+Exact label 'know' found, but it is not a vertex table
+
+statement error
+SELECT * FROM dijkstra('nopg', 'student', 'know', 'w', 0);
+----
+Property graph nopg not found
+
+# Negative weights are rejected instead of giving a wrong answer.
+statement ok
+UPDATE know SET w = -1 WHERE src = 4;
+
+statement error
+SELECT * FROM dijkstra('pg', 'student', 'know', 'w', 0);
+----
+dijkstra requires non-negative edge weights, found the weight -1
+
+statement ok
+UPDATE know SET wd = -0.5 WHERE src = 4;
+
+statement error
+SELECT * FROM dijkstra('pg', 'student', 'know', 'wd', 0);
+----
+dijkstra requires non-negative edge weights, found the weight -0.5
+
+statement ok
+UPDATE know SET wd = 'NaN'::DOUBLE WHERE src = 4;
+
+statement error
+SELECT * FROM dijkstra('pg', 'student', 'know', 'wd', 0);
+----
+dijkstra requires non-negative edge weights
+
+# An edge with a NULL weight is left out of the graph: without 2->3, 0 reaches 3 through 1 for 6.
+statement ok
+UPDATE know SET w = NULL WHERE src = 2 AND dst = 3;
+
+statement ok
+UPDATE know SET w = 4 WHERE src = 4;
+
+query II
+SELECT id, distance FROM dijkstra('pg', 'student', 'know', 'w', 0) ORDER BY id;
+----
+0	0
+1	5
+2	2
+3	6
+4	NULL
+
+# When no edge has a weight, the source reaches only itself.
+statement ok
+UPDATE know SET w = NULL;
+
+query II
+SELECT id, distance FROM dijkstra('pg', 'student', 'know', 'w', 2) ORDER BY id;
+----
+0	NULL
+1	NULL
+2	0
+3	NULL
+4	NULL
+
+# Vertex keys that are not rowids, a property alias as the weight, zero weights, parallel edges and a self loop.
+statement ok
+CREATE TABLE city(name VARCHAR PRIMARY KEY);
+
+statement ok
+INSERT INTO city VALUES ('Delft'), ('Amsterdam'), ('Utrecht'), ('Rotterdam'), ('Leiden');
+
+statement ok
+CREATE TABLE road(a VARCHAR, b VARCHAR, km DECIMAL(6, 1));
+
+statement ok
+INSERT INTO road VALUES ('Delft', 'Rotterdam', 15.5), ('Delft', 'Leiden', 30.0), ('Leiden', 'Amsterdam', 40.0),
+    ('Rotterdam', 'Utrecht', 60.0), ('Rotterdam', 'Utrecht', 55.0), ('Utrecht', 'Amsterdam', 0.0),
+    ('Delft', 'Delft', 1.0);
+
+statement ok
+CREATE PROPERTY GRAPH roads
+VERTEX TABLES (city)
+EDGE TABLES (road SOURCE KEY (a) REFERENCES city (name)
+                  DESTINATION KEY (b) REFERENCES city (name)
+                  PROPERTIES (a, b, km AS length));
+
+query TR
+SELECT name, distance FROM dijkstra('roads', 'city', 'road', 'length', 'Delft') ORDER BY name;
+----
+Amsterdam	70.0
+Delft	0.0
+Leiden	30.0
+Rotterdam	15.5
+Utrecht	70.5
+
+query TR
+SELECT name, distance FROM dijkstra('roads', 'city', 'road', 'length', 'Rotterdam') ORDER BY name;
+----
+Amsterdam	55.0
+Delft	NULL
+Leiden	NULL
+Rotterdam	0.0
+Utrecht	55.0
+
+# The column name is not a property name once the property has an alias.
+statement error
+SELECT * FROM dijkstra('roads', 'city', 'road', 'km', 'Delft');
+----
+km is not a property of edge table road
+
+# An edge table between two different vertex tables is rejected.
+statement ok
+CREATE TABLE person(id BIGINT);
+
+statement ok
+CREATE TABLE lives(pid BIGINT, cname VARCHAR, years INTEGER);
+
+statement ok
+CREATE PROPERTY GRAPH mixed
+VERTEX TABLES (person, city)
+EDGE TABLES (lives SOURCE KEY (pid) REFERENCES person (id)
+                   DESTINATION KEY (cname) REFERENCES city (name));
+
+statement error
+SELECT * FROM dijkstra('mixed', 'person', 'lives', 'years', 1);
+----
+edge table lives connects two different vertex tables
+
+# A chain of 200000 vertices with edges i->i+1 of weight 2 and i->i+2 of weight 3: the cheapest way to k takes
+# k // 2 long steps and k % 2 short ones.
+statement ok
+CREATE TABLE chain_v AS SELECT range AS id FROM range(200000);
+
+statement ok
+CREATE TABLE chain_e AS SELECT range AS s, range + 1 AS d, 2 AS w FROM range(199999)
+    UNION ALL SELECT range, range + 2, 3 FROM range(199998);
+
+statement ok
+CREATE PROPERTY GRAPH chain
+VERTEX TABLES (chain_v)
+EDGE TABLES (chain_e SOURCE KEY (s) REFERENCES chain_v (id)
+                     DESTINATION KEY (d) REFERENCES chain_v (id));
+
+query III
+SELECT count(*), count(distance), count(*) FILTER (WHERE distance <> 3 * (id // 2) + 2 * (id % 2))
+FROM dijkstra('chain', 'chain_v', 'chain_e', 'w', 0);
+----
+200000	200000	0
+
+query II
+SELECT count(distance), max(distance) FROM dijkstra('chain', 'chain_v', 'chain_e', 'w', 100000);
+----
+100000	149999
+
+# The CSR and the search state are counted against memory_limit and released at the end of the query.
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+SET memory_limit = '8MB';
+
+statement error
+SELECT count(distance) FROM dijkstra('chain', 'chain_v', 'chain_e', 'w', 0);
+----
+Out of Memory Error
+
+statement ok
+RESET memory_limit;
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+query I
+SELECT count(distance) FROM dijkstra('chain', 'chain_v', 'chain_e', 'w', 0);
+----
+200000
+
+# A random graph of 2000 vertices and 10000 edges, compared vertex by vertex with cheapest_path_length, which runs
+# Bellman-Ford on its own CSR.
+statement ok
+CREATE TABLE rv AS SELECT range AS id FROM range(2000);
+
+statement ok
+CREATE TABLE re AS SELECT hash(2 * range) % 2000 AS s, hash(2 * range + 1) % 2000 AS d,
+    (hash(7 * range) % 100)::BIGINT AS w FROM range(10000);
+
+statement ok
+CREATE PROPERTY GRAPH rg
+VERTEX TABLES (rv)
+EDGE TABLES (re SOURCE KEY (s) REFERENCES rv (id)
+                DESTINATION KEY (d) REFERENCES rv (id));
+
+statement ok
+SELECT CREATE_CSR_EDGE(1, (SELECT count(a.id) FROM rv a),
+    CAST ((SELECT sum(CREATE_CSR_VERTEX(1, (SELECT count(a.id) FROM rv a), sub.dense_id, sub.cnt))
+           FROM (SELECT a.rowid AS dense_id, count(k.s) AS cnt FROM rv a
+                 LEFT JOIN re k ON k.s = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM re k JOIN rv a ON a.id = k.s JOIN rv c ON c.id = k.d),
+    a.rowid, c.rowid, k.rowid, k.w) AS temp
+    FROM re k JOIN rv a ON a.id = k.s JOIN rv c ON c.id = k.d;
+
+statement ok
+CREATE TABLE bellman_ford AS SELECT v.id, cheapest_path_length(1, 2000, 17, v.rowid) AS distance FROM rv v;
+
+query III
+SELECT count(*), count(d.distance), count(*) FILTER (WHERE d.distance IS DISTINCT FROM b.distance)
+FROM dijkstra('rg', 'rv', 're', 'w', 17) d JOIN bellman_ford b USING (id);
+----
+2000	1984	0
