@@ -13,12 +13,36 @@
 #include "duckdb/parser/tableref/subqueryref.hpp"
 #include "duckdb/catalog/catalog.hpp"
 #include "duckdb/catalog/catalog_entry/table_catalog_entry.hpp"
+#include "duckdb/catalog/entry_lookup_info.hpp"
 
 namespace duckdb {
 
+static QualifiedName PropertyGraphTableName(const PropertyGraphTable &table) {
+	return QualifiedName(table.catalog_name, table.schema_name, table.table_name);
+}
+
 optional_ptr<TableCatalogEntry> GetPropertyGraphTableEntry(ClientContext &context, const PropertyGraphTable &table) {
-	return Catalog::GetEntry<TableCatalogEntry>(
-	    context, QualifiedName(table.catalog_name, table.schema_name, table.table_name), OnEntryNotFound::RETURN_NULL);
+	return Catalog::GetEntry<TableCatalogEntry>(context, PropertyGraphTableName(table), OnEntryNotFound::RETURN_NULL);
+}
+
+optional_ptr<TableCatalogEntry> TryGetTableEntry(ClientContext &context, const QualifiedName &name) {
+	optional_ptr<CatalogEntry> entry;
+	try {
+		entry =
+		    Catalog::GetEntry(context, EntryLookupInfo(CatalogType::TABLE_ENTRY, name), OnEntryNotFound::RETURN_NULL);
+	} catch (CatalogException &) {
+		return nullptr;
+	} catch (BinderException &) {
+		return nullptr;
+	}
+	if (!entry || entry->type != CatalogType::TABLE_ENTRY) {
+		return nullptr;
+	}
+	return &entry->Cast<TableCatalogEntry>();
+}
+
+optional_ptr<TableCatalogEntry> TryGetPropertyGraphTableEntry(ClientContext &context, const PropertyGraphTable &table) {
+	return TryGetTableEntry(context, PropertyGraphTableName(table));
 }
 
 // Function to get DuckPGQState from ClientContext
@@ -72,8 +96,8 @@ unique_ptr<SelectNode> CreateSelectNode(const shared_ptr<PropertyGraphTable> &ed
 	      << DuckPGQSQL::Column(string("temp"), string("__x")) << ", " << DuckPGQSQL::Identifier(function_name)
 	      << "(0, " << DuckPGQSQL::Column(string("rowid"), edge_pg_entry->source_reference) << ")) AS "
 	      << DuckPGQSQL::Identifier(function_alias) << " FROM "
-	      << DuckPGQSQL::TableRef(*edge_pg_entry->source_pg_table, edge_pg_entry->source_reference)
-	      << " CROSS JOIN (SELECT multiply(0, count(csr_cte.temp)) AS temp FROM csr_cte) AS __x";
+	      << DuckPGQSQL::TableRef(*edge_pg_entry->source_pg_table, edge_pg_entry->source_reference) << " CROSS JOIN "
+	      << DuckPGQSQL::CSRCountTableRef("csr_cte", "__x");
 
 	auto select_statement = DuckPGQSQL::ParseSelect(query.str());
 	return unique_ptr_cast<QueryNode, SelectNode>(std::move(select_statement->node));
@@ -103,11 +127,16 @@ unique_ptr<BaseTableRef> CreateBaseTableRef(const string &table_name, const stri
 
 unique_ptr<ColumnRefExpression> CreateColumnRefExpression(const string &column_name, const string &table_name,
                                                           const string &alias) {
+	return CreateColumnRefExpression(Identifier(column_name), table_name, alias);
+}
+
+unique_ptr<ColumnRefExpression> CreateColumnRefExpression(const Identifier &column_name, const string &table_name,
+                                                          const string &alias) {
 	unique_ptr<ColumnRefExpression> column_ref;
 	if (table_name.empty()) {
-		column_ref = make_uniq<ColumnRefExpression>(Identifier(column_name));
+		column_ref = make_uniq<ColumnRefExpression>(column_name);
 	} else {
-		column_ref = make_uniq<ColumnRefExpression>(Identifier(column_name), Identifier(table_name));
+		column_ref = make_uniq<ColumnRefExpression>(column_name, Identifier(table_name));
 	}
 	if (!alias.empty()) {
 		column_ref->SetAlias(Identifier(alias));

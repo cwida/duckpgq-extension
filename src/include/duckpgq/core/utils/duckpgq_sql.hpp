@@ -32,6 +32,13 @@ struct DuckPGQSQL {
 	static string Column(const string &column_name, const duckdb::Identifier &table_name);
 	static string Column(const duckdb::Identifier &column_name, const duckdb::Identifier &table_name);
 
+	//! SELECT count(<alias>.<key>) FROM <table> AS <alias>: the number of rows of an element table
+	static string CountTable(const PropertyGraphTable &table, const string &alias, const duckdb::Identifier &key);
+	//! The always-zero count over the CSR CTE [cte_name], which makes a query that reads it depend on the CTE
+	static string CSRCountQuery(const string &cte_name);
+	//! CSRCountQuery as a FROM item named [alias]
+	static string CSRCountTableRef(const string &cte_name, const string &alias);
+
 	static unique_ptr<SelectStatement> ParseSelect(const string &query, const string &context = "DuckPGQ query");
 	static unique_ptr<CommonTableExpressionInfo> ParseCTE(const string &query, const string &context = "DuckPGQ query");
 	static unique_ptr<SubqueryExpression> ParseScalarSubquery(const string &query,

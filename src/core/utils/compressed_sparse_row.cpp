@@ -103,14 +103,6 @@ unique_ptr<FunctionData> CSRFunctionData::CSRBind(BindScalarFunctionInput &input
 	return make_uniq<CSRFunctionData>(context, id.GetValue<int32_t>(), LogicalType::BOOLEAN);
 }
 
-static string CSRCountTableSQL(const PropertyGraphTable &table, const string &table_alias,
-                               const Identifier &primary_key) {
-	std::ostringstream query;
-	query << "SELECT count(" << DuckPGQSQL::Column(primary_key, table_alias) << ") FROM "
-	      << DuckPGQSQL::TableRef(table, table_alias);
-	return query.str();
-}
-
 string CSRFilteredEdgesSQL(const PropertyGraphTable &edge_table, const string &edge_binding, const string &filter) {
 	if (filter.empty()) {
 		return string();
@@ -160,7 +152,7 @@ static string CSRDirectedCSRVertexSQL(const PropertyGraphTable &edge_table, cons
                                       int32_t csr_id = 0, const string &edge_query = "") {
 	std::ostringstream query;
 	query << "SELECT sum(create_csr_vertex(" << csr_id << ", ("
-	      << CSRCountTableSQL(*edge_table.source_pg_table, prev_binding, edge_table.source_pk[0])
+	      << DuckPGQSQL::CountTable(*edge_table.source_pg_table, prev_binding, edge_table.source_pk[0])
 	      << "), sub.dense_id, sub.cnt)) FROM (SELECT " << DuckPGQSQL::Column(string("rowid"), prev_binding)
 	      << " AS dense_id, count(" << DuckPGQSQL::Column(edge_table.source_fk[0], edge_table.table_name)
 	      << ") AS cnt FROM " << DuckPGQSQL::TableRef(*edge_table.source_pg_table, prev_binding) << " LEFT JOIN "
@@ -195,7 +187,7 @@ static string CSRUndirectedCSRVertexSQL(const PropertyGraphTable &edge_table, co
                                         const string &edge_query = "") {
 	std::ostringstream query;
 	query << "SELECT multiply(2, sum(create_csr_vertex(" << csr_id << ", ("
-	      << CSRCountTableSQL(*edge_table.source_pg_table, binding, edge_table.source_pk[0])
+	      << DuckPGQSQL::CountTable(*edge_table.source_pg_table, binding, edge_table.source_pk[0])
 	      << "), sub.dense_id, sub.cnt))) FROM (SELECT dense_id, count(outgoing_edges) AS cnt FROM ("
 	      << CSRUniqueEdgesSQL(edge_table, false, edge_query) << " UNION BY NAME "
 	      << CSRUniqueEdgesSQL(edge_table, true, edge_query) << ") unique_edges GROUP BY dense_id) sub";
@@ -205,7 +197,7 @@ static string CSRUndirectedCSRVertexSQL(const PropertyGraphTable &edge_table, co
 // Function to create a subquery expression for counting table entries
 unique_ptr<SubqueryExpression> GetCountTable(const shared_ptr<PropertyGraphTable> &table, const string &table_alias,
                                              const Identifier &primary_key) {
-	return DuckPGQSQL::ParseScalarSubquery(CSRCountTableSQL(*table, table_alias, primary_key));
+	return DuckPGQSQL::ParseScalarSubquery(DuckPGQSQL::CountTable(*table, table_alias, primary_key));
 }
 
 unique_ptr<SubqueryExpression> CreateDirectedCSRVertexSubquery(const shared_ptr<PropertyGraphTable> &edge_table,
@@ -247,8 +239,8 @@ unique_ptr<CommonTableExpressionInfo> CreateUndirectedCSRCTE(const shared_ptr<Pr
 
 	std::ostringstream query;
 	query << "SELECT create_csr_edge(" << csr_id << ", ("
-	      << CSRCountTableSQL(*edge_table->source_pg_table, edge_table->source_reference.GetIdentifierName(),
-	                          edge_table->source_pk[0])
+	      << DuckPGQSQL::CountTable(*edge_table->source_pg_table, edge_table->source_reference.GetIdentifierName(),
+	                                edge_table->source_pk[0])
 	      << "), CAST(("
 	      << CSRUndirectedCSRVertexSQL(*edge_table, edge_table->source_reference.GetIdentifierName(), csr_id,
 	                                   edge_query)
@@ -274,7 +266,7 @@ unique_ptr<CommonTableExpressionInfo> CreateDirectedCSRCTE(const shared_ptr<Prop
                                                            const string &edge_query, const string &weight_sql) {
 	std::ostringstream query;
 	query << "SELECT create_csr_edge(" << csr_id << ", ("
-	      << CSRCountTableSQL(*edge_table->source_pg_table, prev_binding, edge_table->source_pk[0]) << "), CAST(("
+	      << DuckPGQSQL::CountTable(*edge_table->source_pg_table, prev_binding, edge_table->source_pk[0]) << "), CAST(("
 	      << CSRDirectedCSRVertexSQL(*edge_table, prev_binding, csr_id, edge_query) << ") AS BIGINT), ("
 	      << CSRCountEdgeTableSQL(*edge_table, edge_query) << "), " << DuckPGQSQL::Column(string("rowid"), prev_binding)
 	      << ", " << DuckPGQSQL::Column(string("rowid"), next_binding) << ", "
@@ -293,12 +285,13 @@ unique_ptr<CommonTableExpressionInfo> CreateDirectedCSRCTE(const shared_ptr<Prop
 }
 
 string PathFindingSourceCountSQL(const PropertyGraphTable &edge_table) {
-	return CSRCountTableSQL(*edge_table.source_pg_table, "__pgq_source", edge_table.source_pk[0]);
+	return DuckPGQSQL::CountTable(*edge_table.source_pg_table, "__pgq_source", edge_table.source_pk[0]);
 }
 
 string PathFindingVertexCountSQL(const PropertyGraphTable &edge_table) {
 	return "SELECT add((" + PathFindingSourceCountSQL(edge_table) + "), (" +
-	       CSRCountTableSQL(*edge_table.destination_pg_table, "__pgq_destination", edge_table.destination_pk[0]) + "))";
+	       DuckPGQSQL::CountTable(*edge_table.destination_pg_table, "__pgq_destination", edge_table.destination_pk[0]) +
+	       "))";
 }
 
 // The rowid of a destination vertex, moved behind the source vertices.
@@ -373,11 +366,6 @@ CreateUndirectedHeterogeneousCSRCTE(const shared_ptr<PropertyGraphTable> &edge_t
 	      << "SELECT src, dst, edges FROM " << edges_cte << " UNION ALL SELECT dst, src, edges FROM " << edges_cte
 	      << ") GROUP BY src, dst)";
 	return DuckPGQSQL::ParseCTE(query.str());
-}
-
-// Function to create a subquery for counting with CTE
-unique_ptr<SubqueryRef> CreateCountCTESubquery() {
-	return DuckPGQSQL::ParseSubqueryRef("SELECT multiply(0, count(csr_cte.temp)) AS temp FROM csr_cte", "__x");
 }
 
 } // namespace duckdb

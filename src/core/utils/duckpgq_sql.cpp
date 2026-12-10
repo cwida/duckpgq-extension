@@ -99,6 +99,18 @@ string DuckPGQSQL::Column(const duckdb::Identifier &column_name, const duckdb::I
 	return Column(column_name.GetIdentifierName(), table_name.GetIdentifierName());
 }
 
+string DuckPGQSQL::CountTable(const PropertyGraphTable &table, const string &alias, const duckdb::Identifier &key) {
+	return "SELECT count(" + Column(key, alias) + ") FROM " + TableRef(table, alias);
+}
+
+string DuckPGQSQL::CSRCountQuery(const string &cte_name) {
+	return "SELECT multiply(0, count(" + Column(string("temp"), cte_name) + ")) AS temp FROM " + Identifier(cte_name);
+}
+
+string DuckPGQSQL::CSRCountTableRef(const string &cte_name, const string &alias) {
+	return "(" + CSRCountQuery(cte_name) + ") AS " + Identifier(alias);
+}
+
 unique_ptr<SelectStatement> DuckPGQSQL::ParseSelect(const string &query, const string &context) {
 	auto parser = Parser::GetBuiltinParser();
 	parser.ParseQuery(query);

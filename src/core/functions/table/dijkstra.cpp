@@ -67,9 +67,9 @@ unique_ptr<TableRef> DijkstraFunction::DijkstraBindReplace(ClientContext &contex
 	      << DuckPGQSQL::Column(string("temp"), string("__x")) << ", dijkstra(0, "
 	      << DuckPGQSQL::Column(string("source"), string("__s")) << ", "
 	      << DuckPGQSQL::Column(string("rowid"), string("__v")) << ", " << (integer_weights ? "true" : "false")
-	      << ")) AS distance FROM " << DuckPGQSQL::TableRef(vertex_table, string("__v"))
-	      << " CROSS JOIN (SELECT multiply(0, count(csr_cte.temp)) AS temp FROM csr_cte) AS __x"
-	      << " CROSS JOIN (SELECT (SELECT " << DuckPGQSQL::Column(string("rowid"), string("__src")) << " FROM "
+	      << ")) AS distance FROM " << DuckPGQSQL::TableRef(vertex_table, string("__v")) << " CROSS JOIN "
+	      << DuckPGQSQL::CSRCountTableRef("csr_cte", "__x") << " CROSS JOIN (SELECT (SELECT "
+	      << DuckPGQSQL::Column(string("rowid"), string("__src")) << " FROM "
 	      << DuckPGQSQL::TableRef(vertex_table, string("__src")) << " WHERE "
 	      << DuckPGQSQL::Column(key, string("__src")) << " = " << source_key.ToSQLString() << ") AS source) AS __s";
 	auto select_statement = DuckPGQSQL::ParseSelect(query.str());
