@@ -1,38 +1,40 @@
 \section{An MVCC-Consistent CSR Index}
 \label{sec:index}
 
-Rebuilding the CSR for every query comes with a cost, one that becomes especially expensive with frequent short queries on large graphs. 
-Therefore, we can also create a CSR index that can be persisted and does not require a rebuild between queries. 
-It is created on the edge table in \duckdb: \texttt{CREATE INDEX <index name> on <edge table> USING CSR (src, dst)}. 
-The index behaves like any other \duckdb index, following inserts and deletes, flushed to disk during checkpoints, recoverable with the WAL.
-Furthermore, its memory is counted against \duckdb's memory limit and is currently not spillable to disk during query execution, similar to other indexes~\cite{duckdb_index_memory}. 
-A transaction traverses the index in place, without checking the underlying edge table's row versions.
-Given \duckdb promises a snapshot isolation model, every transaction must see, over the index, exactly the edges the underlying table would show it; we validate this in~\autoref{sec:eval-updates}.
+Rebuilding the CSR for every query comes with a cost, one that becomes especially expensive with frequent short queries on large graphs.
+Therefore, we can also create a CSR index that is persisted and does not require a rebuild between queries.
+It is created on the edge table in \duckdb: \texttt{CREATE INDEX <index name> on <edge table> USING CSR (src, dst)}.
+The index behaves like any other \duckdb index.
+It follows inserts and deletes, is flushed to disk during checkpoints, and is recovered from the WAL.
+Its memory is counted against \duckdb's memory limit and currently cannot be spilled to disk, as for \duckdb's other indexes~\cite{duckdb_index_memory}.
+Unlike those indexes, it is traversed in place by a transaction, without a check of the edge table's row versions.
+Since \duckdb promises snapshot isolation, the index itself must therefore show every transaction exactly the edges the underlying table would show it; we validate this in~\autoref{sec:eval-updates}.
 We first describe \duckdb's index interface (\autoref{sec:index-interface}), then the two parts of the index, the epoch and the change log (\autoref{sec:index-structure}), how a transaction reads them (\autoref{sec:index-read}), how the log is folded into a new epoch (\autoref{sec:index-fold}), and how the index is persisted and loaded (\autoref{sec:index-storage}).
 
 \subsection{\duckdb's index interface}
 \label{sec:index-interface}
 
-The index interface in \duckdb, also used by the \texttt{vss} and \texttt{spatial} extensions~\cite{duckdb_vss,duckdb_spatial}, provide the following calls: 
-(1) \emph{Bulk build}: a parallel sink over the key columns and row ids of the table. 
-(2) \emph{Append and Delete}: made during a commit for the rows inserted or deleted by the transaction. One call per vector of up to 2048 tuples, with keys and row ids. 
-(3) \emph{Serialize}: writes the index into \duckdb's block manager during a checkpoint and into the WAL. 
-(4) \emph{Lookup}: The planner finds the index by table and index name.
-\duckdb commits one transaction at a time, so calls of different commits cannot interleave.
+The index interface in \duckdb, also used by the \texttt{vss} and \texttt{spatial} extensions~\cite{duckdb_vss,duckdb_spatial}, provides the following calls:
+(1) \emph{Bulk build}: a parallel sink over the key columns and row ids of the table.
+(2) \emph{Append and Delete}: made during a commit, once per vector of up to 2048 rows that the transaction inserted or deleted, with their keys and row ids.
+(3) \emph{Serialize}: writes the index into \duckdb's block manager during a checkpoint and into the WAL.
+(4) \emph{Lookup}: the planner finds the index by table and index name.
+\duckdb commits one transaction at a time, so the \texttt{Append} and \texttt{Delete} calls of different commits cannot interleave.
 
-A number of problems with the index interface shaped our design. 
-The first being that calls do not provide a \texttt{transaction id}, only the rows that are changed.
-The second that visibility cannot be decided later. 
-A \texttt{CanFetch(transaction, row)} only works for a live transaction, but not once the transaction has finished. 
-This is due to \duckdb discarding the row version once no active transaction can observe it.  
-The interface expects an index to return row ids and leaves visibility to the table scan. 
-However, with graph traversals on potentially millions of edges, we cannot afford this check during lookup.
-Finally, indexes are bound to a single table, in our case the edge table.
-It therefore identifies vertices by their key and edges by their stable row id in the edge table.
-\duckdb compacts row ids only on tables that have no index other than an ART.
-Since the index is only concerned with the edge table, it cannot know if a vertex of an edge exists in the vertex table.
-Therefore, we require the edge table to declare a foreign key from its source and destination columns on the vertex columns.
-This ensures that \duckdb rejects an edge whose source or destination does not exist, and deleting a vertex that still has edges.
+A number of problems with the index interface shaped our design.
+The interface expects an index to return row ids and leaves visibility to the table scan.
+However, with graph traversals on potentially millions of edges, we cannot afford this check for every edge.
+The index therefore has to know by itself which edges a transaction sees, and the interface makes that hard in two ways.
+First, the calls do not provide a \texttt{transaction id}, only the rows that are changed.
+Second, visibility cannot be decided later.
+A \texttt{CanFetch(transaction, row)} only works for a live transaction, because \duckdb discards the row version once no active transaction can observe it.
+
+The third problem is that an index is bound to a single table, in our case the edge table.
+Our index therefore identifies vertices by their key and edges by their row id in the edge table.
+These row ids are stable, because \duckdb compacts row ids only on tables that have no index other than an ART.
+Seeing only the edge table, the index also cannot know whether the vertices of an edge exist in the vertex table.
+Therefore, we require the edge table to declare a foreign key from its source and destination columns to the key of the vertex table.
+\duckdb then rejects an edge whose source or destination does not exist, and the deletion of a vertex that still has edges.
 
 \subsection{Building and changing the index}
 \label{sec:index-structure}
@@ -48,33 +50,33 @@ This ensures that \duckdb rejects an edge whose source or destination does not e
   \label{fig:index-timeline}
 \end{figure}
 
-\texttt{CREATE INDEX} runs the bulk build and produces the first \emph{epoch}~(\autoref{fig:index-timeline}). 
-An epoch holds four structures, as seen in~\autoref{fig:index-timeline}. 
-The partitioned CSR, described in~\autoref{sec:csr}, is consistent with the edge table as seen by the creating transaction. 
-A dictionary is used to map the vertex keys to dense ids used by the CSR. 
-When the keys are without any gaps, we compute the dense id by taking the key and subtracting the smallest key id. 
+\texttt{CREATE INDEX} runs the bulk build and produces the first \emph{epoch}.
+An epoch holds the four structures of~\autoref{fig:index-timeline}b.
+Its partitions are the partitioned CSR of~\autoref{sec:csr} over the edges that the creating transaction sees, together with the reverse partitions if these were asked for at creation.
+Its dictionary maps the vertex keys to the dense ids used by the CSR.
+The keys have to be integers of up to 64 bits.
+To stay small and fast to look up, the dictionary takes one of three forms, chosen by how densely the keys fill their range.
+When the keys are without any gaps, the dense id is the key minus the smallest key, and nothing is stored.
 If the key range is compact (up to 16 times the number of edges), a bitmap is used with one bit per key in the range.
-A bit test is used during lookups in combination with a running count per word plus a popcount.  
-Otherwise, we create a sorted array of the keys, finding the key using binary search. 
-The epoch stores the row ids for the edges in the edge table. 
-The partition list stores a list of partitions that hold edges per vertex. 
+The id of a key is then the number of set bits before it, found with a running count per word and a popcount.
+Otherwise, we create a sorted array of the keys and find a key by binary search.
+Its row ids give, for every edge, the row in the edge table.
+Its partition list names, for every vertex, the partitions that hold its edges.
 
-The epoch can also hold the reverse partitions if specified during creation. 
-The index accepts two key columns of type integer up to 64-bit and does not allow string columns. 
-
-As a CSR is dense and sorted, an epoch is never modified. 
+As a CSR is dense and sorted, an epoch is never modified.
 Otherwise, inserting one edge would move all edges behind it.
-Changes to the graph therefore go into a change log. 
-A commit only appends to the change log, while future transactions read the change log and apply its changes on top of the CSR (\autoref{sec:index-read}).
-Each append call adds one entry per inserted row, with its keys and row id. 
-The rows changed by one call, an append or a delete, form a \emph{change group}. 
-Each group gets assigned a change group id, increased with every call, stored with each of its entries.
-Updates are represented as a delete and an insert in \duckdb, forming one group for each call. 
-The changes of one group are committed together, so a transaction sees either all of them or none. 
-A deleted edge that is still in the log gets a stamp with the change group id that deleted it. 
-A deleted edge in an epoch gets a tombstone in the log, the entry is added with its row id and keys and the change group id that deleted it. 
+Changes to the graph therefore go into a \emph{change log}.
+A commit only adds to the change log, while future transactions read it and apply its changes on top of the CSR (\autoref{sec:index-read}).
+Each Append call adds one entry per inserted row, with its keys and row id.
+The rows changed by one call, an Append or a Delete, form a \emph{change group}.
+An update is represented as a delete and an insert in \duckdb, and so forms one group for each.
+Each group gets assigned a change group id, increased with every call and stored with each of its entries.
+A Delete call uses this id to mark the edges it deletes, in one of two ways (\autoref{fig:index-timeline}b).
+A deleted edge that is still in the log gets a stamp on its entry, the id of the group that deleted it.
+A deleted edge of the epoch has no entry to stamp and gets a tombstone, a new entry with its row id, its keys and the id of the group that deleted it.
 The change log does not record which transaction made a change.
-Whether a transaction sees a group is decided once per group, when it reads a index.
+The changes of one group are committed together, however, so a transaction sees either all of them or none.
+Whether it sees a group is decided once per group, when it reads the index.
 
 \subsection{Reading the index}
 \label{sec:index-read}
@@ -83,8 +85,8 @@ A transaction executing a path query reads a \emph{snapshot}, the epoch plus an 
 The epoch is shared by every transaction and stays unchanged.
 Only the overlay is built for a specific snapshot.
 It consists of two parts, one for each kind of entry in the change log.
-The first part is a tombstone bitmap with one bit set per deleted edge in a partition.
-The second part holds the inserted edges, in the form of a small CSR per destination range. 
+For the tombstones, it holds a bitmap per partition with one bit set per deleted edge.
+For the inserted edges, it holds a small CSR per destination range.
 An inserted edge can have a vertex whose key is not in the epoch's dictionary. 
 The overlay assigns that vertex the next id after the epoch's last one, leaving the ids of the epoch unchanged.
 Both parts are split by the same destination ranges as the epoch's partitions. 
@@ -92,108 +94,79 @@ A traversal step over a range therefore reads the epoch's partition and skips ed
 Additionally, it reads the overlay's edges for that range (see~\autoref{alg:msbfs-level} lines 2 and 4).
 An index with reverse partitions also holds both parts for the reverse side. 
 
-In \duckdb's snapshot isolation model, transactions see the rows committed before it has started, and nothing committed later or never committed. 
-In~\autoref{fig:index-timeline}, $T_c$ sees $g_1$ and $g_2$, and $T_b$ sees all six groups. 
-The change log of the index can hold inserts or deletes the current transaction is not allowed to see. 
-Therefore, we check visibility using \texttt{CanFetch} on a single row of a change group.
-The answer, visible or not, then holds for the entire group. 
-For insert groups, we use a row with no deletion stamp, if fetchable the transaction sees the group.
+In \duckdb's snapshot isolation model, a transaction sees the rows committed before it started, and nothing committed later or never committed.
+In~\autoref{fig:index-timeline}, $T_c$ sees $g_1$ and $g_2$, and $T_b$ sees all six groups.
+The change log, however, can hold inserts and deletes that the reading transaction is not allowed to see.
+Therefore, we check the visibility of each change group, using \texttt{CanFetch} on a single row of the group.
+The answer, visible or not, then holds for the entire group, since its changes were committed together.
+For an insert group, we use a row with no stamp.
+If it can be fetched, the transaction sees the group.
 An edge with a stamp cannot answer for its group.
-If its row cannot be fetched, that is either because the transaction does not see the insert or because it sees the delete. 
-For delete groups, we use a deleted edge whose insert the transaction sees. 
-If the row can no longer be fetched, the transaction sees the delete. 
-Two kinds of entry are decided row-by-row, namely edges of an insert group that all carry a deletion stamp or entries loaded after a restart which are stored without a change group id. 
+If its row cannot be fetched, that is either because the transaction does not see the insert or because it sees the delete.
+For a delete group, we use a deleted edge whose insert the transaction sees.
+If its row can no longer be fetched, the transaction sees the delete.
+Where no row can answer for a group, the entries are decided row by row.
+This is the case for the edges of an insert group that all carry a stamp, and for entries loaded after a restart, which are stored without a change group id (\autoref{sec:index-storage}).
 
-The index stores the visibility answers per change group id, which can be used to check by future transactions.
-Only groups that are not seen by earlier transactions need to be checked, because a transaction that starts later sees every group that an earlier one saw.
+These checks are not repeated by every transaction.
+The index stores the answers per change group id, and only groups that no earlier transaction has seen need to be checked, because a transaction that starts later sees every group that an earlier one saw.
 
-The index stores the snapshot it built last. 
-If a transaction reads the same epoch and detects no visibility changes it takes the snapshot without building an overlay. 
-If there are changes for a transaction, it builds an overlay. 
-This is one lookup per tombstone it sees and one pass over the inserted edges it sees to sort them into their destination ranges.
-The cost of a snapshot therefore grows with the size of the changes since the last fold (see~\autoref{sec:index-fold}). 
-A transaction holds a shared lock on the index only while it builds its snapshot, not during the search. 
+Knowing which groups it sees, a transaction may not need to build an overlay at all.
+The index stores the snapshot it built last, and a transaction that reads the same epoch and sees the same changes takes that snapshot.
+Otherwise, it builds an overlay of its own.
+This takes one lookup per tombstone it sees, and one pass over the inserted edges it sees to sort them into their destination ranges.
+The cost of a snapshot therefore grows with the size of the changes since the last fold (see~\autoref{sec:index-fold}).
+While it builds its snapshot, a transaction holds a shared lock on the index, which it releases before the search.
 A commit takes the lock exclusively, and therefore waits only for snapshots that are being built.
-A transaction with uncommitted changes of its own sees rows that no other transaction can see. 
-In that case, it builds a private epoch using its own view of the edge table, which is a full build for every path query, and shares nothing. 
+A transaction with uncommitted changes of its own cannot share a snapshot, because it sees rows that no other transaction can see.
+It builds a private epoch from its own view of the edge table, a full build for every path query, and shares nothing.
 
 \subsection{Folding the log into a new epoch}
 \label{sec:index-fold}
 
-The change log grows with every commit and with it the work required to build a snapshot. 
-We therefore fold the changes of the log into a new epoch. 
-This is done during an ordinary transaction with no uncommitted changes. 
-The new epoch thus holds what the transaction sees with the boundary being at the start of the transaction ($b_f$ in~\autoref{fig:index-timeline}).
+The change log grows with every commit and with it the work required to build a snapshot.
+We therefore \emph{fold} the changes of the log into a new epoch.
+A fold runs inside an ordinary transaction with no uncommitted changes.
+The new epoch thus holds what that transaction sees, and its bound is the start of the transaction ($b_f$ in~\autoref{fig:index-timeline}).
 For the fold, the transaction takes its snapshot and merges its two parts, the newest epoch and its overlay.
-Unchanged partitions are not copied but instead shared with the previous epoch partitions.
-Other partitions are written again from the old partition's undeleted edges and the overlay's edges. 
-A merge keeps the vertex ids, so the vertices that came with inserted edges hold ids higher than the ones in key order. 
-Once they exceed a configurable fraction of the number of vertices in key order, $10\%$ by default, the fold scans the edge table and does a new bulk build of the index, numbering the vertices in key order again.
-The fold can be triggered explicitly using a function or by a reading transaction. 
+The merge goes partition by partition.
+A partition that the overlay does not change is not copied but shared with the previous epoch.
+Every other partition is written again from its undeleted edges and the overlay's edges.
+The merge keeps the vertex ids, so the vertices that came with inserted edges keep ids higher than the ones in key order.
+Once they exceed a configurable fraction of the number of vertices in key order, $10\%$ by default, the fold instead scans the edge table and does a new bulk build of the index, numbering the vertices in key order again.
+
+A fold is triggered explicitly, using a function, or by a reading transaction.
 Before a transaction builds its snapshot, it counts the log entries that the newest epoch does not contain.
 If they exceed a configurable fraction of that epoch's edges, a thousandth by default, the transaction folds first and then continues its search.
 
-A fold holds the index's lock only during the snapshot creation and to install the new epoch. 
-Concurrent commits during a fold can therefore continue. 
-Only one fold can run at a time. 
-A transaction that would start an automatic fold while another fold is ongoing does not wait, and uses the current epoch and change log instead. 
-Additionally, epochs are kept in the order of their bounds, so a fold by a transaction started before the newest epoch bound has no effect. 
+A fold holds the index's lock only while it takes its snapshot and while it installs the new epoch.
+Commits can therefore continue during a fold.
+Folds themselves run one at a time.
+A transaction that would start an automatic fold while another fold is ongoing does not wait, and uses the current epoch and change log instead.
+Epochs are also kept in the order of their bounds, so a fold by a transaction that started before the newest epoch's bound has no effect.
 
-The new epoch cannot immediately replace an old one. 
-A transaction started before the fold ($T_c$ in~\autoref{fig:index-timeline}) must not see commits between its own start and $b_f$, which are in the newest epoch. 
-The index therefore keeps the previous epoch until the next fold, serving each transaction from the newest epoch whose bound is not after the transaction's start. 
-However, a transaction older than both epochs cannot use either and builds its own private epoch. 
+The new epoch cannot immediately replace the old one.
+A transaction that started before the fold ($T_c$ in~\autoref{fig:index-timeline}) must not see the commits between its own start and $b_f$, and the new epoch contains them.
+The index therefore keeps the previous epoch until the next fold, and serves each transaction from the newest epoch whose bound is not after the transaction's start.
+A transaction older than both epochs cannot use either and builds a private epoch, as a transaction with uncommitted changes does (\autoref{sec:index-read}).
 
-The change log is not immediately emptied at a fold since the previous epoch still needs entries included in the new epoch ($g_1--g_4$ in~\autoref{fig:index-timeline}). 
-Instead, the fold marks each log entry with the first epoch that includes its changes. 
-The marking has to be done during the transaction performing the fold as \duckdb discards row versions once no running transaction needs them. 
-A snapshot can then skip entries already included in the epoch, and the change log drops entries once both retained epochs contain them. 
+With two epochs in use, the change log cannot be emptied at a fold, since the previous epoch still needs the entries that the new epoch already includes ($g_1$--$g_4$ in~\autoref{fig:index-timeline}).
+Instead, the fold marks each log entry with the first epoch that includes its change.
+The marking has to be done while the folding transaction runs, because \duckdb discards row versions once no running transaction needs them (\autoref{sec:index-interface}).
+A snapshot can then skip the entries already included in its epoch, and the change log drops an entry once both retained epochs include it.
 
 \subsection{Persisting and loading the index}
 \label{sec:index-storage}
 
-During a \texttt{checkpoint} the index writes the newest epoch and the change log entries not yet included by the epoch.
-We only persist the newest epoch as the older epoch only exists for running transactions which are anyway terminated in the case of a restart.
-For a log entry it writes the keys and row id for inserted edges and only the row id for tombstones. 
-Change groups and stamps are not persisted, because after a restart every change is visible to all transactions.
+During a \texttt{checkpoint}, the index writes the newest epoch and the change log entries that this epoch does not yet include.
+The older epoch is not written, because it exists only for running transactions, and a restart ends those.
+Of a log entry, the index writes the keys and row id for an inserted edge and only the row id for a tombstone.
+Change group ids and stamps are not written, because after a restart every stored change is visible to all transactions.
 
-The index writes its state into blocks of the database file, through \duckdb's index allocator, and records in its metadata where they are. 
-The WAL record that creates an index contains the same state, so an index created after the last checkpoint survives a restart. 
-Any inserts and deletes committed after the last checkpoint are replayed from the WAL, like those of any index. 
+This state goes into blocks of the database file, through \duckdb's index allocator, and the index records in its metadata where they are.
+The WAL record that creates an index contains the same state, so an index created after the last checkpoint survives a restart.
+Any inserts and deletes committed after the last checkpoint are replayed from the WAL, like those of any index.
 
-After a restart the index is loaded on its first use, rather than when the database is opened. 
-When loading, the stored blocks are read in parallel through \duckdb's block manager and the partitions deserialized. 
-The partition list is not stored but rather derived from the partitions and rebuilt during a load. 
-
-% \subsection{Validation and limits}
-% \label{sec:index-correctness}
-%
-% We check the index against the table under concurrent writes.
-% Every reading transaction answers its query twice, over the index and over a CSR built from its own view of the edge table, while a writer commits next to it.
-% In our benchmark runs no two answers differed.
-%
-% The index has two limits.
-% Its epoch is held in memory, as are the buffers of \duckdb's own indexes~\cite{duckdb_index_memory}, whereas \duckdb's operators process inputs larger than memory~\cite{kuiper2024aggregation,kuiper2025hashjoin}.
-% It is also limited to only the edge table: an edge whose source or destination in the vertex table is deleted is still traversed as an intermediate hop.
-% A foreign key from the edge table to the vertex table would rule this out.
-
-% \subsection{When the index pays off}
-% \label{sec:index-when}
-%
-% The build that the index saves is a fixed cost that depends on the graph alone, 22, 126 and 263\,ms at SF10, SF100 and SF300, the gap between the two \duckpgq lines for one pair in Figure~\ref{fig:scaling}. Because the cost
-% is fixed, its share of a query shrinks as the query grows. For a single pair at SF300 the build is 92\% of the query, 285\,ms on the build route against 22\,ms over the index. For 65\,536 random pairs, whose traversal does most of the work, the saving is 22\%, 2.8\,s of a 12.8\,s query; the build is 0.3\,s of it, and the rest is a second benefit of the index, its dense ids in sorted key order, which give the traversal a locality that the build route's row-order ids do not (Section~\ref{sec:eval-index}). The index is
-% faster on every read-only point of Section~\ref{sec:eval}. The first argument for the index is the workload of short queries, and the argument grows with the query rate,
-% because every query pays the build again. With 32 clients the index answers 329 single-pair queries per second at SF300 and the build route 5.
-%
-% The second argument is concurrency. Transactions share one index, each reading the snapshot it is entitled to,
-% while on the build route every transaction builds its own CSR and the builds compete for the same cores. The concurrent run of Section~\ref{sec:eval-updates} shows the
-% difference. With one writer committing 2000 edge changes every 200\,ms and 16 transactions querying single-source
-% distances at SF300, a query takes 82\,ms over the index and 3.9\,s on the build route, and the builds also hold the writer's commits back, 153 against 647\,ms. The index therefore pays off most for workloads with many short or concurrent queries over the same graph, and
-% least for a single heavy query, where it saves only the build.
-%
-% The index has six costs. The epoch takes 11 to 13 bytes per edge of memory, 17 on the sparse cit-Patents (Table~\ref{tab:fixed-costs}), of which 8 are the edge's row id; while a retained epoch exists, two epochs are in memory. The
-% overlay grows with the changes since the last fold, and with it the time to build a snapshot; deciding visibility per
-% log entry instead of per group would have grown a single-source query at SF10 from 15 to 35\,ms over the update stream of Section~\ref{sec:eval-updates}. The fold is paid for by the
-% transaction that triggers it, 1.6 to 1.8\,s at SF300, of which the parallel scan of the table is a tenth. A transaction that has changed the edge table itself builds a private epoch inside its query
-% (Section~\ref{sec:index-read}) and so pays the build the index saves other transactions. A
-% table with the index also keeps its deleted row ids instead of compacting them. A commit does no more work with the index than without it, since the index only records the change in its log, but it can wait. It needs the index's lock exclusively while transactions that are building a snapshot hold it shared, and under sixteen querying transactions a commit of 2000 edge changes takes 150 to 210\,ms where it takes 19\,ms on its own (Section~\ref{sec:eval-updates}). The rewrite takes the index whenever one exists; a cost-based choice would compare the build, which depends on the edge count, with the snapshot, which depends on the pending log entries, and both are known at bind time.
+After a restart, the index is loaded on its first use, rather than when the database is opened.
+The load reads the stored blocks through \duckdb's block manager and deserializes the partitions, both in parallel.
+The partition list is derived from the partitions, so it is not stored and is rebuilt at this point.
