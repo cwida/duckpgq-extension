@@ -4,9 +4,6 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 # The SQL/PGQ grammar is connection-local and must be activated explicitly.
 statement ok
@@ -28,13 +25,13 @@ statement ok con2
 SET experimental_path_finding_operator = true;
 
 statement ok
-CREATE TABLE person(id BIGINT);
+CREATE TABLE person(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO person SELECT range FROM range(1, 101);
 
 statement ok
-CREATE TABLE knows(src BIGINT, dst BIGINT);
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 # A chain 1 -> 2 -> ... -> 50
 statement ok

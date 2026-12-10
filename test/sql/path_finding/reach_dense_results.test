@@ -4,19 +4,25 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET experimental_path_finding_operator = true;
 
 # 60000 vertices, 600000 random edges: every source reaches nearly every vertex within a few levels
 statement ok
-CREATE TABLE pv AS SELECT range AS id FROM range(60000);
+CREATE TABLE pv(id BIGINT PRIMARY KEY);
 
 statement ok
-CREATE TABLE pe AS SELECT range % 60000 AS src, (range * 7919 + (range // 60000) * 104729 + 13) % 60000 AS dst FROM range(600000);
+INSERT INTO pv SELECT range AS id FROM range(60000);
+
+statement ok
+CREATE TABLE pe_rows AS SELECT range % 60000 AS src, (range * 7919 + (range // 60000) * 104729 + 13) % 60000 AS dst FROM range(600000);
+
+statement ok
+CREATE TABLE pe(src BIGINT REFERENCES pv(id), dst BIGINT REFERENCES pv(id));
+
+statement ok
+INSERT INTO pe SELECT * FROM pe_rows;
 
 statement ok
 CREATE INDEX pe_csr ON pe USING CSR (src, dst);
@@ -80,7 +86,19 @@ statement ok
 CREATE TABLE rv AS SELECT range AS id FROM range(2000);
 
 statement ok
-CREATE TABLE re AS SELECT id AS src, (id + 1) % 2000 AS dst FROM rv UNION ALL SELECT id, (id + 1999) % 2000 FROM rv;
+CREATE TABLE re_vertices(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO re_vertices SELECT range FROM range(300000);
+
+statement ok
+CREATE TABLE re_rows AS SELECT id AS src, (id + 1) % 2000 AS dst FROM rv UNION ALL SELECT id, (id + 1999) % 2000 FROM rv;
+
+statement ok
+CREATE TABLE re(src BIGINT REFERENCES re_vertices(id), dst BIGINT REFERENCES re_vertices(id));
+
+statement ok
+INSERT INTO re SELECT * FROM re_rows;
 
 statement ok
 CREATE INDEX re_csr ON re USING CSR (src, dst);
@@ -114,7 +132,19 @@ statement ok
 CREATE TABLE gv AS SELECT range * 3 AS id FROM range(40000);
 
 statement ok
-CREATE TABLE ge AS SELECT (range % 40000) * 3 AS src, ((range * 7919 + (range // 40000) * 104729 + 13) % 40000) * 3 AS dst FROM range(400000);
+CREATE TABLE ge_vertices(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO ge_vertices SELECT range FROM range(300000);
+
+statement ok
+CREATE TABLE ge_rows AS SELECT (range % 40000) * 3 AS src, ((range * 7919 + (range // 40000) * 104729 + 13) % 40000) * 3 AS dst FROM range(400000);
+
+statement ok
+CREATE TABLE ge(src BIGINT REFERENCES ge_vertices(id), dst BIGINT REFERENCES ge_vertices(id));
+
+statement ok
+INSERT INTO ge SELECT * FROM ge_rows;
 
 statement ok
 CREATE INDEX ge_csr ON ge USING CSR (src, dst);

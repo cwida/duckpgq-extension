@@ -6,9 +6,6 @@ require duckpgq
 
 load {TEST_DIR}/csr_index_memory_wal.db
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 # The SQL/PGQ grammar is connection-local and must be activated explicitly.
 statement ok
@@ -18,7 +15,13 @@ statement ok
 SET experimental_path_finding_operator = true;
 
 statement ok
-CREATE TABLE knows(src BIGINT, dst BIGINT);
+CREATE TABLE knows_vertices(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO knows_vertices SELECT range FROM range(300000);
+
+statement ok
+CREATE TABLE knows(src BIGINT REFERENCES knows_vertices(id), dst BIGINT REFERENCES knows_vertices(id));
 
 # 1 000 000 edges over 50 000 vertices: an epoch of about 14 MB
 statement ok

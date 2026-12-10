@@ -4,19 +4,25 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET experimental_path_finding_operator = true;
 
 statement ok
-CREATE TABLE v AS SELECT range AS id FROM range(1000);
+CREATE TABLE v(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO v SELECT range AS id FROM range(1000);
 
 # A ring with chords, stored in one direction; the undirected index adds the mirrored edges
 statement ok
-CREATE TABLE e AS SELECT id AS src, (id + 1) % 1000 AS dst FROM v UNION ALL SELECT id, (id + 37) % 1000 FROM v;
+CREATE TABLE e_rows AS SELECT id AS src, (id + 1) % 1000 AS dst FROM v UNION ALL SELECT id, (id + 37) % 1000 FROM v;
+
+statement ok
+CREATE TABLE e(src BIGINT REFERENCES v(id), dst BIGINT REFERENCES v(id));
+
+statement ok
+INSERT INTO e SELECT * FROM e_rows;
 
 statement ok
 CREATE INDEX und ON e USING CSR (src, dst) WITH (undirected = true);

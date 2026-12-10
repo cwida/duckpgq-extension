@@ -4,21 +4,18 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET experimental_path_finding_operator = true;
 
 statement ok
-CREATE TABLE pv(id BIGINT);
+CREATE TABLE pv(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO pv VALUES (0), (1), (2), (3), (4), (5), (6);
 
 statement ok
-CREATE TABLE pe(src BIGINT, dst BIGINT);
+CREATE TABLE pe(src BIGINT REFERENCES pv(id), dst BIGINT REFERENCES pv(id));
 
 statement ok
 INSERT INTO pe VALUES (0, 1), (1, 2), (2, 3), (0, 4), (4, 3), (3, 5);

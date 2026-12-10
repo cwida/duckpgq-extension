@@ -6,9 +6,6 @@ require duckpgq
 
 load {TEST_DIR}/csr_index_memory_limit.db
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 # The SQL/PGQ grammar is connection-local and must be activated explicitly.
 statement ok
@@ -26,13 +23,13 @@ statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
 
 statement ok
-CREATE TABLE person(id BIGINT);
+CREATE TABLE person(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO person SELECT range FROM range(50000);
 
 statement ok
-CREATE TABLE knows(src BIGINT, dst BIGINT);
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 # 4 000 000 edges over 50 000 vertices (80 distinct destinations per source, vertex 49999 has no incoming edge): an
 # epoch of about 41 MB (2 + 8 bytes per edge, plus the sparse rows)
@@ -82,8 +79,6 @@ could not free up enough memory for the new limit
 # checkpoint here (the insert's commit loads it)
 restart
 
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -159,8 +154,6 @@ CHECKPOINT;
 # ---- The load after a restart: the stored epoch does not fit 32 MiB
 restart
 
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];

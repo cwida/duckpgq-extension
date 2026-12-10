@@ -4,7 +4,8 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
+# Without the foreign keys (duckpgq_csr_index_requires_foreign_key = false): the test runs under memory_limit = 24MiB,
+# and the indexes behind a primary key on 210,000 vertices and two foreign keys on 420,000 edges do not fit under it.
 statement ok
 SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 

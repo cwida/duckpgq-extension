@@ -4,9 +4,6 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -21,13 +18,22 @@ SET experimental_path_finding_operator_few_sources_limit = 16;
 
 # 1999 vertices with three outgoing edges each (v -> 1922 v + 13 + 131 k mod 1999), and a chain 5000 -> ... -> 5004
 statement ok
-CREATE TABLE e AS
+CREATE TABLE e_rows AS
 SELECT (i % 1999)::BIGINT AS src, ((i * 7919 + (i // 1999) * 131 + 13) % 1999)::BIGINT AS dst FROM range(5997) t(i)
 UNION ALL
 SELECT 5000 + i, 5001 + i FROM range(4) t(i);
 
 statement ok
-CREATE TABLE v AS SELECT DISTINCT src AS id FROM e UNION SELECT DISTINCT dst FROM e;
+CREATE TABLE v(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO v SELECT DISTINCT src AS id FROM e_rows UNION SELECT DISTINCT dst FROM e_rows;
+
+statement ok
+CREATE TABLE e(src BIGINT REFERENCES v(id), dst BIGINT REFERENCES v(id));
+
+statement ok
+INSERT INTO e SELECT * FROM e_rows;
 
 statement ok
 CREATE PROPERTY GRAPH g
