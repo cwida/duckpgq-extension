@@ -6,6 +6,7 @@
 #include <duckpgq_extension.hpp>
 
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
+#include <duckpgq/core/utils/memory_reservation.hpp>
 
 namespace duckdb {
 
@@ -57,7 +58,11 @@ template <typename T, int16_t lane_limit>
 int16_t TemplatedBatchBellmanFord(CSR *csr, DataChunk &args, int64_t input_size, UnifiedVectorFormat &vdata_src,
                                   const int64_t *src_data, const UnifiedVectorFormat &vdata_target,
                                   const int64_t *target_data, const std::vector<T> &weight_array, int16_t result_size,
-                                  T *result_data, ValidityMask &result_validity) {
+                                  T *result_data, ValidityMask &result_validity, ClientContext &context) {
+	// dists: per vertex a vector of lane_limit distances
+	DuckPGQMemoryReservation memory(context);
+	memory.Reserve<std::vector<T>>(input_size);
+	memory.Reserve<T>(input_size * lane_limit);
 	vector<vector<T>> dists;
 	int16_t curr_batch_size =
 	    InitialiseBellmanFord<T, lane_limit>(args, input_size, vdata_src, src_data, vdata_target, result_size, dists);
@@ -98,46 +103,45 @@ int16_t TemplatedBatchBellmanFord(CSR *csr, DataChunk &args, int64_t input_size,
 template <typename T>
 void TemplatedBellmanFord(CSR *csr, DataChunk &args, int64_t input_size, Vector &result, UnifiedVectorFormat &vdata_src,
                           const int64_t *src_data, const UnifiedVectorFormat &vdata_target, const int64_t *target_data,
-                          const std::vector<T> &weight_array) {
+                          const std::vector<T> &weight_array, ClientContext &context) {
 	idx_t result_size = 0;
 	result.SetVectorType(VectorType::FLAT_VECTOR);
 	auto result_data = FlatVector::GetDataMutable<T>(result);
 	auto &result_validity = FlatVector::ValidityMutable(result);
-	vector<vector<T>> final_dists(input_size, std::vector<T>(args.size(), std::numeric_limits<T>::max() / 2));
 
 	while (result_size < args.size()) {
 		if ((args.size() - result_size) / 256 >= 1) {
 			result_size +=
 			    TemplatedBatchBellmanFord<T, 256>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                      weight_array, result_size, result_data, result_validity);
+			                                      weight_array, result_size, result_data, result_validity, context);
 		} else if ((args.size() - result_size) / 128 >= 1) {
 			result_size +=
 			    TemplatedBatchBellmanFord<T, 128>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                      weight_array, result_size, result_data, result_validity);
+			                                      weight_array, result_size, result_data, result_validity, context);
 		} else if ((args.size() - result_size) / 64 >= 1) {
 			result_size +=
 			    TemplatedBatchBellmanFord<T, 64>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                     weight_array, result_size, result_data, result_validity);
+			                                     weight_array, result_size, result_data, result_validity, context);
 		} else if ((args.size() - result_size) / 16 >= 1) {
 			result_size +=
 			    TemplatedBatchBellmanFord<T, 16>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                     weight_array, result_size, result_data, result_validity);
+			                                     weight_array, result_size, result_data, result_validity, context);
 		} else if ((args.size() - result_size) / 8 >= 1) {
 			result_size +=
 			    TemplatedBatchBellmanFord<T, 8>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                    weight_array, result_size, result_data, result_validity);
+			                                    weight_array, result_size, result_data, result_validity, context);
 		} else if ((args.size() - result_size) / 4 >= 1) {
 			result_size +=
 			    TemplatedBatchBellmanFord<T, 4>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                    weight_array, result_size, result_data, result_validity);
+			                                    weight_array, result_size, result_data, result_validity, context);
 		} else if ((args.size() - result_size) / 2 >= 1) {
 			result_size +=
 			    TemplatedBatchBellmanFord<T, 2>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                    weight_array, result_size, result_data, result_validity);
+			                                    weight_array, result_size, result_data, result_validity, context);
 		} else {
 			result_size +=
 			    TemplatedBatchBellmanFord<T, 1>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                    weight_array, result_size, result_data, result_validity);
+			                                    weight_array, result_size, result_data, result_validity, context);
 		}
 	}
 }
@@ -161,10 +165,10 @@ static void CheapestPathLengthFunction(DataChunk &args, ExpressionState &state, 
 	auto target_data = reinterpret_cast<const int64_t *>(vdata_target.data);
 	if (csr->w.empty()) {
 		TemplatedBellmanFord<double>(csr, args, input_size, result, vdata_src, src_data, vdata_target, target_data,
-		                             csr->w_double);
+		                             csr->w_double, info.context);
 	} else {
 		TemplatedBellmanFord<int64_t>(csr, args, input_size, result, vdata_src, src_data, vdata_target, target_data,
-		                              csr->w);
+		                              csr->w, info.context);
 	}
 	duckpgq_state->csr_to_delete.insert(info.csr_id);
 }
