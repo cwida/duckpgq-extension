@@ -22,6 +22,8 @@ class Optimizer;
 struct FactorizedMultiplicity {
 	ColumnBinding binding;
 	LogicalType type;
+	//! The column comes from the side of an outer join that may have no match; a NULL there stands for one row
+	bool null_is_one = false;
 };
 
 //! Aggregates that can be computed from a factorized join result

@@ -149,11 +149,139 @@ SELECT count(*) FROM l JOIN (SELECT k FROM r UNION ALL SELECT k FROM r) r2 ON l.
 ----
 17230
 
-# Joins that are not inner equi-joins are left alone
+# LEFT and RIGHT equi-joins are factorized as well: a preserved row without a match is emitted once, so the
+# multiplicity of the other side counts as 1 where it is NULL. The NULL keys of l have no match.
 query I
 SELECT count(*) FROM l LEFT JOIN r ON l.k = r.k;
 ----
 8617
+
+statement ok
+CREATE TABLE lo AS SELECT i % 10 AS k, i AS v FROM range(1, 301) t(i);
+
+# Keys 7 to 9 of lo have no match in r
+query II
+EXPLAIN SELECT count(*) FROM lo LEFT JOIN r ON lo.k = r.k;
+----
+physical_plan	<REGEX>:.*COALESCE\(#.*, 1\).*Join Type: LEFT.*Hash Group By.*Hash Group By.*
+
+query I
+SELECT count(*) FROM lo LEFT JOIN r ON lo.k = r.k;
+----
+6120
+
+query II
+EXPLAIN SELECT count(*) FROM r RIGHT JOIN lo ON lo.k = r.k;
+----
+physical_plan	<REGEX>:.*COALESCE\(#.*, 1\).*Hash Group By.*Hash Group By.*
+
+query I
+SELECT count(*) FROM r RIGHT JOIN lo ON lo.k = r.k;
+----
+6120
+
+# Columns of the nullable side are kept and are NULL on the rows without a match
+query IIIII
+SELECT count(*), count(r.nw), sum(r.w), min(r.w), max(r.nw) FROM lo LEFT JOIN r ON lo.k = r.k;
+----
+6120	4500	1356030	2	199
+
+query III
+SELECT count(*), count(lo.v), sum(lo.v) FROM lo LEFT JOIN r ON lo.k = r.k;
+----
+6120	6120	914640
+
+query II
+SELECT count(*), sum(l.d) FROM l LEFT JOIN r ON l.k = r.k AND l.k2 = r.k2;
+----
+1722	2138.5
+
+query IIII
+SELECT lo.k, count(*), count(r.w), sum(lo.v) FROM lo LEFT JOIN r ON lo.k = r.k GROUP BY lo.k ORDER BY lo.k;
+----
+0	840	840	130200
+1	870	870	127020
+2	870	870	127890
+3	870	870	128760
+4	870	870	129630
+5	840	840	126000
+6	870	870	131370
+7	30	0	4560
+8	30	0	4590
+9	30	0	4620
+
+query I
+SELECT count(*) FROM lo LEFT JOIN r ON lo.k = r.k WHERE lo.v < 100;
+----
+2012
+
+# Multiplicities from below the nullable side, from a nested outer join, and through a chain
+query I
+SELECT count(*) FROM lo LEFT JOIN (SELECT r.k FROM r JOIN m ON r.k = m.k) rm ON lo.k = rm.k;
+----
+86250
+
+query I
+SELECT count(*) FROM (SELECT lo.k FROM lo LEFT JOIN r ON lo.k = r.k) x LEFT JOIN m ON x.k = m.k;
+----
+86250
+
+query I
+SELECT count(*) FROM lo LEFT JOIN (SELECT r.k FROM r LEFT JOIN m ON r.k = m.k + 3) rm ON lo.k = rm.k;
+----
+52680
+
+query I
+SELECT count(*) FROM lo JOIN m ON lo.k = m.k LEFT JOIN r ON m.k = r.k;
+----
+86160
+
+query I
+SELECT count(*) FROM (SELECT * FROM lo WHERE false) e LEFT JOIN r ON e.k = r.k;
+----
+0
+
+# An optional continuation of a path pattern; only persons 0 to 499 have outgoing edges
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE person AS SELECT range AS id FROM range(1000);
+
+statement ok
+ALTER TABLE person ADD PRIMARY KEY (id);
+
+statement ok
+CREATE TABLE follows AS SELECT (range * 7919) % 500 AS src, (range * 104729 + 1) % 1000 AS dst FROM range(10000);
+
+statement ok
+CREATE PROPERTY GRAPH f VERTEX TABLES (person)
+EDGE TABLES (follows SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id));
+
+query II
+EXPLAIN SELECT count(*) FROM GRAPH_TABLE (f MATCH (a:person)-[k:follows]->(b:person) COLUMNS (b.id AS bid)) t
+LEFT JOIN follows k2 ON k2.src = t.bid;
+----
+physical_plan	<REGEX>:.*COALESCE\(#.*, 1\).*Join Type: LEFT.*Hash Group By.*Hash Group By.*
+
+# sum over b of in_degree(b) * greatest(out_degree(b), 1)
+query I
+SELECT sum(i.n * coalesce(o.n, 1)) FROM (SELECT dst, count(*) AS n FROM follows GROUP BY dst) i
+LEFT JOIN (SELECT src, count(*) AS n FROM follows GROUP BY src) o ON i.dst = o.src;
+----
+105000
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (f MATCH (a:person)-[k:follows]->(b:person) COLUMNS (b.id AS bid)) t
+LEFT JOIN follows k2 ON k2.src = t.bid;
+----
+105000
+
+# Joins that are not inner, left or right equi-joins are left alone
+query I
+SELECT count(*) FROM lo FULL JOIN r ON lo.k = r.k;
+----
+6121
 
 query I
 SELECT count(*) FROM l JOIN r ON l.k = r.k WHERE l.v < r.w;
