@@ -4,15 +4,12 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 CREATE TABLE person(id BIGINT PRIMARY KEY, name VARCHAR);
 
 statement ok
-CREATE TABLE knows(src BIGINT, dst BIGINT, since INTEGER);
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id), since INTEGER);
 
 statement ok
 INSERT INTO person VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd');

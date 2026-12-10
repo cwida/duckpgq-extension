@@ -4,22 +4,19 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 # Vertex keys equal row ids so the operator result (keys) and the SQL fallback (row ids) can be compared.
 statement ok
-CREATE TABLE pv(id BIGINT);
+CREATE TABLE pv(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO pv VALUES (0), (1), (2), (3), (4), (5), (6);
 
 statement ok
-CREATE TABLE pe(src BIGINT, dst BIGINT);
+CREATE TABLE pe(src BIGINT REFERENCES pv(id), dst BIGINT REFERENCES pv(id));
 
 # Row ids 0..5. 0->3 has a two-hop path via 4 (edges 3 and 4) and a three-hop path via 1 and 2.
 statement ok

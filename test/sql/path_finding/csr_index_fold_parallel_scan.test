@@ -4,9 +4,6 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET experimental_path_finding_operator = true;
@@ -19,13 +16,13 @@ SET duckpgq_csr_index_fold_ratio = 0;
 
 # 600000 edges over 60000 vertices: five row groups, so the fold's scan has several assignments per thread
 statement ok
-CREATE TABLE person(id BIGINT);
+CREATE TABLE person(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO person SELECT range FROM range(0, 60000);
 
 statement ok
-CREATE TABLE knows(src BIGINT, dst BIGINT);
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 statement ok
 INSERT INTO knows SELECT range % 60000, (range * 7919 + 13) % 60000 FROM range(0, 600000);

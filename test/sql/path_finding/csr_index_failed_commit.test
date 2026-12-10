@@ -4,9 +4,6 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -18,13 +15,13 @@ statement ok
 SET duckpgq_csr_index_fold_ratio = 1000;
 
 statement ok
-CREATE TABLE person(id BIGINT);
+CREATE TABLE person(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO person SELECT range FROM range(1, 11);
 
 statement ok
-CREATE TABLE knows(eid BIGINT, src BIGINT, dst BIGINT);
+CREATE TABLE knows(eid BIGINT, src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 statement ok
 INSERT INTO knows VALUES (1, 1, 2), (2, 2, 3);

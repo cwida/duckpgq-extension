@@ -4,9 +4,6 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -17,12 +14,20 @@ SET experimental_path_finding_operator = true;
 # 200k vertices, 1.3M edges: one query wants about 20 workers (one per 65k edges), so two overlapping queries
 # already exceed a 32-thread scheduler
 statement ok
-CREATE TABLE person AS SELECT range AS id FROM range(200000);
+CREATE TABLE person(id BIGINT PRIMARY KEY);
 
 statement ok
-CREATE TABLE knows AS
-SELECT (i % 200000)::BIGINT AS src, ((i * 7919 + (i // 200000) * 104729 + 13) % 200000)::BIGINT AS dst
+INSERT INTO person SELECT range AS id FROM range(200000);
+
+statement ok
+CREATE TABLE knows_rows AS SELECT (i % 200000)::BIGINT AS src, ((i * 7919 + (i // 200000) * 104729 + 13) % 200000)::BIGINT AS dst
 FROM range(1300000) t(i);
+
+statement ok
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
+
+statement ok
+INSERT INTO knows SELECT * FROM knows_rows;
 
 statement ok
 CREATE PROPERTY GRAPH g

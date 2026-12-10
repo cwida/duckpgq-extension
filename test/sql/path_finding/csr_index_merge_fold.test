@@ -4,7 +4,9 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
+# Without the foreign keys (duckpgq_csr_index_requires_foreign_key = false): the test adds edges to vertices that have
+# no row in any vertex table (new keys such as 2000, 3000, 70000, -5), which the keys forbid. To declare the keys
+# here, each such edge needs its vertex row inserted first; not done yet (10 Dec).
 statement ok
 SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 

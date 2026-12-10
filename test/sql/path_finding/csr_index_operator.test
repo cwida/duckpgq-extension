@@ -4,9 +4,6 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 # The SQL/PGQ grammar is connection-local and must be activated explicitly.
 statement ok
@@ -17,13 +14,13 @@ SET experimental_path_finding_operator = true;
 
 # Non-contiguous keys so that dense ids differ from keys and from row ids.
 statement ok
-CREATE TABLE person(id BIGINT);
+CREATE TABLE person(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO person VALUES (100), (200), (300), (400), (500);
 
 statement ok
-CREATE TABLE knows(src BIGINT, dst BIGINT);
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 statement ok
 INSERT INTO knows VALUES (100, 200), (200, 300), (300, 400), (400, 500);
@@ -225,13 +222,13 @@ statement ok
 SET experimental_path_finding_operator = true;
 
 statement ok
-CREATE TABLE sp_person(id BIGINT);
+CREATE TABLE sp_person(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO sp_person SELECT range * 1000000007 FROM range(1, 6);
 
 statement ok
-CREATE TABLE sp_knows(src BIGINT, dst BIGINT);
+CREATE TABLE sp_knows(src BIGINT REFERENCES sp_person(id), dst BIGINT REFERENCES sp_person(id));
 
 statement ok
 INSERT INTO sp_knows SELECT range * 1000000007, (range + 1) * 1000000007 FROM range(1, 5);

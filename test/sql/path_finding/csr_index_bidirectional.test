@@ -4,16 +4,19 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET experimental_path_finding_operator = true;
 
 # A chain 0 - 1 - 2 - 3 - 4 and a separate edge 5 - 6, stored in one direction; the undirected index adds the mirrors
 statement ok
-CREATE TABLE e(src BIGINT, dst BIGINT);
+CREATE TABLE e_vertices(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO e_vertices SELECT range FROM range(300000);
+
+statement ok
+CREATE TABLE e(src BIGINT REFERENCES e_vertices(id), dst BIGINT REFERENCES e_vertices(id));
 
 statement ok
 INSERT INTO e VALUES (0, 1), (1, 2), (2, 3), (3, 4), (5, 6);

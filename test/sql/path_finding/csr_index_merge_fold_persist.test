@@ -6,9 +6,6 @@ require duckpgq
 
 load {TEST_DIR}/csr_index_merge_fold_persist.db
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -30,13 +27,13 @@ statement ok
 SET duckpgq_csr_index_renumber_ratio = 0;
 
 statement ok
-CREATE TABLE person(id BIGINT);
+CREATE TABLE person(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO person SELECT range FROM range(1, 41);
 
 statement ok
-CREATE TABLE knows(src BIGINT, dst BIGINT);
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 # A chain 1 -> 2 -> ... -> 10
 statement ok
@@ -90,8 +87,6 @@ CHECKPOINT;
 
 restart
 
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];

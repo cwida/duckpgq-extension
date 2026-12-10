@@ -6,9 +6,6 @@ require duckpgq
 
 load {TEST_DIR}/csr_index_persist.db
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 # The SQL/PGQ grammar is connection-local and must be activated explicitly.
 statement ok
@@ -21,13 +18,13 @@ statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
 
 statement ok
-CREATE TABLE person(id BIGINT);
+CREATE TABLE person(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO person SELECT range FROM range(1, 21);
 
 statement ok
-CREATE TABLE knows(src BIGINT, dst BIGINT);
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 statement ok
 INSERT INTO knows SELECT range, range + 1 FROM range(1, 10);
@@ -54,8 +51,6 @@ CHECKPOINT;
 
 restart
 
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -101,8 +96,6 @@ DELETE FROM knows WHERE src = 9;
 
 restart
 
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -143,7 +136,7 @@ statement ok
 PRAGMA disable_checkpoint_on_shutdown;
 
 statement ok
-CREATE TABLE likes(src BIGINT, dst BIGINT);
+CREATE TABLE likes(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 statement ok
 INSERT INTO likes VALUES (1, 5), (5, 9);
@@ -156,8 +149,6 @@ INSERT INTO likes VALUES (9, 13);
 
 restart
 
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -200,8 +191,6 @@ CHECKPOINT;
 
 restart
 
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];

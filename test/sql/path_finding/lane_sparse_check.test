@@ -4,9 +4,6 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET experimental_path_finding_operator = true;
@@ -27,7 +24,19 @@ statement ok
 CREATE TABLE cv AS SELECT range AS id FROM range(6000);
 
 statement ok
-CREATE TABLE ce AS SELECT id AS src, id + 1 AS dst FROM cv WHERE id < 5999 UNION ALL SELECT id + 1, id FROM cv WHERE id < 5999 UNION ALL SELECT id, id + 97 FROM cv WHERE id % 50 = 0 AND id + 97 < 6000;
+CREATE TABLE ce_vertices(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO ce_vertices SELECT range FROM range(300000);
+
+statement ok
+CREATE TABLE ce_rows AS SELECT id AS src, id + 1 AS dst FROM cv WHERE id < 5999 UNION ALL SELECT id + 1, id FROM cv WHERE id < 5999 UNION ALL SELECT id, id + 97 FROM cv WHERE id % 50 = 0 AND id + 97 < 6000;
+
+statement ok
+CREATE TABLE ce(src BIGINT REFERENCES ce_vertices(id), dst BIGINT REFERENCES ce_vertices(id));
+
+statement ok
+INSERT INTO ce SELECT * FROM ce_rows;
 
 statement ok
 CREATE INDEX ce_csr ON ce USING CSR (src, dst) WITH (reverse = true);
@@ -45,7 +54,19 @@ statement ok
 CREATE TABLE sv AS SELECT range AS id FROM range(1190);
 
 statement ok
-CREATE TABLE se AS SELECT id AS src, (id + 1) % 1190 AS dst FROM sv UNION ALL SELECT id, (id + 13) % 1190 FROM sv UNION ALL SELECT id, (id + 211) % 1190 FROM sv;
+CREATE TABLE se_vertices(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO se_vertices SELECT range FROM range(300000);
+
+statement ok
+CREATE TABLE se_rows AS SELECT id AS src, (id + 1) % 1190 AS dst FROM sv UNION ALL SELECT id, (id + 13) % 1190 FROM sv UNION ALL SELECT id, (id + 211) % 1190 FROM sv;
+
+statement ok
+CREATE TABLE se(src BIGINT REFERENCES se_vertices(id), dst BIGINT REFERENCES se_vertices(id));
+
+statement ok
+INSERT INTO se SELECT * FROM se_rows;
 
 statement ok
 CREATE INDEX se_csr ON se USING CSR (src, dst);

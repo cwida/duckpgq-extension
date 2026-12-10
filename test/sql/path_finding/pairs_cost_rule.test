@@ -4,9 +4,6 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET experimental_path_finding_operator = true;
@@ -16,10 +13,19 @@ SET threads = 4;
 
 # A directed ring with chords on 0..1189; 1190..1199 only have edges into the ring, 1200..1209 only from it
 statement ok
-CREATE TABLE pv AS SELECT range AS id FROM range(1210);
+CREATE TABLE pv(id BIGINT PRIMARY KEY);
 
 statement ok
-CREATE TABLE pe AS SELECT id AS src, (id + 1) % 1190 AS dst FROM pv WHERE id < 1190 UNION ALL SELECT id, (id + 13) % 1190 FROM pv WHERE id < 1190 UNION ALL SELECT id, (id + 211) % 1190 FROM pv WHERE id < 1190 UNION ALL SELECT id, (id - 1190) * 97 FROM pv WHERE id >= 1190 AND id < 1200 UNION ALL SELECT (id - 1200) * 53, id FROM pv WHERE id >= 1200;
+INSERT INTO pv SELECT range AS id FROM range(1210);
+
+statement ok
+CREATE TABLE pe_rows AS SELECT id AS src, (id + 1) % 1190 AS dst FROM pv WHERE id < 1190 UNION ALL SELECT id, (id + 13) % 1190 FROM pv WHERE id < 1190 UNION ALL SELECT id, (id + 211) % 1190 FROM pv WHERE id < 1190 UNION ALL SELECT id, (id - 1190) * 97 FROM pv WHERE id >= 1190 AND id < 1200 UNION ALL SELECT (id - 1200) * 53, id FROM pv WHERE id >= 1200;
+
+statement ok
+CREATE TABLE pe(src BIGINT REFERENCES pv(id), dst BIGINT REFERENCES pv(id));
+
+statement ok
+INSERT INTO pe SELECT * FROM pe_rows;
 
 statement ok
 CREATE INDEX pe_rev ON pe USING CSR (src, dst) WITH (reverse = true);

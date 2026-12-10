@@ -4,9 +4,6 @@
 
 require duckpgq
 
-# The index's mechanics are tested on tables without foreign keys (csr_index_requires_foreign_key.test has the keys)
-statement ok
-SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 SET experimental_path_finding_operator = true;
@@ -21,7 +18,19 @@ statement ok
 CREATE TABLE rv AS SELECT range AS id FROM range(600);
 
 statement ok
-CREATE TABLE re AS SELECT id AS src, (id + 1) % 600 AS dst FROM rv;
+CREATE TABLE re_vertices(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO re_vertices SELECT range FROM range(300000);
+
+statement ok
+CREATE TABLE re_rows AS SELECT id AS src, (id + 1) % 600 AS dst FROM rv;
+
+statement ok
+CREATE TABLE re(src BIGINT REFERENCES re_vertices(id), dst BIGINT REFERENCES re_vertices(id));
+
+statement ok
+INSERT INTO re SELECT * FROM re_rows;
 
 # 40 sources x 5 destinations each
 statement ok
