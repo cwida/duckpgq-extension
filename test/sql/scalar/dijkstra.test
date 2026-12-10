@@ -270,6 +270,33 @@ SELECT count(distance), max(distance) FROM dijkstra('chain', 'chain_v', 'chain_e
 ----
 100000	149999
 
+# The CSR and the search state are counted against memory_limit and released at the end of the query.
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+SET memory_limit = '8MB';
+
+statement error
+SELECT count(distance) FROM dijkstra('chain', 'chain_v', 'chain_e', 'w', 0);
+----
+Out of Memory Error
+
+statement ok
+RESET memory_limit;
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+query I
+SELECT count(distance) FROM dijkstra('chain', 'chain_v', 'chain_e', 'w', 0);
+----
+200000
+
 # A random graph of 2000 vertices and 10000 edges, compared vertex by vertex with cheapest_path_length, which runs
 # Bellman-Ford on its own CSR.
 statement ok

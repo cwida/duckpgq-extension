@@ -1,18 +1,33 @@
 #include "duckdb/common/operator/add.hpp"
-#include "duckdb/common/queue.hpp"
 #include "duckdb/execution/expression_executor.hpp"
 #include "duckdb/planner/expression/bound_function_expression.hpp"
 #include "duckpgq/common.hpp"
 #include "duckpgq/core/utils/compressed_sparse_row.hpp"
 #include <duckpgq/core/functions/scalar.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
+#include <duckpgq/core/utils/memory_reservation.hpp>
 #include <duckpgq_extension.hpp>
+#include <algorithm>
 #include <type_traits>
 
 namespace duckdb {
 
 //! The distances from one source vertex, shared by all copies of the bind data so that the search runs once per query.
 struct DijkstraState {
+	explicit DijkstraState(ClientContext &context) : memory(context) {
+	}
+
+	//! Sizes reached and dist for vertex_count vertices, counted against memory_limit.
+	template <class T>
+	void Allocate(int64_t vertex_count, vector<T> &dist) {
+		memory.Resize(BitmapBytes(vertex_count) + NumericCast<idx_t>(vertex_count) * sizeof(T));
+		reached.assign(vertex_count, false);
+		dist.assign(vertex_count, T(0));
+	}
+	static idx_t BitmapBytes(int64_t count) {
+		return (NumericCast<idx_t>(count) + 7) / 8;
+	}
+
 	mutex lock;
 	bool computed = false;
 	int64_t source = -1;
@@ -20,6 +35,8 @@ struct DijkstraState {
 	vector<bool> reached;
 	vector<int64_t> dist_bigint;
 	vector<double> dist_double;
+	//! The memory of reached and of the distances, released with the state at the end of the query.
+	DuckPGQMemoryReservation memory;
 };
 
 struct DijkstraFunctionData final : FunctionData {
@@ -54,7 +71,7 @@ static unique_ptr<FunctionData> DijkstraBind(BindScalarFunctionInput &input) {
 	auto integer_weights = ExpressionExecutor::EvaluateScalar(context, *arguments[3]).GetValue<bool>();
 	input.GetBoundFunction().SetReturnType(integer_weights ? LogicalType::BIGINT : LogicalType::DOUBLE);
 	GetDuckPGQState(context)->csr_to_delete.insert(csr_id);
-	return make_uniq<DijkstraFunctionData>(context, csr_id, integer_weights, make_shared_ptr<DijkstraState>());
+	return make_uniq<DijkstraFunctionData>(context, csr_id, integer_weights, make_shared_ptr<DijkstraState>(context));
 }
 
 template <class T>
@@ -76,21 +93,55 @@ struct DijkstraEntryGreater {
 	}
 };
 
+//! A binary min-heap of (distance, vertex) whose buffer is counted against memory_limit before it grows.
+template <class T>
+class DijkstraHeap {
+public:
+	using entry_t = pair<T, int64_t>;
+
+	explicit DijkstraHeap(ClientContext &context) : memory(context) {
+	}
+	bool Empty() const {
+		return entries.empty();
+	}
+	void Push(T distance, int64_t vertex) {
+		if (entries.size() == entries.capacity()) {
+			auto capacity = MaxValue<idx_t>(INITIAL_CAPACITY, 2 * entries.capacity());
+			memory.Resize(capacity * sizeof(entry_t));
+			entries.reserve(capacity);
+		}
+		entries.emplace_back(distance, vertex);
+		std::push_heap(entries.begin(), entries.end(), DijkstraEntryGreater<T>());
+	}
+	entry_t Pop() {
+		std::pop_heap(entries.begin(), entries.end(), DijkstraEntryGreater<T>());
+		auto top = entries.back();
+		entries.pop_back();
+		return top;
+	}
+
+private:
+	static constexpr idx_t INITIAL_CAPACITY = 1024;
+	vector<entry_t> entries;
+	DuckPGQMemoryReservation memory;
+};
+
 //! Dijkstra's algorithm with a binary heap. Entries that a shorter distance has superseded are skipped when popped.
 template <class T>
-static void RunDijkstra(const CSR &csr, int64_t vertex_count, int64_t source, const vector<T> &weights,
-                        vector<bool> &reached, vector<T> &dist) {
+static void RunDijkstra(ClientContext &context, const CSR &csr, int64_t vertex_count, int64_t source,
+                        const vector<T> &weights, DijkstraState &state, vector<T> &dist) {
 	CheckWeights(weights);
-	reached.assign(vertex_count, false);
-	dist.assign(vertex_count, T(0));
+	state.Allocate(vertex_count, dist);
+	auto &reached = state.reached;
+	DuckPGQMemoryReservation settled_memory(context);
+	settled_memory.Reserve(DijkstraState::BitmapBytes(vertex_count));
 	vector<bool> settled(vertex_count, false);
-	using entry_t = pair<T, int64_t>;
-	std::priority_queue<entry_t, vector<entry_t>, DijkstraEntryGreater<T>> queue;
+	DijkstraHeap<T> queue(context);
 	reached[source] = true;
-	queue.emplace(T(0), source);
-	while (!queue.empty()) {
-		auto top = queue.top();
-		queue.pop();
+	queue.Push(T(0), source);
+	while (!queue.Empty()) {
+		context.InterruptCheck();
+		auto top = queue.Pop();
 		auto vertex = top.second;
 		if (settled[vertex]) {
 			continue;
@@ -112,7 +163,7 @@ static void RunDijkstra(const CSR &csr, int64_t vertex_count, int64_t source, co
 			if (!reached[neighbour] || candidate < dist[neighbour]) {
 				reached[neighbour] = true;
 				dist[neighbour] = candidate;
-				queue.emplace(candidate, neighbour);
+				queue.Push(candidate, neighbour);
 			}
 		}
 	}
@@ -125,10 +176,12 @@ static void ComputeDistances(DuckPGQState &duckpgq_state, const DijkstraFunction
 	state.computed = true;
 	if (!csr || !csr->initialized_e) {
 		// create_csr_edge never ran a row: the edge table has no edge with a weight, so the source reaches only itself.
-		state.reached.assign(source + 1, false);
+		if (info.integer_weights) {
+			state.Allocate(source + 1, state.dist_bigint);
+		} else {
+			state.Allocate(source + 1, state.dist_double);
+		}
 		state.reached[source] = true;
-		state.dist_bigint.assign(source + 1, 0);
-		state.dist_double.assign(source + 1, 0);
 		return;
 	}
 	auto vertex_count = static_cast<int64_t>(csr->vsize) - 2;
@@ -139,12 +192,12 @@ static void ComputeDistances(DuckPGQState &duckpgq_state, const DijkstraFunction
 		if (csr->w.size() != csr->e.size()) {
 			throw InternalException("dijkstra: the CSR has no integer weight for every edge");
 		}
-		RunDijkstra<int64_t>(*csr, vertex_count, source, csr->w, state.reached, state.dist_bigint);
+		RunDijkstra<int64_t>(info.context, *csr, vertex_count, source, csr->w, state, state.dist_bigint);
 	} else {
 		if (csr->w_double.size() != csr->e.size()) {
 			throw InternalException("dijkstra: the CSR has no floating-point weight for every edge");
 		}
-		RunDijkstra<double>(*csr, vertex_count, source, csr->w_double, state.reached, state.dist_double);
+		RunDijkstra<double>(info.context, *csr, vertex_count, source, csr->w_double, state, state.dist_double);
 	}
 }
 
