@@ -1,4 +1,5 @@
-% Figure: (a) epochs, the change log in commit groups, and transactions' snapshots on a time axis;
+% Figure: (a) epochs, the change log in commit groups, and transactions' snapshots on a time axis, with a bracket
+% over the groups that a fold put into the new epoch and that stay in the log for the retained one;
 % (b) what an epoch holds and the two kinds of entry in the change log. Column width (8.2 cm).
 \begin{tikzpicture}[
   font=\tiny,
@@ -16,7 +17,7 @@
                 anchor=north west},
 ]
 % ---- (a) the index over time
-\node[lbl, anchor=north west, text=black] at (0,1.78) {\textbf{(a)}};
+\node[lbl, anchor=north west, text=black] at (0,2.3) {\textbf{(a)}};
 % time axis
 \draw[->, black!50] (0,0) -- (8.2,0);
 \node[lbl, anchor=north east] at (8.2,-0.02) {commits, in commit order};
@@ -33,7 +34,11 @@
 % fold
 \draw[tick] ($(g4.south east)+(0.05,0)$) -- ++(0,-0.3) node[lbl, below] {$T_f$: $b_f$};
 \node[epoch, anchor=south west, text width=1.65cm] (e1) at (6.3,0.3) {\textbf{epoch 1}\\ the table as $T_f$\\ sees it: $g_1$--$g_4$};
-\draw[->, ixorange, semithick] (e0.north) .. controls (2.5,1.7) and (5.8,1.7) .. node[lbl, above, pos=0.5] {fold} (e1.north);
+\draw[->, ixorange, semithick] (e0.north) .. controls (2.5,2.3) and (5.8,2.3) .. node[lbl, above, pos=0.5] {fold} (e1.north);
+% the groups the fold put into epoch 1 stay in the log while epoch 0 is retained
+\draw[ixorange, semithick] ($(g1.north west)+(0,0.30)$) -- ++(0,0.06) -| ($(g4.north east)+(0,0.30)$);
+\node[lbl, anchor=south, align=center, text=ixorange!75!black] at ($(g1.north west)!0.5!(g4.north east)+(0,0.38)$)
+  {in epoch 1; kept in the log\\ for epoch 0 until the next fold};
 % transaction bounds on the axis
 \draw[tick] ($(g2.south east)+(0.05,0)$) -- ++(0,-0.3) node[lbl, below] {$T_c$};
 \draw[tick] ($(g6.south east)+(0.05,0)$) -- ++(0,-0.3) node[lbl, below] {$T_b$};
