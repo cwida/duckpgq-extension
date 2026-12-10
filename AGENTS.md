@@ -71,7 +71,8 @@ SQL text
             path-finding scalars, and erased at DuckPGQState::QueryEnd (csr_to_delete)
 ```
 
-The graph algorithms (`pagerank`, `weakly_connected_component`, `local_clustering_coefficient`) take the same last
+The graph algorithms (`pagerank`, `weakly_connected_component`, `strongly_connected_component`,
+`local_clustering_coefficient`, `dijkstra`) take the same last
 steps: their table function's `bind_replace` returns a query with a CSR CTE and a call to the scalar kernel.
 
 ## 4. The parts
@@ -110,8 +111,8 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   only through `DuckPGQState::StagePropertyGraph`.
 - The `GRAPH_TABLE` translation: `match.cpp` (`PGQMatchFunction`, `VertexEliminationPlanner`, declared in
   `match.hpp`). Entry: `MatchBindReplace`, then `TranslateMatch`.
-- Algorithm front ends: `pagerank.cpp`, `weakly_connected_component.cpp`, `local_clustering_coefficient.cpp`, each a
-  `bind_replace` that builds SQL; and `pgq_scan.cpp`, the inspection functions `get_csr_v/e/w/ptr` and
+- Algorithm front ends: `pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
+  `local_clustering_coefficient.cpp`, `dijkstra.cpp`, each a `bind_replace` that builds SQL; and `pgq_scan.cpp`, the inspection functions `get_csr_v/e/w/ptr` and
   `get_pg_vtablenames/etablenames/vcolnames/ecolnames`.
 
 **Scalar functions** (`src/core/functions/scalar/`, bind data in `src/core/functions/function_data/`, headers in
@@ -119,7 +120,8 @@ what the syntax decides; anything that needs the catalog or the graph is checked
 construction (`csr_creation.cpp`: `create_csr_vertex`, `create_csr_edge`), `delete_csr`, `csr_get_w_type`, path
 finding (`iterativelength.cpp`, `shortest_path.cpp` with the bounded variants, `cheapest_path_length.cpp`, and
 `iterativelength2`, `iterativelength_bidirectional`, `reachability`, which the translation does not generate), and
-the algorithm kernels (`pagerank.cpp`, `weakly_connected_component.cpp`, `local_clustering_coefficient.cpp`).
+the algorithm kernels (`pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
+`local_clustering_coefficient.cpp`, `dijkstra.cpp`).
 They read the CSR by the id in their first argument. No SQL generation and no graph lookups belong here.
 
 **Optimizer and operator** (`src/core/optimizer/`, `src/core/operator/`). `FactorizedJoinOptimizer` rewrites
@@ -180,13 +182,15 @@ the result. A test of the prepared path goes in `test/cpp/`.
   never by concatenating raw names.
 - **AST helpers.** `duckpgq_utils.hpp`: `CreateColumnRefExpression`, `CreateBaseTableRef`, `CreateSelectNode`,
   `CreateTableFunctionSubquery`, `GetPropertyGraphTableEntry` (catalog entry of an element table).
-- **CSR construction.** `compressed_sparse_row.hpp`: `CreateDirectedCSRCTE`, `CreateUndirectedCSRCTE` and their
+- **CSR construction.** `compressed_sparse_row.hpp`: `CreateDirectedCSRCTE` (with `weight_sql` for a weighted
+  CSR, as `dijkstra.cpp` uses it), `CreateUndirectedCSRCTE` and their
   `Heterogeneous` forms (edge tables between two vertex tables, numbered by `PathFindingSourceCountSQL` /
   `PathFindingVertexCountSQL`), `CSRFilteredEdgesSQL` for a CSR over filtered edges, and the `CSR` class itself.
   In `match.cpp`, `GetPathFindingCSR` shares one CSR between quantified edges with the same table, direction and
   filter.
 - **State.** `GetDuckPGQState`; `DuckPGQState::GetPropertyGraph` / `TryGetPropertyGraph` (with the catalog and
-  schema check) and `ResolvePropertyGraphName`; `StagePropertyGraph`; `NextCSRId`; `GetCSR`; `csr_to_delete`.
+  schema check) and `ResolvePropertyGraphName`; `StagePropertyGraph`; `NextCSRId`; `GetCSR` and `TryGetCSR`
+  (which takes `csr_lock`); `csr_to_delete`.
 - **Memory.** `DuckPGQMemoryReservation` (`memory_reservation.hpp`), see section 7. `DuckPGQBitmap` for a
   per-vertex bit set.
 - **Patterns the code follows.** Graph queries become SQL through `bind_replace`, so DuckDB plans, parallelises and
@@ -212,12 +216,13 @@ Tracked:
 
 - The CSR: `v`, `e`, `edge_ids`, `w`, `w_double` (`CSR::memory`, reserved in `csr_creation.cpp`).
 - The working arrays of `iterativelength`, `iterativelength2`, `iterativelength_bidirectional`, `reachability`,
-  `shortestpath`, `shortestpathbounded`, `iterativelengthbounded` and `cheapest_path_length`.
+  `shortestpath`, `shortestpathbounded`, `iterativelengthbounded`, `cheapest_path_length` and `dijkstra`.
 - The hash table of `PhysicalFactorizedGroupJoin`, which is DuckDB's `RadixPartitionedHashTable`.
 
 Not tracked:
 
-- `pagerank` (`rank`, `temp_rank` in its bind data), `weakly_connected_component` (`forest`) and
+- `pagerank` (`rank`, `temp_rank` in its bind data), `weakly_connected_component` (`forest`),
+  `strongly_connected_component` (`component` in its bind data, and the `std::vector`s of Tarjan's search) and
   `local_clustering_coefficient` (a `DuckPGQBitmap` of the vertex count): cwida/duckpgq-extension#428,
   cwida/duckpgq-extension#435.
 - The key directory of `PhysicalFactorizedGroupJoin` (`new int64_t[directory_range]` per thread and two shared
@@ -259,14 +264,15 @@ Not tracked:
 - **`CSR` keeps `v` as a raw `new[]` array** of `atomic<int64_t>`, read through `reinterpret_cast<int64_t *>`. It
   should own its arrays through an owning type or a buffer-manager allocation: cwida/duckpgq-extension#434,
   cwida/duckpgq-extension#428.
-- **Algorithm state lives in bind data.** `PageRankFunctionData` and `WeaklyConnectedComponentFunctionData` hold the
+- **Algorithm state lives in bind data.** `PageRankFunctionData`, `WeaklyConnectedComponentFunctionData` and
+  `StronglyConnectedComponentFunctionData` hold the
   result arrays, flags and mutexes and change them during execution, and every `*FunctionData` keeps a
   `ClientContext &`. It should move to an execution state with tracked memory: cwida/duckpgq-extension#435.
-- **Deprecated vector loops.** Every CSR-based scalar function uses the `ToUnifiedFormat` loop (24 calls in 11
+- **Deprecated vector loops.** Every CSR-based scalar function uses the `ToUnifiedFormat` loop (27 calls in 13
   files); `local_clustering_coefficient` reads the value of a NULL row. They should use the iterators, writers and
   executors: cwida/duckpgq-extension#436.
-- **No interrupt checks** outside the bounded search: the BFS passes, Bellman-Ford, PageRank, union-find and the CSR
-  prefix sum cannot be cancelled. Each should check once per pass: cwida/duckpgq-extension#437.
+- **No interrupt checks** outside the bounded search and `dijkstra`: the BFS passes, Bellman-Ford, PageRank,
+  union-find, Tarjan's search and the CSR prefix sum cannot be cancelled. Each should check once per pass: cwida/duckpgq-extension#437.
 - **Duplicated helpers.** `PGQIdentifier` (twice), the `PGQColumnRef` overloads next to `CreateColumnRefExpression`,
   `DuckPGQSQLCountTable` and `CSRCountTableSQL`, three builders of the CSR count subquery, four lookups of an element
   table's catalog entry; `GetPropertyGraphInfo` looks a graph up by bare name with a generic `Exception` next to the
