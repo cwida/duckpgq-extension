@@ -5,6 +5,7 @@
 #include "duckdb/parser/expression/subquery_expression.hpp"
 #include "duckpgq/parser/property_graph_table.hpp"
 #include "duckdb/parser/parsed_expression.hpp"
+#include "duckdb/parser/qualified_name.hpp"
 #include "duckdb/parser/statement/select_statement.hpp"
 #include "duckdb/parser/tableref.hpp"
 #include "duckdb/parser/tableref/subqueryref.hpp"
@@ -22,6 +23,7 @@ struct DuckPGQSQL {
 	static string QualifiedTableName(const duckdb::Identifier &catalog, const duckdb::Identifier &schema,
 	                                 const duckdb::Identifier &table);
 	static string QualifiedTableName(const PropertyGraphTable &table);
+	static string QualifiedTableName(const QualifiedName &name);
 	static string TableRef(const string &catalog, const string &schema, const string &table, const string &alias = "");
 	static string TableRef(const duckdb::Identifier &catalog, const duckdb::Identifier &schema,
 	                       const duckdb::Identifier &table, const string &alias = "");

@@ -124,7 +124,7 @@ Exact label 'know' found, but it is not a vertex table
 statement error
 SELECT * FROM dijkstra('nopg', 'student', 'know', 'w', 0);
 ----
-Property graph nopg not found
+Binder Error: Property graph nopg does not exist
 
 # Negative weights are rejected instead of giving a wrong answer.
 statement ok

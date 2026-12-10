@@ -123,7 +123,7 @@ Catalog Error: Table with name follows does not exist!
 statement error con1
 from pagerank(bluesky, bluesky.account, follows) limit 10;
 ----
-Invalid Error: Label 'bluesky.account' not found. Did you mean the vertex label 'account'?
+Binder Error: Label 'bluesky.account' not found. Did you mean the vertex label 'account'?
 
 statement ok
 CREATE PROPERTY GRAPH pg VERTEX TABLES (bluesky.account PROPERTIES (displayName));

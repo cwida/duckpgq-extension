@@ -47,4 +47,4 @@ c	NULL
 statement error
 FROM pagerank(g, Person, Knows);
 ----
-Invalid Error: Table 'knows' found in the property graph, but does not have the correct label. Did you mean the label 'friend' instead?
+Binder Error: Table 'knows' found in the property graph, but does not have the correct label. Did you mean the label 'friend' instead?

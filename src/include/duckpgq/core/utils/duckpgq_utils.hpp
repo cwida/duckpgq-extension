@@ -21,10 +21,11 @@ optional_ptr<TableCatalogEntry> GetPropertyGraphTableEntry(ClientContext &contex
 optional_ptr<TableCatalogEntry> TryGetTableEntry(ClientContext &context, const QualifiedName &name);
 //! TryGetTableEntry for the table an element table refers to
 optional_ptr<TableCatalogEntry> TryGetPropertyGraphTableEntry(ClientContext &context, const PropertyGraphTable &table);
-CreatePropertyGraphInfo *GetPropertyGraphInfo(const shared_ptr<DuckPGQState> &duckpgq_state, const string &pg_name);
-shared_ptr<PropertyGraphTable> ValidateSourceNodeAndEdgeTable(CreatePropertyGraphInfo *pg_info,
-                                                              const std::string &node_table,
-                                                              const std::string &edge_table);
+//! The edge table [edge_label] of the property graph [graph_name] (qualified or not), checked to have the vertex table
+//! [node_label] as its source: the input of a graph algorithm. Throws a BinderException when any of them does not
+//! exist.
+shared_ptr<PropertyGraphTable> ValidateSourceNodeAndEdgeTable(ClientContext &context, const string &graph_name,
+                                                              const string &node_label, const string &edge_label);
 unique_ptr<SelectNode> CreateSelectNode(const shared_ptr<PropertyGraphTable> &edge_pg_entry,
                                         const string &function_name, const string &function_alias);
 unique_ptr<TableRef> CreateTableFunctionSubquery(unique_ptr<SelectNode> select_node,

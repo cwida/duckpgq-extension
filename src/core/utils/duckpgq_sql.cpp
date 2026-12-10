@@ -55,6 +55,17 @@ string DuckPGQSQL::QualifiedTableName(const PropertyGraphTable &table) {
 	return QualifiedTableName(table.catalog_name, table.schema_name, table.table_name);
 }
 
+string DuckPGQSQL::QualifiedTableName(const QualifiedName &name) {
+	string result;
+	for (auto &component : name.Path()) {
+		if (!result.empty()) {
+			result += ".";
+		}
+		result += Identifier(component);
+	}
+	return result;
+}
+
 string DuckPGQSQL::TableRef(const string &catalog, const string &schema, const string &table, const string &alias) {
 	auto result = QualifiedTableName(catalog, schema, table);
 	if (!alias.empty()) {

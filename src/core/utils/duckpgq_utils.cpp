@@ -60,30 +60,13 @@ shared_ptr<DuckPGQState> GetDuckPGQState(ClientContext &context, bool throw_not_
 	return state;
 }
 
-// Function to get PropertyGraphInfo from DuckPGQState
-CreatePropertyGraphInfo *GetPropertyGraphInfo(const shared_ptr<DuckPGQState> &duckpgq_state, const string &pg_name) {
-	auto property_graph = duckpgq_state->registered_property_graphs.find(pg_name);
-	if (property_graph == duckpgq_state->registered_property_graphs.end()) {
-		throw Exception(ExceptionType::INVALID, "Property graph " + pg_name + " not found");
-	}
-	return dynamic_cast<CreatePropertyGraphInfo *>(property_graph->second.get());
-}
-
-// Function to validate the source node and edge table
-shared_ptr<PropertyGraphTable> ValidateSourceNodeAndEdgeTable(CreatePropertyGraphInfo *pg_info,
-                                                              const std::string &node_label,
-                                                              const std::string &edge_label) {
-	auto source_node_pg_entry = pg_info->GetTableByLabel(node_label, true, true);
-	if (!source_node_pg_entry->is_vertex_table) {
-		throw Exception(ExceptionType::INVALID, node_label + " is an edge table, expected a vertex table");
-	}
-	auto edge_pg_entry = pg_info->GetTableByLabel(edge_label, true, false);
-	if (edge_pg_entry->is_vertex_table) {
-		throw Exception(ExceptionType::INVALID, edge_label + " is a vertex table, expected an edge table");
-	}
+shared_ptr<PropertyGraphTable> ValidateSourceNodeAndEdgeTable(ClientContext &context, const string &graph_name,
+                                                              const string &node_label, const string &edge_label) {
+	auto &pg_info = *GetDuckPGQState(context)->GetPropertyGraph(context, QualifiedName::Parse(graph_name));
+	auto source_node_pg_entry = pg_info.GetTableByLabel(node_label, true, true);
+	auto edge_pg_entry = pg_info.GetTableByLabel(edge_label, true, false);
 	if (!edge_pg_entry->IsSourceTable(source_node_pg_entry->table_name)) {
-		throw Exception(ExceptionType::INVALID,
-		                "Vertex table " + node_label + " is not a source of edge table " + edge_label);
+		throw BinderException("Vertex table %s is not a source of edge table %s", node_label, edge_label);
 	}
 	return edge_pg_entry;
 }

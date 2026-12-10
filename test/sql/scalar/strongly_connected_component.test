@@ -190,7 +190,7 @@ requires an edge table whose source and destination are the same vertex table
 statement error
 SELECT * FROM strongly_connected_component(pg_bipartite, company, works_at);
 ----
-is not a source of edge table
+Binder Error: Vertex table company is not a source of edge table works_at
 
 statement error
 SELECT * FROM strongly_connected_component(pg_bipartite, works_at, works_at);
