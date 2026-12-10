@@ -39,10 +39,17 @@ chain-head aggregates of [Groß, ten Wolde and Boncz, CIDR 2025](https://www.vld
 keep inside the hash table.
 
 The rewrite is general. Starting from an aggregate it walks down through projections, filters and
-inner equi-joins. A join side that contributes no column needed above the join is pre-aggregated by
-its join keys and yields a multiplicity column; a side that is needed is kept and only forwards the
-multiplicities of the joins below it. Longer chains therefore factorize per vertex, and grouped
-aggregates keep their grouping columns.
+inner, left and right equi-joins. A join side that contributes no column needed above the join is
+pre-aggregated by its join keys and yields a multiplicity column; a side that is needed is kept and only
+forwards the multiplicities of the joins below it. Longer chains therefore factorize per vertex, and
+grouped aggregates keep their grouping columns.
+
+In a `LEFT JOIN` a left row without a match is emitted once, with NULLs for the right side, so the
+multiplicities coming from the right side are NULL there and are read as `COALESCE(m, 1)` (the other
+way round for `RIGHT JOIN`). Aggregates over right-side columns need nothing extra: `count(x)` and
+`sum(x)` already skip the NULLs of those rows. An outer join is never turned into a
+`FACTORIZED_GROUP_JOIN`, because that operator drops keys found on one side only; when both sides
+collapse, both are pre-aggregated and joined by the outer hash join.
 
 | Aggregate over the joined rows | Factorized form                                   |
 | ------------------------------ | ------------------------------------------------- |
@@ -57,7 +64,7 @@ DuckDB's parallel aggregation orders.
 
 where `m` is the product of the multiplicities. An ungrouped count is wrapped in `COALESCE(..., 0)`
 because a sum over no rows is `NULL`. Everything else leaves the plan alone: `DISTINCT` aggregates,
-`avg`, aggregates with `FILTER` or `ORDER BY`, grouping sets, outer joins, joins with non-equality
+`avg`, aggregates with `FILTER` or `ORDER BY`, grouping sets, full outer joins, joins with non-equality
 conditions, and queries that return columns of both sides.
 
 ## The FACTORIZED_GROUP_JOIN operator

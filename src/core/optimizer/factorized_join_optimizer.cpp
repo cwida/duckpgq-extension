@@ -358,7 +358,7 @@ vector<FactorizedMultiplicity> FactorizedJoinOptimizer::FactorizeProjection(uniq
 		projection.expressions.push_back(ColumnRef(multiplicity));
 		result.push_back(FactorizedMultiplicity {
 		    ColumnBinding(projection.table_index, ProjectionIndex(projection.expressions.size() - 1)),
-		    multiplicity.type});
+		    multiplicity.type, multiplicity.null_is_one});
 	}
 	return result;
 }
@@ -379,7 +379,14 @@ vector<FactorizedMultiplicity> FactorizedJoinOptimizer::FactorizeFilter(unique_p
 vector<FactorizedMultiplicity> FactorizedJoinOptimizer::FactorizeJoin(unique_ptr<LogicalOperator> &op,
                                                                       const column_binding_set_t &required) {
 	auto &join = op->Cast<LogicalComparisonJoin>();
-	if (join.join_type != JoinType::INNER || join.conditions.empty() || !join.duplicate_eliminated_columns.empty()) {
+	if (join.join_type != JoinType::INNER && join.join_type != JoinType::LEFT && join.join_type != JoinType::RIGHT) {
+		return VisitChildren(op);
+	}
+	// A row of the preserved side of an outer join without a match is emitted once, with NULLs for the other side;
+	// the multiplicities of the other side are NULL there and count as 1
+	const bool side_is_nullable[2] = {IsRightOuterJoin(join.join_type), IsLeftOuterJoin(join.join_type)};
+	const bool is_outer_join = side_is_nullable[0] || side_is_nullable[1];
+	if (join.conditions.empty() || !join.duplicate_eliminated_columns.empty()) {
 		return VisitChildren(op);
 	}
 	column_binding_set_t side_bindings[2];
@@ -419,7 +426,8 @@ vector<FactorizedMultiplicity> FactorizedJoinOptimizer::FactorizeJoin(unique_ptr
 		aggregate_side[side] = required_side[side].empty() && SideCollapses(join, side);
 	}
 
-	if (use_operator && aggregate_side[0] && aggregate_side[1]) {
+	// The operator only emits keys found on both sides
+	if (use_operator && !is_outer_join && aggregate_side[0] && aggregate_side[1]) {
 		return FactorizeBothSides(op, key_bindings, key_estimate);
 	}
 
@@ -434,7 +442,10 @@ vector<FactorizedMultiplicity> FactorizedJoinOptimizer::FactorizeJoin(unique_ptr
 			child_required.insert(key_bindings[side].begin(), key_bindings[side].end());
 			auto inner = Factorize(child, child_required);
 			remapper.Rebuild(*child, inner);
-			result.insert(result.end(), inner.begin(), inner.end());
+			for (auto &multiplicity : inner) {
+				multiplicity.null_is_one = multiplicity.null_is_one || side_is_nullable[side];
+				result.push_back(multiplicity);
+			}
 			continue;
 		}
 		// Nothing above the join needs this side beyond its keys: pre-aggregate it per key
@@ -457,6 +468,7 @@ vector<FactorizedMultiplicity> FactorizedJoinOptimizer::FactorizeJoin(unique_ptr
 		}
 		child = std::move(aggregate);
 		remapper.Rebuild(*child, {multiplicity});
+		multiplicity.null_is_one = side_is_nullable[side];
 		result.push_back(multiplicity);
 	}
 	return result;
@@ -565,6 +577,12 @@ FactorizedJoinOptimizer::MultiplicityProduct(const vector<FactorizedMultiplicity
 	unique_ptr<Expression> result;
 	for (auto &multiplicity : multiplicities) {
 		auto factor = BoundCastExpression::AddCastToType(context, ColumnRef(multiplicity), LogicalType::BIGINT);
+		if (multiplicity.null_is_one) {
+			auto coalesce = make_uniq<BoundOperatorExpression>(ExpressionType::OPERATOR_COALESCE, LogicalType::BIGINT);
+			coalesce->GetChildrenMutable().push_back(std::move(factor));
+			coalesce->GetChildrenMutable().push_back(make_uniq<BoundConstantExpression>(Value::BIGINT(1)));
+			factor = std::move(coalesce);
+		}
 		result = result ? Multiply(std::move(result), std::move(factor)) : std::move(factor);
 	}
 	return result;
