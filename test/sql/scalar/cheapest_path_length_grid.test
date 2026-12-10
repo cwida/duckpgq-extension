@@ -1,0 +1,131 @@
+# name: test/sql/scalar/cheapest_path_length_grid.test
+# description: cheapest_path_length on a weighted grid whose vertex rows are stored in shuffled order, checked against a recursive CTE
+# group: [scalar]
+
+require duckpgq
+
+# A 15 x 15 grid: every cell has an edge to its right and its lower neighbour and back, both directions with the same
+# weight from 1 to 10. Vertices 225 to 229 have no edges. The rows of v are stored in shuffled order, so the rowids
+# (the CSR ids) do not follow the grid.
+statement ok
+CREATE TABLE v AS SELECT range AS id FROM range(230) ORDER BY hash(range);
+
+statement ok
+CREATE TABLE e AS
+WITH half AS (
+    SELECT id AS src, id + 1 AS dst FROM v WHERE id < 225 AND id % 15 < 14
+    UNION ALL
+    SELECT id, id + 15 FROM v WHERE id + 15 < 225)
+SELECT src, dst, 1 + (hash(src, dst) % 10)::BIGINT AS w FROM half
+UNION ALL
+SELECT dst, src, 1 + (hash(src, dst) % 10)::BIGINT FROM half;
+
+# Cheapest distances from vertex 0 to every vertex, by a recursive CTE, with the BIGINT weights and with the weights
+# plus a half as DOUBLE (exact in binary, so the sums compare exactly)
+statement ok
+CREATE TABLE ref AS
+WITH RECURSIVE dist(node, d) USING KEY (node) AS (
+    SELECT 0::BIGINT, 0::BIGINT
+    UNION
+    SELECT e.dst, min(dist.d + e.w)
+    FROM dist JOIN e ON e.src = dist.node LEFT JOIN recurring.dist AS best ON best.node = e.dst
+    WHERE best.d IS NULL OR dist.d + e.w < best.d
+    GROUP BY e.dst)
+SELECT node, d FROM dist;
+
+statement ok
+CREATE TABLE ref_double AS
+WITH RECURSIVE dist(node, d) USING KEY (node) AS (
+    SELECT 0::BIGINT, 0::DOUBLE
+    UNION
+    SELECT e.dst, min(dist.d + e.w + 0.5)
+    FROM dist JOIN e ON e.src = dist.node LEFT JOIN recurring.dist AS best ON best.node = e.dst
+    WHERE best.d IS NULL OR dist.d + e.w + 0.5 < best.d
+    GROUP BY e.dst)
+SELECT node, d FROM dist;
+
+query II
+SELECT (SELECT count(*) FROM ref), (SELECT count(*) FROM ref_double);
+----
+225	225
+
+# The pairs asked for: vertex 0 to every vertex, and every vertex with an id divisible by 7 to every vertex with an id
+# divisible by 5. That is 1702 rows, so several batches of lanes, with the same source in many lanes of a batch and
+# different sources in others.
+statement ok
+CREATE TABLE pairs AS
+SELECT s.id AS s_id, t.id AS t_id, s.rowid AS s_row, t.rowid AS t_row
+FROM v s, v t WHERE s.id = 0 OR (s.id % 7 = 0 AND t.id % 5 = 0);
+
+query I
+SELECT count(*) FROM pairs;
+----
+1702
+
+# BIGINT weights. The CSR is dropped after the statement that uses it, so all pairs are computed in one statement.
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(*) FROM v),
+    CAST((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(*) FROM v), sub.dense_id, sub.cnt))
+          FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt
+                FROM v a LEFT JOIN e k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count(*) FROM e), a.rowid, c.rowid, k.rowid, k.w) AS temp
+FROM e k JOIN v a ON a.id = k.src JOIN v c ON c.id = k.dst;
+
+statement ok
+CREATE TABLE res AS
+SELECT s_id, t_id, cheapest_path_length(0, (SELECT count(*) FROM v), s_row, t_row) AS cost FROM pairs;
+
+# From vertex 0 the costs match the CTE, and the vertices without edges get NULL
+query III
+SELECT count(*), count(cost), count(*) FILTER (WHERE cost IS DISTINCT FROM ref.d)
+FROM res LEFT JOIN ref ON ref.node = res.t_id WHERE res.s_id = 0;
+----
+230	225	0
+
+query I
+SELECT cost FROM res WHERE s_id = 0 AND t_id = 224;
+----
+87
+
+query I
+SELECT d FROM ref WHERE node = 224;
+----
+87
+
+# The weights are symmetric, so the cost of (s, t) equals the cost of (t, s)
+query III
+SELECT count(*), count(p.cost), count(*) FILTER (WHERE p.cost IS DISTINCT FROM q.cost)
+FROM res p JOIN res q ON p.s_id = q.t_id AND p.t_id = q.s_id AND p.s_id <> 0 AND q.s_id <> 0;
+----
+36	36	0
+
+query II
+SELECT count(*) FILTER (WHERE s_id = t_id AND cost <> 0), count(*) FILTER (WHERE t_id < 225 AND cost IS NULL)
+FROM res;
+----
+0	0
+
+# DOUBLE weights
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(*) FROM v),
+    CAST((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(*) FROM v), sub.dense_id, sub.cnt))
+          FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt
+                FROM v a LEFT JOIN e k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count(*) FROM e), a.rowid, c.rowid, k.rowid, k.w + 0.5::DOUBLE) AS temp
+FROM e k JOIN v a ON a.id = k.src JOIN v c ON c.id = k.dst;
+
+statement ok
+CREATE TABLE res_double AS
+SELECT s_id, t_id, cheapest_path_length(0, (SELECT count(*) FROM v), s_row, t_row) AS cost FROM pairs;
+
+query III
+SELECT count(*), count(cost), count(*) FILTER (WHERE cost IS DISTINCT FROM ref_double.d)
+FROM res_double LEFT JOIN ref_double ON ref_double.node = res_double.t_id WHERE res_double.s_id = 0;
+----
+230	225	0
+
+query III
+SELECT count(*), count(p.cost), count(*) FILTER (WHERE p.cost IS DISTINCT FROM q.cost)
+FROM res_double p JOIN res_double q ON p.s_id = q.t_id AND p.t_id = q.s_id AND p.s_id <> 0 AND q.s_id <> 0;
+----
+36	36	0
