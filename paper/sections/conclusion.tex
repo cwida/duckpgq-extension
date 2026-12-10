@@ -25,8 +25,7 @@ the query that triggers it. An extension operator can report a cardinality but n
 of traversal to a threshold inside the operator (Section~\ref{sec:choice}). A commit identifier passed with the index
 callbacks, a visibility check that stays valid for past snapshots, and tasks for index work would remove the first
 three. Two things the index relies on lie outside the promised interface, row ids that stay stable while an index
-exists and the visibility check itself, which the index calls in \duckdb's transaction and table storage classes
-(Section~\ref{sec:index-correctness}).}
+exists and the visibility check itself, which the index calls in \duckdb's transaction and table storage classes.}
 
 \rev{In the future we will replace the thresholds of Sections~\ref{sec:choice} and~\ref{sec:index-fold} with a cost
 model, starting with the few-sources limit, whose best value ranges from 2 to 64 sources across our graphs, and

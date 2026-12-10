@@ -4,9 +4,11 @@
 Rebuilding the CSR for every query comes with a cost, one that becomes especially expensive with frequent short queries on large graphs. 
 Therefore, we can also create a CSR index that can be persisted and does not require a rebuild between queries. 
 It is created on the edge table in \duckdb: \texttt{CREATE INDEX <index name> on <edge table> USING CSR (src, dst)}. 
-The index behaves like any other \duckdb index, following inserts and deletes, flushed to disk during checkpoints, recoverable with the WAL, and its memory is counted against \duckdb's memory limit. 
+The index behaves like any other \duckdb index, following inserts and deletes, flushed to disk during checkpoints, recoverable with the WAL.
+Furthermore, its memory is counted against \duckdb's memory limit and is currently not spillable to disk during query execution, similar to other indexes~\cite{duckdb_index_memory}. 
 A transaction traverses the index in place, without checking the underlying edge table's row versions.
-Given \duckdb promises a snapshot isolation model, every transaction must see, over the index, exactly the edges the underlying table would show it. 
+Given \duckdb promises a snapshot isolation model, every transaction must see, over the index, exactly the edges the underlying table would show it; we validate this in~\autoref{sec:eval-updates}.
+We first describe \duckdb's index interface (\autoref{sec:index-interface}), then the two parts of the index, the epoch and the change log (\autoref{sec:index-structure}), how a transaction reads them (\autoref{sec:index-read}), how the log is folded into a new epoch (\autoref{sec:index-fold}), and how the index is persisted and loaded (\autoref{sec:index-storage}).
 
 \subsection{\duckdb's index interface}
 \label{sec:index-interface}
@@ -25,10 +27,12 @@ A \texttt{CanFetch(transaction, row)} only works for a live transaction, but not
 This is due to \duckdb discarding the row version once no active transaction can observe it.  
 The interface expects an index to return row ids and leaves visibility to the table scan. 
 However, with graph traversals on potentially millions of edges, we cannot afford this check during lookup.
-Finally, indexes are bound to a single table, in our case the edge table. 
-It therefore identifies vertices by their key and edges by their row id in the edge table. 
-On edge tables with a CSR index the row ids remain stable. 
+Finally, indexes are bound to a single table, in our case the edge table.
+It therefore identifies vertices by their key and edges by their stable row id in the edge table.
 \duckdb compacts row ids only on tables that have no index other than an ART.
+Since the index is only concerned with the edge table, it cannot know if a vertex of an edge exists in the vertex table.
+Therefore, we require the edge table to declare a foreign key from its source and destination columns on the vertex columns.
+This ensures that \duckdb rejects an edge whose source or destination does not exist, and deleting a vertex that still has edges.
 
 \subsection{Building and changing the index}
 \label{sec:index-structure}
@@ -38,7 +42,7 @@ On edge tables with a CSR index the row ids remain stable.
   \input{figures/index_timeline}
   \caption{(a) The index over time. Epoch 0 is the partitioned CSR of the edges that the transaction creating the index
   could see; it is never modified. Every later commit appends its change groups $g_1, g_2, \dots$ to the log, one
-  group per append or delete call, inserts in blue and deletes in red. At $b_f$ a fold builds epoch 1 from the table
+  group per append or delete call, inserts in blue and deletes in red. At $b_f$ a fold builds epoch 1 from epoch 0 and the log
   (Section~\ref{sec:index-fold}). Each tick on the axis is a commit. The transactions below the axis show which epoch and which
   groups a transaction reads (Section~\ref{sec:index-read}). (b) What an epoch contains, and the two kinds of entry in the change log.}
   \label{fig:index-timeline}
@@ -64,6 +68,7 @@ Changes to the graph therefore go into a change log.
 A commit only appends to the change log, while future transactions read the change log and apply its changes on top of the CSR (\autoref{sec:index-read}).
 Each append call adds one entry per inserted row, with its keys and row id. 
 The rows changed by one call, an append or a delete, form a \emph{change group}. 
+Each group gets assigned a change group id, increased with every call, stored with each of its entries.
 Updates are represented as a delete and an insert in \duckdb, forming one group for each call. 
 The changes of one group are committed together, so a transaction sees either all of them or none. 
 A deleted edge that is still in the log gets a stamp with the change group id that deleted it. 

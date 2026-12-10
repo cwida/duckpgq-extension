@@ -161,7 +161,7 @@ Single-pair throughput shows the same effect. From 1 to 32 clients the index rou
 A fold delays one reader. At SF300 it takes 1.6 to 1.8\,s, a tenth of it the parallel scan of the table and
 the rest the CSR build. In a run with the threshold lowered to 0.05\,\% of the edges, in which twenty commits caused
 four folds, the four queries that triggered them took 1.7 to 1.8\,s, while the median of all sixteen readers stayed at
-65\,ms and the p99 at 277\,ms. Under these loads every reader also answered its query a second time, over a CSR built from its own transaction's view of the table (Section~\ref{sec:index-correctness}). The two answers agreed in all 5376 queries, at the three scale factors and across folds.
+65\,ms and the p99 at 277\,ms. Under these loads every reader also answered its query a second time, over a CSR built from its own transaction's view of the table. The two answers agreed in all 5376 queries, at the three scale factors and across folds.
 
 \subsection{What each mechanism contributes}
 \label{sec:eval-ablation}
