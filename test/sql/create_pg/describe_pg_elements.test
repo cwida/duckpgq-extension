@@ -1,0 +1,155 @@
+# name: test/sql/create_pg/describe_pg_elements.test
+# description: describe_property_graph describes the element tables of a property graph with their keys, labels and properties (cwida/duckpgq-extension#423)
+# group: [create_pg]
+
+require duckpgq
+
+load {TEST_DIR}/describe_pg_elements.db
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE SCHEMA s;
+
+statement ok
+CREATE TABLE s.person (id BIGINT PRIMARY KEY, name VARCHAR, age INTEGER);
+
+statement ok
+CREATE TABLE org (id BIGINT, kind INTEGER, title VARCHAR);
+
+statement ok
+CREATE TABLE knows (src BIGINT, dst BIGINT, since DATE);
+
+statement ok
+CREATE TABLE works_at (person_id BIGINT, org_id BIGINT);
+
+statement ok
+CREATE PROPERTY GRAPH g
+VERTEX TABLES (
+    s.person PROPERTIES (id, name AS full_name) LABEL Person,
+    org LABEL Org IN kind (company, university)
+)
+EDGE TABLES (
+    knows SOURCE KEY (src) REFERENCES s.person (id)
+          DESTINATION KEY (dst) REFERENCES s.person (id)
+          PROPERTIES ARE ALL COLUMNS EXCEPT (src, dst)
+          LABEL Knows,
+    works_at SOURCE KEY (person_id) REFERENCES s.person (id)
+             DESTINATION KEY (org_id) REFERENCES org (id)
+             NO PROPERTIES
+             LABEL WorksAt
+);
+
+# One row per element table: vertex tables in definition order, then edge tables.
+query TTTTTTTTTT
+SELECT property_graph, property_graph_catalog, property_graph_schema, is_vertex_table, table_catalog, table_schema,
+       table_name, label, discriminator, sub_labels
+FROM describe_property_graph('g');
+----
+g	describe_pg_elements	main	true	describe_pg_elements	s	person	Person	NULL	NULL
+g	describe_pg_elements	main	true	describe_pg_elements	main	org	Org	kind	[company, university]
+g	describe_pg_elements	main	false	describe_pg_elements	main	knows	Knows	NULL	NULL
+g	describe_pg_elements	main	false	describe_pg_elements	main	works_at	WorksAt	NULL	NULL
+
+# DESCRIBE PROPERTY GRAPH is the same function.
+query TTTTTTTTTT
+SELECT property_graph, property_graph_catalog, property_graph_schema, is_vertex_table, table_catalog, table_schema,
+       table_name, label, discriminator, sub_labels
+FROM (DESCRIBE PROPERTY GRAPH g);
+----
+g	describe_pg_elements	main	true	describe_pg_elements	s	person	Person	NULL	NULL
+g	describe_pg_elements	main	true	describe_pg_elements	main	org	Org	kind	[company, university]
+g	describe_pg_elements	main	false	describe_pg_elements	main	knows	Knows	NULL	NULL
+g	describe_pg_elements	main	false	describe_pg_elements	main	works_at	WorksAt	NULL	NULL
+
+# Edge tables name their endpoints: the vertex table, its label, its key columns (pk) and the edge columns that
+# reference them (fk). Vertex tables have NULL there.
+query TTTTTTTTTTTTT
+SELECT table_name, source_table_catalog, source_table_schema, source_table, source_label, source_pk, source_fk,
+       destination_table_catalog, destination_table_schema, destination_table, destination_label, destination_pk,
+       destination_fk
+FROM describe_property_graph('g');
+----
+person	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL
+org	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL
+knows	describe_pg_elements	s	person	Person	[id]	[src]	describe_pg_elements	s	person	Person	[id]	[dst]
+works_at	describe_pg_elements	s	person	Person	[id]	[person_id]	describe_pg_elements	main	org	Org	[id]	[org_id]
+
+# Properties: the name a query uses, the column behind it and the column's type. An explicit list keeps its order
+# and aliases, ALL COLUMNS (EXCEPT) expands to the columns at creation time, NO PROPERTIES is an empty list.
+query TT
+SELECT table_name, properties FROM describe_property_graph('g');
+----
+person	[{'name': id, 'column_name': id, 'type': BIGINT}, {'name': full_name, 'column_name': name, 'type': VARCHAR}]
+org	[{'name': id, 'column_name': id, 'type': BIGINT}, {'name': kind, 'column_name': kind, 'type': INTEGER}, {'name': title, 'column_name': title, 'type': VARCHAR}]
+knows	[{'name': since, 'column_name': since, 'type': DATE}]
+works_at	[]
+
+# A qualified graph name is checked against where the graph was created.
+query I
+SELECT count(*) FROM describe_property_graph('main.g');
+----
+4
+
+statement error
+FROM describe_property_graph('s.g');
+----
+Property graph s.g does not exist
+
+statement error
+FROM describe_property_graph('nope');
+----
+Property graph nope does not exist
+
+statement error
+FROM describe_property_graph(NULL);
+----
+the property graph name must not be NULL
+
+# A name is required.
+statement error
+FROM describe_property_graph();
+----
+No function matches
+
+# The description survives a restart: it is read back from the persisted graphs.
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+query TTTTT
+SELECT property_graph, table_schema, table_name, source_fk, properties FROM describe_property_graph('g')
+WHERE NOT is_vertex_table;
+----
+g	main	knows	[src]	[{'name': since, 'column_name': since, 'type': DATE}]
+g	main	works_at	[person_id]	[]
+
+# A dropped graph can no longer be described, also inside the transaction that drops it.
+statement ok
+BEGIN;
+
+statement ok
+DROP PROPERTY GRAPH g;
+
+statement error
+FROM describe_property_graph('g');
+----
+Property graph g does not exist
+
+statement ok
+ROLLBACK;
+
+query I
+SELECT count(*) FROM describe_property_graph('g');
+----
+4
+
+statement ok
+DROP PROPERTY GRAPH g;
+
+statement error
+FROM describe_property_graph('g');
+----
+Property graph g does not exist
