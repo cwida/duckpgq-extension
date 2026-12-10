@@ -25,7 +25,8 @@ bool PGQSameVertexTable(const shared_ptr<PropertyGraphTable> &reference, const s
 //! A named element whose variable is a registered label keeps the historical DuckPGQ reading (a) == (a:a).
 bool PGQVariableIsLabel(const PathElement &element, const CreatePropertyGraphInfo &pg_table);
 
-//! Whether edge_table connects prev_table and next_table in the direction of the edge pattern.
+//! Whether edge_table connects prev_table and next_table in the direction of the edge pattern; <-[]->, which is
+//! matched as an edge in each direction, needs both.
 bool PGQEdgeTableConnects(const PropertyGraphTable &edge_table, PGQMatchType direction,
                           const shared_ptr<PropertyGraphTable> &prev_table,
                           const shared_ptr<PropertyGraphTable> &next_table);
@@ -33,5 +34,10 @@ bool PGQEdgeTableConnects(const PropertyGraphTable &edge_table, PGQMatchType dir
 //! Give every element pattern of the MATCH without a label the label of the one table it can bind to, or throw a
 //! BinderException when there is no such table or more than one.
 void PGQResolveElementLabels(vector<unique_ptr<PathPattern>> &path_patterns, CreatePropertyGraphInfo &pg_table);
+
+//! Give the vertex patterns of one branch of a label disjunction their labels, as PGQResolveElementLabels does. Returns
+//! false when no vertex table fits the labelled edges next to some vertex, so that the branch matches no rows; the
+//! patterns may then have been given some labels. Throws when a vertex is ambiguous.
+bool PGQTryResolveVertexLabels(vector<unique_ptr<PathPattern>> &path_patterns, CreatePropertyGraphInfo &pg_table);
 
 } // namespace duckdb

@@ -1663,7 +1663,7 @@ bool PGQBranchConnects(MatchExpression &branch, const CreatePropertyGraphInfo &p
 			auto prev_entry = pg_table.label_map.find(prev_vertex.label);
 			auto next_entry = pg_table.label_map.find(next_vertex.label);
 			if (prev_entry == pg_table.label_map.end() || next_entry == pg_table.label_map.end()) {
-				// Unlabeled or unknown: left to the translation.
+				// An unknown label is reported by the translation.
 				continue;
 			}
 			auto edge_label =
@@ -1680,15 +1680,7 @@ bool PGQBranchConnects(MatchExpression &branch, const CreatePropertyGraphInfo &p
 			}
 			bool connects = false;
 			for (auto &edge_table : edge_tables) {
-				if (edge.match_type == PGQMatchType::MATCH_EDGE_LEFT_RIGHT) {
-					connects = PGQEdgeTableConnects(*edge_table, PGQMatchType::MATCH_EDGE_RIGHT, prev_entry->second,
-					                                next_entry->second) &&
-					           PGQEdgeTableConnects(*edge_table, PGQMatchType::MATCH_EDGE_LEFT, prev_entry->second,
-					                                next_entry->second);
-				} else {
-					connects =
-					    PGQEdgeTableConnects(*edge_table, edge.match_type, prev_entry->second, next_entry->second);
-				}
+				connects = PGQEdgeTableConnects(*edge_table, edge.match_type, prev_entry->second, next_entry->second);
 				if (connects) {
 					break;
 				}
@@ -1833,10 +1825,6 @@ static vector<unique_ptr<MatchExpression>> PGQExpandLabelDisjunctions(MatchExpre
 			                              element->variable_binding);
 		}
 	}
-	for (auto &path_pattern : ref.path_patterns) {
-		PGQCheckDisjunctionPositions(path_pattern->path_elements);
-	}
-
 	idx_t combination_count = 1;
 	for (auto &variable : variable_order) {
 		combination_count *= variables[variable].groups.size();
@@ -1878,7 +1866,9 @@ static vector<unique_ptr<MatchExpression>> PGQExpandLabelDisjunctions(MatchExpre
 				PGQSetLabels(*element, *group->second);
 			}
 		}
-		if (!PGQBranchConnects(*branch, pg_table)) {
+		// The vertices without a label are resolved in the branch, so that a branch where no table fits one of them is
+		// left out, and its edges are then checked with the tables of all their endpoints.
+		if (!PGQTryResolveVertexLabels(branch->path_patterns, pg_table) || !PGQBranchConnects(*branch, pg_table)) {
 			continue;
 		}
 		for (auto &path_pattern : branch->path_patterns) {
@@ -2098,6 +2088,11 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 	QualifiedName graph_name(Identifier(ref->pg_catalog), Identifier(ref->pg_schema), Identifier(ref->pg_name));
 	auto *pg_table = duckpgq_state->GetPropertyGraph(context, graph_name);
 
+	// What the path patterns cannot express is reported before anything of them is bound.
+	for (auto &path_pattern : ref->path_patterns) {
+		PGQCheckDisjunctionPositions(path_pattern->path_elements);
+		PGQCheckPathModeSupport(*path_pattern);
+	}
 	auto branches = PGQExpandLabelDisjunctions(*ref, *pg_table);
 	unique_ptr<QueryNode> node;
 	if (branches.empty()) {
@@ -2146,9 +2141,6 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 		}
 	}
 	PGQResolveElementLabels(ref->path_patterns, *pg_table);
-	for (auto &path_pattern : ref->path_patterns) {
-		PGQCheckPathModeSupport(*path_pattern);
-	}
 
 	// Maps from graph element alias to table, including vertex and edge tables.
 	case_insensitive_map_t<shared_ptr<PropertyGraphTable>> alias_to_vertex_and_edge_tables;
