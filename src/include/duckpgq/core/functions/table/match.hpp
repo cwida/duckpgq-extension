@@ -52,6 +52,9 @@ public:
 		//! The vertex key the edge table references (a condition on it pins the destination)
 		string destination_key_column;
 		string destination_join_column;
+		//! Build route: the arguments of duckpgq_path_vertex_keys that turn the path's vertex row ids into keys (empty
+		//! when the path keeps them: over an index the operator returns keys already)
+		string vertex_key_arguments;
 		//! Reach mode: the destination is unbound or only filtered, so the operator emits [dst, len] for every
 		//! vertex each source reaches and the destination table is joined back in the outer query
 		bool reach = false;

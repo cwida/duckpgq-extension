@@ -844,6 +844,57 @@ PGQMatchFunction::AddPathQuantifierCondition(const string &prev_binding, const s
 	return DuckPGQSQL::ParseExpression(expression.str());
 }
 
+//! vertices(p) and element_id(p) name a vertex by its key on every route. The index route's paths hold keys; the
+//! build route and the SQL translation number vertices by their row in the vertex table, so their paths go through
+//! duckpgq_path_vertex_keys. Returns its arguments after the path (the two vertex tables), or an
+//! empty string when the path keeps row ids: a multi-column key, or an edge between two different vertex tables
+//! (the function takes the first vertex from the source table and the others from the destination table, which
+//! holds along one direction only; left for later with the other key types). Edges stay row ids.
+static vector<string> PathVertexKeyValues(const PropertyGraphTable &edge_table) {
+	if (!edge_table.source_pg_table || !edge_table.destination_pg_table || edge_table.source_pk.size() != 1 ||
+	    edge_table.destination_pk.size() != 1 ||
+	    !edge_table.source_pg_table->SameTableIdentity(*edge_table.destination_pg_table)) {
+		return {};
+	}
+	auto &source = *edge_table.source_pg_table;
+	auto &destination = *edge_table.destination_pg_table;
+	// Two tables, each as catalog, schema, table, key column
+	return {source.catalog_name.GetIdentifierName(),      source.schema_name.GetIdentifierName(),
+	        source.table_name.GetIdentifierName(),        edge_table.source_pk[0].GetIdentifierName(),
+	        destination.catalog_name.GetIdentifierName(), destination.schema_name.GetIdentifierName(),
+	        destination.table_name.GetIdentifierName(),   edge_table.destination_pk[0].GetIdentifierName()};
+}
+
+static string PathVertexKeyArguments(const PropertyGraphTable &edge_table) {
+	auto values = PathVertexKeyValues(edge_table);
+	string arguments;
+	for (idx_t i = 0; i < values.size(); i++) {
+		arguments += (i % 4 == 0 ? ", [" : ", ") + string("'") + StringUtil::Replace(values[i], "'", "''") + "'" +
+		             (i % 4 == 3 ? "]" : "");
+	}
+	return arguments;
+}
+
+//! The SQL translation's path (a list of row ids) with its vertices as keys, when the path runs over one edge table
+//! whose two ends are the same vertex table; otherwise the path as it is
+static unique_ptr<ParsedExpression> PathWithVertexKeys(unique_ptr<ParsedExpression> path, const vector<string> &values,
+                                                       bool interleaved) {
+	if (values.empty()) {
+		return path;
+	}
+	vector<unique_ptr<ParsedExpression>> children;
+	children.push_back(std::move(path));
+	for (idx_t table = 0; table < values.size(); table += 4) {
+		vector<unique_ptr<ParsedExpression>> parts;
+		for (idx_t i = table; i < table + 4; i++) {
+			parts.push_back(ConstantExpression::String(values[i]));
+		}
+		children.push_back(make_uniq<FunctionExpression>("list_value", std::move(parts)));
+	}
+	children.push_back(ConstantExpression::Boolean(interleaved));
+	return make_uniq<FunctionExpression>("duckpgq_path_vertex_keys", std::move(children));
+}
+
 void PGQMatchFunction::AddPathFinding(unique_ptr<SelectNode> &select_node,
                                       vector<unique_ptr<ParsedExpression>> &conditions, const string &prev_binding,
                                       const string &edge_binding, const string &next_binding,
@@ -910,6 +961,7 @@ void PGQMatchFunction::AddPathFinding(unique_ptr<SelectNode> &select_node,
 			                            vertex_count, edge_count, subpath->lower, subpath->upper, return_path,
 			                            next_binding, edge_table->destination_pg_table,
 			                            edge_table->destination_pk[0].GetIdentifierName(), string("rowid")});
+			operator_results.back().vertex_key_arguments = PathVertexKeyArguments(*edge_table);
 			return;
 		}
 	}
@@ -977,11 +1029,33 @@ void PGQMatchFunction::CheckNamedSubpath(SubPath &subpath, MatchExpression &orig
 			}
 			continue;
 		}
+		// The path's vertices as keys (PathVertexKeyValues): for a path over exactly one edge table
+		vector<string> vertex_key_values;
+		{
+			shared_ptr<PropertyGraphTable> path_edge_table;
+			idx_t edge_elements = 0;
+			for (auto &reference : subpath.path_list) {
+				auto element = GetPathElement(reference);
+				if (!element) {
+					auto nested = reinterpret_cast<SubPath *>(reference.get());
+					element = nested->path_list.empty() ? nullptr : GetPathElement(nested->path_list[0]);
+				}
+				if (element && element->match_type != PGQMatchType::MATCH_VERTEX) {
+					edge_elements++;
+					path_edge_table = FindGraphTable(element->label, pg_table);
+				}
+			}
+			if (edge_elements == 1 && path_edge_table) {
+				vertex_key_values = PathVertexKeyValues(*path_edge_table);
+			}
+		}
 		if (parsed_ref->FunctionName() == "element_id") {
 			// Check subpath name matches the column referenced in the function -->
 			// element_id(named_subpath)
-			auto shortest_path_function = CreatePathFindingFunction(subpath.path_list, pg_table, subpath.path_variable,
-			                                                        final_select_node, conditions);
+			auto shortest_path_function = PathWithVertexKeys(
+			    CreatePathFindingFunction(subpath.path_list, pg_table, subpath.path_variable, final_select_node,
+			                              conditions),
+			    vertex_key_values, true);
 
 			if (column_alias.empty()) {
 				SetExpressionAlias(*shortest_path_function, "element_id(" + subpath.path_variable + ")");
@@ -1023,8 +1097,10 @@ void PGQMatchFunction::CheckNamedSubpath(SubPath &subpath, MatchExpression &orig
 
 			list_slice_children.push_back(std::move(slice_end));
 			list_slice_children.push_back(std::move(slice_step));
-			auto list_slice = make_uniq<FunctionExpression>("list_slice", std::move(list_slice_children));
+			unique_ptr<ParsedExpression> list_slice =
+			    make_uniq<FunctionExpression>("list_slice", std::move(list_slice_children));
 			if (parsed_ref->FunctionName() == "vertices") {
+				list_slice = PathWithVertexKeys(std::move(list_slice), vertex_key_values, false);
 				SetExpressionAlias(*list_slice,
 				                   column_alias.empty() ? "vertices(" + subpath.path_variable + ")" : column_alias);
 			} else {
@@ -1620,6 +1696,11 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 				expression = length_expression(result);
 			} else if (projected.second == "vertices") {
 				expression = "list_slice(" + result_column(result) + ", 1, -1, 2)";
+				if (!result.vertex_key_arguments.empty()) {
+					expression = "duckpgq_path_vertex_keys(" + expression + result.vertex_key_arguments + ", false)";
+				}
+			} else if (projected.second == "element_id" && !result.vertex_key_arguments.empty()) {
+				expression = "duckpgq_path_vertex_keys(" + expression + result.vertex_key_arguments + ", true)";
 			} else if (projected.second == "edges") {
 				expression = "list_slice(" + result_column(result) + ", 2, -1, 2)";
 			}
