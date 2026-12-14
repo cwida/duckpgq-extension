@@ -204,25 +204,12 @@ static void ComputeDistances(DuckPGQState &duckpgq_state, const DijkstraFunction
 template <class T>
 static void WriteDistances(const DijkstraState &state, const vector<T> &dist, Vector &vertices, idx_t count,
                            Vector &result) {
-	UnifiedVectorFormat vertex_data;
-	vertices.ToUnifiedFormat(vertex_data);
-	auto vertex_values = UnifiedVectorFormat::GetData<int64_t>(vertex_data);
-	result.SetVectorType(VectorType::FLAT_VECTOR);
-	auto result_data = FlatVector::GetDataMutable<T>(result);
-	auto &result_validity = FlatVector::ValidityMutable(result);
-	for (idx_t i = 0; i < count; i++) {
-		auto index = vertex_data.sel->get_index(i);
-		if (!vertex_data.validity.RowIsValid(index)) {
-			result_validity.SetInvalid(i);
-			continue;
-		}
-		auto vertex = vertex_values[index];
+	UnaryExecutor::Execute<int64_t, T>(vertices, result, count, [&](int64_t vertex) {
 		if (vertex < 0 || vertex >= static_cast<int64_t>(state.reached.size()) || !state.reached[vertex]) {
-			result_validity.SetInvalid(i);
-			continue;
+			return optional<T>();
 		}
-		result_data[i] = dist[vertex];
-	}
+		return optional<T>(dist[vertex]);
+	});
 }
 
 //! dijkstra(csr_id, source rowid, vertex rowid, integer_weights): the length of the cheapest path from the source to
@@ -232,18 +219,15 @@ static void DijkstraFunction(DataChunk &args, ExpressionState &state, Vector &re
 	auto &info = func_expr.BindInfo()->Cast<DijkstraFunctionData>();
 	auto duckpgq_state = GetDuckPGQState(info.context);
 
-	UnifiedVectorFormat source_data;
-	args.data[1].ToUnifiedFormat(source_data);
-	auto source_values = UnifiedVectorFormat::GetData<int64_t>(source_data);
+	auto source_values = args.data[1].Values<int64_t>();
 
 	auto &search = *info.state;
 	lock_guard<mutex> guard(search.lock);
-	for (idx_t i = 0; i < args.size(); i++) {
-		auto index = source_data.sel->get_index(i);
-		if (!source_data.validity.RowIsValid(index)) {
+	for (auto entry : source_values) {
+		if (!entry.IsValid()) {
 			throw InvalidInputException("dijkstra: the source vertex does not exist");
 		}
-		auto source = source_values[index];
+		auto source = entry.GetValue();
 		if (!search.computed || search.source != source) {
 			if (search.computed) {
 				throw InvalidInputException("dijkstra: the source vertex must be the same for every row");

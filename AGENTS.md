@@ -86,8 +86,9 @@ Headers are under `src/include/`; `src/include/duckpgq/` mirrors the directories
 
 **Connection state** (`src/duckpgq_state.cpp`, `src/include/duckpgq_state.hpp`). `DuckPGQState` is a
 `ClientContextState` registered under `"duckpgq"` and reached only through `GetDuckPGQState(context)`
-(`duckpgq_utils.cpp`), which creates it and runs `EnsureInitialized` (create `__duckpgq_internal`, load the
-persisted graphs). It owns the registry of property graphs (`registered_property_graphs`, keyed by name, with an
+(`duckpgq_utils.cpp`), which creates it and runs `EnsureInitialized` (load the persisted graphs from
+`__duckpgq_internal` if it exists; only `CREATE` and `ALTER PROPERTY GRAPH` create that table, through
+`InitializeInternalTable`, so a read leaves the database unchanged). It owns the registry of property graphs (`registered_property_graphs`, keyed by name, with an
 undo log for the transaction hooks), the hand-over of a parsed DDL statement to its table function
 (`parse_data`), and the CSRs of the running query (`csr_list`, `csr_lock`, `csr_to_delete`, `NextCSRId`). It does
 not translate or validate graphs.
@@ -110,7 +111,8 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   `describe_property_graph.cpp`, `summarize_property_graph.cpp`. They validate against the catalog and change graphs
   only through `DuckPGQState::StagePropertyGraph`.
 - The `GRAPH_TABLE` translation: `match.cpp` (`PGQMatchFunction`, `VertexEliminationPlanner`, declared in
-  `match.hpp`). Entry: `MatchBindReplace`, then `TranslateMatch`.
+  `match.hpp`). Entry: `MatchBindReplace`, then `TranslateMatch`. The labels of element patterns written without
+  one are resolved in `match_element_labels.cpp` (`PGQResolveElementLabels`), the first stage split off.
 - Algorithm front ends: `pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
   `local_clustering_coefficient.cpp`, `dijkstra.cpp`, each a `bind_replace` that builds SQL; and `pgq_scan.cpp`, the inspection functions `get_csr_v/e/w/ptr` and
   `get_pg_vtablenames/etablenames/vcolnames/ecolnames`.
@@ -142,11 +144,11 @@ substitutions.
 **A graph algorithm.** The kernel is a scalar function in `src/core/functions/scalar/<name>.cpp` with its bind
 data in `src/core/functions/function_data/` (header in `src/include/duckpgq/core/functions/function_data/`), registered in `CoreScalarFunctions`. The user-facing table function
 `<name>(graph, vertex_label, edge_label)` goes in `src/core/functions/table/<name>.cpp`; its `bind_replace` uses
-`ValidateSourceNodeAndEdgeTable`, `CreateSelectNode`, `CreateTableFunctionSubquery` and a CSR CTE builder
-(`CreateDirectedCSRCTE`, `CreateUndirectedCSRCTE`), the way `pagerank.cpp` does, and finds the graph with
-`DuckPGQState::GetPropertyGraph` (the existing ones still use `GetPropertyGraphInfo`,
-cwida/duckpgq-extension#438). Take the CSR id from `DuckPGQState::NextCSRId` (the existing algorithms use 0,
-cwida/duckpgq-extension#426), keep the working state out of the bind data (cwida/duckpgq-extension#435), and
+`ValidateSourceNodeAndEdgeTable` (which finds the graph with `DuckPGQState::GetPropertyGraph` and the tables by
+label), `CreateSelectNode`, `CreateTableFunctionSubquery` and a CSR CTE builder (`CreateDirectedCSRCTE`,
+`CreateUndirectedCSRCTE`), the way `pagerank.cpp` does. Take the CSR id from `DuckPGQState::NextCSRId` and pass it
+to both the CTE builder and `CreateSelectNode`, keep the working state out of the bind data
+(cwida/duckpgq-extension#435), and
 compare results with networkx, igraph or Neo4j GDS on a graph large enough to matter. Tests in `test/sql/scalar/` or a new `test/sql/algorithms/`.
 
 **A pattern feature in `MATCH`.** Read the feature's row in `docs/SQLPGQ_CONFORMANCE.md` first. Syntax: a rule in
@@ -177,11 +179,14 @@ the result. A test of the prepared path goes in `test/cpp/`.
 ## 6. What to reuse
 
 - **SQL text.** `DuckPGQSQL` (`duckpgq_sql.hpp`): `Identifier`, `StringLiteral`, `QualifiedTableName`, `TableRef`,
-  `Column` quote correctly; `ParseSelect`, `ParseCTE`, `ParseSubqueryRef`, `ParseFromTableRef`, `ParseExpression`
+  `Column` quote correctly; `CountTable` (rows of an element table) and `CSRCountQuery`/`CSRCountTableRef` (the
+  always-zero count that makes a query depend on a CSR CTE) build the recurring subqueries; `ParseSelect`, `ParseCTE`, `ParseSubqueryRef`, `ParseFromTableRef`, `ParseExpression`
   turn generated text into AST nodes with an error that says which query failed. Generated SQL is built from these,
   never by concatenating raw names.
 - **AST helpers.** `duckpgq_utils.hpp`: `CreateColumnRefExpression`, `CreateBaseTableRef`, `CreateSelectNode`,
-  `CreateTableFunctionSubquery`, `GetPropertyGraphTableEntry` (catalog entry of an element table).
+  `CreateTableFunctionSubquery`, `GetPropertyGraphTableEntry` (catalog entry of an element table; throws for a view
+  or a missing catalog), `TryGetPropertyGraphTableEntry` and `TryGetTableEntry` (null for anything that is not a
+  table).
 - **CSR construction.** `compressed_sparse_row.hpp`: `CreateDirectedCSRCTE` (with `weight_sql` for a weighted
   CSR, as `dijkstra.cpp` uses it), `CreateUndirectedCSRCTE` and their
   `Heterogeneous` forms (edge tables between two vertex tables, numbered by `PathFindingSourceCountSQL` /
@@ -238,7 +243,8 @@ Not tracked:
 - **Bind data** is what bind produced and does not change during execution; per-query working state belongs in a
   local or global state.
 - **Vectors.** `Vector::Values<T>()` to read, `FlatVector::Writer<T>()` to write, executors for element-wise
-  scalars. No new `ToUnifiedFormat` loops; a function that is reworked loses its loop.
+  scalars. The multi-lane searches answer rows out of row order and write with `FlatVector::ScatterWriter<T>()`. No
+  new `ToUnifiedFormat` loops; only the type-erased key handling of `PhysicalFactorizedGroupJoin` keeps one.
 - **Long loops** (per vertex, per edge, per BFS pass, until a fixpoint) call `context.InterruptCheck()`, as the
   bounded search in `shortest_path.cpp` does.
 - **Errors.** What user input can cause is a typed exception naming the thing: `ParserException` in transforms,
@@ -251,7 +257,7 @@ Not tracked:
 
 ## 9. Where the code deviates today
 
-- **`match.cpp` is 2,908 lines** and holds every stage of the translation; `TranslateMatch` is about 230 lines,
+- **`match.cpp` is 2,741 lines** and holds every stage of the translation but label resolution; `TranslateMatch` is about 230 lines,
   `CreatePathFindingFunction` about 150, `ProcessPathList` about 120, `PGQExpandLabelDisjunctions` about 115. It
   should be split by stage into files with a shared header, and `TranslateMatch` into named steps:
   cwida/duckpgq-extension#413.
@@ -268,22 +274,12 @@ Not tracked:
   `StronglyConnectedComponentFunctionData` hold the
   result arrays, flags and mutexes and change them during execution, and every `*FunctionData` keeps a
   `ClientContext &`. It should move to an execution state with tracked memory: cwida/duckpgq-extension#435.
-- **Deprecated vector loops.** Every CSR-based scalar function uses the `ToUnifiedFormat` loop (27 calls in 13
-  files); `local_clustering_coefficient` reads the value of a NULL row. They should use the iterators, writers and
-  executors: cwida/duckpgq-extension#436.
 - **No interrupt checks** outside the bounded search and `dijkstra`: the BFS passes, Bellman-Ford, PageRank,
   union-find, Tarjan's search and the CSR prefix sum cannot be cancelled. Each should check once per pass: cwida/duckpgq-extension#437.
-- **Duplicated helpers.** `PGQIdentifier` (twice), the `PGQColumnRef` overloads next to `CreateColumnRefExpression`,
-  `DuckPGQSQLCountTable` and `CSRCountTableSQL`, three builders of the CSR count subquery, four lookups of an element
-  table's catalog entry; `GetPropertyGraphInfo` looks a graph up by bare name with a generic `Exception` next to the
-  qualified `DuckPGQState::GetPropertyGraph`. `PRAGMA create_vertex_table` concatenates unquoted names, and
-  `src/include/duckpgq_extension_callback.hpp` is only commented-out code. One definition of each in
-  `src/core/utils/`: cwida/duckpgq-extension#438.
 - **Errors of the wrong kind.** The CSR functions report a missing CSR as `ConstraintException`, and
   `iterativelength2`, `iterativelength_bidirectional` and `shortestpath` start with a `D_ASSERT` on it although SQL
   can call them with any id; it should be an `InvalidInputException`, raised by the shared accessor of
-  cwida/duckpgq-extension#434. The algorithm front ends throw `Exception(ExceptionType::INVALID, ...)` for an
-  unknown label, which should be a `BinderException` (cwida/duckpgq-extension#438). `ConstraintException` also
+  cwida/duckpgq-extension#434. `ConstraintException` also
   stands for syntax and binding errors (a lower bound above the upper bound in `graph_table_grammar.cpp`, a
   duplicate label, an unbounded `ALL` in `match.cpp`), which should be `ParserException` or `BinderException`;
   that is a change of error messages users see, to be done with the code it is in rather than on its own.

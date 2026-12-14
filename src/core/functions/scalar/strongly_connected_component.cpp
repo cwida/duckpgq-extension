@@ -104,27 +104,12 @@ static void StronglyConnectedComponentFunction(DataChunk &args, ExpressionState 
 		}
 	}
 
-	auto &src = args.data[1];
-	UnifiedVectorFormat vdata_src;
-	src.ToUnifiedFormat(vdata_src);
-	auto src_data = reinterpret_cast<const int64_t *>(vdata_src.data);
-
-	result.SetVectorType(VectorType::FLAT_VECTOR);
-	auto result_data = FlatVector::GetDataMutable<int64_t>(result);
-	ValidityMask &result_validity = FlatVector::ValidityMutable(result);
-	for (idx_t i = 0; i < args.size(); i++) {
-		auto src_idx = vdata_src.sel->get_index(i);
-		if (!vdata_src.validity.RowIsValid(src_idx)) {
-			result_validity.SetInvalid(i);
-			continue;
+	UnaryExecutor::Execute<int64_t, int64_t>(args.data[1], result, args.size(), [&](int64_t src_node) {
+		if (src_node < 0 || src_node >= vertex_count) {
+			return optional<int64_t>();
 		}
-		int64_t src_node = src_data[src_idx];
-		if (src_node >= 0 && src_node < vertex_count) {
-			result_data[i] = info.component[src_node];
-		} else {
-			result_validity.SetInvalid(i);
-		}
-	}
+		return optional<int64_t>(info.component[src_node]);
+	});
 
 	duckpgq_state->csr_to_delete.insert(info.csr_id);
 }

@@ -43,20 +43,12 @@ static void IterativeLength2Function(DataChunk &args, ExpressionState &state, Ve
 	vector<int64_t> &e = duckpgq_state->csr_list[info.csr_id]->e;
 
 	// get src and dst vectors for searches
-	auto &src = args.data[2];
-	auto &dst = args.data[3];
-	UnifiedVectorFormat vdata_src;
-	UnifiedVectorFormat vdata_dst;
-	src.ToUnifiedFormat(vdata_src);
-	dst.ToUnifiedFormat(vdata_dst);
-	auto src_data = reinterpret_cast<const int64_t *>(vdata_src.data);
-	auto dst_data = reinterpret_cast<const int64_t *>(vdata_dst.data);
+	auto src_values = args.data[2].Values<int64_t>();
+	auto dst_values = args.data[3].Values<int64_t>();
 
-	// create result vector
+	// searches finish out of row order
 	result.SetVectorType(VectorType::FLAT_VECTOR);
-	auto result_data = FlatVector::GetDataMutable<int64_t>(result);
-
-	ValidityMask &result_validity = FlatVector::ValidityMutable(result);
+	auto result_writer = FlatVector::ScatterWriter<int64_t>(result);
 
 	// create temp SIMD arrays
 	DuckPGQMemoryReservation memory(info.context);
@@ -85,16 +77,15 @@ static void IterativeLength2Function(DataChunk &args, ExpressionState &state, Ve
 			lane_to_num[lane] = -1;
 			while (started_searches < args.size()) {
 				int64_t search_num = started_searches++;
-				auto src_pos = vdata_src.sel->get_index(search_num);
-				auto dst_pos = vdata_dst.sel->get_index(search_num);
-				if (!vdata_src.validity.RowIsValid(src_pos) || !vdata_dst.validity.RowIsValid(dst_pos)) {
+				auto src_entry = src_values[search_num];
+				auto dst_entry = dst_values[search_num];
+				if (!src_entry.IsValid() || !dst_entry.IsValid()) {
 					// a NULL source or destination has no path (the destination used to be read as its raw value)
-					result_validity.SetInvalid(search_num);
-					result_data[search_num] = -1; // no path
-				} else if (src_data[src_pos] == dst_data[dst_pos]) {
-					result_data[search_num] = 0; // path of length 0 does not require a search
+					result_writer.SetInvalid(search_num);
+				} else if (src_entry.GetValue() == dst_entry.GetValue()) {
+					result_writer[search_num] = 0; // path of length 0 does not require a search
 				} else {
-					visit1[src_data[src_pos]][lane] = true;
+					visit1[src_entry.GetValue()][lane] = true;
 					lane_to_num[lane] = search_num; // active lane
 					active++;
 					break;
@@ -111,10 +102,10 @@ static void IterativeLength2Function(DataChunk &args, ExpressionState &state, Ve
 			for (int64_t lane = 0; lane < LANE_LIMIT; lane++) {
 				int64_t search_num = lane_to_num[lane];
 				if (search_num >= 0) { // active lane
-					auto dst_pos = vdata_dst.sel->get_index(search_num);
-					if ((iter & 1) ? visit2[dst_data[dst_pos]][lane] : visit1[dst_data[dst_pos]][lane]) {
-						result_data[search_num] = iter; /* found at iter => iter = path length */
-						lane_to_num[lane] = -1;         // mark inactive
+					auto dst = dst_values[search_num].GetValue();
+					if ((iter & 1) ? visit2[dst][lane] : visit1[dst][lane]) {
+						result_writer[search_num] = iter; /* found at iter => iter = path length */
+						lane_to_num[lane] = -1;           // mark inactive
 						active--;
 					}
 				}
@@ -124,9 +115,8 @@ static void IterativeLength2Function(DataChunk &args, ExpressionState &state, Ve
 		for (int64_t lane = 0; lane < LANE_LIMIT; lane++) {
 			int64_t search_num = lane_to_num[lane];
 			if (search_num >= 0) { // active lane
-				result_validity.SetInvalid(search_num);
-				result_data[search_num] = (int64_t)-1; /* no path */
-				lane_to_num[lane] = -1;                // mark inactive
+				result_writer.SetInvalid(search_num);
+				lane_to_num[lane] = -1; // mark inactive
 			}
 		}
 	}

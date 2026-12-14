@@ -14,14 +14,6 @@
 
 namespace duckdb {
 
-static Identifier PGQIdentifier(const string &value) {
-	return Identifier(value);
-}
-
-static Identifier PGQIdentifier(const Identifier &value) {
-	return value;
-}
-
 static void BindPropertyGraphTable(ClientContext &context, const shared_ptr<PropertyGraphTable> &table) {
 	auto catalog = table->catalog_name;
 	auto schema = table->schema_name;
@@ -38,16 +30,11 @@ static void BindPropertyGraphReference(ClientContext &context, Identifier &catal
 	schema_name = schema;
 }
 
-static optional_ptr<TableCatalogEntry> GetPropertyGraphTable(ClientContext &context,
-                                                             const shared_ptr<PropertyGraphTable> &table) {
-	return GetPropertyGraphTableEntry(context, *table);
-}
-
 static optional_ptr<CatalogEntry> GetPropertyGraphView(ClientContext &context,
                                                        const shared_ptr<PropertyGraphTable> &table) {
-	auto &catalog = Catalog::GetCatalog(context, PGQIdentifier(table->catalog_name));
-	return catalog.GetEntry(context, CatalogType::VIEW_ENTRY, PGQIdentifier(table->schema_name),
-	                        PGQIdentifier(table->table_name), OnEntryNotFound::RETURN_NULL);
+	auto &catalog = Catalog::GetCatalog(context, table->catalog_name);
+	return catalog.GetEntry(context, CatalogType::VIEW_ENTRY, table->schema_name, table->table_name,
+	                        OnEntryNotFound::RETURN_NULL);
 }
 
 static void ThrowMissingVertexReference(CreatePropertyGraphInfo &info, const Identifier &catalog_name,
@@ -72,11 +59,11 @@ static vector<Identifier> ExpandAllColumnsExcept(vector<string> column_names,
 void CreatePropertyGraphFunction::CheckPropertyGraphTableLabels(const shared_ptr<PropertyGraphTable> &pg_table,
                                                                 optional_ptr<TableCatalogEntry> &table) {
 	if (!pg_table->discriminator.empty()) {
-		if (!table->ColumnExists(PGQIdentifier(pg_table->discriminator))) {
+		if (!table->ColumnExists(pg_table->discriminator)) {
 			throw Exception(ExceptionType::INVALID,
 			                "Column " + pg_table->discriminator + " not found in table " + pg_table->table_name);
 		}
-		auto &column = table->GetColumn(PGQIdentifier(pg_table->discriminator));
+		auto &column = table->GetColumn(pg_table->discriminator);
 		if (!(column.GetType() == LogicalType::BIGINT || column.GetType() == LogicalType::INTEGER)) {
 			throw Exception(ExceptionType::INVALID, "The discriminator column " + pg_table->discriminator +
 			                                            " of table " + pg_table->table_name +
@@ -93,7 +80,7 @@ void CreatePropertyGraphFunction::CheckPropertyGraphTableColumns(const shared_pt
 
 	if (pg_table->all_columns) {
 		for (auto &except_column : pg_table->except_columns) {
-			if (!table->ColumnExists(PGQIdentifier(except_column))) {
+			if (!table->ColumnExists(except_column)) {
 				throw Exception(ExceptionType::INVALID,
 				                "EXCEPT column " + except_column + " not found in table " + pg_table->table_name);
 			}
@@ -105,7 +92,7 @@ void CreatePropertyGraphFunction::CheckPropertyGraphTableColumns(const shared_pt
 	}
 
 	for (auto &column : pg_table->column_names) {
-		if (!table->ColumnExists(PGQIdentifier(column))) {
+		if (!table->ColumnExists(column)) {
 			throw Exception(ExceptionType::INVALID, "Column " + column + " not found in table " + pg_table->table_name);
 		}
 	}
@@ -180,7 +167,7 @@ void CreatePropertyGraphFunction::ValidateForeignKeyColumns(shared_ptr<PropertyG
                                                             const vector<Identifier> &fk_columns,
                                                             optional_ptr<TableCatalogEntry> &table) {
 	for (const auto &fk : fk_columns) {
-		if (!table->ColumnExists(PGQIdentifier(fk))) {
+		if (!table->ColumnExists(fk)) {
 			throw Exception(ExceptionType::INVALID,
 			                "Foreign key " + fk + " does not exist in table " + edge_table->table_name);
 		}
@@ -200,13 +187,13 @@ void CreatePropertyGraphFunction::ValidateVertexTableRegistration(shared_ptr<Pro
 void CreatePropertyGraphFunction::ValidatePrimaryKeyInTable(ClientContext &context,
                                                             shared_ptr<PropertyGraphTable> &pg_table,
                                                             const vector<Identifier> &pk_columns) {
-	auto table = GetPropertyGraphTable(context, pg_table);
+	auto table = GetPropertyGraphTableEntry(context, *pg_table);
 	if (!table) {
 		throw Exception(ExceptionType::INVALID, "Table with name " + pg_table->table_name + " does not exist");
 	}
 
 	for (const auto &pk : pk_columns) {
-		if (!table->ColumnExists(PGQIdentifier(pk))) {
+		if (!table->ColumnExists(pk)) {
 			throw Exception(ExceptionType::INVALID,
 			                "Primary key " + pk + " does not exist in table " + pg_table->table_name);
 		}
@@ -252,7 +239,7 @@ void CreatePropertyGraphFunction::ValidateTables(ClientContext &context, CreateP
 		try {
 			BindPropertyGraphTable(context, vertex_table);
 
-			auto table = GetPropertyGraphTable(context, vertex_table);
+			auto table = GetPropertyGraphTableEntry(context, *vertex_table);
 			if (!table) {
 				throw Exception(ExceptionType::INVALID,
 				                "Table with name " + vertex_table->table_name + " does not exist");
@@ -284,7 +271,7 @@ void CreatePropertyGraphFunction::ValidateTables(ClientContext &context, CreateP
 	for (auto &edge_table : edge_tables) {
 		try {
 			BindPropertyGraphTable(context, edge_table);
-			auto table = GetPropertyGraphTable(context, edge_table);
+			auto table = GetPropertyGraphTableEntry(context, *edge_table);
 			if (!table) {
 				throw Exception(ExceptionType::INVALID,
 				                "Table with name " + edge_table->table_name + " does not exist");
@@ -350,7 +337,7 @@ void CreatePropertyGraphFunction::ValidateTables(ClientContext &context, CreateP
 //! context (the property graph itself keeps an unqualified name when the search path resolved it).
 static string ResolvedTableRef(ClientContext &context, const shared_ptr<PropertyGraphTable> &table,
                                const string &alias) {
-	auto entry = GetPropertyGraphTable(context, table);
+	auto entry = GetPropertyGraphTableEntry(context, *table);
 	if (!entry) {
 		return DuckPGQSQL::TableRef(*table, alias);
 	}
@@ -406,7 +393,7 @@ static bool CheckEdgeKeysReferenceVertices(ClientContext &context, Connection &c
 	}
 	auto &edge_table = *edge_table_p;
 	auto &vertex_table = *vertex_table_p;
-	auto edge_entry = GetPropertyGraphTable(context, edge_table_p);
+	auto edge_entry = GetPropertyGraphTableEntry(context, *edge_table_p);
 	if (edge_entry && HasEnforcedForeignKey(*edge_entry, edge_keys, vertex_table, vertex_keys)) {
 		return true;
 	}

@@ -24,29 +24,12 @@ static void LocalClusteringCoefficientFunction(DataChunk &args, ExpressionState 
 	int64_t *v = reinterpret_cast<int64_t *>(duckpgq_state->csr_list[info.csr_id]->v);
 	vector<int64_t> &e = duckpgq_state->csr_list[info.csr_id]->e;
 	size_t v_size = duckpgq_state->csr_list[info.csr_id]->vsize;
-	// get src and dst vectors for searches
-	auto &src = args.data[1];
-	UnifiedVectorFormat vdata_src;
-	src.ToUnifiedFormat(vdata_src);
-	auto src_data = reinterpret_cast<const int64_t *>(vdata_src.data);
-
-	ValidityMask &result_validity = FlatVector::ValidityMutable(result);
-	// create result vector
-	result.SetVectorType(VectorType::FLAT_VECTOR);
-	auto result_data = FlatVector::GetDataMutable<float>(result);
-
 	DuckPGQBitmap neighbors(v_size);
 
-	for (idx_t n = 0; n < args.size(); n++) {
-		auto src_sel = vdata_src.sel->get_index(n);
-		if (!vdata_src.validity.RowIsValid(src_sel)) {
-			result_validity.SetInvalid(n);
-		}
-		int64_t src_node = src_data[src_sel];
+	UnaryExecutor::Execute<int64_t, float>(args.data[1], result, args.size(), [&](int64_t src_node) {
 		int64_t number_of_edges = v[src_node + 1] - v[src_node];
 		if (number_of_edges < 2) {
-			result_data[n] = static_cast<float>(0.0);
-			continue;
+			return static_cast<float>(0.0);
 		}
 		neighbors.reset();
 		for (int64_t offset = v[src_node]; offset < v[src_node + 1]; offset++) {
@@ -64,10 +47,8 @@ static void LocalClusteringCoefficientFunction(DataChunk &args, ExpressionState 
 		}
 
 		const float num_edges_float = static_cast<float>(number_of_edges);
-		float local_result = static_cast<float>(count) / (num_edges_float * (num_edges_float - 1.0f));
-
-		result_data[n] = local_result;
-	}
+		return static_cast<float>(count) / (num_edges_float * (num_edges_float - 1.0f));
+	});
 	duckpgq_state->csr_to_delete.insert(info.csr_id);
 }
 

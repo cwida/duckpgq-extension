@@ -214,8 +214,6 @@ public:
 	static unique_ptr<JoinRef> GetJoinRef(const shared_ptr<PropertyGraphTable> &edge_table, const string &edge_binding,
 	                                      const string &prev_binding, const string &next_binding);
 
-	static unique_ptr<SubqueryRef> CreateCountCTESubquery(const PathFindingCSR &csr);
-
 	//! The CSR for a quantified edge over edge_table, created (as a CTE of select_node) unless a quantified edge with
 	//! the same edge table and direction already has one. A directed CSR runs from src_binding to dst_binding.
 	static PathFindingCSR &GetPathFindingCSR(PathFindingCSRs &csrs, unique_ptr<SelectNode> &select_node,
