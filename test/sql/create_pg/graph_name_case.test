@@ -1,0 +1,96 @@
+# name: test/sql/create_pg/graph_name_case.test
+# description: Property graph names are case-insensitive, in memory and in __duckpgq_internal (cwida/duckpgq-extension#377)
+# group: [create_pg]
+
+require duckpgq
+
+load {TEST_DIR}/graph_name_case.db
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE p (id INT);
+
+statement ok
+INSERT INTO p VALUES (1);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (p);
+
+# A differently cased name refers to the same graph.
+statement error
+CREATE PROPERTY GRAPH G VERTEX TABLES (p);
+----
+already exists
+
+query I
+FROM GRAPH_TABLE (G MATCH (a:p) COLUMNS (a.id));
+----
+1
+
+# Dropping under another case removes the persisted rows as well.
+statement ok
+DROP PROPERTY GRAPH G;
+
+query I
+SELECT count(*) FROM __duckpgq_internal;
+----
+0
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (p);
+
+query I
+SELECT property_graph FROM __duckpgq_internal;
+----
+g
+
+# CREATE OR REPLACE under another case replaces the graph instead of adding to it.
+statement ok
+CREATE OR REPLACE PROPERTY GRAPH G VERTEX TABLES (p);
+
+query I
+SELECT property_graph FROM __duckpgq_internal;
+----
+G
+
+statement ok
+DROP PROPERTY GRAPH g;
+
+statement ok
+CREATE PROPERTY GRAPH G VERTEX TABLES (p);
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# After a restart the graph has its vertex table once, not once per earlier spelling of its name.
+query TTT
+SELECT property_graph, table_name, label FROM describe_property_graph('g');
+----
+G	p	p
+
+query I
+FROM GRAPH_TABLE (g MATCH (a:p) COLUMNS (a.id));
+----
+1
+
+statement ok
+DROP PROPERTY GRAPH g;
+
+query I
+SELECT count(*) FROM __duckpgq_internal;
+----
+0
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement error
+FROM describe_property_graph('G');
+----
+does not exist
