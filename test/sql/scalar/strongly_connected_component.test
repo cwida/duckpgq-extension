@@ -164,6 +164,85 @@ FROM strongly_connected_component(pg_planted, node, planted);
 ----
 200000	4000	0
 
+# The tests below compare partitions, not component ids: each row is the sorted member list of one component.
+# The graph of cwida/duckpgq-extension#421, with labels: persons 1 to 5 lie on the cycles 1, 2, 4, 5, 1 and
+# 1, 3, 4, 5, 1, and no edge leaves person 6.
+statement ok
+CREATE TABLE p421(id INT PRIMARY KEY, name VARCHAR);
+INSERT INTO p421 VALUES (1, 'Ann'), (2, 'Bob'), (3, 'Cy'), (4, 'Di'), (5, 'Ed'), (6, 'Flo');
+
+statement ok
+CREATE TABLE knows421(src INT, dst INT);
+INSERT INTO knows421 VALUES (1, 2), (1, 3), (2, 4), (3, 4), (4, 5), (5, 1), (5, 6);
+
+statement ok
+CREATE PROPERTY GRAPH g421
+VERTEX TABLES (p421 LABEL Person)
+EDGE TABLES (
+   knows421 SOURCE KEY (src) REFERENCES p421 (id) DESTINATION KEY (dst) REFERENCES p421 (id) LABEL Knows
+);
+
+query I
+SELECT list(id ORDER BY id) AS members
+FROM strongly_connected_component('g421', 'Person', 'Knows') GROUP BY componentId ORDER BY members;
+----
+[1, 2, 3, 4, 5]
+[6]
+
+# The same edge table read in the opposite direction gives the same partition
+statement ok
+CREATE PROPERTY GRAPH g421_reversed
+VERTEX TABLES (p421 LABEL Person)
+EDGE TABLES (
+   knows421 SOURCE KEY (dst) REFERENCES p421 (id) DESTINATION KEY (src) REFERENCES p421 (id) LABEL Knows
+);
+
+query I
+SELECT list(id ORDER BY id) AS members
+FROM strongly_connected_component('g421_reversed', 'Person', 'Knows') GROUP BY componentId ORDER BY members;
+----
+[1, 2, 3, 4, 5]
+[6]
+
+# Reversing the first graph of this file keeps its partition as well
+statement ok
+CREATE PROPERTY GRAPH pg_reversed
+VERTEX TABLES (Person)
+EDGE TABLES (
+   follows SOURCE KEY (dst) REFERENCES Person (id)
+           DESTINATION KEY (src) REFERENCES Person (id)
+);
+
+query I
+SELECT list(id ORDER BY id) AS members
+FROM strongly_connected_component(pg_reversed, person, follows) GROUP BY componentId ORDER BY members;
+----
+[0, 1, 2]
+[3, 4]
+[5]
+[6]
+
+# Two cycles joined by edges in both directions form one component
+statement ok
+CREATE TABLE follows_both(src BIGINT, dst BIGINT);
+INSERT INTO follows_both VALUES (0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 3), (4, 1), (6, 6);
+
+statement ok
+CREATE PROPERTY GRAPH pg_both
+VERTEX TABLES (Person)
+EDGE TABLES (
+   follows_both SOURCE KEY (src) REFERENCES Person (id)
+                DESTINATION KEY (dst) REFERENCES Person (id)
+);
+
+query I
+SELECT list(id ORDER BY id) AS members
+FROM strongly_connected_component(pg_both, person, follows_both) GROUP BY componentId ORDER BY members;
+----
+[0, 1, 2, 3, 4]
+[5]
+[6]
+
 # Edges between two different vertex tables are rejected
 statement ok
 CREATE TABLE Company(id BIGINT);
