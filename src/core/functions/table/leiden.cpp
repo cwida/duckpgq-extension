@@ -16,7 +16,7 @@ LeidenFunction::LeidenFunction()
 }
 
 unique_ptr<TableRef> LeidenFunction::LeidenBindReplace(ClientContext &context, TableFunctionBindInput &input) {
-	auto pg_name = StringUtil::Lower(StringValue::Get(input.inputs[0]));
+	auto pg_name = StringValue::Get(input.inputs[0]);
 	auto node_table = StringUtil::Lower(StringValue::Get(input.inputs[1]));
 	auto edge_table = StringUtil::Lower(StringValue::Get(input.inputs[2]));
 
@@ -28,13 +28,12 @@ unique_ptr<TableRef> LeidenFunction::LeidenBindReplace(ClientContext &context, T
 		LeidenFunctionData::CheckResolution(resolution);
 	}
 
-	auto duckpgq_state = GetDuckPGQState(context);
-	auto pg_info = GetPropertyGraphInfo(duckpgq_state, pg_name);
-	auto edge_pg_entry = ValidateSourceNodeAndEdgeTable(pg_info, node_table, edge_table);
+	auto edge_pg_entry = ValidateSourceNodeAndEdgeTable(context, pg_name, node_table, edge_table);
 
-	auto select_node = CreateSelectNode(edge_pg_entry, "leiden", "community", resolution.ToSQLString());
+	auto csr_id = GetDuckPGQState(context)->NextCSRId();
+	auto select_node = CreateSelectNode(edge_pg_entry, "leiden", "community", csr_id, resolution.ToSQLString());
 
-	auto cte = CreateUndirectedCSRCTE(edge_pg_entry, select_node);
+	auto cte = CreateUndirectedCSRCTE(edge_pg_entry, select_node, csr_id);
 	return CreateTableFunctionSubquery(std::move(select_node), std::move(cte), "csr_cte", "leiden");
 }
 

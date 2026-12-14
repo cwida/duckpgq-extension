@@ -23,27 +23,6 @@ vector<shared_ptr<PropertyGraphTable>> &ElementTables(CreatePropertyGraphInfo &g
 	return vertex ? graph.vertex_tables : graph.edge_tables;
 }
 
-//! The table a name resolves to, or nullptr when there is none: also when the name is a view or its catalog is gone.
-optional_ptr<TableCatalogEntry> LookupTable(ClientContext &context, const QualifiedName &name) {
-	optional_ptr<CatalogEntry> entry;
-	try {
-		entry =
-		    Catalog::GetEntry(context, EntryLookupInfo(CatalogType::TABLE_ENTRY, name), OnEntryNotFound::RETURN_NULL);
-	} catch (CatalogException &) {
-		return nullptr;
-	} catch (BinderException &) {
-		return nullptr;
-	}
-	if (!entry || entry->type != CatalogType::TABLE_ENTRY) {
-		return nullptr;
-	}
-	return &entry->Cast<TableCatalogEntry>();
-}
-
-optional_ptr<TableCatalogEntry> LookupTable(ClientContext &context, const PropertyGraphTable &table) {
-	return LookupTable(context, QualifiedName(table.catalog_name, table.schema_name, table.table_name));
-}
-
 //! Binds written qualifiers the way DuckDB binds table names, so that db2.person and memory.main.person compare to the
 //! bound names stored in the graph.
 void BindQualifiers(ClientContext &context, Identifier &catalog, Identifier &schema) {
@@ -70,9 +49,9 @@ vector<shared_ptr<PropertyGraphTable>> MatchElementTables(ClientContext &context
 		return result;
 	}
 	BindQualifiers(context, catalog, schema);
-	auto entry = LookupTable(context, QualifiedName(catalog, schema, name));
+	auto entry = TryGetTableEntry(context, QualifiedName(catalog, schema, name));
 	for (auto &table : tables) {
-		if (entry ? LookupTable(context, *table).get() == entry.get()
+		if (entry ? TryGetPropertyGraphTableEntry(context, *table).get() == entry.get()
 		          : (table->catalog_name == catalog && table->schema_name == schema && table->table_name == name)) {
 			result.push_back(table);
 		}
@@ -126,8 +105,8 @@ void CheckDistinct(const vector<Identifier> &names, const char *what) {
 
 //! Whether two element tables are over the same table, however their names were qualified.
 bool SameTable(ClientContext &context, const PropertyGraphTable &left, const PropertyGraphTable &right) {
-	auto left_entry = LookupTable(context, left);
-	auto right_entry = LookupTable(context, right);
+	auto left_entry = TryGetPropertyGraphTableEntry(context, left);
+	auto right_entry = TryGetPropertyGraphTableEntry(context, right);
 	if (left_entry && right_entry) {
 		return left_entry.get() == right_entry.get();
 	}
@@ -280,7 +259,7 @@ shared_ptr<PropertyGraphTable> FindLabeledTable(ClientContext &context, AlterPro
 
 void AddProperties(ClientContext &context, AlterPropertyGraphInfo &info, CreatePropertyGraphInfo &graph) {
 	auto table = FindLabeledTable(context, info, graph);
-	auto entry = LookupTable(context, *table);
+	auto entry = TryGetPropertyGraphTableEntry(context, *table);
 	if (!entry) {
 		throw BinderException("Table %s does not exist", table->table_name);
 	}

@@ -123,6 +123,23 @@ static void CreateCsrVertexFunction(DataChunk &args, ExpressionState &state, Vec
 	                                                   });
 }
 
+// Places each edge of the chunk (arguments 4 to 7: source, destination, edge id, weight) in the CSR; a row with a
+// NULL argument is left out and answered with NULL
+template <class T>
+static void InsertWeightedEdges(DataChunk &args, CSR &csr, vector<T> &weights, Vector &result) {
+	GenericExecutor::ExecuteQuaternary<PrimitiveType<int64_t>, PrimitiveType<int64_t>, PrimitiveType<int64_t>,
+	                                   PrimitiveType<T>, PrimitiveType<int32_t>>(
+	    args.data[4], args.data[5], args.data[6], args.data[7], result, args.size(),
+	    [&](PrimitiveType<int64_t> src, PrimitiveType<int64_t> dst, PrimitiveType<int64_t> edge_id,
+	        PrimitiveType<T> weight) {
+		    auto pos = static_cast<int64_t>(++csr.v[src.val + 1]) - 1;
+		    csr.e[pos] = dst.val;
+		    csr.edge_ids[pos] = edge_id.val;
+		    weights[pos] = weight.val;
+		    return PrimitiveType<int32_t>(static_cast<int32_t>(weight.val));
+	    });
+}
+
 static void CreateCsrEdgeFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
 	auto &info = func_expr.BindInfo()->Cast<CSRFunctionData>();
@@ -169,59 +186,12 @@ static void CreateCsrEdgeFunction(DataChunk &args, ExpressionState &state, Vecto
 			throw;
 		}
 	}
-	UnifiedVectorFormat src_data, dst_data, edge_id_data, weight_data;
-	args.data[4].ToUnifiedFormat(src_data);
-	args.data[5].ToUnifiedFormat(dst_data);
-	args.data[6].ToUnifiedFormat(edge_id_data);
-	args.data[7].ToUnifiedFormat(weight_data);
-	result.SetVectorType(VectorType::FLAT_VECTOR);
-	auto result_data = FlatVector::GetDataMutable<int32_t>(result);
-	auto &result_validity = FlatVector::ValidityMutable(result);
-	auto src_values = reinterpret_cast<const int64_t *>(src_data.data);
-	auto dst_values = reinterpret_cast<const int64_t *>(dst_data.data);
-	auto edge_id_values = reinterpret_cast<const int64_t *>(edge_id_data.data);
+	auto &csr = *csr_entry->second;
 	if (weight_type == PhysicalType::INT64) {
-		auto weight_values = reinterpret_cast<const int64_t *>(weight_data.data);
-		for (idx_t i = 0; i < args.size(); i++) {
-			auto src_idx = src_data.sel->get_index(i);
-			auto dst_idx = dst_data.sel->get_index(i);
-			auto edge_id_idx = edge_id_data.sel->get_index(i);
-			auto weight_idx = weight_data.sel->get_index(i);
-			if (!src_data.validity.RowIsValid(src_idx) || !dst_data.validity.RowIsValid(dst_idx) ||
-			    !edge_id_data.validity.RowIsValid(edge_id_idx) || !weight_data.validity.RowIsValid(weight_idx)) {
-				result_validity.SetInvalid(i);
-				continue;
-			}
-			auto src = src_values[src_idx];
-			auto pos = ++csr_entry->second->v[src + 1];
-			auto weight = weight_values[weight_idx];
-			csr_entry->second->e[(int64_t)pos - 1] = dst_values[dst_idx];
-			csr_entry->second->edge_ids[(int64_t)pos - 1] = edge_id_values[edge_id_idx];
-			csr_entry->second->w[(int64_t)pos - 1] = weight;
-			result_data[i] = static_cast<int32_t>(weight);
-		}
+		InsertWeightedEdges<int64_t>(args, csr, csr.w, result);
 		return;
 	}
-
-	auto weight_values = reinterpret_cast<const double_t *>(weight_data.data);
-	for (idx_t i = 0; i < args.size(); i++) {
-		auto src_idx = src_data.sel->get_index(i);
-		auto dst_idx = dst_data.sel->get_index(i);
-		auto edge_id_idx = edge_id_data.sel->get_index(i);
-		auto weight_idx = weight_data.sel->get_index(i);
-		if (!src_data.validity.RowIsValid(src_idx) || !dst_data.validity.RowIsValid(dst_idx) ||
-		    !edge_id_data.validity.RowIsValid(edge_id_idx) || !weight_data.validity.RowIsValid(weight_idx)) {
-			result_validity.SetInvalid(i);
-			continue;
-		}
-		auto src = src_values[src_idx];
-		auto pos = ++csr_entry->second->v[src + 1];
-		auto weight = weight_values[weight_idx];
-		csr_entry->second->e[(int64_t)pos - 1] = dst_values[dst_idx];
-		csr_entry->second->edge_ids[(int64_t)pos - 1] = edge_id_values[edge_id_idx];
-		csr_entry->second->w_double[(int64_t)pos - 1] = weight;
-		result_data[i] = static_cast<int32_t>(weight);
-	}
+	InsertWeightedEdges<double>(args, csr, csr.w_double, result);
 }
 
 ScalarFunctionSet GetCSRVertexFunction() {

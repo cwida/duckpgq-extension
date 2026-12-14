@@ -95,27 +95,27 @@ select a.id, a.name, local_clustering_coefficient from local_clustering_coeffici
 statement error
 select local_clustering_coefficient from local_clustering_coefficient(pgdoesnotexist, student, know), student a where a.id = lcc.id;
 ----
-Invalid Error: Property graph pgdoesnotexist not found
+Binder Error: Property graph pgdoesnotexist does not exist
 
 statement error
 select local_clustering_coefficient from local_clustering_coefficient(pg, a, know), student a where a.id = lcc.id;
 ----
-Invalid Error: Label 'a' not found. Did you mean the vertex label 'foo'?
+Binder Error: Label 'a' not found. Did you mean the vertex label 'foo'?
 
 statement error
 select local_clustering_coefficient from local_clustering_coefficient(pg, student, b), student a where a.id = lcc.id;
 ----
-Invalid Error: Label 'b' not found. Did you mean the edge label 'know'?
+Binder Error: Label 'b' not found. Did you mean the edge label 'know'?
 
 statement error
 select local_clustering_coefficient from local_clustering_coefficient(pg, foo, student), student a where a.id = lcc.id;
 ----
-Invalid Error: Exact label 'student' found, but it is not a edge table.
+Binder Error: Exact label 'student' found, but it is not a edge table.
 
 statement error
 select local_clustering_coefficient from local_clustering_coefficient(pg, student, foo), student a where a.id = lcc.id;
 ----
-Invalid Error: Exact label 'foo' found, but it is not a edge table.
+Binder Error: Exact label 'foo' found, but it is not a edge table.
 
 statement ok
 import database 'data/SNB0.003';

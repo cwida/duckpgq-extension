@@ -16,11 +16,15 @@ class DuckPGQState : public ClientContextState {
 public:
 	explicit DuckPGQState() {};
 
-	//! Creates the internal table (unless the database is read-only) and loads the persisted property graphs into
-	//! this state. Idempotent and thread-safe: the first caller initializes, concurrent callers wait for it, later
-	//! callers return immediately. A failed attempt leaves the state uninitialized so the next caller retries.
+	//! Loads the persisted property graphs into this state, if the internal table exists; it does not create it.
+	//! Idempotent and thread-safe: the first caller initializes, concurrent callers wait for it, later callers return
+	//! immediately. A failed attempt leaves the state uninitialized so the next caller retries.
 	void EnsureInitialized(ClientContext &context);
+	//! Creates __duckpgq_internal, or adds the columns an older database lacks. Called by the statements that define
+	//! graphs, never by a read.
 	static void InitializeInternalTable(ClientContext &context);
+	//! Whether __duckpgq_internal is visible on the search path of [context]. Needs an active transaction.
+	static bool InternalTableExists(ClientContext &context);
 	void QueryEnd() override;
 	//! Sets graph [name] in this connection's registry, or removes it when [info] is null. Other connections and
 	//! __duckpgq_internal get the change when the transaction commits; a rollback undoes it.

@@ -52,17 +52,6 @@ static void WeaklyConnectedComponentFunction(DataChunk &args, ExpressionState &s
 	vector<int64_t> &e = duckpgq_state->csr_list[info.csr_id]->e;
 	size_t v_size = duckpgq_state->csr_list[info.csr_id]->vsize;
 
-	// Get source vector for searches
-	auto &src = args.data[1];
-	UnifiedVectorFormat vdata_src;
-	src.ToUnifiedFormat(vdata_src);
-	auto src_data = reinterpret_cast<const int64_t *>(vdata_src.data);
-	ValidityMask &result_validity = FlatVector::ValidityMutable(result);
-
-	// Create result vector
-	result.SetVectorType(VectorType::FLAT_VECTOR);
-	auto result_data = FlatVector::GetDataMutable<int64_t>(result);
-
 	if (!info.state_initialized) {
 		std::lock_guard<std::mutex> guard(info.initialize_lock); // Thread safety
 		if (!info.state_converged) {
@@ -90,14 +79,12 @@ static void WeaklyConnectedComponentFunction(DataChunk &args, ExpressionState &s
 		}
 	}
 	// Assign component IDs for the source nodes
-	for (size_t i = 0; i < args.size(); i++) {
-		int64_t src_node = src_data[i];
-		if (src_node >= 0 && src_node < v_size) {
-			result_data[i] = FindTreeRoot(info.forest, src_node); // Assign component ID to the result
-		} else {
-			result_validity.SetInvalid(i);
+	UnaryExecutor::Execute<int64_t, int64_t>(args.data[1], result, args.size(), [&](int64_t src_node) {
+		if (src_node < 0 || src_node >= static_cast<int64_t>(v_size)) {
+			return optional<int64_t>();
 		}
-	}
+		return optional<int64_t>(FindTreeRoot(info.forest, src_node));
+	});
 
 	// Mark CSR for deletion
 	duckpgq_state->csr_to_delete.insert(info.csr_id);

@@ -33,6 +33,37 @@ select id, pagerank from pagerank(pg, student, know);
 3	0.32814638463154105
 4	0.028301886792456276
 
+# The graph name resolves like in GRAPH_TABLE: in any case and qualified with its schema or catalog
+query I
+select count(*) from pagerank('PG', student, know);
+----
+5
+
+query I
+select count(*) from pagerank('main.pg', student, know);
+----
+5
+
+query I
+select count(*) from pagerank('memory.main.pg', student, know);
+----
+5
+
+statement error
+select count(*) from pagerank('other.pg', student, know);
+----
+Binder Error: Property graph other.pg does not exist
+
+statement error
+select count(*) from pagerank('nopg', student, know);
+----
+Binder Error: Property graph nopg does not exist
+
+statement error
+select count(*) from pagerank(pg, nostudent, know);
+----
+Binder Error: Label 'nostudent' not found. Did you mean the vertex label 'student'?
+
 
 statement ok
 CREATE OR REPLACE TABLE Student (

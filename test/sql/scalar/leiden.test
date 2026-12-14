@@ -119,7 +119,7 @@ SELECT * FROM leiden('g', 'v', 'e', size := 1);
 statement error
 SELECT * FROM leiden('nonexisting', 'v', 'e');
 ----
-Property graph nonexisting not found
+Binder Error: Property graph nonexisting does not exist
 
 # Only self loops: every vertex is a community of its own
 statement ok
