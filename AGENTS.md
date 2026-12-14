@@ -38,10 +38,12 @@ What is particular to this extension:
   `build/release/duckdb -unsigned`, then `LOAD 'build/release/extension/duckpgq/duckpgq.duckdb_extension';` and
   the `SET` above. A coding agent starts the CLI with `-no-agent` as well: in its agent mode the CLI plans every
   statement once before running it, which a user's CLI does not do (cwida/duckpgq-extension#360).
-- SQL `PREPARE` does not accept PGQ statements, so the prepared path (`duckdb_prepare`, `Connection::Prepare`,
-  clients that prepare every statement) is only reachable from C or C++: a test in `test/cpp/`, or a small program
-  linked against `build/release/src/libduckdb` that opens the database with `allow_unsigned_extensions` and loads
-  the file as above.
+- SQL `PREPARE` accepts a `GRAPH_TABLE` query, with parameters (`test/sql/prepared_statement.test`), but not
+  `CREATE`, `ALTER` or `DROP PROPERTY GRAPH`, which DuckDB rejects with `EXTENSION_STATEMENT is not a preparable
+  statement`. Clients that prepare every statement (`duckdb_prepare`, `Connection::Prepare`) do prepare those
+  three, and that path is only reachable from C or C++: a test in `test/cpp/`, or a small program linked against
+  `build/release/src/libduckdb` that opens the database with `allow_unsigned_extensions` and loads the file as
+  above.
 - `.github/duckdb-version` and the `duckdb` submodule commit must be equal; bump them only on purpose.
 - MSVC is a CI target: no compiler intrinsics, use DuckDB's operators (`TryAddOperator` and friends).
 
@@ -139,7 +141,8 @@ substitutions.
 
 **Tests** (`test/`). `test/sql/<area>/` by area: `create_pg`, `grammar_extension`, `pattern_matching`,
 `path_finding`, `conformance` (one file per SQL/PGQ feature group, see its `README.md`), `scalar`, `pragma`, `cte`,
-`snb` (LDBC SNB queries on `data/`); `test/cpp/` for the prepared path; `test/python`, `test/nodejs` for clients.
+`snb` (LDBC SNB queries on `data/`); `test/cpp/` for prepared property graph statements; `test/python`,
+`test/nodejs` for clients.
 
 ## 5. Where things go
 
@@ -176,7 +179,8 @@ settings: `duckpgq_factorized_joins`, `duckpgq_factorized_join_operator`, `duckp
 
 **A test.** A sqllogictest in the `test/sql/` directory of the area, starting with `require duckpgq` and the `SET`
 of section 2; slow ones as `.test_slow`; rows of `query ... rowsort` in sorted order. Test the error cases, not only
-the result. A test of the prepared path goes in `test/cpp/`.
+the result. A prepared `GRAPH_TABLE` query is tested with SQL `PREPARE` in a sqllogictest; a prepared `CREATE`,
+`ALTER` or `DROP PROPERTY GRAPH` goes in `test/cpp/`.
 
 ## 6. What to reuse
 

@@ -1,6 +1,6 @@
 // Statements that go through Connection::Prepare, as duckdb_prepare and clients such as duckdb-go do.
-// sqllogictest and the CLI never prepare a statement, and SQL PREPARE does not accept the PGQ statements,
-// so these paths are only reachable from the C or C++ API.
+// sqllogictest and the CLI never prepare a statement, and SQL PREPARE does not accept CREATE, ALTER or DROP
+// PROPERTY GRAPH (it does accept a GRAPH_TABLE query), so these paths are only reachable from the C or C++ API.
 
 #define CATCH_CONFIG_MAIN
 #include "catch.hpp"
