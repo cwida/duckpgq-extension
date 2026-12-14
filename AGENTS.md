@@ -86,8 +86,9 @@ Headers are under `src/include/`; `src/include/duckpgq/` mirrors the directories
 
 **Connection state** (`src/duckpgq_state.cpp`, `src/include/duckpgq_state.hpp`). `DuckPGQState` is a
 `ClientContextState` registered under `"duckpgq"` and reached only through `GetDuckPGQState(context)`
-(`duckpgq_utils.cpp`), which creates it and runs `EnsureInitialized` (create `__duckpgq_internal`, load the
-persisted graphs). It owns the registry of property graphs (`registered_property_graphs`, keyed by name, with an
+(`duckpgq_utils.cpp`), which creates it and runs `EnsureInitialized` (load the persisted graphs from
+`__duckpgq_internal` if it exists; only `CREATE` and `ALTER PROPERTY GRAPH` create that table, through
+`InitializeInternalTable`, so a read leaves the database unchanged). It owns the registry of property graphs (`registered_property_graphs`, keyed by name, with an
 undo log for the transaction hooks), the hand-over of a parsed DDL statement to its table function
 (`parse_data`), and the CSRs of the running query (`csr_list`, `csr_lock`, `csr_to_delete`, `NextCSRId`). It does
 not translate or validate graphs.
