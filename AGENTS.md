@@ -112,7 +112,9 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   only through `DuckPGQState::StagePropertyGraph`.
 - The `GRAPH_TABLE` translation: `match.cpp` (`PGQMatchFunction`, `VertexEliminationPlanner`, declared in
   `match.hpp`). Entry: `MatchBindReplace`, then `TranslateMatch`. The labels of element patterns written without
-  one are resolved in `match_element_labels.cpp` (`PGQResolveElementLabels`), the first stage split off.
+  one are resolved in `match_element_labels.cpp` (`PGQResolveElementLabels`), the first stage split off;
+  `ELEMENT_ID`, `MATCHNUM` and bare element variables are rewritten in `match_element_rewrite.cpp`
+  (`PGQRewriteMatchFunctions`).
 - Algorithm front ends: `pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
   `local_clustering_coefficient.cpp`, `dijkstra.cpp`, each a `bind_replace` that builds SQL; and `pgq_scan.cpp`, the inspection functions `get_csr_v/e/w/ptr` and
   `get_pg_vtablenames/etablenames/vcolnames/ecolnames`.
@@ -257,7 +259,8 @@ Not tracked:
 
 ## 9. Where the code deviates today
 
-- **`match.cpp` is 2,741 lines** and holds every stage of the translation but label resolution; `TranslateMatch` is about 230 lines,
+- **`match.cpp` is 2,551 lines** and holds every stage of the translation but label resolution and the rewrite of
+  element functions; `TranslateMatch` is about 230 lines,
   `CreatePathFindingFunction` about 150, `ProcessPathList` about 120, `PGQExpandLabelDisjunctions` about 115. It
   should be split by stage into files with a shared header, and `TranslateMatch` into named steps:
   cwida/duckpgq-extension#413.

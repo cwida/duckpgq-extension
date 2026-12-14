@@ -127,3 +127,95 @@ statement error
 FROM GRAPH_TABLE (pg MATCH (a:Person) COLUMNS (nothere));
 ----
 Binder Error: Property nothere is never registered!
+
+# A bare element variable denotes the whole element, also when an element table has a column of that name.
+statement ok
+CREATE TABLE Thing(name VARCHAR PRIMARY KEY, x INT); INSERT INTO Thing VALUES ('p', 1), ('q', 2), ('r', 3);
+
+statement ok
+CREATE TABLE likes(a VARCHAR, b VARCHAR); INSERT INTO likes VALUES ('p', 'q'), ('q', 'r');
+
+statement ok
+CREATE PROPERTY GRAPH things
+VERTEX TABLES (Thing)
+EDGE TABLES (likes SOURCE KEY (a) REFERENCES Thing (name) DESTINATION KEY (b) REFERENCES Thing (name));
+
+# x is a column of both vertices' table.
+query III
+FROM GRAPH_TABLE (things MATCH (x:Thing)-[l:likes]->(y:Thing) COLUMNS (x, l, y)) ORDER BY x.name;
+----
+{'name': p, 'x': 1}	{'a': p, 'b': q}	{'name': q, 'x': 2}
+{'name': q, 'x': 2}	{'a': q, 'b': r}	{'name': r, 'x': 3}
+
+# a and b are columns of the edge table only: the vertices, not the edge's columns.
+query II
+FROM GRAPH_TABLE (things MATCH (a:Thing)-[l:likes]->(b:Thing) COLUMNS (a, b)) ORDER BY a.name;
+----
+{'name': p, 'x': 1}	{'name': q, 'x': 2}
+{'name': q, 'x': 2}	{'name': r, 'x': 3}
+
+# The whole element keeps an alias, and is a struct inside other expressions.
+query II
+FROM GRAPH_TABLE (things MATCH (name:Thing)-[l:likes]->(b:Thing) COLUMNS (name AS v, struct_extract(name, 'x') AS vx)) ORDER BY vx;
+----
+{'name': p, 'x': 1}	1
+{'name': q, 'x': 2}	2
+
+query I
+FROM GRAPH_TABLE (things MATCH (x:Thing)-[l:likes]->(y:Thing) COLUMNS (count(x) AS c));
+----
+2
+
+# A lambda parameter shadows the element variable of the same name; the variable is the element outside it.
+query II
+FROM GRAPH_TABLE (things MATCH (x:Thing)-[l:likes]->(y:Thing) WHERE x.name = 'p' COLUMNS (list_transform([{'x': 5}], lambda x: struct_extract(x, 'x')) AS s, list_transform([1], lambda i: x.x + i) AS t));
+----
+[5]	[2]
+
+# A path variable named like an element variable is the path.
+query II
+FROM GRAPH_TABLE (things MATCH p = ANY SHORTEST (p:Thing)-[l:likes]->{2,2}(y:Thing) COLUMNS (p.name, vertices(p)));
+----
+p	[0, 1, 2]
+
+# In the graph pattern WHERE and in an element WHERE.
+query I
+FROM GRAPH_TABLE (things MATCH (x:Thing)-[l:likes]->(y:Thing) WHERE x <> y AND x = {'name': 'p', 'x': 1} COLUMNS (y.name));
+----
+q
+
+query I
+FROM GRAPH_TABLE (things MATCH (x:Thing WHERE x.x > 1 AND x IS NOT NULL)-[l:likes]->(y:Thing) COLUMNS (y.name));
+----
+r
+
+# In the WHERE of a quantified edge, its variable is the one edge the WHERE is evaluated for.
+query II
+FROM GRAPH_TABLE (things MATCH (x:Thing)-[a:likes WHERE a = {'a': 'q', 'b': 'r'}]->{1,2}(y:Thing) COLUMNS (x.name, y.name));
+----
+q	r
+
+# The endpoints of a quantified edge are whole vertices too.
+query II
+FROM GRAPH_TABLE (things MATCH (x:Thing)-[a:likes]->{2,2}(y:Thing) COLUMNS (x, y));
+----
+{'name': p, 'x': 1}	{'name': r, 'x': 3}
+
+# An undirected edge is the edge as it is traversed, with the same fields as its table.
+query II
+FROM GRAPH_TABLE (things MATCH (x:Thing)-[a:likes]-(y:Thing) WHERE x.name = 'q' COLUMNS (a, y.name)) ORDER BY name;
+----
+{'a': q, 'b': p}	p
+{'a': q, 'b': r}	r
+
+# Field names keep their case and quoting.
+statement ok
+CREATE TABLE "Odd"("Na me" VARCHAR PRIMARY KEY, odd INT); INSERT INTO "Odd" VALUES ('z', 7);
+
+statement ok
+CREATE PROPERTY GRAPH odd_graph VERTEX TABLES ("Odd");
+
+query I
+SELECT odd."Na me" FROM GRAPH_TABLE (odd_graph MATCH (odd:"Odd") COLUMNS (odd));
+----
+z
