@@ -6,6 +6,7 @@
 
 #include <duckpgq/core/functions/scalar.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
+#include <duckpgq/core/utils/interrupt_checker.hpp>
 #include <duckpgq/core/utils/memory_reservation.hpp>
 
 namespace duckdb {
@@ -76,6 +77,7 @@ static void IterativeLengthBidirectionalFunction(DataChunk &args, ExpressionStat
 		lane_to_num[lane] = -1; // inactive
 	}
 
+	InterruptChecker interrupt(state.GetContext());
 	int64_t started_searches = 0;
 	while (started_searches < args.size()) {
 		// empty visit vectors
@@ -113,6 +115,7 @@ static void IterativeLengthBidirectionalFunction(DataChunk &args, ExpressionStat
 
 		// make passes while a lane is still active
 		for (int64_t iter = 0; active; iter++) {
+			interrupt.Step(NumericCast<idx_t>(v_size));
 			if (!IterativeLengthBidirectional(v_size, v, e, (iter & 1) ? dst_seen : src_seen,
 			                                  (iter & 2)   ? (iter & 1) ? dst_visit2 : src_visit2
 			                                  : (iter & 1) ? dst_visit1

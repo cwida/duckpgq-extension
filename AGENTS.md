@@ -202,6 +202,7 @@ the result. A prepared `GRAPH_TABLE` query is tested with SQL `PREPARE` in a sql
 - **State.** `GetDuckPGQState`; `DuckPGQState::GetPropertyGraph` / `TryGetPropertyGraph` (with the catalog and
   schema check) and `ResolvePropertyGraphName`; `StagePropertyGraph`; `NextCSRId`; `GetCSR` and `TryGetCSR`
   (which takes `csr_lock`); `csr_to_delete`.
+- **Interrupts.** `InterruptChecker` (`interrupt_checker.hpp`) for the loops of a kernel, see section 8.
 - **Memory.** `DuckPGQMemoryReservation` (`memory_reservation.hpp`), see section 7. `DuckPGQBitmap` for a
   per-vertex bit set.
 - **Patterns the code follows.** Graph queries become SQL through `bind_replace`, so DuckDB plans, parallelises and
@@ -251,8 +252,11 @@ Not tracked:
 - **Vectors.** `Vector::Values<T>()` to read, `FlatVector::Writer<T>()` to write, executors for element-wise
   scalars. The multi-lane searches answer rows out of row order and write with `FlatVector::ScatterWriter<T>()`. No
   new `ToUnifiedFormat` loops; only the type-erased key handling of `PhysicalFactorizedGroupJoin` keeps one.
-- **Long loops** (per vertex, per edge, per BFS pass, until a fixpoint) call `context.InterruptCheck()`, as the
-  bounded search in `shortest_path.cpp` does.
+- **Long loops** (per vertex, per edge, per BFS pass, until a fixpoint) report their work to an `InterruptChecker`
+  (`interrupt_checker.hpp`) made from the `ClientContext` of the `ExpressionState`, so that the query can be
+  cancelled and `max_execution_time` holds; see `test/sql/scalar/max_execution_time.test`. A bare
+  `context.InterruptCheck()` reads the clock only on every 256th call, so it suits a loop of many short steps (as in
+  `dijkstra`), not one of few long passes.
 - **Errors.** What user input can cause is a typed exception naming the thing: `ParserException` in transforms,
   `BinderException` for graphs, labels, variables and properties that do not resolve, `InvalidInputException` for
   argument values, `NotImplementedException` for an unsupported combination (never wrong rows),
@@ -281,8 +285,6 @@ Not tracked:
   `StronglyConnectedComponentFunctionData` hold the
   result arrays, flags and mutexes and change them during execution, and every `*FunctionData` keeps a
   `ClientContext &`. It should move to an execution state with tracked memory: cwida/duckpgq-extension#435.
-- **No interrupt checks** outside the bounded search and `dijkstra`: the BFS passes, Bellman-Ford, PageRank,
-  union-find, Tarjan's search and the CSR prefix sum cannot be cancelled. Each should check once per pass: cwida/duckpgq-extension#437.
 - **Errors of the wrong kind.** The CSR functions report a missing CSR as `ConstraintException`, and
   `iterativelength2`, `iterativelength_bidirectional` and `shortestpath` start with a `D_ASSERT` on it although SQL
   can call them with any id; it should be an `InvalidInputException`, raised by the shared accessor of

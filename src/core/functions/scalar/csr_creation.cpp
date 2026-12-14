@@ -6,6 +6,7 @@
 #include <cmath>
 #include <duckpgq/core/functions/scalar.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
+#include <duckpgq/core/utils/interrupt_checker.hpp>
 #include <duckpgq_extension.hpp>
 #include <mutex>
 
@@ -41,7 +42,8 @@ static void CsrInitializeVertex(ClientContext &client, DuckPGQState &context, in
 	}
 }
 
-static void CsrInitializeEdge(DuckPGQState &context, int32_t id, int64_t v_size, int64_t e_size) {
+static void CsrInitializeEdge(ClientContext &client, DuckPGQState &context, int32_t id, int64_t v_size,
+                              int64_t e_size) {
 	const lock_guard<mutex> csr_init_lock(context.csr_lock);
 
 	auto csr_entry = context.csr_list.find(id);
@@ -57,7 +59,9 @@ static void CsrInitializeEdge(DuckPGQState &context, int32_t id, int64_t v_size,
 		throw Exception(ExceptionType::INTERNAL, "Unable to initialize vector of size for csr edge table "
 		                                         "representation");
 	}
+	InterruptChecker interrupt(client);
 	for (auto i = 1; i < v_size + 2; i++) {
+		interrupt.Step();
 		csr_entry->second->v[i] += csr_entry->second->v[i - 1];
 	}
 	csr_entry->second->initialized_e = true;
@@ -140,6 +144,12 @@ static void InsertWeightedEdges(DataChunk &args, CSR &csr, vector<T> &weights, V
 	    });
 }
 
+//! Erases the CSR when the query ends, so that a failed build does not leave it behind for the next query.
+static void DeleteCSRAtQueryEnd(DuckPGQState &duckpgq_state, int32_t id) {
+	lock_guard<mutex> csr_delete_lock(duckpgq_state.csr_lock);
+	duckpgq_state.csr_to_delete.insert(id);
+}
+
 static void CreateCsrEdgeFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
 	auto &info = func_expr.BindInfo()->Cast<CSRFunctionData>();
@@ -158,11 +168,14 @@ static void CreateCsrEdgeFunction(DataChunk &args, ExpressionState &state, Vecto
 	auto csr_entry = duckpgq_state->csr_list.find(info.id);
 	if (!csr_entry->second->initialized_e) {
 		try {
-			CsrInitializeEdge(*duckpgq_state, info.id, vertex_size, edge_size);
+			CsrInitializeEdge(state.GetContext(), *duckpgq_state, info.id, vertex_size, edge_size);
 		} catch (OutOfMemoryException &) {
 			// Do not keep a CSR without edges (and its reservation) beyond this query
-			lock_guard<mutex> csr_delete_lock(duckpgq_state->csr_lock);
-			duckpgq_state->csr_to_delete.insert(info.id);
+			DeleteCSRAtQueryEnd(*duckpgq_state, info.id);
+			throw;
+		} catch (InterruptException &) {
+			// Nor one whose vertex offsets are only partly summed
+			DeleteCSRAtQueryEnd(*duckpgq_state, info.id);
 			throw;
 		}
 	}
@@ -181,8 +194,7 @@ static void CreateCsrEdgeFunction(DataChunk &args, ExpressionState &state, Vecto
 		try {
 			CsrInitializeWeight(*duckpgq_state, info.id, edge_size, weight_type);
 		} catch (OutOfMemoryException &) {
-			lock_guard<mutex> csr_delete_lock(duckpgq_state->csr_lock);
-			duckpgq_state->csr_to_delete.insert(info.id);
+			DeleteCSRAtQueryEnd(*duckpgq_state, info.id);
 			throw;
 		}
 	}
