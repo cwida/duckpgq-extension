@@ -21,7 +21,7 @@ LocalClusteringCoefficientFunction::LocalClusteringCoefficientBindReplace(Client
 	auto node_label = StringUtil::Lower(StringValue::Get(input.inputs[1]));
 	auto edge_label = StringUtil::Lower(StringValue::Get(input.inputs[2]));
 
-	auto edge_pg_entry = ValidateSourceNodeAndEdgeTable(context, pg_name, node_label, edge_label);
+	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, pg_name, node_label, edge_label);
 
 	auto csr_id = GetDuckPGQState(context)->NextCSRId();
 	auto select_node =

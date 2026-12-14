@@ -60,14 +60,23 @@ shared_ptr<DuckPGQState> GetDuckPGQState(ClientContext &context, bool throw_not_
 	return state;
 }
 
-shared_ptr<PropertyGraphTable> ValidateSourceNodeAndEdgeTable(ClientContext &context, const string &graph_name,
-                                                              const string &node_label, const string &edge_label) {
-	auto &pg_info = *GetDuckPGQState(context)->GetPropertyGraph(context, QualifiedName::Parse(graph_name));
-	auto source_node_pg_entry = pg_info.GetTableByLabel(node_label, true, true);
-	auto edge_pg_entry = pg_info.GetTableByLabel(edge_label, true, false);
-	if (!edge_pg_entry->IsSourceTable(source_node_pg_entry->table_name)) {
-		throw BinderException("Vertex table %s is not a source of edge table %s", node_label, edge_label);
+static void CheckEdgeEndpoint(const PropertyGraphTable &edge_table, const string &side,
+                              const PropertyGraphTable &endpoint_table, const PropertyGraphTable &vertex_table) {
+	if (endpoint_table.SameTableIdentity(vertex_table)) {
+		return;
 	}
+	throw BinderException("Edge table %s has %s table %s, expected %s", edge_table.table_name.GetIdentifierName(), side,
+	                      endpoint_table.table_name.GetIdentifierName(), vertex_table.table_name.GetIdentifierName());
+}
+
+shared_ptr<PropertyGraphTable> ValidateVertexAndEdgeTable(ClientContext &context, const string &graph_name,
+                                                          const string &node_label, const string &edge_label) {
+	auto &pg_info = *GetDuckPGQState(context)->GetPropertyGraph(context, QualifiedName::Parse(graph_name));
+	auto vertex_pg_entry = pg_info.GetTableByLabel(node_label, true, true);
+	auto edge_pg_entry = pg_info.GetTableByLabel(edge_label, true, false);
+	// The algorithms build the CSR of one vertex table, indexed by its rowid on both ends of an edge
+	CheckEdgeEndpoint(*edge_pg_entry, "source", *edge_pg_entry->source_pg_table, *vertex_pg_entry);
+	CheckEdgeEndpoint(*edge_pg_entry, "destination", *edge_pg_entry->destination_pg_table, *vertex_pg_entry);
 	return edge_pg_entry;
 }
 
