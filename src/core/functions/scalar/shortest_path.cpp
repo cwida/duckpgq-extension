@@ -64,19 +64,12 @@ static void ShortestPathFunction(DataChunk &args, ExpressionState &state, Vector
 	vector<int64_t> &e = csr->e;
 	vector<int64_t> &edge_ids = csr->edge_ids;
 
-	auto &src = args.data[2];
-	auto &target = args.data[3];
+	auto src_values = args.data[2].Values<int64_t>();
+	auto dst_values = args.data[3].Values<int64_t>();
 
-	UnifiedVectorFormat vdata_src, vdata_dst;
-	src.ToUnifiedFormat(vdata_src);
-	target.ToUnifiedFormat(vdata_dst);
-
-	auto src_data = reinterpret_cast<const int64_t *>(vdata_src.data);
-	auto dst_data = reinterpret_cast<const int64_t *>(vdata_dst.data);
-
+	// paths are reconstructed per batch of lanes, the NULL rows are answered when they are reached
 	result.SetVectorType(VectorType::FLAT_VECTOR);
-	auto result_data = FlatVector::GetDataMutable<list_entry_t>(result);
-	ValidityMask &result_validity = FlatVector::ValidityMutable(result);
+	auto result_writer = FlatVector::ScatterWriter<list_entry_t>(result);
 
 	// create temp SIMD arrays
 	DuckPGQMemoryReservation memory(info.context);
@@ -115,16 +108,15 @@ static void ShortestPathFunction(DataChunk &args, ExpressionState &state, Vector
 			lane_to_num[lane] = -1;
 			while (started_searches < args.size()) {
 				int64_t search_num = started_searches++;
-				auto src_pos = vdata_src.sel->get_index(search_num);
-				auto dst_pos_check = vdata_dst.sel->get_index(search_num);
-				if (!vdata_src.validity.RowIsValid(src_pos) || !vdata_dst.validity.RowIsValid(dst_pos_check)) {
-					result_validity.SetInvalid(search_num);
+				auto src_entry = src_values[search_num];
+				if (!src_entry.IsValid() || !dst_values[search_num].IsValid()) {
+					result_writer.SetInvalid(search_num);
 				} else {
-					visit1[src_data[src_pos]][lane] = true;
-					parents_v[src_data[src_pos]][lane] = src_data[src_pos]; // Mark source with source id
-					parents_e[src_data[src_pos]][lane] = -2; // Mark the source with -2, there is no incoming edge for
-					                                         // the source.
-					lane_to_num[lane] = search_num;          // active lane
+					auto source = src_entry.GetValue();
+					visit1[source][lane] = true;
+					parents_v[source][lane] = source; // Mark source with source id
+					parents_e[source][lane] = -2; // Mark the source with -2, there is no incoming edge for the source.
+					lane_to_num[lane] = search_num; // active lane
 					active++;
 					break;
 				}
@@ -144,8 +136,7 @@ static void ShortestPathFunction(DataChunk &args, ExpressionState &state, Vector
 				int64_t search_num = lane_to_num[lane];
 				if (search_num >= 0) { // active lane
 					//! Check if dst for a source has been seen
-					auto dst_pos = vdata_dst.sel->get_index(search_num);
-					if (seen[dst_data[dst_pos]][lane]) {
+					if (seen[dst_values[search_num].GetValue()][lane]) {
 						finished_searches++;
 					}
 				}
@@ -162,31 +153,32 @@ static void ShortestPathFunction(DataChunk &args, ExpressionState &state, Vector
 			}
 
 			//! Searches that have stopped have found a path
-			auto src_pos = vdata_src.sel->get_index(search_num);
-			auto dst_pos = vdata_dst.sel->get_index(search_num);
-			if (src_data[src_pos] == dst_data[dst_pos]) { // Source == destination
+			auto source_v = src_values[search_num].GetValue();
+			auto destination = dst_values[search_num].GetValue();
+			auto &entry = result_writer[search_num];
+			if (source_v == destination) {
 				unique_ptr<Vector> output = make_uniq<Vector>(LogicalType::LIST(LogicalType::BIGINT));
-				ListVector::PushBack(*output, src_data[src_pos]);
+				ListVector::PushBack(*output, source_v);
 				ListVector::Append(result, ListVector::GetChild(*output), ListVector::GetListSize(*output));
-				result_data[search_num].length = ListVector::GetListSize(*output);
-				result_data[search_num].offset = total_len;
-				total_len += result_data[search_num].length;
+				entry.length = ListVector::GetListSize(*output);
+				entry.offset = total_len;
+				total_len += entry.length;
 				continue;
 			}
 			std::vector<int64_t> output_vector;
-			std::vector<int64_t> output_edge;
-			auto source_v = src_data[src_pos]; // Take the source
 
-			auto parent_vertex = parents_v[dst_data[dst_pos]][lane]; // Take the parent vertex of the destination vertex
-			auto parent_edge = parents_e[dst_data[dst_pos]][lane];   // Take the parent edge of the destination vertex
+			auto parent_vertex = parents_v[destination][lane]; // Take the parent vertex of the destination vertex
+			auto parent_edge = parents_e[destination][lane];   // Take the parent edge of the destination vertex
 
-			output_vector.push_back(dst_data[dst_pos]); // Add destination vertex
+			output_vector.push_back(destination);
 			output_vector.push_back(parent_edge);
+			bool found = true;
 			while (parent_vertex != source_v) { // Continue adding vertices until we
 				                                // have reached the source vertex
 				//! -1 is used to signify no parent
 				if (parent_vertex == -1 || parent_vertex == parents_v[parent_vertex][lane]) {
-					result_validity.SetInvalid(search_num);
+					result_writer.SetInvalid(search_num);
+					found = false;
 					break;
 				}
 				output_vector.push_back(parent_vertex);
@@ -195,7 +187,7 @@ static void ShortestPathFunction(DataChunk &args, ExpressionState &state, Vector
 				output_vector.push_back(parent_edge);
 			}
 
-			if (!result_validity.RowIsValid(search_num)) {
+			if (!found) {
 				continue;
 			}
 			output_vector.push_back(source_v);
@@ -206,10 +198,10 @@ static void ShortestPathFunction(DataChunk &args, ExpressionState &state, Vector
 				ListVector::PushBack(*output, value_to_insert);
 			}
 
-			result_data[search_num].length = ListVector::GetListSize(*output);
-			result_data[search_num].offset = total_len;
+			entry.length = ListVector::GetListSize(*output);
+			entry.offset = total_len;
 			ListVector::Append(result, ListVector::GetChild(*output), ListVector::GetListSize(*output));
-			total_len += result_data[search_num].length;
+			total_len += entry.length;
 		}
 	}
 	duckpgq_state->csr_to_delete.insert(info.csr_id);
@@ -505,33 +497,25 @@ BoundedInput ReadBoundedInput(DataChunk &args, ExpressionState &state, Vector &r
 	BoundedInput input {info.context, duckpgq_state, info.csr_id, v_size, reinterpret_cast<int64_t *>(csr->v),
 	                    csr->e,       csr->edge_ids, {}};
 
-	UnifiedVectorFormat vdata_src, vdata_dst, vdata_lower, vdata_upper;
-	args.data[2].ToUnifiedFormat(vdata_src);
-	args.data[3].ToUnifiedFormat(vdata_dst);
-	args.data[4].ToUnifiedFormat(vdata_lower);
-	args.data[5].ToUnifiedFormat(vdata_upper);
-	auto src_data = reinterpret_cast<const int64_t *>(vdata_src.data);
-	auto dst_data = reinterpret_cast<const int64_t *>(vdata_dst.data);
-	auto lower_data = reinterpret_cast<const int64_t *>(vdata_lower.data);
-	auto upper_data = reinterpret_cast<const int64_t *>(vdata_upper.data);
-
-	ValidityMask &result_validity = FlatVector::ValidityMutable(result);
+	auto src_values = args.data[2].Values<int64_t>();
+	auto dst_values = args.data[3].Values<int64_t>();
+	auto lower_values = args.data[4].Values<int64_t>();
+	auto upper_values = args.data[5].Values<int64_t>();
 	for (idx_t i = 0; i < args.size(); i++) {
-		auto src_pos = vdata_src.sel->get_index(i);
-		auto dst_pos = vdata_dst.sel->get_index(i);
-		auto lower_pos = vdata_lower.sel->get_index(i);
-		auto upper_pos = vdata_upper.sel->get_index(i);
-		if (!vdata_src.validity.RowIsValid(src_pos) || !vdata_dst.validity.RowIsValid(dst_pos) ||
-		    !vdata_lower.validity.RowIsValid(lower_pos) || !vdata_upper.validity.RowIsValid(upper_pos)) {
-			result_validity.SetInvalid(i);
+		auto src_entry = src_values[i];
+		auto dst_entry = dst_values[i];
+		auto lower_entry = lower_values[i];
+		auto upper_entry = upper_values[i];
+		if (!src_entry.IsValid() || !dst_entry.IsValid() || !lower_entry.IsValid() || !upper_entry.IsValid()) {
+			FlatVector::SetNull(result, i, true);
 			continue;
 		}
-		auto src = src_data[src_pos];
-		auto dst = dst_data[dst_pos];
-		auto lower = MaxValue<int64_t>(lower_data[lower_pos], 0);
-		auto upper = upper_data[upper_pos];
+		auto src = src_entry.GetValue();
+		auto dst = dst_entry.GetValue();
+		auto lower = MaxValue<int64_t>(lower_entry.GetValue(), 0);
+		auto upper = upper_entry.GetValue();
 		if (src < 0 || src >= v_size || dst < 0 || dst >= v_size || upper < lower) {
-			result_validity.SetInvalid(i);
+			FlatVector::SetNull(result, i, true);
 			continue;
 		}
 		input.rows.push_back(BoundedRow {i, src, dst, lower, upper});
@@ -564,7 +548,7 @@ void SortBoundedRows(vector<BoundedRow> &rows, const BoundedSearch &search, int6
 //! Multi-source version of BoundedSearch for iterativelengthbounded: up to LANE_LIMIT distinct sources with the same
 //! bounds, one bitset lane each. Writes the length of every row in rows[begin, end) or sets it to NULL.
 void BoundedLengthLanes(BoundedInput &input, BoundedSearchLocalState &state, idx_t begin, idx_t end,
-                        const vector<idx_t> &row_lane, int64_t *result_data, ValidityMask &result_validity) {
+                        const vector<idx_t> &row_lane, VectorScatterWriter<int64_t> &result_writer) {
 	auto &rows = input.rows;
 	auto v_size = input.v_size;
 	auto *v = input.v;
@@ -627,7 +611,7 @@ void BoundedLengthLanes(BoundedInput &input, BoundedSearchLocalState &state, idx
 		}
 		for (idx_t i = begin; i < end; i++) {
 			if (seen[rows[i].dst][row_lane[i - begin]]) {
-				result_data[rows[i].row] = lower;
+				result_writer[rows[i].row] = lower;
 			} else {
 				unresolved.push_back(i);
 			}
@@ -648,7 +632,7 @@ void BoundedLengthLanes(BoundedInput &input, BoundedSearchLocalState &state, idx
 			idx_t kept = 0;
 			for (auto i : unresolved) {
 				if (visit[rows[i].dst][row_lane[i - begin]]) {
-					result_data[rows[i].row] = lower + extra;
+					result_writer[rows[i].row] = lower + extra;
 				} else {
 					unresolved[kept++] = i;
 				}
@@ -661,7 +645,7 @@ void BoundedLengthLanes(BoundedInput &input, BoundedSearchLocalState &state, idx
 		}
 	}
 	for (auto i : unresolved) {
-		result_validity.SetInvalid(rows[i].row);
+		result_writer.SetInvalid(rows[i].row);
 	}
 }
 
@@ -673,25 +657,25 @@ static void ShortestPathBoundedFunction(DataChunk &args, ExpressionState &state,
 	auto &search = ExecuteFunctionState::GetFunctionState(state)->Cast<BoundedSearchLocalState>().search;
 	SortBoundedRows(input.rows, search, input.v_size);
 
-	auto result_data = FlatVector::GetDataMutable<list_entry_t>(result);
-	ValidityMask &result_validity = FlatVector::ValidityMutable(result);
+	auto result_writer = FlatVector::ScatterWriter<list_entry_t>(result);
 	vector<int64_t> output_vector;
 	uint64_t total_len = 0;
 	for (auto &row : input.rows) {
 		// Run returns at once while the source and bounds are those of the previous row.
 		search.Run(input.context, input.v_size, input.v, input.e, input.edge_ids, row.src, row.lower, row.upper);
 		if (!search.Reconstruct(row.dst, input.e, input.edge_ids, output_vector)) {
-			result_validity.SetInvalid(row.row);
+			result_writer.SetInvalid(row.row);
 			continue;
 		}
 		auto output = make_uniq<Vector>(LogicalType::LIST(LogicalType::BIGINT));
 		for (auto val : output_vector) {
 			ListVector::PushBack(*output, Value::BIGINT(val));
 		}
-		result_data[row.row].offset = total_len;
-		result_data[row.row].length = ListVector::GetListSize(*output);
+		auto &entry = result_writer[row.row];
+		entry.offset = total_len;
+		entry.length = ListVector::GetListSize(*output);
 		ListVector::Append(result, ListVector::GetChild(*output), ListVector::GetListSize(*output));
-		total_len += result_data[row.row].length;
+		total_len += entry.length;
 	}
 	input.duckpgq_state->csr_to_delete.insert(input.csr_id);
 }
@@ -703,8 +687,7 @@ static void IterativeLengthBoundedFunction(DataChunk &args, ExpressionState &sta
 	auto &search = local_state.search;
 	SortBoundedRows(input.rows, search, input.v_size);
 
-	auto result_data = FlatVector::GetDataMutable<int64_t>(result);
-	ValidityMask &result_validity = FlatVector::ValidityMutable(result);
+	auto result_writer = FlatVector::ScatterWriter<int64_t>(result);
 	auto &rows = input.rows;
 	vector<idx_t> row_lane;
 	idx_t begin = 0;
@@ -731,13 +714,13 @@ static void IterativeLengthBoundedFunction(DataChunk &args, ExpressionState &sta
 				           row.upper);
 				auto length = search.Length(row.dst);
 				if (length < 0) {
-					result_validity.SetInvalid(row.row);
+					result_writer.SetInvalid(row.row);
 				} else {
-					result_data[row.row] = length;
+					result_writer[row.row] = length;
 				}
 			}
 		} else {
-			BoundedLengthLanes(input, local_state, begin, end, row_lane, result_data, result_validity);
+			BoundedLengthLanes(input, local_state, begin, end, row_lane, result_writer);
 		}
 		begin = end;
 	}

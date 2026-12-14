@@ -81,31 +81,13 @@ static void PageRankFunction(DataChunk &args, ExpressionState &state, Vector &re
 		}
 	}
 
-	// Get the source vector for the current DataChunk
-	auto &src = args.data[1];
-	UnifiedVectorFormat vdata_src;
-	src.ToUnifiedFormat(vdata_src);
-	auto src_data = reinterpret_cast<const int64_t *>(vdata_src.data);
-
-	// Create result vector
-	ValidityMask &result_validity = FlatVector::ValidityMutable(result);
-	result.SetVectorType(VectorType::FLAT_VECTOR);
-	auto result_data = FlatVector::GetDataMutable<double_t>(result);
-
-	// Output the PageRank value corresponding to each source ID in the DataChunk
-	for (idx_t i = 0; i < args.size(); i++) {
-		auto id_pos = vdata_src.sel->get_index(i);
-		if (!vdata_src.validity.RowIsValid(id_pos)) {
-			result_validity.SetInvalid(i);
-			continue; // Skip invalid rows
+	// Output the PageRank value of each source vertex; an id outside the graph has none
+	UnaryExecutor::Execute<int64_t, double>(args.data[1], result, args.size(), [&](int64_t node_id) {
+		if (node_id < 0 || node_id >= static_cast<int64_t>(v_size)) {
+			return optional<double>();
 		}
-		auto node_id = src_data[id_pos];
-		if (node_id < 0 || node_id >= v_size) {
-			result_validity.SetInvalid(i);
-			continue;
-		}
-		result_data[i] = info.rank[node_id];
-	}
+		return optional<double>(info.rank[node_id]);
+	});
 
 	duckpgq_state->csr_to_delete.insert(info.csr_id);
 }
