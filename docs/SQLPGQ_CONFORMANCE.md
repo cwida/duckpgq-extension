@@ -48,7 +48,7 @@ grammar, rejected by the binder with a clear error), **no**.
 | **G070** | Label disjunction `\|` | partial | Not on a quantified edge, nor on an edge quantified with `?` or the vertex after it. A variable used twice repeats the same disjunction |
 | G071, G072, G074, G075 | Label `&`, `!`, `%`, parentheses | no | |
 | **G073** | Individual label name | yes | Sublabels via `LABEL x IN column (a, b)`; a sublabel also applies on an edge pattern with a `WHERE` or a quantifier |
-| **G090** | Property reference | yes | Checked in every expression of `COLUMNS`, `WHERE` and element-local `WHERE`. A qualifier that is not an element variable is left to DuckDB, so a lateral `GRAPH_TABLE` can reference an outer table. Referencing a whole element (`COLUMNS (a)`) yields the row as a struct including unexported columns |
+| **G090** | Property reference | yes | Checked in every expression of `COLUMNS`, `WHERE` and element-local `WHERE`. A qualifier that is not an element variable is left to DuckDB, so a lateral `GRAPH_TABLE` can reference an outer table. Referencing a whole element (`COLUMNS (a)`) yields the row as a struct including unexported columns, also when an element table has a column named like the variable; an undirected edge is the edge as traversed. An element on the unmatched side of `?` is a struct of NULLs, not NULL |
 | G004 | Path variables | yes | |
 | G005 | Path search prefix in a path pattern | partial | See selectors |
 | G006, G007 | `KEEP` | no | |
@@ -81,6 +81,7 @@ grammar, rejected by the binder with a clear error), **no**.
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
 
+- A bare element variable named like a column of an element table, `(x:Thing) ... COLUMNS (x)` with a column `x`, was an ambiguous column or silently that column; it is now always the whole element, a struct of its row, in `COLUMNS`, `WHERE` and element-local `WHERE` (6.5, G090; issue #410). Extends `G090_property_reference.test`.
 - A vertex pattern without a label, `(a:Person)-[w:WorksAt]->(c)`, binds to the vertex table that the labelled edges next to it can end at, in a graph with several vertex tables (10.6, G040; issue #441). No fitting table, or more than one, is a binder error naming the edges; in a label disjunction, a combination without a fitting table is left out. Extends `G040_anonymous_elements.test`.
 
 - `ELEMENT_ID(x)` of a vertex or edge variable (6.6, G100) and `MATCHNUM()` (6.7, G803; issue #384). An element id is the element table's main label with the `rowid`, so equal for the same element and different across tables; a vertex whose id is used is kept by vertex-join elimination. `element_id` of a name that is no variable of the MATCH now says so. Adds `G100_element_id.test` and `G803_matchnum.test`.
