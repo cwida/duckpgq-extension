@@ -58,13 +58,14 @@ unique_ptr<TableRef> DijkstraFunction::DijkstraBindReplace(ClientContext &contex
 	                                      DuckPGQSQL::Column(*weight_column, edge_binding) + " IS NOT NULL");
 	auto weight_sql = "CAST(" + DuckPGQSQL::Column(*weight_column, edge_binding) + " AS " +
 	                  (integer_weights ? "BIGINT" : "DOUBLE") + ")";
-	auto cte = CreateDirectedCSRCTE(edge_pg_entry, "src", edge_binding, "dst", 0, edge_query, weight_sql);
+	auto csr_id = duckpgq_state->NextCSRId();
+	auto cte = CreateDirectedCSRCTE(edge_pg_entry, "src", edge_binding, "dst", csr_id, edge_query, weight_sql);
 
 	auto &vertex_table = *edge_pg_entry->source_pg_table;
 	auto &key = edge_pg_entry->source_pk[0];
 	std::ostringstream query;
 	query << "SELECT " << DuckPGQSQL::Column(key, string("__v")) << ", add("
-	      << DuckPGQSQL::Column(string("temp"), string("__x")) << ", dijkstra(0, "
+	      << DuckPGQSQL::Column(string("temp"), string("__x")) << ", dijkstra(" << csr_id << ", "
 	      << DuckPGQSQL::Column(string("source"), string("__s")) << ", "
 	      << DuckPGQSQL::Column(string("rowid"), string("__v")) << ", " << (integer_weights ? "true" : "false")
 	      << ")) AS distance FROM " << DuckPGQSQL::TableRef(vertex_table, string("__v"))
