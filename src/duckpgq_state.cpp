@@ -1,6 +1,7 @@
 #include "duckpgq_state.hpp"
 
 #include "duckdb/catalog/catalog.hpp"
+#include "duckdb/catalog/catalog_entry/table_catalog_entry.hpp"
 #include "duckdb/main/connection_manager.hpp"
 #include "duckdb/main/database_manager.hpp"
 #include "duckpgq/core/functions/table/create_property_graph.hpp"
@@ -21,33 +22,22 @@ void DuckPGQState::EnsureInitialized(ClientContext &context) {
 	}
 	// An earlier attempt may have failed halfway through loading the persisted property graphs.
 	registered_property_graphs.clear();
-	// Run on a fresh connection: the calling context is in the middle of its own query, and the internal table has to
-	// be committed independently of that query.
+	// Run on a fresh connection: the calling context is in the middle of its own query.
 	auto connection = make_shared_ptr<Connection>(*context.db);
-	auto catalog_state = connection->Query("SELECT coalesce((SELECT readonly FROM duckdb_databases() "
-	                                       "                 WHERE database_name = current_database()), false), "
-	                                       "       EXISTS (SELECT 1 FROM duckdb_tables() "
-	                                       "               WHERE database_name = current_database() "
-	                                       "                 AND schema_name = current_schema() "
-	                                       "                 AND table_name = '__duckpgq_internal')");
-	if (catalog_state->HasError()) {
-		catalog_state->ThrowError();
-	}
-	auto catalog_row = catalog_state->Fetch();
-	if (!catalog_row || catalog_row->size() != 1) {
-		throw InternalException("DuckPGQ: expected one row when inspecting the catalog for the internal table");
-	}
-	auto read_only = catalog_row->GetValue(0, 0).GetValue<bool>();
-	auto has_internal_table = catalog_row->GetValue(1, 0).GetValue<bool>();
-	if (!read_only) {
-		CreateInternalTable(*connection);
-		has_internal_table = true;
-	}
-	// A read-only database cannot get the internal table, but it may still hold one from a read-write session.
+	// Only reads: the internal table is created by the first statement that defines a graph, so that a query leaves a
+	// database without property graphs unchanged.
+	bool has_internal_table = false;
+	connection->context->RunFunctionInTransaction(
+	    [&]() { has_internal_table = InternalTableExists(*connection->context); });
 	if (has_internal_table) {
 		RetrievePropertyGraphs(connection);
 	}
 	initialized.store(true, std::memory_order_release);
+}
+
+bool DuckPGQState::InternalTableExists(ClientContext &context) {
+	QualifiedName name(Identifier(), Identifier(), Identifier("__duckpgq_internal"));
+	return Catalog::GetEntry<TableCatalogEntry>(context, name, OnEntryNotFound::RETURN_NULL) != nullptr;
 }
 
 void DuckPGQState::InitializeInternalTable(ClientContext &context) {
