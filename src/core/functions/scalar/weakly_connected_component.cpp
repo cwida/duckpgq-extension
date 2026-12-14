@@ -6,6 +6,7 @@
 #include <duckpgq/core/functions/table/weakly_connected_component.hpp>
 #include <duckpgq/core/utils/duckpgq_bitmap.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
+#include <duckpgq/core/utils/interrupt_checker.hpp>
 #include <atomic>
 #include <vector>
 
@@ -69,7 +70,9 @@ static void WeaklyConnectedComponentFunction(DataChunk &args, ExpressionState &s
 				info.forest[i] = i; // Each node points to itself
 			}
 			// Process edges to link nodes
+			InterruptChecker interrupt(state.GetContext());
 			for (int64_t i = 0; i < v_size - 1; i++) {
+				interrupt.Step(1 + NumericCast<idx_t>(v[i + 1] - v[i]));
 				for (int64_t edge_idx = v[i]; edge_idx < v[i + 1]; edge_idx++) {
 					int64_t neighbor = e[edge_idx];
 					Link(info.forest, i, neighbor);

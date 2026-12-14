@@ -5,6 +5,7 @@
 #include <duckpgq/core/functions/table/pagerank.hpp>
 #include <duckpgq/core/utils/duckpgq_bitmap.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
+#include <duckpgq/core/utils/interrupt_checker.hpp>
 
 namespace duckdb {
 
@@ -43,8 +44,10 @@ static void PageRankFunction(DataChunk &args, ExpressionState &state, Vector &re
 	if (!info.converged) {
 		std::lock_guard<std::mutex> guard(info.state_lock); // Thread safety
 
+		InterruptChecker interrupt(state.GetContext());
 		bool continue_iteration = true;
 		while (continue_iteration) {
+			interrupt.Step(v_size + e.size());
 			fill(info.temp_rank.begin(), info.temp_rank.end(), 0.0);
 
 			double total_dangling_rank = 0.0; // For dangling nodes

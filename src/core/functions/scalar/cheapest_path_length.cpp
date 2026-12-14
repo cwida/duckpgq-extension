@@ -6,6 +6,7 @@
 #include <duckpgq_extension.hpp>
 
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
+#include <duckpgq/core/utils/interrupt_checker.hpp>
 #include <duckpgq/core/utils/memory_reservation.hpp>
 
 namespace duckdb {
@@ -55,7 +56,8 @@ template <typename T, int16_t lane_limit>
 int16_t TemplatedBatchBellmanFord(CSR *csr, DataChunk &args, int64_t input_size,
                                   const VectorIterator<int64_t> &src_values,
                                   const VectorIterator<int64_t> &target_values, const std::vector<T> &weight_array,
-                                  int16_t result_size, VectorWriter<T> &result_writer, ClientContext &context) {
+                                  int16_t result_size, VectorWriter<T> &result_writer, ClientContext &context,
+                                  InterruptChecker &interrupt) {
 	// dists: input_size x lane_limit distances in one flat array
 	DuckPGQMemoryReservation memory(context);
 	memory.Reserve<T>(input_size * lane_limit);
@@ -88,6 +90,7 @@ int16_t TemplatedBatchBellmanFord(CSR *csr, DataChunk &args, int64_t input_size,
 		}
 	}
 	while (!next.empty()) {
+		interrupt.Step(next.size());
 		std::swap(frontier, next);
 		next.clear();
 		for (auto v : frontier) {
@@ -127,32 +130,41 @@ void TemplatedBellmanFord(CSR *csr, DataChunk &args, int64_t input_size, Vector 
 	auto target_values = args.data[3].Values<int64_t>();
 	idx_t result_size = 0;
 	auto result_writer = FlatVector::Writer<T>(result, args.size());
-
+	// One checker for all batches, so that the work of short batches adds up to a check
+	InterruptChecker interrupt(context);
 	while (result_size < args.size()) {
 		if ((args.size() - result_size) / 256 >= 1) {
-			result_size += TemplatedBatchBellmanFord<T, 256>(csr, args, input_size, src_values, target_values,
-			                                                 weight_array, result_size, result_writer, context);
+			result_size +=
+			    TemplatedBatchBellmanFord<T, 256>(csr, args, input_size, src_values, target_values, weight_array,
+			                                      result_size, result_writer, context, interrupt);
 		} else if ((args.size() - result_size) / 128 >= 1) {
-			result_size += TemplatedBatchBellmanFord<T, 128>(csr, args, input_size, src_values, target_values,
-			                                                 weight_array, result_size, result_writer, context);
+			result_size +=
+			    TemplatedBatchBellmanFord<T, 128>(csr, args, input_size, src_values, target_values, weight_array,
+			                                      result_size, result_writer, context, interrupt);
 		} else if ((args.size() - result_size) / 64 >= 1) {
-			result_size += TemplatedBatchBellmanFord<T, 64>(csr, args, input_size, src_values, target_values,
-			                                                weight_array, result_size, result_writer, context);
+			result_size +=
+			    TemplatedBatchBellmanFord<T, 64>(csr, args, input_size, src_values, target_values, weight_array,
+			                                     result_size, result_writer, context, interrupt);
 		} else if ((args.size() - result_size) / 16 >= 1) {
-			result_size += TemplatedBatchBellmanFord<T, 16>(csr, args, input_size, src_values, target_values,
-			                                                weight_array, result_size, result_writer, context);
+			result_size +=
+			    TemplatedBatchBellmanFord<T, 16>(csr, args, input_size, src_values, target_values, weight_array,
+			                                     result_size, result_writer, context, interrupt);
 		} else if ((args.size() - result_size) / 8 >= 1) {
-			result_size += TemplatedBatchBellmanFord<T, 8>(csr, args, input_size, src_values, target_values,
-			                                               weight_array, result_size, result_writer, context);
+			result_size +=
+			    TemplatedBatchBellmanFord<T, 8>(csr, args, input_size, src_values, target_values, weight_array,
+			                                    result_size, result_writer, context, interrupt);
 		} else if ((args.size() - result_size) / 4 >= 1) {
-			result_size += TemplatedBatchBellmanFord<T, 4>(csr, args, input_size, src_values, target_values,
-			                                               weight_array, result_size, result_writer, context);
+			result_size +=
+			    TemplatedBatchBellmanFord<T, 4>(csr, args, input_size, src_values, target_values, weight_array,
+			                                    result_size, result_writer, context, interrupt);
 		} else if ((args.size() - result_size) / 2 >= 1) {
-			result_size += TemplatedBatchBellmanFord<T, 2>(csr, args, input_size, src_values, target_values,
-			                                               weight_array, result_size, result_writer, context);
+			result_size +=
+			    TemplatedBatchBellmanFord<T, 2>(csr, args, input_size, src_values, target_values, weight_array,
+			                                    result_size, result_writer, context, interrupt);
 		} else {
-			result_size += TemplatedBatchBellmanFord<T, 1>(csr, args, input_size, src_values, target_values,
-			                                               weight_array, result_size, result_writer, context);
+			result_size +=
+			    TemplatedBatchBellmanFord<T, 1>(csr, args, input_size, src_values, target_values, weight_array,
+			                                    result_size, result_writer, context, interrupt);
 		}
 	}
 }
@@ -165,9 +177,9 @@ static void CheapestPathLengthFunction(DataChunk &args, ExpressionState &state, 
 
 	CSR *csr = duckpgq_state->GetCSR(info.csr_id);
 	if (csr->w.empty()) {
-		TemplatedBellmanFord<double>(csr, args, input_size, result, csr->w_double, info.context);
+		TemplatedBellmanFord<double>(csr, args, input_size, result, csr->w_double, state.GetContext());
 	} else {
-		TemplatedBellmanFord<int64_t>(csr, args, input_size, result, csr->w, info.context);
+		TemplatedBellmanFord<int64_t>(csr, args, input_size, result, csr->w, state.GetContext());
 	}
 	duckpgq_state->csr_to_delete.insert(info.csr_id);
 }

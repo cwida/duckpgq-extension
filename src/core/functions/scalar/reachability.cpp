@@ -7,6 +7,7 @@
 
 #include <duckpgq/core/functions/scalar.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
+#include <duckpgq/core/utils/interrupt_checker.hpp>
 #include <duckpgq/core/utils/memory_reservation.hpp>
 
 namespace duckdb {
@@ -195,6 +196,7 @@ static void ReachabilityFunction(DataChunk &args, ExpressionState &state, Vector
 	// the three lane sets of one batch; a batch frees them before the next allocates its own
 	DuckPGQMemoryReservation memory(info.context);
 	memory.Reserve<std::bitset<LANE_LIMIT>>(3 * input_size);
+	InterruptChecker interrupt(state.GetContext());
 	while (result_size < args.size()) {
 		vector<std::bitset<LANE_LIMIT>> seen(input_size);
 		vector<std::bitset<LANE_LIMIT>> visit(input_size);
@@ -207,6 +209,7 @@ static void ReachabilityFunction(DataChunk &args, ExpressionState &state, Vector
 		int mode = 0;
 		bool exit_early = false;
 		while (!exit_early) {
+			interrupt.Step(NumericCast<idx_t>(input_size));
 			exit_early = true;
 			if (is_variant) {
 				mode = FindMode(mode, visit_list.size(), visit_limit, num_nodes_to_visit);
