@@ -11,9 +11,9 @@
 namespace duckdb {
 
 template <typename T, int16_t lane_limit>
-static int16_t InitialiseBellmanFord(const DataChunk &args, int64_t input_size, const UnifiedVectorFormat &vdata_src,
-                                     const int64_t *src_data, const UnifiedVectorFormat &vdata_target,
-                                     idx_t result_size, vector<vector<T>> &dists) {
+static int16_t
+InitialiseBellmanFord(const DataChunk &args, int64_t input_size, const VectorIterator<int64_t> &src_values,
+                      const VectorIterator<int64_t> &target_values, idx_t result_size, vector<vector<T>> &dists) {
 	dists.resize(input_size, std::vector<T>(lane_limit, std::numeric_limits<T>::max() / 2));
 
 	// The lane of a row is its position inside the batch. Rows with a NULL source or destination get no search, but
@@ -22,10 +22,9 @@ static int16_t InitialiseBellmanFord(const DataChunk &args, int64_t input_size, 
 	int16_t rows = 0;
 	for (idx_t lane = 0; lane < (idx_t)lane_limit && result_size + lane < args.size(); lane++, rows++) {
 		auto i = result_size + lane;
-		auto src_index = vdata_src.sel->get_index(i);
-		auto dst_index = vdata_target.sel->get_index(i);
-		if (vdata_src.validity.RowIsValid(src_index) && vdata_target.validity.RowIsValid(dst_index)) {
-			dists[src_data[src_index]][lane] = 0;
+		auto src = src_values[i];
+		if (src.IsValid() && target_values[i].IsValid()) {
+			dists[src.GetValue()][lane] = 0;
 		}
 	}
 	return rows;
@@ -55,17 +54,17 @@ bool UpdateLanes(vector<vector<T>> &dists, T v, T n, T weight) {
 }
 
 template <typename T, int16_t lane_limit>
-int16_t TemplatedBatchBellmanFord(CSR *csr, DataChunk &args, int64_t input_size, UnifiedVectorFormat &vdata_src,
-                                  const int64_t *src_data, const UnifiedVectorFormat &vdata_target,
-                                  const int64_t *target_data, const std::vector<T> &weight_array, int16_t result_size,
-                                  T *result_data, ValidityMask &result_validity, ClientContext &context) {
+int16_t TemplatedBatchBellmanFord(CSR *csr, DataChunk &args, int64_t input_size,
+                                  const VectorIterator<int64_t> &src_values,
+                                  const VectorIterator<int64_t> &target_values, const std::vector<T> &weight_array,
+                                  int16_t result_size, VectorWriter<T> &result_writer, ClientContext &context) {
 	// dists: per vertex a vector of lane_limit distances
 	DuckPGQMemoryReservation memory(context);
 	memory.Reserve<std::vector<T>>(input_size);
 	memory.Reserve<T>(input_size * lane_limit);
 	vector<vector<T>> dists;
 	int16_t curr_batch_size =
-	    InitialiseBellmanFord<T, lane_limit>(args, input_size, vdata_src, src_data, vdata_target, result_size, dists);
+	    InitialiseBellmanFord<T, lane_limit>(args, input_size, src_values, target_values, result_size, dists);
 	//! Worklist of the vertices whose distance improved in some lane since their edges were last relaxed. A pass
 	//! relaxes only the edges of the vertices in `frontier` and collects the vertices it improves in `next`, so a pass
 	//! costs the edges of the changed vertices instead of all edges, and the number of passes no longer depends on the
@@ -81,12 +80,11 @@ int16_t TemplatedBatchBellmanFord(CSR *csr, DataChunk &args, int64_t input_size,
 	next.reserve(NumericCast<idx_t>(input_size));
 	vector<bool> queued(input_size, false);
 	for (idx_t i = result_size; i < (idx_t)(result_size + curr_batch_size); i++) {
-		auto src_index = vdata_src.sel->get_index(i);
-		auto target_index = vdata_target.sel->get_index(i);
-		if (!vdata_src.validity.RowIsValid(src_index) || !vdata_target.validity.RowIsValid(target_index)) {
+		auto src_entry = src_values[i];
+		if (!src_entry.IsValid() || !target_values[i].IsValid()) {
 			continue;
 		}
-		auto src = src_data[src_index];
+		auto src = src_entry.GetValue();
 		if (!queued[src]) {
 			queued[src] = true;
 			next.push_back(src);
@@ -109,21 +107,16 @@ int16_t TemplatedBatchBellmanFord(CSR *csr, DataChunk &args, int64_t input_size,
 		}
 	}
 	for (idx_t i = result_size; i < (idx_t)(result_size + curr_batch_size); i++) {
-		auto src_index = vdata_src.sel->get_index(i);
-		auto target_index = vdata_target.sel->get_index(i);
-		if (!vdata_src.validity.RowIsValid(src_index) || !vdata_target.validity.RowIsValid(target_index)) {
-			result_validity.SetInvalid(i);
-			result_data[i] = 0;
+		auto target = target_values[i];
+		if (!src_values[i].IsValid() || !target.IsValid()) {
+			result_writer.WriteNull();
 			continue;
 		}
-
-		const auto &target_entry = target_data[target_index];
-		auto resulting_distance = dists[target_entry][i - result_size];
-
+		auto resulting_distance = dists[target.GetValue()][i - result_size];
 		if (resulting_distance == std::numeric_limits<T>::max() / 2) {
-			result_validity.SetInvalid(i);
+			result_writer.WriteNull();
 		} else {
-			result_data[i] = resulting_distance;
+			result_writer.WriteValue(resulting_distance);
 		}
 	}
 	dists.clear();
@@ -131,47 +124,38 @@ int16_t TemplatedBatchBellmanFord(CSR *csr, DataChunk &args, int64_t input_size,
 }
 
 template <typename T>
-void TemplatedBellmanFord(CSR *csr, DataChunk &args, int64_t input_size, Vector &result, UnifiedVectorFormat &vdata_src,
-                          const int64_t *src_data, const UnifiedVectorFormat &vdata_target, const int64_t *target_data,
+void TemplatedBellmanFord(CSR *csr, DataChunk &args, int64_t input_size, Vector &result,
                           const std::vector<T> &weight_array, ClientContext &context) {
+	auto src_values = args.data[2].Values<int64_t>();
+	auto target_values = args.data[3].Values<int64_t>();
 	idx_t result_size = 0;
-	result.SetVectorType(VectorType::FLAT_VECTOR);
-	auto result_data = FlatVector::GetDataMutable<T>(result);
-	auto &result_validity = FlatVector::ValidityMutable(result);
+	auto result_writer = FlatVector::Writer<T>(result, args.size());
 
 	while (result_size < args.size()) {
 		if ((args.size() - result_size) / 256 >= 1) {
-			result_size +=
-			    TemplatedBatchBellmanFord<T, 256>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                      weight_array, result_size, result_data, result_validity, context);
+			result_size += TemplatedBatchBellmanFord<T, 256>(csr, args, input_size, src_values, target_values,
+			                                                 weight_array, result_size, result_writer, context);
 		} else if ((args.size() - result_size) / 128 >= 1) {
-			result_size +=
-			    TemplatedBatchBellmanFord<T, 128>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                      weight_array, result_size, result_data, result_validity, context);
+			result_size += TemplatedBatchBellmanFord<T, 128>(csr, args, input_size, src_values, target_values,
+			                                                 weight_array, result_size, result_writer, context);
 		} else if ((args.size() - result_size) / 64 >= 1) {
-			result_size +=
-			    TemplatedBatchBellmanFord<T, 64>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                     weight_array, result_size, result_data, result_validity, context);
+			result_size += TemplatedBatchBellmanFord<T, 64>(csr, args, input_size, src_values, target_values,
+			                                                weight_array, result_size, result_writer, context);
 		} else if ((args.size() - result_size) / 16 >= 1) {
-			result_size +=
-			    TemplatedBatchBellmanFord<T, 16>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                     weight_array, result_size, result_data, result_validity, context);
+			result_size += TemplatedBatchBellmanFord<T, 16>(csr, args, input_size, src_values, target_values,
+			                                                weight_array, result_size, result_writer, context);
 		} else if ((args.size() - result_size) / 8 >= 1) {
-			result_size +=
-			    TemplatedBatchBellmanFord<T, 8>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                    weight_array, result_size, result_data, result_validity, context);
+			result_size += TemplatedBatchBellmanFord<T, 8>(csr, args, input_size, src_values, target_values,
+			                                               weight_array, result_size, result_writer, context);
 		} else if ((args.size() - result_size) / 4 >= 1) {
-			result_size +=
-			    TemplatedBatchBellmanFord<T, 4>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                    weight_array, result_size, result_data, result_validity, context);
+			result_size += TemplatedBatchBellmanFord<T, 4>(csr, args, input_size, src_values, target_values,
+			                                               weight_array, result_size, result_writer, context);
 		} else if ((args.size() - result_size) / 2 >= 1) {
-			result_size +=
-			    TemplatedBatchBellmanFord<T, 2>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                    weight_array, result_size, result_data, result_validity, context);
+			result_size += TemplatedBatchBellmanFord<T, 2>(csr, args, input_size, src_values, target_values,
+			                                               weight_array, result_size, result_writer, context);
 		} else {
-			result_size +=
-			    TemplatedBatchBellmanFord<T, 1>(csr, args, input_size, vdata_src, src_data, vdata_target, target_data,
-			                                    weight_array, result_size, result_data, result_validity, context);
+			result_size += TemplatedBatchBellmanFord<T, 1>(csr, args, input_size, src_values, target_values,
+			                                               weight_array, result_size, result_writer, context);
 		}
 	}
 }
@@ -183,22 +167,10 @@ static void CheapestPathLengthFunction(DataChunk &args, ExpressionState &state, 
 	auto duckpgq_state = GetDuckPGQState(info.context);
 
 	CSR *csr = duckpgq_state->GetCSR(info.csr_id);
-	auto &src = args.data[2];
-
-	UnifiedVectorFormat vdata_src, vdata_target;
-	src.ToUnifiedFormat(vdata_src);
-
-	auto src_data = reinterpret_cast<const int64_t *>(vdata_src.data);
-
-	auto &target = args.data[3];
-	target.ToUnifiedFormat(vdata_target);
-	auto target_data = reinterpret_cast<const int64_t *>(vdata_target.data);
 	if (csr->w.empty()) {
-		TemplatedBellmanFord<double>(csr, args, input_size, result, vdata_src, src_data, vdata_target, target_data,
-		                             csr->w_double, info.context);
+		TemplatedBellmanFord<double>(csr, args, input_size, result, csr->w_double, info.context);
 	} else {
-		TemplatedBellmanFord<int64_t>(csr, args, input_size, result, vdata_src, src_data, vdata_target, target_data,
-		                              csr->w, info.context);
+		TemplatedBellmanFord<int64_t>(csr, args, input_size, result, csr->w, info.context);
 	}
 	duckpgq_state->csr_to_delete.insert(info.csr_id);
 }

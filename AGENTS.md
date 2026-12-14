@@ -239,7 +239,8 @@ Not tracked:
 - **Bind data** is what bind produced and does not change during execution; per-query working state belongs in a
   local or global state.
 - **Vectors.** `Vector::Values<T>()` to read, `FlatVector::Writer<T>()` to write, executors for element-wise
-  scalars. No new `ToUnifiedFormat` loops; a function that is reworked loses its loop.
+  scalars. The multi-lane searches answer rows out of row order and write with `FlatVector::ScatterWriter<T>()`. No
+  new `ToUnifiedFormat` loops; only the type-erased key handling of `PhysicalFactorizedGroupJoin` keeps one.
 - **Long loops** (per vertex, per edge, per BFS pass, until a fixpoint) call `context.InterruptCheck()`, as the
   bounded search in `shortest_path.cpp` does.
 - **Errors.** What user input can cause is a typed exception naming the thing: `ParserException` in transforms,
@@ -269,9 +270,6 @@ Not tracked:
   `StronglyConnectedComponentFunctionData` hold the
   result arrays, flags and mutexes and change them during execution, and every `*FunctionData` keeps a
   `ClientContext &`. It should move to an execution state with tracked memory: cwida/duckpgq-extension#435.
-- **Deprecated vector loops.** Every CSR-based scalar function uses the `ToUnifiedFormat` loop (27 calls in 13
-  files); `local_clustering_coefficient` reads the value of a NULL row. They should use the iterators, writers and
-  executors: cwida/duckpgq-extension#436.
 - **No interrupt checks** outside the bounded search and `dijkstra`: the BFS passes, Bellman-Ford, PageRank,
   union-find, Tarjan's search and the CSR prefix sum cannot be cancelled. Each should check once per pass: cwida/duckpgq-extension#437.
 - **Duplicated helpers.** `PGQIdentifier` (twice), the `PGQColumnRef` overloads next to `CreateColumnRefExpression`,
