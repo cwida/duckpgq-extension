@@ -72,11 +72,13 @@ shared_ptr<PropertyGraphTable> ValidateSourceNodeAndEdgeTable(ClientContext &con
 }
 
 unique_ptr<SelectNode> CreateSelectNode(const shared_ptr<PropertyGraphTable> &edge_pg_entry,
-                                        const string &function_name, const string &function_alias, int32_t csr_id) {
+                                        const string &function_name, const string &function_alias, int32_t csr_id,
+                                        const string &extra_arguments) {
 	std::ostringstream query;
 	query << "SELECT " << DuckPGQSQL::Column(edge_pg_entry->source_pk[0], edge_pg_entry->source_reference) << ", add("
 	      << DuckPGQSQL::Column(string("temp"), string("__x")) << ", " << DuckPGQSQL::Identifier(function_name) << "("
-	      << csr_id << ", " << DuckPGQSQL::Column(string("rowid"), edge_pg_entry->source_reference) << ")) AS "
+	      << csr_id << ", " << DuckPGQSQL::Column(string("rowid"), edge_pg_entry->source_reference)
+	      << (extra_arguments.empty() ? "" : ", " + extra_arguments) << ")) AS "
 	      << DuckPGQSQL::Identifier(function_alias) << " FROM "
 	      << DuckPGQSQL::TableRef(*edge_pg_entry->source_pg_table, edge_pg_entry->source_reference) << " CROSS JOIN "
 	      << DuckPGQSQL::CSRCountTableRef("csr_cte", "__x");

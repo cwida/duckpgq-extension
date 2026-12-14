@@ -4,6 +4,8 @@
 #include "duckdb/parser/common_table_expression_info.hpp"
 #include "duckdb/parser/query_node/select_node.hpp"
 #include "duckdb/parser/tableref.hpp"
+#include "duckdb/common/optional.hpp"
+#include "duckdb/common/vector_operations/unary_executor.hpp"
 
 namespace duckdb {
 
@@ -26,10 +28,11 @@ optional_ptr<TableCatalogEntry> TryGetPropertyGraphTableEntry(ClientContext &con
 //! exist.
 shared_ptr<PropertyGraphTable> ValidateSourceNodeAndEdgeTable(ClientContext &context, const string &graph_name,
                                                               const string &node_label, const string &edge_label);
-//! SELECT of every source vertex's key and [function_name](csr_id, rowid) AS [function_alias], made to depend on the
-//! CSR CTE csr_cte
+//! SELECT of every source vertex's key and [function_name](csr_id, rowid[, extra_arguments]) AS [function_alias], made
+//! to depend on the CSR CTE csr_cte
 unique_ptr<SelectNode> CreateSelectNode(const shared_ptr<PropertyGraphTable> &edge_pg_entry,
-                                        const string &function_name, const string &function_alias, int32_t csr_id);
+                                        const string &function_name, const string &function_alias, int32_t csr_id,
+                                        const string &extra_arguments = "");
 unique_ptr<TableRef> CreateTableFunctionSubquery(unique_ptr<SelectNode> select_node,
                                                  unique_ptr<CommonTableExpressionInfo> cte, const string &cte_name,
                                                  const string &alias);
@@ -38,5 +41,17 @@ unique_ptr<ColumnRefExpression> CreateColumnRefExpression(const string &column_n
                                                           const string &alias = "");
 unique_ptr<ColumnRefExpression> CreateColumnRefExpression(const Identifier &column_name, const string &table_name = "",
                                                           const string &alias = "");
+
+//! Writes to result the value of the vertex of each rowid in rowids, NULL for a NULL rowid or one that is not a vertex
+template <class T>
+void LookUpVertexValues(const Vector &rowids, idx_t count, const vector<T> &values, Vector &result) {
+	auto vertex_count = NumericCast<int64_t>(values.size());
+	UnaryExecutor::Execute<int64_t, T>(rowids, result, count, [&](int64_t rowid) -> optional<T> {
+		if (rowid < 0 || rowid >= vertex_count) {
+			return nullopt;
+		}
+		return values[NumericCast<idx_t>(rowid)];
+	});
+}
 
 } // namespace duckdb
