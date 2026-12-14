@@ -110,7 +110,8 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   `describe_property_graph.cpp`, `summarize_property_graph.cpp`. They validate against the catalog and change graphs
   only through `DuckPGQState::StagePropertyGraph`.
 - The `GRAPH_TABLE` translation: `match.cpp` (`PGQMatchFunction`, `VertexEliminationPlanner`, declared in
-  `match.hpp`). Entry: `MatchBindReplace`, then `TranslateMatch`.
+  `match.hpp`). Entry: `MatchBindReplace`, then `TranslateMatch`. The labels of element patterns written without
+  one are resolved in `match_element_labels.cpp` (`PGQResolveElementLabels`), the first stage split off.
 - Algorithm front ends: `pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
   `local_clustering_coefficient.cpp`, `dijkstra.cpp`, each a `bind_replace` that builds SQL; and `pgq_scan.cpp`, the inspection functions `get_csr_v/e/w/ptr` and
   `get_pg_vtablenames/etablenames/vcolnames/ecolnames`.
@@ -144,8 +145,9 @@ data in `src/core/functions/function_data/` (header in `src/include/duckpgq/core
 `<name>(graph, vertex_label, edge_label)` goes in `src/core/functions/table/<name>.cpp`; its `bind_replace` uses
 `ValidateSourceNodeAndEdgeTable` (which finds the graph with `DuckPGQState::GetPropertyGraph` and the tables by
 label), `CreateSelectNode`, `CreateTableFunctionSubquery` and a CSR CTE builder (`CreateDirectedCSRCTE`,
-`CreateUndirectedCSRCTE`), the way `pagerank.cpp` does. Take the CSR id from `DuckPGQState::NextCSRId` (the existing algorithms use 0,
-cwida/duckpgq-extension#426), keep the working state out of the bind data (cwida/duckpgq-extension#435), and
+`CreateUndirectedCSRCTE`), the way `pagerank.cpp` does. Take the CSR id from `DuckPGQState::NextCSRId` and pass it
+to both the CTE builder and `CreateSelectNode`, keep the working state out of the bind data
+(cwida/duckpgq-extension#435), and
 compare results with networkx, igraph or Neo4j GDS on a graph large enough to matter. Tests in `test/sql/scalar/` or a new `test/sql/algorithms/`.
 
 **A pattern feature in `MATCH`.** Read the feature's row in `docs/SQLPGQ_CONFORMANCE.md` first. Syntax: a rule in
@@ -253,7 +255,7 @@ Not tracked:
 
 ## 9. Where the code deviates today
 
-- **`match.cpp` is 2,908 lines** and holds every stage of the translation; `TranslateMatch` is about 230 lines,
+- **`match.cpp` is 2,741 lines** and holds every stage of the translation but label resolution; `TranslateMatch` is about 230 lines,
   `CreatePathFindingFunction` about 150, `ProcessPathList` about 120, `PGQExpandLabelDisjunctions` about 115. It
   should be split by stage into files with a shared header, and `TranslateMatch` into named steps:
   cwida/duckpgq-extension#413.

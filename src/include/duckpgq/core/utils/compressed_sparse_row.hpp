@@ -68,16 +68,16 @@ struct CSRFunctionData : FunctionData {
 //! column; empty when there is no filter. Passed as edge_query below, it builds the CSR over these edges only.
 string CSRFilteredEdgesSQL(const PropertyGraphTable &edge_table, const string &edge_binding, const string &filter);
 
-// CSR BindReplace functions. csr_id is the id passed to create_csr_vertex/create_csr_edge; a query that builds several
-// CSRs gives each its own id. The undirected CSR also adds an edges CTE to select_node, named per id. A non-empty
-// edge_query (see CSRFilteredEdgesSQL) takes the place of the edge table.
+// CSR BindReplace functions. csr_id is the id passed to create_csr_vertex/create_csr_edge; every CSR of a query takes
+// its own id from DuckPGQState::NextCSRId. The undirected CSR also adds an edges CTE to select_node, named per id. A
+// non-empty edge_query (see CSRFilteredEdgesSQL) takes the place of the edge table.
 unique_ptr<CommonTableExpressionInfo> CreateUndirectedCSRCTE(const shared_ptr<PropertyGraphTable> &edge_table,
-                                                             const unique_ptr<SelectNode> &select_node,
-                                                             int32_t csr_id = 0, const string &edge_query = "");
+                                                             const unique_ptr<SelectNode> &select_node, int32_t csr_id,
+                                                             const string &edge_query = "");
 // A non-empty weight_sql (an expression over edge_binding of type BIGINT or DOUBLE) gives every edge that weight.
 unique_ptr<CommonTableExpressionInfo> CreateDirectedCSRCTE(const shared_ptr<PropertyGraphTable> &edge_table,
                                                            const string &prev_binding, const string &edge_binding,
-                                                           const string &next_binding, int32_t csr_id = 0,
+                                                           const string &next_binding, int32_t csr_id,
                                                            const string &edge_query = "",
                                                            const string &weight_sql = "");
 

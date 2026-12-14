@@ -26,8 +26,10 @@ optional_ptr<TableCatalogEntry> TryGetPropertyGraphTableEntry(ClientContext &con
 //! exist.
 shared_ptr<PropertyGraphTable> ValidateSourceNodeAndEdgeTable(ClientContext &context, const string &graph_name,
                                                               const string &node_label, const string &edge_label);
+//! SELECT of every source vertex's key and [function_name](csr_id, rowid) AS [function_alias], made to depend on the
+//! CSR CTE csr_cte
 unique_ptr<SelectNode> CreateSelectNode(const shared_ptr<PropertyGraphTable> &edge_pg_entry,
-                                        const string &function_name, const string &function_alias);
+                                        const string &function_name, const string &function_alias, int32_t csr_id);
 unique_ptr<TableRef> CreateTableFunctionSubquery(unique_ptr<SelectNode> select_node,
                                                  unique_ptr<CommonTableExpressionInfo> cte, const string &cte_name,
                                                  const string &alias);

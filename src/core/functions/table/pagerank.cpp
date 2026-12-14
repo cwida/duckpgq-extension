@@ -14,10 +14,12 @@ unique_ptr<TableRef> PageRankFunction::PageRankBindReplace(ClientContext &contex
 
 	auto edge_pg_entry = ValidateSourceNodeAndEdgeTable(context, pg_name, node_table, edge_table);
 
-	auto select_node = CreateSelectNode(edge_pg_entry, "pagerank", "pagerank");
+	auto csr_id = GetDuckPGQState(context)->NextCSRId();
+	auto select_node = CreateSelectNode(edge_pg_entry, "pagerank", "pagerank", csr_id);
 
-	return CreateTableFunctionSubquery(
-	    std::move(select_node), CreateDirectedCSRCTE(edge_pg_entry, "src", "edge", "dst"), "csr_cte", "pagerank");
+	return CreateTableFunctionSubquery(std::move(select_node),
+	                                   CreateDirectedCSRCTE(edge_pg_entry, "src", "edge", "dst", csr_id), "csr_cte",
+	                                   "pagerank");
 }
 
 //------------------------------------------------------------------------------

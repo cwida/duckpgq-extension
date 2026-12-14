@@ -23,9 +23,11 @@ LocalClusteringCoefficientFunction::LocalClusteringCoefficientBindReplace(Client
 
 	auto edge_pg_entry = ValidateSourceNodeAndEdgeTable(context, pg_name, node_label, edge_label);
 
-	auto select_node = CreateSelectNode(edge_pg_entry, "local_clustering_coefficient", "local_clustering_coefficient");
+	auto csr_id = GetDuckPGQState(context)->NextCSRId();
+	auto select_node =
+	    CreateSelectNode(edge_pg_entry, "local_clustering_coefficient", "local_clustering_coefficient", csr_id);
 
-	auto cte = CreateUndirectedCSRCTE(edge_pg_entry, select_node);
+	auto cte = CreateUndirectedCSRCTE(edge_pg_entry, select_node, csr_id);
 	return CreateTableFunctionSubquery(std::move(select_node), std::move(cte), "csr_cte", "lcc");
 }
 //------------------------------------------------------------------------------
