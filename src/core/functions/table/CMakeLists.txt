@@ -4,6 +4,7 @@ set(EXTENSION_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/describe_property_graph.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/dijkstra.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/drop_property_graph.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/leiden.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/local_clustering_coefficient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_element_labels.cpp

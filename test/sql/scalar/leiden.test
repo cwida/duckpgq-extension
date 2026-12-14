@@ -1,0 +1,303 @@
+# name: test/sql/scalar/leiden.test
+# description: Leiden community detection (modularity with a resolution parameter)
+# group: [scalar]
+
+require duckpgq
+
+# The SQL/PGQ grammar is connection-local and must be activated explicitly.
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# Two triangles 10-11-12 and 13-14-15 joined by the edge 12-13, and the isolated vertex 16. The edges are stored in
+# one direction only and are treated as undirected.
+statement ok
+CREATE TABLE v(id BIGINT); INSERT INTO v VALUES (10), (11), (12), (13), (14), (15), (16);
+
+statement ok
+CREATE TABLE e(src BIGINT, dst BIGINT); INSERT INTO e VALUES (10, 11), (11, 12), (12, 10), (13, 14), (14, 15), (15, 13), (12, 13);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (v) EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+# Communities are numbered 0, 1, ... in rowid order of their first vertex
+query II
+SELECT id, community FROM leiden('g', 'v', 'e') ORDER BY id;
+----
+10	0
+11	0
+12	0
+13	1
+14	1
+15	1
+16	2
+
+query II
+SELECT id, community FROM leiden('g', 'v', 'e', resolution := 1) ORDER BY id;
+----
+10	0
+11	0
+12	0
+13	1
+14	1
+15	1
+16	2
+
+# A low resolution merges each connected component into one community
+query II
+SELECT id, community FROM leiden('g', 'v', 'e', resolution := 0.01) ORDER BY id;
+----
+10	0
+11	0
+12	0
+13	0
+14	0
+15	0
+16	1
+
+# A high resolution leaves every vertex alone
+query II
+SELECT id, community FROM leiden('g', 'v', 'e', resolution := 10) ORDER BY id;
+----
+10	0
+11	1
+12	2
+13	3
+14	4
+15	5
+16	6
+
+# Edges in both directions and duplicate edges do not change the result
+statement ok
+INSERT INTO e VALUES (11, 10), (10, 11), (13, 12);
+
+query II
+SELECT id, community FROM leiden('g', 'v', 'e') ORDER BY id;
+----
+10	0
+11	0
+12	0
+13	1
+14	1
+15	1
+16	2
+
+statement error
+SELECT * FROM leiden('g', 'v', 'e', resolution := 0);
+----
+The resolution of leiden must be a positive number, got 0.0.
+
+statement error
+SELECT * FROM leiden('g', 'v', 'e', resolution := -1);
+----
+The resolution of leiden must be a positive number, got -1.0.
+
+statement error
+SELECT * FROM leiden('g', 'v', 'e', resolution := NULL);
+----
+The resolution of leiden must be a positive number, got NULL.
+
+statement error
+SELECT * FROM leiden('g', 'v', 'e', resolution := 'inf'::DOUBLE);
+----
+The resolution of leiden must be a positive number, got inf.
+
+statement error
+SELECT * FROM leiden('g', 'v', 'e', resolution := 'nan'::DOUBLE);
+----
+The resolution of leiden must be a positive number, got nan.
+
+# The scalar function behind the table function needs a constant resolution
+statement error
+SELECT leiden(0, id, random() + 1) FROM v;
+----
+The resolution of leiden must be constant.
+
+statement error
+SELECT * FROM leiden('g', 'v', 'e', size := 1);
+----
+
+statement error
+SELECT * FROM leiden('nonexisting', 'v', 'e');
+----
+Property graph nonexisting not found
+
+# Only self loops: every vertex is a community of its own
+statement ok
+CREATE TABLE lonely(id BIGINT); INSERT INTO lonely VALUES (1), (2), (3);
+
+statement ok
+CREATE TABLE self_loops(src BIGINT, dst BIGINT); INSERT INTO self_loops VALUES (1, 1), (2, 2), (3, 3);
+
+statement ok
+CREATE PROPERTY GRAPH g_loops VERTEX TABLES (lonely) EDGE TABLES (self_loops SOURCE KEY (src) REFERENCES lonely (id) DESTINATION KEY (dst) REFERENCES lonely (id));
+
+query II
+SELECT id, community FROM leiden('g_loops', 'lonely', 'self_loops') ORDER BY id;
+----
+1	0
+2	1
+3	2
+
+# Zachary's karate club (34 members, 78 ties). The best known partition has modularity 0.4198.
+statement ok
+CREATE TABLE member(id BIGINT); INSERT INTO member SELECT range FROM range(1, 35);
+
+statement ok
+CREATE TABLE tie(a BIGINT, b BIGINT);
+
+statement ok
+INSERT INTO tie VALUES (1,2),(1,3),(1,4),(1,5),(1,6),(1,7),(1,8),(1,9),(1,11),(1,12),(1,13),(1,14),(1,18),(1,20),(1,22),
+(1,32),(2,3),(2,4),(2,8),(2,14),(2,18),(2,20),(2,22),(2,31),(3,4),(3,8),(3,9),(3,10),(3,14),(3,28),(3,29),(3,33),(4,8),
+(4,13),(4,14),(5,7),(5,11),(6,7),(6,11),(6,17),(7,17),(9,31),(9,33),(9,34),(10,34),(14,34),(15,33),(15,34),(16,33),
+(16,34),(19,33),(19,34),(20,34),(21,33),(21,34),(23,33),(23,34),(24,26),(24,28),(24,30),(24,33),(24,34),(25,26),(25,28),
+(25,32),(26,32),(27,30),(27,34),(28,34),(29,32),(29,34),(30,33),(30,34),(31,33),(31,34),(32,33),(32,34),(33,34);
+
+statement ok
+CREATE PROPERTY GRAPH karate VERTEX TABLES (member) EDGE TABLES (tie SOURCE KEY (a) REFERENCES member (id) DESTINATION KEY (b) REFERENCES member (id));
+
+statement ok
+CREATE TABLE karate_result AS SELECT id, community FROM leiden('karate', 'member', 'tie');
+
+query II
+SELECT count(*), count(DISTINCT community) FROM karate_result;
+----
+34	4
+
+# Modularity of the result: the fraction of ties inside a community minus the expected fraction
+query I
+WITH inside AS (
+    SELECT ra.community, count(*) AS ties
+    FROM tie JOIN karate_result ra ON ra.id = tie.a JOIN karate_result rb ON rb.id = tie.b
+    WHERE ra.community = rb.community GROUP BY ra.community),
+degree AS (
+    SELECT r.community, count(*) AS d
+    FROM karate_result r JOIN (SELECT a AS id FROM tie UNION ALL SELECT b FROM tie) ends USING (id)
+    GROUP BY r.community)
+SELECT round(sum(coalesce(ties, 0)) / 78.0 - sum(d * d) / (156.0 * 156.0), 4) > 0.41
+FROM degree LEFT JOIN inside USING (community);
+----
+true
+
+# Every community is connected: no community splits into several components of its own subgraph
+query I
+WITH RECURSIVE reach(start, id) AS (
+    SELECT id, id FROM karate_result
+    UNION
+    SELECT reach.start, CASE WHEN tie.a = reach.id THEN tie.b ELSE tie.a END
+    FROM reach JOIN tie ON tie.a = reach.id OR tie.b = reach.id
+    JOIN karate_result rs ON rs.id = reach.start
+    JOIN karate_result rn ON rn.id = CASE WHEN tie.a = reach.id THEN tie.b ELSE tie.a END
+    WHERE rs.community = rn.community)
+SELECT count(*) FROM karate_result r
+WHERE (SELECT count(*) FROM reach WHERE reach.start = r.id) <> (SELECT count(*) FROM karate_result o WHERE o.community = r.community);
+----
+0
+
+# The result does not depend on the number of threads
+statement ok
+SET threads = 1;
+
+query I
+SELECT count(*) FROM leiden('karate', 'member', 'tie') l JOIN karate_result r USING (id) WHERE l.community <> r.community;
+----
+0
+
+statement ok
+RESET threads;
+
+# A larger graph with several aggregation levels: 3000 vertices in 30 dense groups of 100, plus sparse random noise
+statement ok
+CREATE TABLE big_v AS SELECT range AS id FROM range(3000);
+
+statement ok
+CREATE TABLE big_e AS
+SELECT a.id AS src, b.id AS dst FROM big_v a JOIN big_v b ON a.id // 100 = b.id // 100 AND a.id < b.id
+WHERE hash(a.id * 3000 + b.id) % 10 < 2
+UNION ALL
+SELECT id, (id * 7919 + 13) % 3000 FROM big_v;
+
+statement ok
+CREATE PROPERTY GRAPH big VERTEX TABLES (big_v) EDGE TABLES (big_e SOURCE KEY (src) REFERENCES big_v (id) DESTINATION KEY (dst) REFERENCES big_v (id));
+
+# Each dense group ends up as one community
+query III
+SELECT count(*), count(DISTINCT community), count(DISTINCT id // 100 || '-' || community) FROM leiden('big', 'big_v', 'big_e');
+----
+3000	30	30
+
+# max_execution_time holds inside leiden: on this graph building the CSR takes about 0.2 s and leiden about 0.5 s more,
+# so the limit is reached while leiden runs
+statement ok
+CREATE TABLE timeout_v AS SELECT range AS id FROM range(200000);
+
+statement ok
+CREATE TABLE timeout_e AS SELECT range % 200000 AS src, hash(range) % 200000 AS dst FROM range(1000000);
+
+statement ok
+CREATE PROPERTY GRAPH timeout_g VERTEX TABLES (timeout_v) EDGE TABLES (timeout_e SOURCE KEY (src) REFERENCES timeout_v (id) DESTINATION KEY (dst) REFERENCES timeout_v (id));
+
+statement ok
+SET max_execution_time = 400;
+
+statement error
+SELECT count(DISTINCT community) FROM leiden('timeout_g', 'timeout_v', 'timeout_e');
+----
+Query exceeded maximum execution time
+
+statement ok
+RESET max_execution_time;
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+# The work arrays of leiden count against memory_limit. On 1M vertices with few edges they are the bulk of the memory
+# of the query: weakly_connected_component, which builds the same CSR, fits under the limit, leiden does not.
+statement ok
+CREATE TABLE sparse_v AS SELECT range AS id FROM range(1000000);
+
+statement ok
+CREATE TABLE sparse_e AS SELECT 2 * range AS src, 2 * range + 1 AS dst FROM range(1000);
+
+statement ok
+CREATE PROPERTY GRAPH sparse VERTEX TABLES (sparse_v) EDGE TABLES (sparse_e SOURCE KEY (src) REFERENCES sparse_v (id) DESTINATION KEY (dst) REFERENCES sparse_v (id));
+
+# One thread, so that the memory of the query does not depend on the machine
+statement ok
+SET threads = 1;
+
+statement ok
+SET memory_limit = '64MB';
+
+query I
+SELECT count(DISTINCT componentid) FROM weakly_connected_component('sparse', 'sparse_v', 'sparse_e');
+----
+999000
+
+statement error
+SELECT count(DISTINCT community) FROM leiden('sparse', 'sparse_v', 'sparse_e');
+----
+Out of Memory Error: failed to reserve memory
+
+# The reservations are released when the query fails
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+RESET memory_limit;
+
+statement ok
+RESET threads;
+
+query I
+SELECT count(DISTINCT community) FROM leiden('sparse', 'sparse_v', 'sparse_e');
+----
+999000
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
