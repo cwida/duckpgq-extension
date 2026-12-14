@@ -325,10 +325,6 @@ shared_ptr<PropertyGraphTable> PropertyGraphTable::Deserialize(Deserializer &des
 	return pg_table;
 }
 
-bool PropertyGraphTable::IsSourceTable(const Identifier &table_name) {
-	return source_reference == table_name;
-}
-
 shared_ptr<PropertyGraphTable> PropertyGraphTable::Copy() const {
 	auto result = make_shared_ptr<PropertyGraphTable>();
 	result->catalog_name = catalog_name;

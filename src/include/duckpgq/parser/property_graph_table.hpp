@@ -107,7 +107,5 @@ public:
 		base_table_ref->alias = Identifier(alias.empty() ? "" : alias);
 		return base_table_ref;
 	}
-
-	bool IsSourceTable(const Identifier &table_name);
 };
 } // namespace duckdb

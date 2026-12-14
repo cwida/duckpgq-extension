@@ -146,7 +146,7 @@ substitutions.
 **A graph algorithm.** The kernel is a scalar function in `src/core/functions/scalar/<name>.cpp` with its bind
 data in `src/core/functions/function_data/` (header in `src/include/duckpgq/core/functions/function_data/`), registered in `CoreScalarFunctions`. The user-facing table function
 `<name>(graph, vertex_label, edge_label)` goes in `src/core/functions/table/<name>.cpp`; its `bind_replace` uses
-`ValidateSourceNodeAndEdgeTable` (which finds the graph with `DuckPGQState::GetPropertyGraph` and the tables by
+`ValidateVertexAndEdgeTable` (which finds the graph with `DuckPGQState::GetPropertyGraph` and the tables by
 label), `CreateSelectNode`, `CreateTableFunctionSubquery` and a CSR CTE builder (`CreateDirectedCSRCTE`,
 `CreateUndirectedCSRCTE`), the way `pagerank.cpp` does. Take the CSR id from `DuckPGQState::NextCSRId` and pass it
 to both the CTE builder and `CreateSelectNode`, keep the working state out of the bind data

@@ -294,6 +294,57 @@ SELECT * FROM weakly_connected_component(my_graph, thisisadifferent, knows);
 ----
 Binder Error: Label 'thisisadifferent' not found. Did you mean the vertex label 'thisisadifferenttablelabel'?
 
+# An edge table whose destination is another vertex table is refused at bind time, given with either label
+# (cwida/duckpgq-extension#425). First with fewer destination rows than source rows, then with more.
+statement ok
+CREATE TABLE het_person(id INT PRIMARY KEY, name VARCHAR);
+
+statement ok
+INSERT INTO het_person VALUES (1,'Ann'),(2,'Bob'),(3,'Cy'),(4,'Di'),(5,'Ed');
+
+statement ok
+CREATE TABLE het_city(id INT PRIMARY KEY, name VARCHAR);
+
+statement ok
+INSERT INTO het_city VALUES (100,'Ams'),(101,'Utr');
+
+statement ok
+CREATE TABLE het_lives(pid INT, cid INT);
+
+statement ok
+INSERT INTO het_lives VALUES (1,100),(2,100),(3,101),(4,101),(5,100);
+
+statement ok
+CREATE PROPERTY GRAPH het_pg VERTEX TABLES (het_person LABEL Person, het_city LABEL City)
+EDGE TABLES (het_lives SOURCE KEY (pid) REFERENCES het_person (id)
+                       DESTINATION KEY (cid) REFERENCES het_city (id) LABEL LivesIn);
+
+statement error
+FROM weakly_connected_component('het_pg', 'Person', 'LivesIn');
+----
+Binder Error: Edge table het_lives has destination table het_city, expected het_person
+
+statement error
+FROM weakly_connected_component('het_pg', 'City', 'LivesIn');
+----
+Binder Error: Edge table het_lives has source table het_person, expected het_city
+
+statement ok
+INSERT INTO het_city SELECT 102 + i, 'c' || i FROM range(5) t(i);
+
+statement ok
+INSERT INTO het_lives VALUES (1,106),(2,105);
+
+statement error
+FROM weakly_connected_component('het_pg', 'Person', 'LivesIn');
+----
+Binder Error: Edge table het_lives has destination table het_city, expected het_person
+
+statement error
+FROM weakly_connected_component('het_pg', 'City', 'LivesIn');
+----
+Binder Error: Edge table het_lives has source table het_person, expected het_city
+
 # statement ok
 # create or replace table nodes as select unnest(generate_series(0, 5_000)) as id;
 #

@@ -28,7 +28,7 @@ unique_ptr<TableRef> LeidenFunction::LeidenBindReplace(ClientContext &context, T
 		LeidenFunctionData::CheckResolution(resolution);
 	}
 
-	auto edge_pg_entry = ValidateSourceNodeAndEdgeTable(context, pg_name, node_table, edge_table);
+	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, pg_name, node_table, edge_table);
 
 	auto csr_id = GetDuckPGQState(context)->NextCSRId();
 	auto select_node = CreateSelectNode(edge_pg_entry, "leiden", "community", csr_id, resolution.ToSQLString());

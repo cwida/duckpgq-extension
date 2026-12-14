@@ -14,15 +14,7 @@ StronglyConnectedComponentFunction::StronglyConnectedComponentBindReplace(Client
 	auto node_table = StringUtil::Lower(StringValue::Get(input.inputs[1]));
 	auto edge_table = StringUtil::Lower(StringValue::Get(input.inputs[2]));
 
-	auto edge_pg_entry = ValidateSourceNodeAndEdgeTable(context, pg_name, node_table, edge_table);
-	// The directed CSR numbers source and destination vertices by their own rowid, so a component is only
-	// meaningful when both ends of the edge lie in the same vertex table
-	if (edge_pg_entry->source_reference != edge_pg_entry->destination_reference) {
-		throw InvalidInputException("strongly_connected_component requires an edge table whose source and "
-		                            "destination are the same vertex table, but edge table %s connects %s to %s",
-		                            edge_table, edge_pg_entry->source_reference.GetIdentifierName(),
-		                            edge_pg_entry->destination_reference.GetIdentifierName());
-	}
+	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, pg_name, node_table, edge_table);
 
 	auto csr_id = GetDuckPGQState(context)->NextCSRId();
 	auto select_node = CreateSelectNode(edge_pg_entry, "strongly_connected_component", "componentId", csr_id);

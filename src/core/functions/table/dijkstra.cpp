@@ -24,12 +24,7 @@ unique_ptr<TableRef> DijkstraFunction::DijkstraBindReplace(ClientContext &contex
 		throw InvalidInputException("dijkstra: the source vertex must not be NULL");
 	}
 
-	auto edge_pg_entry = ValidateSourceNodeAndEdgeTable(context, pg_name, node_table, edge_table);
-	if (!edge_pg_entry->source_pg_table->SameTableIdentity(*edge_pg_entry->destination_pg_table)) {
-		throw InvalidInputException("dijkstra: edge table %s connects two different vertex tables; its source and "
-		                            "destination must be the same vertex table",
-		                            edge_table);
-	}
+	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, pg_name, node_table, edge_table);
 
 	auto weight_column = edge_pg_entry->FindPropertyColumn(Identifier(weight_property));
 	if (!weight_column) {
