@@ -1894,3 +1894,17 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   still in the log). Cost: one pass over the epoch's row ids at the first append after each fold, on all threads;
   not measured. Suite 9035 assertions in 129 test cases. Paper: the index's claim about failed commits covers
   reverted inserts and, with this commit, reverted deletes; the sweep's numbers do not exercise either.
+- 14 Dec (the sweep of 8 Dec on c98aa632, dedicated machine). The matrix stopped on 11 Dec 04:21 UTC at step 63 of
+  177, `sweep_pairs_datagen_7_7_zf_client32`: Memgraph with 32 clients ran out of memory at 128 random pairs (87 GB
+  resident on a 123 GB machine with Neo4j and FalkorDB beside it; killed by the kernel at 01:32 and, after a
+  rerun, at 03:07 UTC). The machine then sat idle for three days: the watcher reported new failures only, not a
+  run that had stopped. Author, 14 Dec: the out-of-memory is accepted as Memgraph's result on that graph. The
+  step passes `--expected-errors memgraph` for datagen-7_7-zf (run_all.sh; the same edit was made on the machine,
+  whose checkout stays c98aa632 otherwise; the original is kept as `~/sweep/rc15/run_all.sh.c98aa632`), the two
+  failed attempts' files were moved to `~/sweep/rc15/failed_attempts/`, and the matrix was resumed at 09:13 UTC:
+  first the rest of the validation subset (the step kills Memgraph a third time, by design), then the containers
+  are started again and the whole matrix continues. For the tables: Memgraph with 32 clients on datagen-7_7-zf has
+  measurements at 1 and 16 random pairs (about 34 s and 37 s); from 128 pairs on, and for sources x all, the
+  harness writes `timed_out` / `timed_out_inferred` after the error row, and those are out of memory, not timeouts.
+  Harness weakness to fix after the sweep: once a server has died, its later points should be recorded as skipped
+  after an error, not as timeouts.
