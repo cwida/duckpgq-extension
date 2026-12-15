@@ -41,7 +41,10 @@ its `SET` statement. SQL `PREPARE` is currently unavailable for extension statem
 Graph names are unique per database, and every graph records the catalog and schema it was created in (the
 current catalog and `main` when unqualified; the schema must exist). A qualified reference anywhere, in
 `GRAPH_TABLE`, `DROP`, `DESCRIBE`, or `SUMMARIZE`, must match that catalog and schema, so `DROP PROPERTY GRAPH
-other.g` can never remove `main.g`. Table/reference qualification is preserved. Temporary property graphs,
+other.g` can never remove `main.g`. A graph of the database that holds `__duckpgq_internal` is stored there with an
+empty `graph_catalog`, so it belongs to that database under whatever name it is opened (a copied or renamed file,
+`IMPORT DATABASE` into a database of another name); a graph of another attached database is stored with that
+database's name. Table/reference qualification is preserved. Temporary property graphs,
 vertex-key declarations, and arbitrary property expressions are not supported.
 
 Edge metadata stores resolved physical vertex names and qualification rather than statement-local aliases, so

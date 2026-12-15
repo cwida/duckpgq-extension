@@ -59,13 +59,13 @@ grammar, rejected by the binder with a clear error), **no**.
 | G016 | `ANY [k]` | no | |
 | G017 | `ALL SHORTEST` | parse | |
 | G018 | `ANY SHORTEST` | partial | With bounds, the shortest walk whose length lies within them (9.8), found by `shortestpathbounded()`; a vertex can reach itself through a cycle. Two cases still return more than one row per endpoint pair: a pattern with two quantified edges (one row per intermediate vertex), and a single edge without a quantifier over parallel edges (one row per edge) |
-| G019 | `SHORTEST k` | parse | |
+| G019 | `SHORTEST k` | parse | `k` must lie between 1 and 2^31 - 1; the search raises `NotImplementedException` |
 | G020 | `SHORTEST k GROUP` | no | |
 | G030 to G033 | Path alternation `\|`, `\|+\|` | no | |
 | G035, G036 | Quantified paths and edges | partial | Edges only; a lower bound is met by the shortest walk at least that long, not by the shortest path |
 | G037 | Questioned path primary `?` | partial | Treated as `{0,1}`; variables are not exposed as conditional singletons |
 | G038, G048 to G051 | Parenthesised path patterns, subpath variables and modes | parse | |
-| G060, G061 | Bounded / unbounded quantifiers | partial | `{0,0}` is accepted but must be rejected (10.7 SR 3) |
+| G060, G061 | Bounded / unbounded quantifiers | partial | `{0,0}` is accepted but must be rejected (10.7 SR 3). A bound that is not an unsigned integer (`{1.6}`) is a parser error |
 | G039, G080 to G082 | Simplified path pattern expression `-/ /->` | no | |
 | G100 | `ELEMENT_ID` | partial | Vertex and edge variables, in `COLUMNS`, `WHERE` and element-local `WHERE`; the variable of a quantified edge is rejected (a group variable). Not on an undirected edge `-[e]-`, which is matched without its `rowid` (issue #355). On a path variable only as a whole column of `COLUMNS` |
 | G800 to G803 | `PATH_NAME`, `ELEMENT_NUMBER`, `PATH_LENGTH`, `MATCHNUM` | partial | `PATH_LENGTH` and `MATCHNUM` (G803) only. `MATCHNUM()` is rejected outside `COLUMNS` |
@@ -81,6 +81,8 @@ grammar, rejected by the binder with a clear error), **no**.
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
 
+- `SHORTEST k` with a `k` above 2^31 - 1 was an internal error; it is now a parser error that names the limit, like `SHORTEST 0` (10.6, G019; issue #455). Adds `G019_shortest_k.test`.
+- A quantifier bound or the `k` of `SHORTEST k` written as a decimal or float literal, `{1.6}`, `{0.4,0.4}`, `{1e0,2e0}`, was rounded to an integer; it is now a parser error, since these are unsigned integers (10.6, 10.7, G060, G061; issue #459). Adds `G060_quantifier_bounds.test`.
 - A bare element variable named like a column of an element table, `(x:Thing) ... COLUMNS (x)` with a column `x`, was an ambiguous column or silently that column; it is now always the whole element, a struct of its row, in `COLUMNS`, `WHERE` and element-local `WHERE` (6.5, G090; issue #410). Extends `G090_property_reference.test`.
 - A vertex pattern without a label, `(a:Person)-[w:WorksAt]->(c)`, binds to the vertex table that the labelled edges next to it can end at, in a graph with several vertex tables (10.6, G040; issue #441). No fitting table, or more than one, is a binder error naming the edges; in a label disjunction, a combination without a fitting table is left out. Extends `G040_anonymous_elements.test`.
 

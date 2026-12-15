@@ -164,16 +164,17 @@ void DuckPGQState::ProcessPropertyGraphs(ClientContext &context, unique_ptr<Quer
 				PopulateEdgeSpecificFields(chunk, i, *table);
 			}
 
-			// Rows written before graphs recorded their qualification resolve to the defaults.
-			Identifier graph_catalog;
-			Identifier graph_schema;
+			// An empty catalog is the database that holds the row, under the name it has now; rows written before
+			// graphs recorded their qualification have neither and resolve to the defaults.
+			auto graph_catalog = DatabaseManager::GetDefaultDatabase(context);
+			auto graph_schema = Identifier::DefaultSchema();
 			if (chunk->ColumnCount() > 21) {
 				auto catalog_value = chunk->GetValue(20, i);
 				auto schema_value = chunk->GetValue(21, i);
-				if (!catalog_value.IsNull()) {
+				if (!catalog_value.IsNull() && !catalog_value.GetValue<string>().empty()) {
 					graph_catalog = Identifier(catalog_value.GetValue<string>());
 				}
-				if (!schema_value.IsNull()) {
+				if (!schema_value.IsNull() && !schema_value.GetValue<string>().empty()) {
 					graph_schema = Identifier(schema_value.GetValue<string>());
 				}
 			}
@@ -183,7 +184,7 @@ void DuckPGQState::ProcessPropertyGraphs(ClientContext &context, unique_ptr<Quer
 				verified = !verified_value.IsNull() && verified_value.GetValue<bool>();
 			}
 			QualifiedName graph_name(graph_catalog, graph_schema, Identifier(chunk->GetValue(0, i).GetValue<string>()));
-			RegisterPropertyGraph(table, ResolvePropertyGraphName(context, graph_name), is_vertex, verified);
+			RegisterPropertyGraph(table, graph_name, is_vertex, verified);
 		}
 	}
 }
@@ -242,10 +243,18 @@ void DuckPGQState::RegisterPropertyGraph(const shared_ptr<PropertyGraphTable> &t
 	}
 }
 
+unique_ptr<ParserExtensionParseData> DuckPGQState::TakeParseData(const string &function_name, const string &statement) {
+	if (!parse_data) {
+		throw BinderException("%s cannot be called directly, use the %s statement", function_name, statement);
+	}
+	return std::move(parse_data);
+}
+
 void DuckPGQState::QueryEnd() {
 	parse_data.reset();
 	for (const auto &csr_id : csr_to_delete) {
 		csr_list.erase(csr_id);
+		csr_vertex_values.erase(csr_id);
 	}
 	csr_to_delete.clear();
 	next_csr_id = 0;
@@ -311,6 +320,8 @@ void DuckPGQState::PersistPropertyGraphs(ClientContext &context,
 	// The user's transaction has already committed and its context is still busy, so a separate connection writes the
 	// rows. A failure here cannot undo that commit; it is reported as the error of the committing statement.
 	Connection connection(*context.db);
+	// The rows go to the default database of the new connection, which is where __duckpgq_internal lives.
+	auto holding_catalog = DatabaseManager::GetDefaultDatabase(*connection.context);
 	connection.BeginTransaction();
 	auto run = [&](const string &query) {
 		auto result = connection.Query(query);
@@ -328,7 +339,8 @@ void DuckPGQState::PersistPropertyGraphs(ClientContext &context,
 		if (entry == registered_property_graphs.end()) {
 			continue;
 		}
-		auto rows = CreatePropertyGraphFunction::PropertyGraphRows(entry->second->Cast<CreatePropertyGraphInfo>());
+		auto rows = CreatePropertyGraphFunction::PropertyGraphRows(entry->second->Cast<CreatePropertyGraphInfo>(),
+		                                                           holding_catalog);
 		if (rows.empty()) {
 			continue;
 		}
@@ -392,6 +404,16 @@ CSR *DuckPGQState::GetCSR(int32_t id) {
 		throw ConstraintException("CSR not found with ID %d", id);
 	}
 	return csr_entry->second.get();
+}
+
+CSRVertexValues &DuckPGQState::GetCSRVertexValues(int32_t id) {
+	lock_guard<mutex> guard(csr_lock);
+	csr_to_delete.insert(id);
+	auto &slot = csr_vertex_values[id];
+	if (!slot) {
+		slot = make_uniq<CSRVertexValues>();
+	}
+	return *slot;
 }
 
 optional_ptr<CSR> DuckPGQState::TryGetCSR(int32_t id) {

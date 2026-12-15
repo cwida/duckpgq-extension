@@ -41,6 +41,24 @@ FROM (VALUES (0::BIGINT), (NULL), (1), (NULL), (3), (4)) t(x);
 NULL	NULL	1	1
 NULL	NULL	1	1
 
+# The CSR keeps two padding entries after the five vertices; pagerank has no rank for them, nor for a negative id
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(*) FROM Student),
+    CAST ((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(*) FROM Student), sub.dense_id, sub.cnt))
+           FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM Student a
+                 LEFT JOIN KnowU k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM KnowU k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid) AS temp
+    FROM KnowU k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst;
+
+query II rowsort
+SELECT x, (pagerank(0, x) IS NULL)::INTEGER FROM (VALUES (-1::BIGINT), (4), (5), (6)) t(x);
+----
+-1	1
+4	0
+5	1
+6	1
+
 # A constant vertex is the same vertex on every row; vertex 4 is alone in its component, unlike the vertex at row 0
 statement ok
 SELECT CREATE_CSR_EDGE(0, (SELECT count(*) FROM Student),

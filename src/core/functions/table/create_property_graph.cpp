@@ -209,10 +209,7 @@ unique_ptr<FunctionData> CreatePropertyGraphFunction::CreatePropertyGraphBind(Cl
 	auto duckpgq_state = GetDuckPGQState(context);
 
 	// The bind data takes the statement: the connection's parse data is replaced by the next statement it plans.
-	auto parse_data = std::move(duckpgq_state->parse_data);
-	if (!parse_data) {
-		return {};
-	}
+	auto parse_data = duckpgq_state->TakeParseData("create_property_graph", "CREATE PROPERTY GRAPH");
 	auto &duckpgq_parse_data = parse_data->Cast<DuckPGQParseData>();
 	auto &statement = duckpgq_parse_data.statement->Cast<CreateStatement>();
 	auto &info = statement.info->Cast<CreatePropertyGraphInfo>();
@@ -481,11 +478,13 @@ bool CreatePropertyGraphFunction::VerifyEdgeTable(ClientContext &context, Connec
 	return source_verified && destination_verified;
 }
 
-vector<string> CreatePropertyGraphFunction::PropertyGraphRows(const CreatePropertyGraphInfo &info) {
+vector<string> CreatePropertyGraphFunction::PropertyGraphRows(const CreatePropertyGraphInfo &info,
+                                                              const Identifier &holding_catalog) {
 	auto pg_info = &info;
 	// Every name is written as an escaped string literal: graph, table, label and column names may contain quotes.
 	auto graph_name = DuckPGQSQL::StringLiteral(pg_info->property_graph_name);
-	auto graph_catalog = DuckPGQSQL::StringLiteral(pg_info->GetQualifiedName().Catalog());
+	auto &catalog = pg_info->GetQualifiedName().Catalog();
+	auto graph_catalog = DuckPGQSQL::StringLiteral(catalog == holding_catalog ? Identifier() : catalog);
 	auto graph_schema = DuckPGQSQL::StringLiteral(pg_info->GetQualifiedName().Schema());
 	auto verified = pg_info->verified ? "true" : "false";
 	auto optional_literal = [](const Identifier &value) {

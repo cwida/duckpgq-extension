@@ -10,12 +10,16 @@
 namespace duckdb {
 
 class TableCatalogEntry;
+class BindScalarFunctionInput;
 
 #define LANE_LIMIT         512
 #define VISIT_SIZE_DIVISOR 2
 
 // Function to get DuckPGQState from ClientContext
 shared_ptr<DuckPGQState> GetDuckPGQState(ClientContext &context, bool throw_error_not_found = false);
+//! The CSR id in the first argument of a CSR scalar function, which must be a constant that is not NULL. The CSR is
+//! registered to be dropped at the end of the query.
+int32_t BindCSRId(BindScalarFunctionInput &input);
 //! The catalog entry of the table an element table refers to, or null when nothing has its name. Throws a
 //! CatalogException when the name is not a table (e.g. a view), a BinderException when its catalog does not exist.
 optional_ptr<TableCatalogEntry> GetPropertyGraphTableEntry(ClientContext &context, const PropertyGraphTable &table);

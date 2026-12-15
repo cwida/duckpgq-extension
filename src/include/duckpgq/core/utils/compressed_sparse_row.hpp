@@ -46,7 +46,13 @@ public:
 	bool initialized_e = false;
 	bool initialized_w = false;
 
+	//! The number of entries of v: the vertex count plus two padding entries.
 	size_t vsize {};
+
+	//! The number of vertices of the CSR, without the padding entries of v.
+	idx_t VertexCount() const {
+		return vsize - 2;
+	}
 
 	string ToString() const;
 };
@@ -67,6 +73,11 @@ struct CSRFunctionData : FunctionData {
 //! SELECT query for the rows of [edge_table] (named [edge_binding]) that satisfy [filter], with their rowid as a
 //! column; empty when there is no filter. Passed as edge_query below, it builds the CSR over these edges only.
 string CSRFilteredEdgesSQL(const PropertyGraphTable &edge_table, const string &edge_binding, const string &filter);
+
+//! FROM items that join every edge of [edge_table] (named [edge_alias]; the edges of [edge_query] when it is not empty)
+//! to its source vertex (named [source_alias]) and destination vertex (named [destination_alias]) on all key columns.
+string EdgeEndpointsJoinSQL(const PropertyGraphTable &edge_table, const string &edge_query, const string &edge_alias,
+                            const string &source_alias, const string &destination_alias);
 
 // CSR BindReplace functions. csr_id is the id passed to create_csr_vertex/create_csr_edge; every CSR of a query takes
 // its own id from DuckPGQState::NextCSRId. The undirected CSR also adds an edges CTE to select_node, named per id. A

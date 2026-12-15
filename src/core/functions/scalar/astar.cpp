@@ -44,16 +44,12 @@ static LogicalType AStarReturnType(bool integer_weights) {
 static unique_ptr<FunctionData> AStarBind(BindScalarFunctionInput &input) {
 	auto &context = input.GetClientContext();
 	auto &arguments = input.GetArguments();
-	if (!arguments[0]->IsFoldable()) {
-		throw InvalidInputException("astar: the CSR id must be constant");
-	}
+	auto csr_id = BindCSRId(input);
 	if (!arguments[3]->IsFoldable()) {
 		throw InvalidInputException("astar: the weight type must be constant");
 	}
-	auto csr_id = ExpressionExecutor::EvaluateScalar(context, *arguments[0]).GetValue<int32_t>();
 	auto integer_weights = ExpressionExecutor::EvaluateScalar(context, *arguments[3]).GetValue<bool>();
 	input.GetBoundFunction().SetReturnType(AStarReturnType(integer_weights));
-	GetDuckPGQState(context)->csr_to_delete.insert(csr_id);
 	return make_uniq<AStarFunctionData>(csr_id, integer_weights);
 }
 
@@ -192,7 +188,7 @@ static optional<AStarPath<T>> FindPath(ClientContext &context, optional_ptr<CSR>
 		}
 		return optional<AStarPath<T>>();
 	}
-	auto vertex_count = static_cast<int64_t>(csr->vsize) - 2;
+	auto vertex_count = NumericCast<int64_t>(csr->VertexCount());
 	if (source < 0 || source >= vertex_count || target < 0 || target >= vertex_count) {
 		throw InvalidInputException("astar: the source or target vertex is outside the vertex range");
 	}
