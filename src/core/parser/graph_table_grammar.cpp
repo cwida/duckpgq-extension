@@ -53,9 +53,16 @@ string DuckPGQLiteralText(ParseResult &parse_result) {
 
 namespace {
 
-int64_t TransformNumber(PEGTransformer &transformer, ParseResult &parse_result) {
+// NumberLiteral that must be an unsigned integer; NumberLiteral also matches decimals and floats, which are rejected
+// here instead of being rounded. `what` names the construct in the error.
+int64_t TransformUnsignedInteger(PEGTransformer &transformer, ParseResult &parse_result, const string &what) {
 	auto expression = transformer.Transform<unique_ptr<ParsedExpression>>(parse_result);
-	return expression->Cast<ConstantExpression>().GetLiteral().ToValue().GetValue<int64_t>();
+	auto value = expression->Cast<ConstantExpression>().GetLiteral().ToValue();
+	if (!value.type().IsIntegral()) {
+		throw ParserException("%s must be an unsigned integer, got %s", what,
+		                      parse_result.Cast<NumberParseResult>().number);
+	}
+	return value.GetValue<int64_t>();
 }
 
 PGQPathMode PathModeFromText(const string &text) {
@@ -143,12 +150,14 @@ PGQMatchType EdgeDirection(const string &left, const string &right) {
 
 void ApplyQuantifier(PEGTransformer &transformer, optional_ptr<ParseResult> quantifier, const string &fused_quantifier,
                      SubPath &subpath) {
+	static constexpr const char *QUANTIFIER_BOUND = "Quantifier bound";
 	auto unbounded = NumericLimits<int64_t>::Maximum();
 	string text = fused_quantifier;
 	if (quantifier) {
 		auto &choice = DuckPGQGetChoice(*quantifier);
 		if (choice.Name() == "DuckPGQFixedQuantifier") {
-			auto fixed = TransformNumber(transformer, choice.Cast<ListParseResult>().GetChild(1));
+			auto fixed =
+			    TransformUnsignedInteger(transformer, choice.Cast<ListParseResult>().GetChild(1), QUANTIFIER_BOUND);
 			subpath.lower = fixed;
 			subpath.upper = fixed;
 			return;
@@ -157,8 +166,11 @@ void ApplyQuantifier(PEGTransformer &transformer, optional_ptr<ParseResult> quan
 			auto &range = choice.Cast<ListParseResult>();
 			auto &lower = range.Child<OptionalParseResult>(1);
 			auto &upper = range.Child<OptionalParseResult>(3);
-			subpath.lower = lower.HasResult() ? TransformNumber(transformer, lower.GetResult()) : 0;
-			subpath.upper = upper.HasResult() ? TransformNumber(transformer, upper.GetResult()) : unbounded;
+			subpath.lower =
+			    lower.HasResult() ? TransformUnsignedInteger(transformer, lower.GetResult(), QUANTIFIER_BOUND) : 0;
+			subpath.upper = upper.HasResult()
+			                    ? TransformUnsignedInteger(transformer, upper.GetResult(), QUANTIFIER_BOUND)
+			                    : unbounded;
 			if (subpath.lower > subpath.upper) {
 				throw ConstraintException("Lower bound greater than upper bound");
 			}
@@ -297,7 +309,7 @@ unique_ptr<PathPattern> TransformPathPattern(PEGTransformer &transformer, ParseR
 		pattern->shortest = true;
 		pattern->all = choice.Name() == "DuckPGQAllShortest";
 		if (choice.Name() == "DuckPGQTopKShortest") {
-			auto k = TransformNumber(transformer, choice.Cast<ListParseResult>().GetChild(1));
+			auto k = TransformUnsignedInteger(transformer, choice.Cast<ListParseResult>().GetChild(1), "SHORTEST k");
 			if (k <= 0) {
 				throw ParserException("SHORTEST k requires a positive k");
 			}
