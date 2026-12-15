@@ -1,0 +1,185 @@
+# name: test/sql/path_finding/composite_keys.test
+# description: The CSR of an edge table whose keys have more than one column joins edges to their vertices on every key column
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE p(a INT, b INT, name VARCHAR, PRIMARY KEY (a, b));
+
+statement ok
+INSERT INTO p VALUES (1, 1, 'p11'), (1, 2, 'p12'), (2, 1, 'p21'), (2, 2, 'p22');
+
+# The cycle p11 -> p21 -> p22 -> p11; p12 has no edges. A join on the first key column only would connect p12 too.
+statement ok
+CREATE TABLE k(sa INT, sb INT, da INT, db INT, w INT);
+
+statement ok
+INSERT INTO k VALUES (1, 1, 2, 1, 10), (2, 1, 2, 2, 5), (2, 2, 1, 1, 1);
+
+statement ok
+CREATE TABLE q(c INT, d INT, name VARCHAR, PRIMARY KEY (c, d));
+
+statement ok
+INSERT INTO q VALUES (1, 1, 'q11'), (1, 2, 'q12');
+
+# p11 -> q12 and p22 -> q12.
+statement ok
+CREATE TABLE pq(sa INT, sb INT, qc INT, qd INT);
+
+statement ok
+INSERT INTO pq VALUES (1, 1, 1, 2), (2, 2, 1, 2);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (p LABEL P, q LABEL Q)
+EDGE TABLES (
+    k SOURCE KEY (sa, sb) REFERENCES p (a, b) DESTINATION KEY (da, db) REFERENCES p (a, b) LABEL K,
+    pq SOURCE KEY (sa, sb) REFERENCES p (a, b) DESTINATION KEY (qc, qd) REFERENCES q (c, d) LABEL PQ);
+
+# A single edge is joined on all key columns already; the quantified edges below must agree with it.
+query II
+FROM GRAPH_TABLE (g MATCH (x:P)-[e:K]->(y:P) COLUMNS (x.name AS x, y.name AS y)) ORDER BY x, y;
+----
+p11	p21
+p21	p22
+p22	p11
+
+# Directed CSR (CreateDirectedCSRCTE).
+query III
+FROM GRAPH_TABLE (g MATCH o = ANY SHORTEST (x:P)-[e:K]->+(y:P) WHERE x.name <> y.name
+    COLUMNS (x.name AS x, y.name AS y, path_length(o) AS l)) ORDER BY x, y;
+----
+p11	p21	1
+p11	p22	2
+p21	p11	2
+p21	p22	1
+p22	p11	1
+p22	p21	2
+
+query II
+FROM GRAPH_TABLE (g MATCH (x:P)-[e:K]->{1,3}(y:P) WHERE x.name <> y.name COLUMNS (x.name AS x, y.name AS y)) ORDER BY x, y;
+----
+p11	p21
+p11	p22
+p21	p11
+p21	p22
+p22	p11
+p22	p21
+
+# Directed CSR over filtered edges: p22 -> p11 has weight 1.
+query III
+FROM GRAPH_TABLE (g MATCH o = ANY SHORTEST (x:P)-[e:K WHERE e.w > 2]->+(y:P)
+    COLUMNS (x.name AS x, y.name AS y, path_length(o) AS l)) ORDER BY x, y;
+----
+p11	p21	1
+p11	p22	2
+p21	p22	1
+
+# Undirected CSR (CreateUndirectedCSRCTE): the three vertices of the cycle are neighbours of each other.
+query III
+FROM GRAPH_TABLE (g MATCH o = ANY SHORTEST (x:P)-[e:K]-+(y:P) WHERE x.name <> y.name
+    COLUMNS (x.name AS x, y.name AS y, path_length(o) AS l)) ORDER BY x, y;
+----
+p11	p21	1
+p11	p22	1
+p21	p11	1
+p21	p22	1
+p22	p11	1
+p22	p21	1
+
+query III
+FROM GRAPH_TABLE (g MATCH o = ANY SHORTEST (x:P)-[e:K WHERE e.w > 2]-+(y:P) WHERE x.name <> y.name
+    COLUMNS (x.name AS x, y.name AS y, path_length(o) AS l)) ORDER BY x, y;
+----
+p11	p21	1
+p11	p22	2
+p21	p11	1
+p21	p22	1
+p22	p11	2
+p22	p21	1
+
+# Directed CSR between two vertex tables (CreateDirectedHeterogeneousCSRCTE).
+query II
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (x:P)-[e:PQ]->+(y:Q) COLUMNS (x.name AS x, y.name AS y)) ORDER BY x, y;
+----
+p11	q12
+p22	q12
+
+# Undirected CSR between two vertex tables (CreateUndirectedHeterogeneousCSRCTE).
+query II
+FROM GRAPH_TABLE (g MATCH (x:P)-[e:PQ]-{2,2}(y:P) WHERE x.name <> y.name COLUMNS (x.name AS x, y.name AS y)) ORDER BY x, y;
+----
+p11	p22
+p22	p11
+
+query II
+FROM GRAPH_TABLE (g MATCH (x:Q)-[e:PQ]-{1,3}(y:P) COLUMNS (x.name AS x, y.name AS y)) ORDER BY x, y;
+----
+q12	p11
+q12	p22
+
+# The graph algorithms build the same CSRs: the cycle is one component and p12 one of its own. Their result names a
+# vertex by its first key column only, so only the sizes of the components are compared.
+query I
+SELECT count() FROM weakly_connected_component(g, P, K) GROUP BY componentid ORDER BY 1;
+----
+1
+3
+
+query I
+SELECT count() FROM strongly_connected_component(g, P, K) GROUP BY componentid ORDER BY 1;
+----
+1
+3
+
+# An edge whose destination key matches a vertex on its first column only references no vertex. CREATE PROPERTY GRAPH
+# rejects such a row, so it is inserted afterwards.
+statement ok
+CREATE TABLE dangling(sa INT, sb INT, da INT, db INT);
+
+statement ok
+CREATE PROPERTY GRAPH g2 VERTEX TABLES (p LABEL P)
+EDGE TABLES (dangling SOURCE KEY (sa, sb) REFERENCES p (a, b) DESTINATION KEY (da, db) REFERENCES p (a, b) LABEL D);
+
+statement ok
+INSERT INTO dangling VALUES (1, 1, 2, 1), (1, 1, 2, 3);
+
+statement error
+FROM GRAPH_TABLE (g2 MATCH ANY SHORTEST (x:P)-[e:D]->+(y:P) COLUMNS (x.name AS x, y.name AS y));
+----
+Constraint Error: Non-existent/non-unique vertices detected
+
+# The undirected CSR takes its degrees from each end of the edge on its own, so it raises the same error.
+statement error
+FROM GRAPH_TABLE (g2 MATCH ANY SHORTEST (x:P)-[e:D]-+(y:P) COLUMNS (x.name AS x, y.name AS y));
+----
+Constraint Error: Non-existent/non-unique vertices detected
+
+statement error
+SELECT count() FROM weakly_connected_component(g2, P, D);
+----
+Constraint Error: Non-existent/non-unique vertices detected
+
+# The same between two vertex tables: the destination (1, 3) matches q on its first key column only.
+statement ok
+CREATE TABLE dangling_pq(sa INT, sb INT, qc INT, qd INT);
+
+statement ok
+CREATE PROPERTY GRAPH g3 VERTEX TABLES (p LABEL P, q LABEL Q)
+EDGE TABLES (dangling_pq SOURCE KEY (sa, sb) REFERENCES p (a, b) DESTINATION KEY (qc, qd) REFERENCES q (c, d) LABEL PQD);
+
+statement ok
+INSERT INTO dangling_pq VALUES (1, 1, 1, 2), (1, 1, 1, 3);
+
+statement error
+FROM GRAPH_TABLE (g3 MATCH ANY SHORTEST (x:P)-[e:PQD]->+(y:Q) COLUMNS (x.name AS x, y.name AS y));
+----
+Constraint Error: Non-existent/non-unique vertices detected
+
+statement error
+FROM GRAPH_TABLE (g3 MATCH (x:P)-[e:PQD]-{1,3}(y:Q) COLUMNS (x.name AS x, y.name AS y));
+----
+Constraint Error: Non-existent/non-unique vertices detected

@@ -196,7 +196,9 @@ the result. A prepared `GRAPH_TABLE` query is tested with SQL `PREPARE` in a sql
 - **CSR construction.** `compressed_sparse_row.hpp`: `CreateDirectedCSRCTE` (with `weight_sql` for a weighted
   CSR, as `dijkstra.cpp` uses it), `CreateUndirectedCSRCTE` and their
   `Heterogeneous` forms (edge tables between two vertex tables, numbered by `PathFindingSourceCountSQL` /
-  `PathFindingVertexCountSQL`), `CSRFilteredEdgesSQL` for a CSR over filtered edges, and the `CSR` class itself.
+  `PathFindingVertexCountSQL`), `CSRFilteredEdgesSQL` for a CSR over filtered edges, `EdgeEndpointsJoinSQL` (the
+  join of edges to their source and destination vertices on all key columns, which every builder uses), and the
+  `CSR` class itself.
   In `match.cpp`, `GetPathFindingCSR` shares one CSR between quantified edges with the same table, direction and
   filter.
 - **State.** `GetDuckPGQState`; `DuckPGQState::GetPropertyGraph` / `TryGetPropertyGraph` (with the catalog and

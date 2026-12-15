@@ -74,6 +74,11 @@ struct CSRFunctionData : FunctionData {
 //! column; empty when there is no filter. Passed as edge_query below, it builds the CSR over these edges only.
 string CSRFilteredEdgesSQL(const PropertyGraphTable &edge_table, const string &edge_binding, const string &filter);
 
+//! FROM items that join every edge of [edge_table] (named [edge_alias]; the edges of [edge_query] when it is not empty)
+//! to its source vertex (named [source_alias]) and destination vertex (named [destination_alias]) on all key columns.
+string EdgeEndpointsJoinSQL(const PropertyGraphTable &edge_table, const string &edge_query, const string &edge_alias,
+                            const string &source_alias, const string &destination_alias);
+
 // CSR BindReplace functions. csr_id is the id passed to create_csr_vertex/create_csr_edge; every CSR of a query takes
 // its own id from DuckPGQState::NextCSRId. The undirected CSR also adds an edges CTE to select_node, named per id. A
 // non-empty edge_query (see CSRFilteredEdgesSQL) takes the place of the edge table.
