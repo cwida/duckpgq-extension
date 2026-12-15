@@ -4,6 +4,7 @@
 #include "duckdb/common/case_insensitive_map.hpp"
 
 #include "duckpgq/core/utils/compressed_sparse_row.hpp"
+#include "duckpgq/core/utils/csr_vertex_values.hpp"
 #include "duckdb/parser/parser_extension.hpp"
 #include <duckpgq/parser/parsed_data/create_property_graph_info.hpp>
 
@@ -44,6 +45,9 @@ public:
 	CSR *GetCSR(int32_t id);
 	//! Like GetCSR, but returns nullptr when no CSR with this id exists. Takes csr_lock for the lookup.
 	optional_ptr<CSR> TryGetCSR(int32_t id);
+	//! The per-vertex values computed from CSR [id] in the running query, created empty on first use and dropped
+	//! with the CSR at the end of the query. Takes csr_lock.
+	CSRVertexValues &GetCSRVertexValues(int32_t id);
 
 	void RetrievePropertyGraphs(const shared_ptr<Connection> &context);
 	void ProcessPropertyGraphs(ClientContext &context, unique_ptr<QueryResult> &property_graphs, bool is_vertex);
@@ -62,6 +66,8 @@ public:
 	std::unordered_map<int32_t, unique_ptr<CSR>> csr_list;
 	std::mutex csr_lock;
 	std::unordered_set<int32_t> csr_to_delete;
+	//! Results of the algorithm kernels, keyed by the id of the CSR they were computed from
+	std::unordered_map<int32_t, unique_ptr<CSRVertexValues>> csr_vertex_values;
 
 	//! Returns a CSR id that no other GRAPH_TABLE of the current query uses. Reset at the end of every query.
 	int32_t NextCSRId() {
