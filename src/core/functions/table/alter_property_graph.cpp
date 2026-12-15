@@ -305,11 +305,8 @@ unique_ptr<FunctionData> AlterPropertyGraphFunction::AlterPropertyGraphBind(Clie
 	names.emplace_back("Success");
 	return_types.emplace_back(LogicalType::BOOLEAN);
 	auto duckpgq_state = GetDuckPGQState(context);
-	auto duckpgq_parse_data = dynamic_cast<DuckPGQParseData *>(duckpgq_state->parse_data.get());
-	if (!duckpgq_parse_data) {
-		return {};
-	}
-	auto &statement = duckpgq_parse_data->statement->Cast<CreateStatement>();
+	auto parse_data = duckpgq_state->TakeParseData("alter_property_graph", "ALTER PROPERTY GRAPH");
+	auto &statement = parse_data->Cast<DuckPGQParseData>().statement->Cast<CreateStatement>();
 	auto &info = statement.info->Cast<AlterPropertyGraphInfo>();
 	auto &existing = *duckpgq_state->GetPropertyGraph(context, info.GetQualifiedName());
 

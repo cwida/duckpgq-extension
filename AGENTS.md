@@ -168,7 +168,7 @@ updated.
 **A DDL statement.** A rule in `grammar/create_property_graph.gram` or `graph_management.gram` and its transform; an
 info class in `src/parser/parsed_data/` wrapped in an `ExtensionStatement` with `DuckPGQParseData`; a case in
 `duckpgq_plan_statement` (`duckpgq_parser.cpp`); a table function in `src/core/functions/table/` whose bind takes
-`DuckPGQState::parse_data`. Graph changes go through `StagePropertyGraph`, so the transaction hooks persist and roll
+the statement with `DuckPGQState::TakeParseData`. Graph changes go through `StagePropertyGraph`, so the transaction hooks persist and roll
 them back. A new persisted field is a column of `__duckpgq_internal` added in `CreateInternalTable` with
 `ADD COLUMN IF NOT EXISTS`, so that older databases still load; `docs/GRAMMAR_EXTENSION.md` is updated.
 
@@ -200,7 +200,8 @@ the result. A prepared `GRAPH_TABLE` query is tested with SQL `PREPARE` in a sql
   In `match.cpp`, `GetPathFindingCSR` shares one CSR between quantified edges with the same table, direction and
   filter.
 - **State.** `GetDuckPGQState`; `DuckPGQState::GetPropertyGraph` / `TryGetPropertyGraph` (with the catalog and
-  schema check) and `ResolvePropertyGraphName`; `StagePropertyGraph`; `NextCSRId`; `GetCSR` and `TryGetCSR`
+  schema check) and `ResolvePropertyGraphName`; `StagePropertyGraph`; `TakeParseData` (the parsed DDL statement for
+  its table function's bind; throws a `BinderException` when the function was called from SQL); `NextCSRId`; `GetCSR` and `TryGetCSR`
   (which takes `csr_lock`); `csr_to_delete`.
 - **Interrupts.** `InterruptChecker` (`interrupt_checker.hpp`) for the loops of a kernel, see section 8.
 - **Memory.** `DuckPGQMemoryReservation` (`memory_reservation.hpp`), see section 7. `DuckPGQBitmap` for a
