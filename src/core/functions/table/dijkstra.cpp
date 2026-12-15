@@ -1,11 +1,10 @@
 #include "duckpgq/core/functions/table/dijkstra.hpp"
-#include "duckdb/catalog/catalog_entry/table_catalog_entry.hpp"
 #include "duckdb/function/table_function.hpp"
 
 #include <duckpgq/core/functions/table.hpp>
-#include <duckpgq/core/utils/compressed_sparse_row.hpp>
 #include <duckpgq/core/utils/duckpgq_sql.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
+#include <duckpgq/core/utils/weighted_csr.hpp>
 
 namespace duckdb {
 
@@ -26,50 +25,22 @@ unique_ptr<TableRef> DijkstraFunction::DijkstraBindReplace(ClientContext &contex
 
 	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, pg_name, node_table, edge_table);
 
-	auto weight_column = edge_pg_entry->FindPropertyColumn(Identifier(weight_property));
-	if (!weight_column) {
-		throw InvalidInputException("dijkstra: %s is not a property of edge table %s", weight_property, edge_table);
-	}
-	auto table_entry = GetPropertyGraphTableEntry(context, *edge_pg_entry);
-	if (!table_entry) {
-		throw InvalidInputException("dijkstra: edge table %s is not a table", edge_table);
-	}
-	auto weight_type = table_entry->GetColumn(*weight_column).GetType();
-	bool integer_weights;
-	if (weight_type.IsIntegral()) {
-		integer_weights = true;
-	} else if (weight_type.IsNumeric()) {
-		integer_weights = false;
-	} else {
-		throw InvalidInputException("dijkstra: the weight property %s has type %s; it must be a number",
-		                            weight_property, weight_type.ToString());
-	}
-
-	// Edges without a weight are left out of the graph.
-	const string edge_binding = "edge";
-	auto edge_query = CSRFilteredEdgesSQL(*edge_pg_entry, edge_binding,
-	                                      DuckPGQSQL::Column(*weight_column, edge_binding) + " IS NOT NULL");
-	auto weight_sql = "CAST(" + DuckPGQSQL::Column(*weight_column, edge_binding) + " AS " +
-	                  (integer_weights ? "BIGINT" : "DOUBLE") + ")";
-	auto csr_id = GetDuckPGQState(context)->NextCSRId();
-	auto cte = CreateDirectedCSRCTE(edge_pg_entry, "src", edge_binding, "dst", csr_id, edge_query, weight_sql);
+	auto csr = CreateWeightedCSR(context, "dijkstra", edge_pg_entry, edge_table, weight_property);
 
 	auto &vertex_table = *edge_pg_entry->source_pg_table;
 	auto &key = edge_pg_entry->source_pk[0];
 	std::ostringstream query;
 	query << "SELECT " << DuckPGQSQL::Column(key, string("__v")) << ", add("
-	      << DuckPGQSQL::Column(string("temp"), string("__x")) << ", dijkstra(" << csr_id << ", "
+	      << DuckPGQSQL::Column(string("temp"), string("__x")) << ", dijkstra(" << csr.csr_id << ", "
 	      << DuckPGQSQL::Column(string("source"), string("__s")) << ", "
-	      << DuckPGQSQL::Column(string("rowid"), string("__v")) << ", " << (integer_weights ? "true" : "false")
+	      << DuckPGQSQL::Column(string("rowid"), string("__v")) << ", " << (csr.integer_weights ? "true" : "false")
 	      << ")) AS distance FROM " << DuckPGQSQL::TableRef(vertex_table, string("__v")) << " CROSS JOIN "
-	      << DuckPGQSQL::CSRCountTableRef("csr_cte", "__x") << " CROSS JOIN (SELECT (SELECT "
-	      << DuckPGQSQL::Column(string("rowid"), string("__src")) << " FROM "
-	      << DuckPGQSQL::TableRef(vertex_table, string("__src")) << " WHERE "
-	      << DuckPGQSQL::Column(key, string("__src")) << " = " << source_key.ToSQLString() << ") AS source) AS __s";
+	      << DuckPGQSQL::CSRCountTableRef("csr_cte", "__x") << " CROSS JOIN (SELECT "
+	      << VertexRowidSQL(vertex_table, key, source_key) << " AS source) AS __s";
 	auto select_statement = DuckPGQSQL::ParseSelect(query.str());
 	auto select_node = unique_ptr_cast<QueryNode, SelectNode>(std::move(select_statement->node));
 
-	return CreateTableFunctionSubquery(std::move(select_node), std::move(cte), "csr_cte", "dijkstra");
+	return CreateTableFunctionSubquery(std::move(select_node), std::move(csr.cte), "csr_cte", "dijkstra");
 }
 
 //------------------------------------------------------------------------------
