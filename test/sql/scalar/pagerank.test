@@ -27,11 +27,11 @@ EDGE TABLES (
 query II
 select id, pagerank from pagerank(pg, student, know);
 ----
-0	0.30722555839452875
-1	0.11534940106637968
-2	0.16437299553018173
-3	0.32814638463154105
-4	0.028301886792456276
+0	0.325659760621863
+1	0.12227037565393495
+2	0.17423511856069734
+3	0.3478347451635049
+4	0.030000000000000006
 
 # The graph name resolves like in GRAPH_TABLE: in any case and qualified with its schema or catalog
 query I
@@ -115,11 +115,11 @@ EDGE TABLES (
 query II
 select id, pagerank from pagerank(pg, student, know);
 ----
-0	0.19672392385442233
-1	0.19672392385442233
-2	0.19672392385442233
-3	0.26797750004549203
-4	0.08524695480585476
+0	0.20852745992038765
+1	0.20852745992038765
+2	0.20852745992038765
+3	0.2840556370997781
+4	0.09036198313905892
 
 # An edge table whose destination is another vertex table is refused at bind time, given with either label
 # (cwida/duckpgq-extension#425). First with fewer destination rows than source rows, then with more.
@@ -171,3 +171,48 @@ statement error
 FROM pagerank('het_pg', 'City', 'LivesIn');
 ----
 Binder Error: Edge table het_lives has source table het_person, expected het_city
+
+# Only the vertices are ranked, so the scores sum to 1: on a cycle every vertex has 1/3, and with vertices without
+# outgoing edges their rank is spread over the vertices only (cwida/duckpgq-extension#465)
+statement ok
+CREATE TABLE ring_v(id INT PRIMARY KEY);
+
+statement ok
+INSERT INTO ring_v VALUES (1), (2), (3);
+
+statement ok
+CREATE TABLE ring_e(src INT, dst INT);
+
+statement ok
+INSERT INTO ring_e VALUES (1, 2), (2, 3), (3, 1);
+
+statement ok
+CREATE PROPERTY GRAPH ring VERTEX TABLES (ring_v)
+EDGE TABLES (ring_e SOURCE KEY (src) REFERENCES ring_v (id) DESTINATION KEY (dst) REFERENCES ring_v (id));
+
+query IR
+SELECT id, round(pagerank, 6) FROM pagerank('ring', 'ring_v', 'ring_e') ORDER BY id;
+----
+1	0.333333
+2	0.333333
+3	0.333333
+
+statement ok
+CREATE TABLE dangling_e(src INT, dst INT);
+
+statement ok
+INSERT INTO dangling_e VALUES (1, 2), (1, 3);
+
+statement ok
+CREATE PROPERTY GRAPH dangling VERTEX TABLES (ring_v)
+EDGE TABLES (dangling_e SOURCE KEY (src) REFERENCES ring_v (id) DESTINATION KEY (dst) REFERENCES ring_v (id));
+
+query R
+SELECT round(sum(pagerank), 6) FROM pagerank('dangling', 'ring_v', 'dangling_e');
+----
+1.0
+
+query R
+SELECT round(sum(pagerank), 6) FROM pagerank('pg', 'student', 'know');
+----
+1.0

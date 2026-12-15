@@ -26,7 +26,8 @@ static void PageRankFunction(DataChunk &args, ExpressionState &state, Vector &re
 
 	auto *v = reinterpret_cast<int64_t *>(duckpgq_state->csr_list[info.csr_id]->v);
 	vector<int64_t> &e = duckpgq_state->csr_list[info.csr_id]->e;
-	size_t v_size = duckpgq_state->csr_list[info.csr_id]->vsize;
+	// Only the vertices are ranked, not the padding entries of v
+	idx_t v_size = duckpgq_state->csr_list[info.csr_id]->VertexCount();
 
 	// State initialization (only once)
 	if (!info.state_initialized) {
@@ -52,9 +53,9 @@ static void PageRankFunction(DataChunk &args, ExpressionState &state, Vector &re
 
 			double total_dangling_rank = 0.0; // For dangling nodes
 
-			for (size_t i = 0; i < v_size; i++) {
+			for (idx_t i = 0; i < v_size; i++) {
 				auto start_edge = v[i];
-				auto end_edge = (i + 1 < v_size) ? v[i + 1] : e.size(); // Adjust end_edge
+				auto end_edge = v[i + 1];
 				if (end_edge > start_edge) {
 					double rank_contrib = info.rank[i] / static_cast<double_t>(end_edge - start_edge);
 					for (int64_t j = start_edge; j < end_edge; j++) {
@@ -69,7 +70,7 @@ static void PageRankFunction(DataChunk &args, ExpressionState &state, Vector &re
 			// Apply damping factor and handle dangling node ranks
 			double correction_factor = total_dangling_rank / static_cast<double>(v_size);
 			double max_delta = 0.0;
-			for (size_t i = 0; i < v_size; i++) {
+			for (idx_t i = 0; i < v_size; i++) {
 				info.temp_rank[i] = (1 - info.damping_factor) / static_cast<double>(v_size) +
 				                    info.damping_factor * (info.temp_rank[i] + correction_factor);
 				max_delta = std::max(max_delta, std::abs(info.temp_rank[i] - info.rank[i]));
