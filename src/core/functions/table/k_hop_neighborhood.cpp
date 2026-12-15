@@ -10,12 +10,13 @@ namespace duckdb {
 
 unique_ptr<TableRef> KHopNeighborhoodFunction::KHopNeighborhoodBindReplace(ClientContext &context,
                                                                            TableFunctionBindInput &input) {
-	auto &source_key = input.inputs[3];
+	static constexpr idx_t SOURCE_INDEX = 3;
+	auto &source_key = input.inputs[SOURCE_INDEX];
 	auto &k = input.inputs[4];
 	if (k.IsNull() || k.GetValue<int64_t>() < 0) {
 		throw InvalidInputException("k_hop_neighborhood: k must be a non-negative number of hops");
 	}
-	auto edge_pg_entry = ValidateSingleSourceEdgeTable(context, "k_hop_neighborhood", input.inputs, 3);
+	auto edge_pg_entry = ValidateSingleSourceEdgeTable(context, input, "k_hop_neighborhood", SOURCE_INDEX);
 
 	auto csr_id = GetDuckPGQState(context)->NextCSRId();
 	auto cte = CreateDirectedCSRCTE(edge_pg_entry, "src", "edge", "dst", csr_id);

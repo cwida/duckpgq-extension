@@ -10,13 +10,11 @@
 namespace duckdb {
 
 unique_ptr<TableRef> DijkstraFunction::DijkstraBindReplace(ClientContext &context, TableFunctionBindInput &input) {
-	auto &source_key = input.inputs[4];
-	auto edge_pg_entry = ValidateSingleSourceEdgeTable(context, "dijkstra", input.inputs, 4);
-	if (input.inputs[3].IsNull()) {
-		throw InvalidInputException("dijkstra: the weight property must not be NULL");
-	}
-	auto edge_table = StringUtil::Lower(StringValue::Get(input.inputs[2]));
-	auto weight_property = StringValue::Get(input.inputs[3]);
+	static constexpr idx_t SOURCE_INDEX = 4;
+	auto &source_key = input.inputs[SOURCE_INDEX];
+	auto edge_pg_entry = ValidateSingleSourceEdgeTable(context, input, "dijkstra", SOURCE_INDEX);
+	auto edge_table = edge_pg_entry->main_label.GetIdentifierName();
+	auto weight_property = GetStringArgument(input, 3, "dijkstra", "weight property");
 
 	auto weight_column = edge_pg_entry->FindPropertyColumn(Identifier(weight_property));
 	if (!weight_column) {

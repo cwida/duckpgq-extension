@@ -1,0 +1,166 @@
+# name: test/sql/scalar/algorithm_null_arguments.test
+# description: a NULL graph name, vertex label, edge label or weight property of a graph algorithm table function is an invalid input naming the function and the argument
+# group: [scalar]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# Without a graph: the argument is checked before the graph is looked up
+statement error
+SELECT * FROM pagerank(NULL, 'v', 'e');
+----
+Invalid Input Error: pagerank: the property graph name must not be NULL
+
+statement error
+SELECT * FROM weakly_connected_component('g', NULL, 'e');
+----
+Invalid Input Error: weakly_connected_component: the vertex label must not be NULL
+
+statement error
+SELECT * FROM local_clustering_coefficient('g', 'v', NULL);
+----
+Invalid Input Error: local_clustering_coefficient: the edge label must not be NULL
+
+statement error
+SELECT * FROM strongly_connected_component(NULL, 'v', 'e');
+----
+Invalid Input Error: strongly_connected_component: the property graph name must not be NULL
+
+statement error
+SELECT * FROM dijkstra(NULL, 'v', 'e', 'w', 1);
+----
+Invalid Input Error: dijkstra: the property graph name must not be NULL
+
+statement ok
+CREATE TABLE v(id BIGINT);
+
+statement ok
+INSERT INTO v VALUES (0), (1), (2);
+
+statement ok
+CREATE TABLE e(src BIGINT, dst BIGINT, w BIGINT);
+
+statement ok
+INSERT INTO e VALUES (0, 1, 1), (1, 2, 1);
+
+statement ok
+CREATE PROPERTY GRAPH g
+VERTEX TABLES (v)
+EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+# With a graph, each argument of each function
+statement error
+SELECT * FROM pagerank('g', NULL, 'e');
+----
+Invalid Input Error: pagerank: the vertex label must not be NULL
+
+statement error
+SELECT * FROM pagerank('g', 'v', NULL);
+----
+Invalid Input Error: pagerank: the edge label must not be NULL
+
+statement error
+SELECT * FROM weakly_connected_component(NULL, 'v', 'e');
+----
+Invalid Input Error: weakly_connected_component: the property graph name must not be NULL
+
+statement error
+SELECT * FROM weakly_connected_component('g', 'v', NULL);
+----
+Invalid Input Error: weakly_connected_component: the edge label must not be NULL
+
+statement error
+SELECT * FROM strongly_connected_component('g', NULL, 'e');
+----
+Invalid Input Error: strongly_connected_component: the vertex label must not be NULL
+
+statement error
+SELECT * FROM strongly_connected_component('g', 'v', NULL);
+----
+Invalid Input Error: strongly_connected_component: the edge label must not be NULL
+
+statement error
+SELECT * FROM local_clustering_coefficient(NULL, 'v', 'e');
+----
+Invalid Input Error: local_clustering_coefficient: the property graph name must not be NULL
+
+statement error
+SELECT * FROM local_clustering_coefficient('g', NULL, 'e');
+----
+Invalid Input Error: local_clustering_coefficient: the vertex label must not be NULL
+
+statement error
+SELECT * FROM leiden(NULL, 'v', 'e');
+----
+Invalid Input Error: leiden: the property graph name must not be NULL
+
+statement error
+SELECT * FROM leiden('g', NULL, 'e');
+----
+Invalid Input Error: leiden: the vertex label must not be NULL
+
+statement error
+SELECT * FROM leiden('g', 'v', NULL);
+----
+Invalid Input Error: leiden: the edge label must not be NULL
+
+statement error
+SELECT * FROM graph_coloring(NULL, 'v', 'e');
+----
+Invalid Input Error: graph_coloring: the property graph name must not be NULL
+
+statement error
+SELECT * FROM graph_coloring('g', NULL, 'e');
+----
+Invalid Input Error: graph_coloring: the vertex label must not be NULL
+
+statement error
+SELECT * FROM graph_coloring('g', 'v', NULL);
+----
+Invalid Input Error: graph_coloring: the edge label must not be NULL
+
+statement error
+SELECT * FROM dijkstra('g', NULL, 'e', 'w', 0);
+----
+Invalid Input Error: dijkstra: the vertex label must not be NULL
+
+statement error
+SELECT * FROM dijkstra('g', 'v', NULL, 'w', 0);
+----
+Invalid Input Error: dijkstra: the edge label must not be NULL
+
+statement error
+SELECT * FROM dijkstra('g', 'v', 'e', NULL, 0);
+----
+Invalid Input Error: dijkstra: the weight property must not be NULL
+
+statement error
+SELECT * FROM k_hop_neighborhood('g', NULL, 'e', 0, 1);
+----
+Invalid Input Error: k_hop_neighborhood: the vertex label must not be NULL
+
+statement error
+SELECT * FROM k_hop_neighborhood('g', 'v', NULL, 0, 1);
+----
+Invalid Input Error: k_hop_neighborhood: the edge label must not be NULL
+
+# A typed NULL is rejected the same way
+statement error
+SELECT * FROM pagerank(NULL::VARCHAR, 'v', 'e');
+----
+Invalid Input Error: pagerank: the property graph name must not be NULL
+
+# The connection stays usable, and the functions still answer for non-NULL arguments
+query II
+SELECT count(*), count(DISTINCT componentId) FROM weakly_connected_component('g', 'v', 'e');
+----
+3	1
+
+query II
+SELECT id, distance FROM dijkstra('g', 'v', 'e', 'w', 0) ORDER BY id;
+----
+0	0
+1	1
+2	2

@@ -16,10 +16,6 @@ LeidenFunction::LeidenFunction()
 }
 
 unique_ptr<TableRef> LeidenFunction::LeidenBindReplace(ClientContext &context, TableFunctionBindInput &input) {
-	auto pg_name = StringValue::Get(input.inputs[0]);
-	auto node_table = StringUtil::Lower(StringValue::Get(input.inputs[1]));
-	auto edge_table = StringUtil::Lower(StringValue::Get(input.inputs[2]));
-
 	Value resolution = Value::DOUBLE(1.0);
 	auto entry = input.named_parameters.find("resolution");
 	if (entry != input.named_parameters.end()) {
@@ -28,7 +24,7 @@ unique_ptr<TableRef> LeidenFunction::LeidenBindReplace(ClientContext &context, T
 		LeidenFunctionData::CheckResolution(resolution);
 	}
 
-	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, pg_name, node_table, edge_table);
+	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, input, "leiden");
 
 	auto csr_id = GetDuckPGQState(context)->NextCSRId();
 	auto select_node = CreateSelectNode(edge_pg_entry, "leiden", "community", csr_id, resolution.ToSQLString());

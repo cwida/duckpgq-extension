@@ -138,7 +138,7 @@ k_hop_neighborhood: k must be a non-negative number of hops
 statement error
 SELECT * FROM k_hop_neighborhood(NULL, 'student', 'know', 10, 1);
 ----
-k_hop_neighborhood: the graph and labels must not be NULL
+k_hop_neighborhood: the property graph name must not be NULL
 
 statement error
 SELECT * FROM k_hop_neighborhood('pg', 'know', 'know', 10, 1);
