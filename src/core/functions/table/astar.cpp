@@ -8,8 +8,6 @@
 
 namespace duckdb {
 
-static constexpr idx_t ASTAR_STRING_ARGUMENTS = 6;
-
 //! A scalar subquery for the list, in rowid order, of every vertex's straight-line distance to the target in the plane
 //! of the coordinate columns x and y.
 static string StraightLineDistancesSQL(const PropertyGraphTable &vertex_table, const Identifier &key,
@@ -31,25 +29,20 @@ static string StraightLineDistancesSQL(const PropertyGraphTable &vertex_table, c
 }
 
 unique_ptr<TableRef> AStarFunction::AStarBindReplace(ClientContext &context, TableFunctionBindInput &input) {
-	for (idx_t i = 0; i < ASTAR_STRING_ARGUMENTS; i++) {
-		if (input.inputs[i].IsNull()) {
-			throw InvalidInputException("astar: the graph, labels, weight and coordinate properties must not be NULL");
-		}
+	static constexpr idx_t SOURCE_INDEX = 6;
+	static constexpr idx_t TARGET_INDEX = 7;
+	auto &source_key = input.inputs[SOURCE_INDEX];
+	auto &target_key = input.inputs[TARGET_INDEX];
+	auto edge_pg_entry = ValidateSingleSourceEdgeTable(context, input, "astar", SOURCE_INDEX);
+	if (target_key.IsNull()) {
+		throw InvalidInputException("astar: the target vertex must not be NULL");
 	}
-	auto pg_name = StringValue::Get(input.inputs[0]);
-	auto node_table = StringUtil::Lower(StringValue::Get(input.inputs[1]));
-	auto edge_table = StringUtil::Lower(StringValue::Get(input.inputs[2]));
-	auto weight_property = StringValue::Get(input.inputs[3]);
-	auto x_property = StringValue::Get(input.inputs[4]);
-	auto y_property = StringValue::Get(input.inputs[5]);
-	auto &source_key = input.inputs[6];
-	auto &target_key = input.inputs[7];
-	if (source_key.IsNull() || target_key.IsNull()) {
-		throw InvalidInputException("astar: the source and target vertex must not be NULL");
-	}
-
-	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, pg_name, node_table, edge_table);
+	auto weight_property = GetStringArgument(input, 3, "astar", "weight property");
+	auto x_property = GetStringArgument(input, 4, "astar", "x coordinate property");
+	auto y_property = GetStringArgument(input, 5, "astar", "y coordinate property");
+	auto edge_table = edge_pg_entry->main_label.GetIdentifierName();
 	auto &vertex_table = *edge_pg_entry->source_pg_table;
+	auto node_table = vertex_table.main_label.GetIdentifierName();
 	auto x = GetNumericProperty(context, "astar", vertex_table, node_table, x_property, "coordinate");
 	auto y = GetNumericProperty(context, "astar", vertex_table, node_table, y_property, "coordinate");
 	auto csr = CreateWeightedCSR(context, "astar", edge_pg_entry, edge_table, weight_property);
@@ -65,9 +58,9 @@ unique_ptr<TableRef> AStarFunction::AStarBindReplace(ClientContext &context, Tab
 	      << DuckPGQSQL::Column(string("rowid"), string("__p")) << " = "
 	      << DuckPGQSQL::Column(string("rid"), string("__o")) << ") AS " << DuckPGQSQL::Identifier(string("path"))
 	      << " FROM (SELECT astar(" << csr.csr_id << ", add(" << DuckPGQSQL::Column(string("temp"), string("__x"))
-	      << ", " << VertexRowidSQL(vertex_table, key, source_key) << "), "
-	      << VertexRowidSQL(vertex_table, key, target_key) << ", " << (csr.integer_weights ? "true" : "false") << ", "
-	      << StraightLineDistancesSQL(vertex_table, key, target_key, x.column, y.column) << ") AS " << result
+	      << ", " << SourceVertexRowidSQL(vertex_table, key, source_key) << "), "
+	      << SourceVertexRowidSQL(vertex_table, key, target_key) << ", " << (csr.integer_weights ? "true" : "false")
+	      << ", " << StraightLineDistancesSQL(vertex_table, key, target_key, x.column, y.column) << ") AS " << result
 	      << " FROM " << DuckPGQSQL::CSRCountTableRef("csr_cte", "__x") << ") AS __q";
 	auto select_statement = DuckPGQSQL::ParseSelect(query.str());
 	auto select_node = unique_ptr_cast<QueryNode, SelectNode>(std::move(select_statement->node));

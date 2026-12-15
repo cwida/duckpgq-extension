@@ -84,7 +84,12 @@ astar: the target vertex does not exist
 statement error
 SELECT * FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'A', NULL);
 ----
-astar: the source and target vertex must not be NULL
+Invalid Input Error: astar: the target vertex must not be NULL
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', 'w', 'x', 'y', NULL, 'C');
+----
+Invalid Input Error: astar: the source vertex must not be NULL
 
 statement error
 SELECT * FROM astar('pg', 'place', 'road', 'w', 'x', 'z', 'A', 'C');
@@ -114,7 +119,32 @@ Binder Error: Property graph nopg does not exist
 statement error
 SELECT * FROM astar('pg', 'place', 'road', 'w', NULL, 'y', 'A', 'C');
 ----
-astar: the graph, labels, weight and coordinate properties must not be NULL
+Invalid Input Error: astar: the x coordinate property must not be NULL
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', 'w', 'x', NULL, 'A', 'C');
+----
+Invalid Input Error: astar: the y coordinate property must not be NULL
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', NULL, 'x', 'y', 'A', 'C');
+----
+Invalid Input Error: astar: the weight property must not be NULL
+
+statement error
+SELECT * FROM astar(NULL, 'place', 'road', 'w', 'x', 'y', 'A', 'C');
+----
+Invalid Input Error: astar: the property graph name must not be NULL
+
+statement error
+SELECT * FROM astar('pg', NULL, 'road', 'w', 'x', 'y', 'A', 'C');
+----
+Invalid Input Error: astar: the vertex label must not be NULL
+
+statement error
+SELECT * FROM astar('pg', 'place', NULL, 'w', 'x', 'y', 'A', 'C');
+----
+Invalid Input Error: astar: the edge label must not be NULL
 
 # A road shorter than the straight line between its ends would let the search settle on a path that is not the
 # cheapest, so it is rejected: A to D is 3 apart and brings a path 3 closer to C.

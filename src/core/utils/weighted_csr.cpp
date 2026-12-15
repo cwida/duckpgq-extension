@@ -43,11 +43,4 @@ WeightedCSR CreateWeightedCSR(ClientContext &context, const char *function_name,
 	return WeightedCSR {std::move(cte), csr_id, integer_weights};
 }
 
-string VertexRowidSQL(const PropertyGraphTable &vertex_table, const Identifier &key, const Value &key_value) {
-	const string binding = "__key_lookup";
-	return "(SELECT " + DuckPGQSQL::Column(string("rowid"), binding) + " FROM " +
-	       DuckPGQSQL::TableRef(vertex_table, binding) + " WHERE " + DuckPGQSQL::Column(key, binding) + " = " +
-	       key_value.ToSQLString() + ")";
-}
-
 } // namespace duckdb

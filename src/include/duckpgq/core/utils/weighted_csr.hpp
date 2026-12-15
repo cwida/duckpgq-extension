@@ -39,8 +39,4 @@ WeightedCSR CreateWeightedCSR(ClientContext &context, const char *function_name,
                               const shared_ptr<PropertyGraphTable> &edge_table, const string &edge_label,
                               const string &weight_property);
 
-//! A scalar subquery for the rowid of the vertex of [vertex_table] whose [key] equals [key_value], NULL when there is
-//! none.
-string VertexRowidSQL(const PropertyGraphTable &vertex_table, const Identifier &key, const Value &key_value);
-
 } // namespace duckdb

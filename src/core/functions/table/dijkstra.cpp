@@ -9,21 +9,11 @@
 namespace duckdb {
 
 unique_ptr<TableRef> DijkstraFunction::DijkstraBindReplace(ClientContext &context, TableFunctionBindInput &input) {
-	for (idx_t i = 0; i < 4; i++) {
-		if (input.inputs[i].IsNull()) {
-			throw InvalidInputException("dijkstra: the graph, labels and weight property must not be NULL");
-		}
-	}
-	auto pg_name = StringValue::Get(input.inputs[0]);
-	auto node_table = StringUtil::Lower(StringValue::Get(input.inputs[1]));
-	auto edge_table = StringUtil::Lower(StringValue::Get(input.inputs[2]));
-	auto weight_property = StringValue::Get(input.inputs[3]);
-	auto &source_key = input.inputs[4];
-	if (source_key.IsNull()) {
-		throw InvalidInputException("dijkstra: the source vertex must not be NULL");
-	}
-
-	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, pg_name, node_table, edge_table);
+	static constexpr idx_t SOURCE_INDEX = 4;
+	auto &source_key = input.inputs[SOURCE_INDEX];
+	auto edge_pg_entry = ValidateSingleSourceEdgeTable(context, input, "dijkstra", SOURCE_INDEX);
+	auto edge_table = edge_pg_entry->main_label.GetIdentifierName();
+	auto weight_property = GetStringArgument(input, 3, "dijkstra", "weight property");
 
 	auto csr = CreateWeightedCSR(context, "dijkstra", edge_pg_entry, edge_table, weight_property);
 
@@ -36,7 +26,7 @@ unique_ptr<TableRef> DijkstraFunction::DijkstraBindReplace(ClientContext &contex
 	      << DuckPGQSQL::Column(string("rowid"), string("__v")) << ", " << (csr.integer_weights ? "true" : "false")
 	      << ")) AS distance FROM " << DuckPGQSQL::TableRef(vertex_table, string("__v")) << " CROSS JOIN "
 	      << DuckPGQSQL::CSRCountTableRef("csr_cte", "__x") << " CROSS JOIN (SELECT "
-	      << VertexRowidSQL(vertex_table, key, source_key) << " AS source) AS __s";
+	      << SourceVertexRowidSQL(vertex_table, key, source_key) << " AS source) AS __s";
 	auto select_statement = DuckPGQSQL::ParseSelect(query.str());
 	auto select_node = unique_ptr_cast<QueryNode, SelectNode>(std::move(select_statement->node));
 

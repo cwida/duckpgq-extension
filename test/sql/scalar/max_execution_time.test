@@ -140,6 +140,21 @@ Query exceeded maximum execution time
 statement ok
 RESET max_execution_time;
 
+# Many k_hop_neighborhood searches, each smaller than one check interval
+statement ok
+FROM build_csr();
+
+statement ok
+SET max_execution_time = 500;
+
+statement error
+SELECT sum(len(k_hop_neighborhood(0, id, 2000))) FROM v;
+----
+Query exceeded maximum execution time
+
+statement ok
+RESET max_execution_time;
+
 # shortestpath keeps a parent per vertex and lane, so it runs on the first 20000 vertices of the path
 statement ok
 FROM build_csr();
