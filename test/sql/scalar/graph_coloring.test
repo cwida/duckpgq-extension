@@ -1,0 +1,245 @@
+# name: test/sql/scalar/graph_coloring.test
+# description: Greedy vertex colouring in largest-first (Welsh-Powell) order
+# group: [scalar]
+
+require duckpgq
+
+# The SQL/PGQ grammar is connection-local and must be activated explicitly.
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# The triangle 1-2-3, the path 3-4-5, a self loop on 4 and the isolated vertex 6. The edges are stored in one direction
+# only and are treated as undirected.
+statement ok
+CREATE TABLE v(id BIGINT); INSERT INTO v VALUES (1), (2), (3), (4), (5), (6);
+
+statement ok
+CREATE TABLE e(src BIGINT, dst BIGINT); INSERT INTO e VALUES (1, 2), (2, 3), (3, 1), (3, 4), (4, 5), (4, 4);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (v) EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+# Visited by decreasing degree, ties in rowid order: 3 (degree 3), then 1, 2 and 4 (degree 2, the self loop of 4 does
+# not count), 5 and 6. Each takes the smallest colour its coloured neighbours do not have.
+query II
+SELECT id, color FROM graph_coloring('g', 'v', 'e') ORDER BY id;
+----
+1	1
+2	2
+3	0
+4	1
+5	0
+6	0
+
+# Edges in both directions and duplicate edges do not change the result
+statement ok
+INSERT INTO e VALUES (2, 1), (1, 2), (4, 3);
+
+query II
+SELECT id, color FROM graph_coloring('g', 'v', 'e') ORDER BY id;
+----
+1	1
+2	2
+3	0
+4	1
+5	0
+6	0
+
+# A prepared statement colours the graph as it is when it runs, and holds no memory between runs
+statement ok
+PREPARE colors AS SELECT id, color FROM graph_coloring('g', 'v', 'e') ORDER BY id;
+
+query II
+EXECUTE colors;
+----
+1	1
+2	2
+3	0
+4	1
+5	0
+6	0
+
+statement ok
+INSERT INTO v VALUES (7);
+
+statement ok
+INSERT INTO e VALUES (5, 6), (6, 7);
+
+query II
+EXECUTE colors;
+----
+1	1
+2	2
+3	0
+4	1
+5	0
+6	1
+7	0
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+DEALLOCATE colors;
+
+# A complete graph on 5 vertices needs 5 colours, an odd cycle 3, a star 2
+statement ok
+CREATE TABLE k_v AS SELECT range AS id FROM range(5);
+
+statement ok
+CREATE TABLE k_e AS SELECT a.id AS src, b.id AS dst FROM k_v a, k_v b WHERE a.id < b.id;
+
+statement ok
+CREATE TABLE c_v AS SELECT range AS id FROM range(7);
+
+statement ok
+CREATE TABLE c_e AS SELECT id AS src, (id + 1) % 7 AS dst FROM c_v;
+
+statement ok
+CREATE TABLE s_v AS SELECT range AS id FROM range(10);
+
+statement ok
+CREATE TABLE s_e AS SELECT 0 AS src, id AS dst FROM s_v WHERE id > 0;
+
+statement ok
+CREATE PROPERTY GRAPH shapes VERTEX TABLES (k_v, c_v, s_v) EDGE TABLES (
+    k_e SOURCE KEY (src) REFERENCES k_v (id) DESTINATION KEY (dst) REFERENCES k_v (id),
+    c_e SOURCE KEY (src) REFERENCES c_v (id) DESTINATION KEY (dst) REFERENCES c_v (id),
+    s_e SOURCE KEY (src) REFERENCES s_v (id) DESTINATION KEY (dst) REFERENCES s_v (id));
+
+query I
+SELECT list(color ORDER BY id) FROM graph_coloring('shapes', 'k_v', 'k_e');
+----
+[0, 1, 2, 3, 4]
+
+query I
+SELECT list(color ORDER BY id) FROM graph_coloring('shapes', 'c_v', 'c_e');
+----
+[0, 1, 0, 1, 0, 1, 2]
+
+query I
+SELECT list(color ORDER BY id) FROM graph_coloring('shapes', 's_v', 's_e');
+----
+[0, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+
+# A random graph of 20000 vertices and about 100000 edges. sum(id * color) and the number of colours are those of networkx
+# greedy_color(strategy='largest_first') on the same graph with its vertices added in id order.
+statement ok
+CREATE TABLE big_v AS SELECT range AS id FROM range(20000);
+
+statement ok
+CREATE TABLE big_e AS SELECT hash(range) % 20000 AS src, hash(range + 1000000) % 20000 AS dst FROM range(100000) WHERE src <> dst;
+
+statement ok
+CREATE PROPERTY GRAPH big VERTEX TABLES (big_v) EDGE TABLES (big_e SOURCE KEY (src) REFERENCES big_v (id) DESTINATION KEY (dst) REFERENCES big_v (id));
+
+statement ok
+CREATE TABLE big_color AS SELECT id, color FROM graph_coloring('big', 'big_v', 'big_e');
+
+query III
+SELECT count(*), count(DISTINCT color), sum(id * color) FROM big_color;
+----
+20000	7	415189239
+
+# No edge joins two vertices of the same colour
+query I
+SELECT count(*) FROM big_e JOIN big_color s ON big_e.src = s.id JOIN big_color d ON big_e.dst = d.id WHERE s.color = d.color;
+----
+0
+
+# The result does not depend on the number of threads
+statement ok
+SET threads = 1;
+
+query I
+SELECT count(*) FROM graph_coloring('big', 'big_v', 'big_e') c JOIN big_color r USING (id) WHERE c.color <> r.color;
+----
+0
+
+statement ok
+RESET threads;
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+# The work arrays of graph_coloring count against memory_limit. On 1M vertices with few edges they are the bulk of the
+# memory of the query: weakly_connected_component, which builds the same CSR, fits under the limit, graph_coloring
+# does not.
+statement ok
+CREATE TABLE sparse_v AS SELECT range AS id FROM range(1000000);
+
+statement ok
+CREATE TABLE sparse_e AS SELECT 2 * range AS src, 2 * range + 1 AS dst FROM range(1000);
+
+statement ok
+CREATE PROPERTY GRAPH sparse VERTEX TABLES (sparse_v) EDGE TABLES (sparse_e SOURCE KEY (src) REFERENCES sparse_v (id) DESTINATION KEY (dst) REFERENCES sparse_v (id));
+
+# One thread, so that the memory of the query does not depend on the machine
+statement ok
+SET threads = 1;
+
+statement ok
+SET memory_limit = '32MB';
+
+query I
+SELECT max(componentid) FROM weakly_connected_component('sparse', 'sparse_v', 'sparse_e');
+----
+999999
+
+statement error
+SELECT max(color) FROM graph_coloring('sparse', 'sparse_v', 'sparse_e');
+----
+Out of Memory Error: failed to reserve memory
+
+# The reservations are released when the query fails
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+RESET memory_limit;
+
+statement ok
+RESET threads;
+
+query II
+SELECT count(*), max(color) FROM graph_coloring('sparse', 'sparse_v', 'sparse_e');
+----
+1000000	1
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement error
+SELECT * FROM graph_coloring('nonexisting', 'v', 'e');
+----
+Binder Error: Property graph nonexisting does not exist
+
+statement error
+SELECT * FROM graph_coloring('g', 'v', 'nonexisting');
+----
+Binder Error
+
+# The scalar function behind the table function needs the id of a CSR of the query
+statement error
+SELECT graph_coloring(99, 0);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+statement error
+SELECT graph_coloring(id::INTEGER, id) FROM v;
+----
+Invalid Input Error: Id must be constant.
+
+# A NULL id is folded to a NULL result before the function is bound
+query I
+SELECT graph_coloring(NULL::INTEGER, 0);
+----
+NULL

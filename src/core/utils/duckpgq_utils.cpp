@@ -14,8 +14,25 @@
 #include "duckdb/catalog/catalog.hpp"
 #include "duckdb/catalog/catalog_entry/table_catalog_entry.hpp"
 #include "duckdb/catalog/entry_lookup_info.hpp"
+#include "duckdb/execution/expression_executor.hpp"
+#include "duckdb/function/scalar_function.hpp"
 
 namespace duckdb {
+
+int32_t BindCSRId(BindScalarFunctionInput &input) {
+	auto &context = input.GetClientContext();
+	auto &arguments = input.GetArguments();
+	if (!arguments[0]->IsFoldable()) {
+		throw InvalidInputException("Id must be constant.");
+	}
+	auto id = ExpressionExecutor::EvaluateScalar(context, *arguments[0]);
+	if (id.IsNull()) {
+		throw InvalidInputException("Id must not be NULL.");
+	}
+	auto csr_id = id.GetValue<int32_t>();
+	GetDuckPGQState(context)->csr_to_delete.insert(csr_id);
+	return csr_id;
+}
 
 static QualifiedName PropertyGraphTableName(const PropertyGraphTable &table) {
 	return QualifiedName(table.catalog_name, table.schema_name, table.table_name);

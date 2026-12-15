@@ -246,6 +246,7 @@ void DuckPGQState::QueryEnd() {
 	parse_data.reset();
 	for (const auto &csr_id : csr_to_delete) {
 		csr_list.erase(csr_id);
+		csr_vertex_values.erase(csr_id);
 	}
 	csr_to_delete.clear();
 	next_csr_id = 0;
@@ -392,6 +393,16 @@ CSR *DuckPGQState::GetCSR(int32_t id) {
 		throw ConstraintException("CSR not found with ID %d", id);
 	}
 	return csr_entry->second.get();
+}
+
+CSRVertexValues &DuckPGQState::GetCSRVertexValues(int32_t id) {
+	lock_guard<mutex> guard(csr_lock);
+	csr_to_delete.insert(id);
+	auto &slot = csr_vertex_values[id];
+	if (!slot) {
+		slot = make_uniq<CSRVertexValues>();
+	}
+	return *slot;
 }
 
 optional_ptr<CSR> DuckPGQState::TryGetCSR(int32_t id) {
