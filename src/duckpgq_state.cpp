@@ -242,6 +242,13 @@ void DuckPGQState::RegisterPropertyGraph(const shared_ptr<PropertyGraphTable> &t
 	}
 }
 
+unique_ptr<ParserExtensionParseData> DuckPGQState::TakeParseData(const string &function_name, const string &statement) {
+	if (!parse_data) {
+		throw BinderException("%s cannot be called directly, use the %s statement", function_name, statement);
+	}
+	return std::move(parse_data);
+}
+
 void DuckPGQState::QueryEnd() {
 	parse_data.reset();
 	for (const auto &csr_id : csr_to_delete) {
