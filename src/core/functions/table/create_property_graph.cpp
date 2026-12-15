@@ -478,11 +478,13 @@ bool CreatePropertyGraphFunction::VerifyEdgeTable(ClientContext &context, Connec
 	return source_verified && destination_verified;
 }
 
-vector<string> CreatePropertyGraphFunction::PropertyGraphRows(const CreatePropertyGraphInfo &info) {
+vector<string> CreatePropertyGraphFunction::PropertyGraphRows(const CreatePropertyGraphInfo &info,
+                                                              const Identifier &holding_catalog) {
 	auto pg_info = &info;
 	// Every name is written as an escaped string literal: graph, table, label and column names may contain quotes.
 	auto graph_name = DuckPGQSQL::StringLiteral(pg_info->property_graph_name);
-	auto graph_catalog = DuckPGQSQL::StringLiteral(pg_info->GetQualifiedName().Catalog());
+	auto &catalog = pg_info->GetQualifiedName().Catalog();
+	auto graph_catalog = DuckPGQSQL::StringLiteral(catalog == holding_catalog ? Identifier() : catalog);
 	auto graph_schema = DuckPGQSQL::StringLiteral(pg_info->GetQualifiedName().Schema());
 	auto verified = pg_info->verified ? "true" : "false";
 	auto optional_literal = [](const Identifier &value) {
