@@ -8,11 +8,7 @@ namespace duckdb {
 
 // Main binding function
 unique_ptr<TableRef> PageRankFunction::PageRankBindReplace(ClientContext &context, TableFunctionBindInput &input) {
-	auto pg_name = StringValue::Get(input.inputs[0]);
-	auto node_table = StringUtil::Lower(StringValue::Get(input.inputs[1]));
-	auto edge_table = StringUtil::Lower(StringValue::Get(input.inputs[2]));
-
-	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, pg_name, node_table, edge_table);
+	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, input, "pagerank");
 
 	auto csr_id = GetDuckPGQState(context)->NextCSRId();
 	auto select_node = CreateSelectNode(edge_pg_entry, "pagerank", "pagerank", csr_id);
