@@ -36,20 +36,20 @@ EDGE TABLES (
 query IR
 SELECT id, round(pagerank, 4) FROM pagerank('g', 'Person', 'Knows') ORDER BY id;
 ----
-1	0.2136
-2	0.1191
-3	0.1697
-4	0.2231
-5	0.218
+1	0.2264
+2	0.1262
+3	0.1799
+4	0.2365
+5	0.231
 
 query IR
 SELECT id, round(pagerank, 4) FROM pagerank('g', 'Person', 'Follows') ORDER BY id;
 ----
-1	0.3212
-2	0.0482
-3	0.0891
-4	0.3212
-5	0.1239
+1	0.3554
+2	0.0533
+3	0.0986
+4	0.3554
+5	0.1372
 
 query II
 FROM weakly_connected_component('g', 'Person', 'Knows') ORDER BY id;
@@ -114,21 +114,21 @@ query IRR
 SELECT id, round(k.pagerank, 4), round(f.pagerank, 4)
 FROM pagerank('g', 'Person', 'Knows') k JOIN pagerank('g', 'Person', 'Follows') f USING (id) ORDER BY id;
 ----
-1	0.2136	0.3212
-2	0.1191	0.0482
-3	0.1697	0.0891
-4	0.2231	0.3212
-5	0.218	0.1239
+1	0.2264	0.3554
+2	0.1262	0.0533
+3	0.1799	0.0986
+4	0.2365	0.3554
+5	0.231	0.1372
 
 query IRR
 SELECT id, round(a.pagerank, 4), round(b.pagerank, 4)
 FROM pagerank('g', 'Person', 'Knows') a JOIN pagerank('g', 'Person', 'Knows') b USING (id) ORDER BY id;
 ----
-1	0.2136	0.2136
-2	0.1191	0.1191
-3	0.1697	0.1697
-4	0.2231	0.2231
-5	0.218	0.218
+1	0.2264	0.2264
+2	0.1262	0.1262
+3	0.1799	0.1799
+4	0.2365	0.2365
+5	0.231	0.231
 
 # weakly_connected_component twice
 query III
@@ -160,22 +160,22 @@ SELECT id, round(p.pagerank, 4), w.componentId
 FROM pagerank('g', 'Person', 'Knows') p JOIN weakly_connected_component('g', 'Person', 'Follows') w USING (id)
 ORDER BY id;
 ----
-1	0.2136	3
-2	0.1191	4
-3	0.1697	4
-4	0.2231	3
-5	0.218	4
+1	0.2264	3
+2	0.1262	4
+3	0.1799	4
+4	0.2365	3
+5	0.231	4
 
 query IRR
 SELECT id, round(p.pagerank, 4), round(l.local_clustering_coefficient, 4)
 FROM pagerank('g', 'Person', 'Follows') p JOIN local_clustering_coefficient('g', 'Person', 'Knows') l USING (id)
 ORDER BY id;
 ----
-1	0.3212	0.3333
-2	0.0482	0.6667
-3	0.0891	0.6667
-4	0.3212	0.3333
-5	0.1239	0.0
+1	0.3554	0.3333
+2	0.0533	0.6667
+3	0.0986	0.6667
+4	0.3554	0.3333
+5	0.1372	0.0
 
 query IIR
 SELECT id, w.componentId, round(l.local_clustering_coefficient, 4)
@@ -216,11 +216,11 @@ query IRR
 SELECT id, round(pagerank, 4), (SELECT round(max(pagerank), 4) FROM pagerank('g', 'Person', 'Follows'))
 FROM pagerank('g', 'Person', 'Knows') ORDER BY id;
 ----
-1	0.2136	0.3212
-2	0.1191	0.3212
-3	0.1697	0.3212
-4	0.2231	0.3212
-5	0.218	0.3212
+1	0.2264	0.3554
+2	0.1262	0.3554
+3	0.1799	0.3554
+4	0.2365	0.3554
+5	0.231	0.3554
 
 # A MATCH with ANY SHORTEST joined with each function
 query IIR
@@ -229,11 +229,11 @@ FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 1)-[k:Knows]->
     COLUMNS (b.id AS id, path_length(p) AS len))
 JOIN pagerank('g', 'Person', 'Follows') USING (id) ORDER BY id;
 ----
-1	4	0.3212
-2	1	0.0482
-3	1	0.0891
-4	2	0.3212
-5	3	0.1239
+1	4	0.3554
+2	1	0.0533
+3	1	0.0986
+4	2	0.3554
+5	3	0.1372
 
 query III
 SELECT id, len, componentId
