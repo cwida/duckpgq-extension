@@ -26,6 +26,9 @@ public:
 	//! Whether __duckpgq_internal is visible on the search path of [context]. Needs an active transaction.
 	static bool InternalTableExists(ClientContext &context);
 	void QueryEnd() override;
+	//! Hands the statement that duckpgq_plan left in [parse_data] to the bind of the table function [function_name].
+	//! Throws a BinderException when there is none: the function was called from SQL instead of planned by [statement].
+	unique_ptr<ParserExtensionParseData> TakeParseData(const string &function_name, const string &statement);
 	//! Sets graph [name] in this connection's registry, or removes it when [info] is null. Other connections and
 	//! __duckpgq_internal get the change when the transaction commits; a rollback undoes it.
 	void StagePropertyGraph(const string &name, unique_ptr<CreateInfo> info);
