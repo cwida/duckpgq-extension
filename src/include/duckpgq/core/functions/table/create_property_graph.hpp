@@ -77,8 +77,10 @@ public:
 	//! Registers the graph, replacing one with the same name, in the transaction of [context]: other connections and
 	//! __duckpgq_internal get it when the transaction commits.
 	static void StorePropertyGraph(ClientContext &context, CreatePropertyGraphInfo &info);
-	//! The rows of __duckpgq_internal that describe the graph, as SQL tuples.
-	static vector<string> PropertyGraphRows(const CreatePropertyGraphInfo &info);
+	//! The rows of __duckpgq_internal that describe the graph, as SQL tuples. [holding_catalog] is the database the
+	//! rows are written to; a graph in that database is stored without its catalog, so that it belongs to the database
+	//! under whatever name it is opened later.
+	static vector<string> PropertyGraphRows(const CreatePropertyGraphInfo &info, const Identifier &holding_catalog);
 
 	static unique_ptr<GlobalTableFunctionState> CreatePropertyGraphInit(ClientContext &context,
 	                                                                    TableFunctionInitInput &input);

@@ -27,14 +27,15 @@ CREATE SCHEMA s1;
 statement ok
 CREATE SCHEMA "My Schema";
 
-# Unqualified graphs live in the default schema of the current catalog.
+# Unqualified graphs live in the default schema of the current catalog. The database that holds __duckpgq_internal
+# is not named in it, so that its graphs belong to it under whatever name it is opened.
 statement ok
 CREATE PROPERTY GRAPH g VERTEX TABLES (Person LABEL Node);
 
 query III
 SELECT property_graph, graph_catalog, graph_schema FROM __duckpgq_internal WHERE property_graph = 'g';
 ----
-g	qualified_graph_names	main
+g	(empty)	main
 
 query I
 SELECT count(*) FROM (DESCRIBE PROPERTY GRAPH main.g);
@@ -53,7 +54,7 @@ CREATE PROPERTY GRAPH s1.qg VERTEX TABLES (Person LABEL Node);
 query III
 SELECT property_graph, graph_catalog, graph_schema FROM __duckpgq_internal WHERE property_graph = 'qg';
 ----
-qg	qualified_graph_names	s1
+qg	(empty)	s1
 
 query I
 SELECT count(*) FROM GRAPH_TABLE (s1.qg MATCH (n:Node));
@@ -179,5 +180,111 @@ DROP PROPERTY GRAPH s1.qg;
 
 statement error
 SELECT count(*) FROM GRAPH_TABLE (qg MATCH (n:Node));
+----
+does not exist
+
+# A graph in another attached database is stored with that database's name and keeps resolving by it.
+statement ok
+ATTACH '{TEST_DIR}/qualified_graph_names_other.db' AS other;
+
+statement ok
+CREATE TABLE other.main.Item(id BIGINT);
+
+statement ok
+INSERT INTO other.main.Item VALUES (1), (2), (3);
+
+statement ok
+CREATE PROPERTY GRAPH other.main.og VERTEX TABLES (other.main.Item LABEL Thing);
+
+query III
+SELECT property_graph, graph_catalog, graph_schema FROM __duckpgq_internal WHERE property_graph = 'og';
+----
+og	other	main
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+ATTACH '{TEST_DIR}/qualified_graph_names_other.db' AS other;
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (other.main.og MATCH (n:Thing));
+----
+3
+
+statement error
+SELECT count(*) FROM GRAPH_TABLE (main.og MATCH (n:Thing));
+----
+Property graph main.og does not exist
+
+statement ok
+DROP PROPERTY GRAPH other.main.og;
+
+# The same rows opened under another database name: IMPORT DATABASE into a database with a different name stands in
+# for a copied or renamed database file, which the test runner cannot make.
+load {TEST_DIR}/qualified_graph_names_first.db
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE person(id BIGINT PRIMARY KEY, name VARCHAR);
+
+statement ok
+CREATE TABLE knows(src BIGINT, dst BIGINT);
+
+statement ok
+INSERT INTO person VALUES (1, 'a'), (2, 'b');
+
+statement ok
+INSERT INTO knows VALUES (1, 2);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (person) EDGE TABLES (knows SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id));
+
+statement ok
+EXPORT DATABASE '{TEST_DIR}/qualified_graph_names_export';
+
+load {TEST_DIR}/qualified_graph_names_second.db
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+IMPORT DATABASE '{TEST_DIR}/qualified_graph_names_export';
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.id));
+----
+1
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (main.g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.id));
+----
+1
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (qualified_graph_names_second.main.g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.id));
+----
+1
+
+query I
+SELECT property_graph_catalog FROM (DESCRIBE PROPERTY GRAPH g) LIMIT 1;
+----
+qualified_graph_names_second
+
+# The name of the database the graph was created in is not attached here.
+statement error
+SELECT count(*) FROM GRAPH_TABLE (qualified_graph_names_first.main.g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.id));
+----
+Property graph qualified_graph_names_first.main.g does not exist
+
+statement ok
+DROP PROPERTY GRAPH main.g;
+
+statement error
+SELECT count(*) FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.id));
 ----
 does not exist

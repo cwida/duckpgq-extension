@@ -1,5 +1,4 @@
 #include "duckdb/common/vector/vector_writer.hpp"
-#include "duckdb/execution/expression_executor.hpp"
 #include "duckdb/planner/expression/bound_function_expression.hpp"
 #include "duckpgq/common.hpp"
 #include "duckpgq/core/utils/compressed_sparse_row.hpp"
@@ -25,14 +24,7 @@ struct KHopNeighborhoodFunctionData final : FunctionData {
 };
 
 static unique_ptr<FunctionData> KHopNeighborhoodBind(BindScalarFunctionInput &input) {
-	auto &context = input.GetClientContext();
-	auto &arguments = input.GetArguments();
-	if (!arguments[0]->IsFoldable()) {
-		throw InvalidInputException("Id must be constant.");
-	}
-	auto csr_id = ExpressionExecutor::EvaluateScalar(context, *arguments[0]).GetValue<int32_t>();
-	GetDuckPGQState(context)->csr_to_delete.insert(csr_id);
-	return make_uniq<KHopNeighborhoodFunctionData>(csr_id);
+	return make_uniq<KHopNeighborhoodFunctionData>(BindCSRId(input));
 }
 
 //! The vertices within k hops of a source with their distance, in the order a breadth-first search reaches them.

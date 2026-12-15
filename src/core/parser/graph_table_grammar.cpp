@@ -313,6 +313,10 @@ unique_ptr<PathPattern> TransformPathPattern(PEGTransformer &transformer, ParseR
 			if (k <= 0) {
 				throw ParserException("SHORTEST k requires a positive k");
 			}
+			auto max_k = NumericLimits<int32_t>::Maximum();
+			if (k > max_k) {
+				throw ParserException("SHORTEST k supports a k of at most %d, got %d", max_k, k);
+			}
 			pattern->topk = NumericCast<int32_t>(k);
 		}
 	}
