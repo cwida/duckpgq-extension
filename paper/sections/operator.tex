@@ -14,6 +14,8 @@ The rewrite sets the marker depending on the path function projected by the quer
 The operator answers in one of three modes. 
 Projecting \texttt{path\_length(p)} selects the \texttt{lengths} mode, projecting \texttt{vertices(p)}, \texttt{edges(p)} or \texttt{element\_id(p)} selects \texttt{paths}, and a destination without a filter selects \texttt{reach}. 
 In the \texttt{lengths} mode the operator returns the length of the path per pair, and in the \texttt{paths} mode one list of alternating vertices and edges per pair. 
+A pair without a path yields \texttt{NULL} in both modes. 
+The list names its vertices by key and its edges by their row id in the edge table, so a path can be joined back to both tables. 
 In the \texttt{reach} mode the operator receives only the sources and returns each vertex a source reaches, with its path length. The destinations are produced by the operator. 
 
 The marker is in the select list as part of a subquery where the \texttt{FROM} clause is a cross join of the (source, destination) pairs and the edges of the graph or just the pairs if the edge table has a CSR index. 
@@ -31,7 +33,7 @@ Third, if a persistent CSR index is present, the operator resolves the index to 
 In \duckdb's execution model the physical operator is a sink for the pipelines of its children and the source for the pipeline above it. 
 Vectors of the child operators are pushed into the operator. The pairs are collected, while the edges are partitioned as soon as they arrive (\autoref{sec:csr}). 
 During the finalize step, executed after the final vector has arrived, four things happen: (1) pairs are translated to vertex ids, (2) the orientation, starting the search from the source or the destination, is chosen, (3) pairs are grouped by the vertex their search starts from and the traversal method is chosen (\autoref{sec:choice}), and (4) the events that build the CSR and traverse it are scheduled (\autoref{sec:traversals} and \autoref{sec:phases}).
-Once the events are finished, the next pipeline starts to read the results (\autoref{sec:results}). 
+Once the events are finished, the next pipeline starts to read the results. 
 From the perspective of \duckdb's query planner, the path finding operator is like any other operator with one or two children and a cardinality. 
 
 \subsection{The partitioned CSR}
@@ -184,83 +186,67 @@ The first level is always sparse and often later levels, with few active lanes l
 \subsection{Choosing a traversal and an orientation}
 \label{sec:choice}
 
-% The operator's finalize step, which \duckdb calls once the sink has received all pairs and before any search
-% starts (Section~\ref{sec:planner}), groups the pairs by source and counts the groups. Up to 16 distinct sources run
-% on the single-source traversal, side by side, with the threads divided among them; more sources run as batches of the
-% multi-source traversal. The \texttt{paths} mode always uses the single-source traversal, because a path needs a
-% parent per vertex and a lane keeps none. The \texttt{reach} mode runs on the lanes as well: inside the parallel check-phase tasks, every lane records the
-% vertices it newly reached, with the current level as their distance. For 1024 sources to every person at SF100 this is 2.7 times faster than one search per source, 421\,ms against 1.1\,s over the index (Table~\ref{tab:ablation}). The per-source searches run in rounds, as many at once as their per-vertex arrays fit into the working-set cap
-% of Section~\ref{sec:phases}, and a search hands its results over and frees its arrays when it ends.
-%
-% The orientation is decided before the grouping, from HyperLogLog estimates of the distinct sources and
-% destinations. When there are at least four times as many distinct sources as destinations and reverse partitions
-% are available, the searches start from the destinations and run over the reverse partitions; the build route has
-% reverse partitions only for an undirected graph, and the \texttt{paths} and \texttt{reach} modes always search
-% forward. The reverse orientation pays off when many sources share one destination. LDBC BI20 asks for the
-% distance from every employee of one company to one person; in the reverse orientation it runs as a single search from
-% that person, where the forward orientation would run one lane per employee; at SF100, 1024 sources to one destination take 6\,ms in the reverse orientation and 116 in the forward one (Table~\ref{tab:ablation}).
-%
-% Which way of running searches is fastest depends on the number of distinct sources. Few sources are cheapest as
-% single-source searches, because a batch pays for its working set and its dense levels whatever its number of lanes.
-% Many sources favour the batches, whose lanes share the work of every level and keep no per-vertex arrays.
-% The limit of 16 sources is a default. Section~\ref{sec:eval-ablation} measures the crossover on \texttt{knows},
-% and on graphs where a search covers every vertex it lies lower (Section~\ref{sec:eval-pairs}). What a threshold cannot
-% see is how far each search runs; an unreachable pair searches the whole component of its source and a reachable one
-% stops early, and about half of the random pairs on the directed \texttt{knows} graph are unreachable. A cost model
-% would need an estimate of that reach, for example from the degree of the sources and the number of levels a search
-% takes on the graph, which the index could record at a fold.
+The \texttt{Finalize} step runs once all pairs have arrived and before any search starts. 
+It first materializes the pairs and makes a parallel pass over them, translating the vertex keys to ids and adding the source and destination ids to two HyperLogLog sketches. 
+These sketches provide estimates on the number of distinct sources and destinations, which are used when choosing the orientation. 
+Pairs are then grouped by the vertex the search starts from, using the source for the forward orientation and the destination in the reverse one.
+Each group forms one search with its own list of destinations. 
+The groups are ordered by the id of their starting vertex, so that the searches of one batch start close together and their searches are more likely to overlap. 
+Finally, the event that chooses a traversal for the groups is scheduled.
+
+A search can start from the sources, following the edges forward, or start from the destinations and follow them in reverse over the reverse partitions. 
+The operator runs one search per distinct starting vertex, so the side with fewer distinct vertices is the cheaper one to start from. 
+One such query is LDBC BI20, which queries the distance from every employee of one company to one person. 
+Using the reverse orientation, this becomes a single search.
+Searches in the \texttt{lengths} mode start from the destinations when the estimated number of distinct sources is at least four times the estimated number of distinct destinations.  
+This does require that the graph is either undirected or reverse partitions are available. 
+Searches in the \texttt{paths} and \texttt{reach} modes always search forward. 
+This is because paths are rebuilt from parent pointers in source-to-destination order, and reach has no destinations to start from.  
+The orientation has to be decided before pairs are grouped, since it decides the grouping key. 
+Therefore, we rely on the sketches, whose standard error of about 13\% with 64 registers is well within the factor of four.
+
+The scheduled event then chooses between single-source searches and batches of the multi-source traversal (\autoref{sec:traversals}).
+A \texttt{paths} query always runs single-source searches, because a path needs a parent per vertex and a lane keeps none.
+A \texttt{reach} query runs single-source searches for a handful of sources and batches for more, and a \texttt{lengths} query whose sources have several destinations runs batches from two sources on.
+A \texttt{lengths} query of pairs, with one destination per source, is treated differently.
+When the index has both directions, each pair is searched from both ends, which reads far less of the graph than a search to many destinations.
+Up to a few hundred pairs always run this way.
+Beyond that, the operator searches a sample of 32 pairs and counts the edges these searches read and the levels they take.
+It compares what the 256 searches of a batch would read on their own with what the batch reads as lanes, the whole graph once per level, and runs the remaining pairs with the cheaper of the two.
+The same sample decides whether a source with a few destinations runs as one search per destination.
+Finally, a batch is expensive on a deep and sparse graph, where it pays for many levels.
+Where the number of sources alone chose batches and the graph has at most 32 partitions, a short probe from a few of the sources tests for such a graph first, and the groups run as single-source searches if it finds one.
+
+We use samples because the number of sources does not show how much of the graph a search reads.
+A search between two nearby vertices reads a few edges, while a search for an unreachable destination reads a whole component.
+\autoref{sec:eval-ablation} measures where the two traversals cross over.
 
 \subsection{Parallel execution as a chain of events}
 \label{sec:phases}
 
-The operator runs its work on \duckdb's scheduler, with \duckdb's own primitives. A \duckdb \emph{task} is a unit
-of work that one thread of the fixed pool runs to completion, and an \emph{event} is a set of tasks with dependencies
-on other events. When the last task of an event finishes, the event's completion callback runs once, on one thread,
-and can insert further events; \duckdb's own operators run multi-phase work this way. The operator runs the build
-and both traversals as a chain of such events, one per phase. At the end of a level the callback of its last phase
-records which searches reached their destinations, decides whether another level is needed, and inserts the event of
-the next phase.
+\duckdb breaks the work of an operator down into tasks, which run on a fixed pool of threads. 
+An event is a set of tasks. 
+When the last task has finished, the event's completion step runs once, on one thread, and can introduce new events. 
+The operator writes each traversal as a chain of such events.
+The tasks attached to an event are run in parallel, independently of each other, managed by \duckdb's scheduler. 
+When all tasks of an event have finished, the serial completion step runs once to decide if a next event needs to be scheduled. 
+For the multi-source traversal the two parallel phases of a level, \texttt{Explore} and \texttt{Check}, are two events. 
+The completion step of the second is the end of a level (see~\autoref{alg:msbfs-level} lines 11 to 15). It records which searches reached their destination and whether another level is required. 
+For the single-source traversal a level is one event. 
+A search that has a single thread runs all its levels in one task, because an event per level would cost more than the level itself. 
+Because the next event is started by a completion step, no task has to wait for another task. 
+Within an event of the multi-source traversal the tasks need no locks either, since the partitioning of the CSR gives each task its own destination ranges. 
+Additionally, other queries can run concurrently, as the operator shares \duckdb's thread pool with them.
 
-The build is the sink, which partitions the edges as they stream in, followed by one event whose tasks sort and
-emit the partitions and whose callback publishes them. A level of the multi-source traversal is two events, the
-explore and the check phase, and a level of the single-source traversal is one; a search that runs on a single thread
-runs all its levels in one task, because the overhead of scheduling an event per level would exceed the work
-of the level. Each phase still waits
-for the one before it, but no task blocks its thread waiting for another task, and the operator shares \duckdb's
-fixed thread pool with other queries. The scheduler may interleave the tasks of concurrent queries freely,
-and an error or an interrupt stops the operator at the next task boundary.
+Within a query, the batches are independent of each other, as are the single-source searches, so several can run at the same time.
+The operator runs at most one per thread, and the others wait in a queue until a running one finishes.
+Memory limits this number further.
+A running batch needs its working set of 96 bytes per vertex, and a running single-source search its arrays of 13 bytes per vertex, or 25 with paths (\autoref{sec:traversals}).
+The operator keeps their total within a quarter of \duckdb's memory limit by default, and a batch that starts reuses the working set of the one that finished.
+The threads are divided evenly among the batches or searches that are running.
+Each event of a batch is then cut into tasks, one per four million edges of the graph for each of its threads, and never more than there are threads.
+A task is not tied to a partition.
+It takes the next destination range that no other task has taken, a whole partition or part of one, until none is left.
+On a large graph a batch thus has more tasks than threads of its own, so a thread that finishes early takes a task of another batch instead of idling.
+On a small graph a batch gets only as many tasks as it has threads, often a single one, because its levels are too short to divide further.
 
-\paragraph{Scheduling the batches} A query's batches go into a queue. As many batches run at once as there are
-batches or threads, whichever is fewer, and a batch that finishes hands its working set to the next batch in the
-queue, which zeroes it in parallel. Running them all at once would need a working set per batch, 11\,GB for the 256
-batches of 65\,536 random pairs at SF100, and a working-set cap, a quarter of \duckdb's memory limit, also bounds
-the number running at once. The bound follows the machine and the user's configuration; on our machine the cap
-is 24.6\,GiB, which lets graph500-24 run 14 batches of 1.7\,GB at once instead of 32. Running fewer batches than threads
-costs time, because the threads are idle whenever a level waits for its last task. One batch at a time makes 65\,536 random pairs eight times slower at SF100, and less on larger graphs (Section~\ref{sec:eval-ablation}).
-
-Each running batch splits each of its phases into tasks. It gets an equal share of the threads, and for each of
-those threads one task per four million edges of the graph, with no more tasks in all than there are threads. With 32
-batches running at SF10, whose graph has 1.84\,M edges, a batch has one task per phase, and its short levels end
-without waiting on other tasks; at SF100 it has 5 and at SF300 14, and a batch running alone gets 32. Tasks of 64\,K to one million edges make 65\,536 random pairs at SF10 1.7 to 1.9 times slower, because a batch's short levels then wait on several tasks, while at SF100 every task size from 64\,K to 16\,M edges lands within 3\%; four million edges is a setting.
-
-\paragraph{What stays serial} Two steps run on one thread. One is the completion callback at the end of every phase, which is
-serial by design; the other is the grouping of the pairs by source in the finalize step, which takes 6\,ms for 65\,536 random pairs at SF10 and about
-30\,ms for BI19's 2.4\,M pairs at SF300.
-
-\subsection{Results}
-\label{sec:results}
-
-When the traversal is done, \duckdb runs the pipeline that reads the operator as its source, and the operator emits
-one row per input row, in parallel over its output vectors. In the \texttt{lengths} mode each row looks up the distance its
-source's search recorded for its destination, and the result of a pair without a path is set to \texttt{NULL}. In the \texttt{reach} mode each source emits every vertex it reached with its distance, and the destination table is
-joined back afterwards only when the query projects its columns; the sources $\times$ all queries of
-Section~\ref{sec:eval} run this way.
-
-In the \texttt{paths} mode the operator returns, per pair, the list $[v_0,\allowbreak e_0,\allowbreak v_1,\allowbreak \dots,\allowbreak v_k]$ of vertices and edge row
-ids. The scatter walks the parents a search recorded from the destination back to the source, maps vertex ids to row
-ids on the build route and to keys on the index route, maps edge positions to row ids, and reverses the list.
-\texttt{path\_length(p)} is then $\lfloor\text{len}/2\rfloor$, and \texttt{vertices} and \texttt{edges} are the even
-and odd positions, which is also how the SQL fallback of \duckpgq defines them. The build route and the fallback return the same
-lists. Because every edge position carries its row id when paths are asked for, a path can be joined
-back to the edge table for its properties. Paths cost more than lengths when the pairs have many sources, because
-paths need the single-source traversal; for 2048 random pairs over the index they take 4.2 times as long as lengths at SF10 and 12 times at SF100 (Table~\ref{tab:ablation}).
