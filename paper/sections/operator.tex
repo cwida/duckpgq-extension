@@ -1,52 +1,48 @@
 \section{The Path-Finding Operator}
 \label{sec:operator}
 
-A path pattern in \sqlpgq asks, for a set of (source, destination) pairs, whether a path of the allowed length exists and how long it is, or which vertices and edges it uses. 
-We introduce a path-finding operator that evaluates this part of the pattern. 
-Filters on labels and on the source and destination vertices, the join back to the vertex tables and the filter that the quantifier puts on the path length stay relational and are left to \duckdb's planner.
+A path pattern in \sqlpgq asks, for a set of (source, destination) pairs, whether a path of the allowed length exists and how long it is, or which vertices and edges it uses.
+We introduce a path-finding operator that answers this question.
+Everything else in the pattern stays relational and is left to \duckdb's planner, including the filters on labels and on the source and destination vertices, the join back to the vertex tables and the filter that the quantifier puts on the path length.
 
 \subsection{From \texttt{MATCH} to an operator}
 \label{sec:planner}
 
-In \duckpgq, a \texttt{MATCH} clause is rewritten into a relational query. 
-The path pattern becomes a call to a scalar function which we will refer to as the marker.
-The rewrite sets the marker depending on the path function projected by the query. 
-The operator answers in one of three modes. 
-Projecting \texttt{path\_length(p)} selects the \texttt{lengths} mode, projecting \texttt{vertices(p)}, \texttt{edges(p)} or \texttt{element\_id(p)} selects \texttt{paths}, and a destination without a filter selects \texttt{reach}. 
-In the \texttt{lengths} mode the operator returns the length of the path per pair, and in the \texttt{paths} mode one list of alternating vertices and edges per pair. 
-A pair without a path yields \texttt{NULL} in both modes. 
-The list names its vertices by key and its edges by their row id in the edge table, so a path can be joined back to both tables. 
-In the \texttt{reach} mode the operator receives only the sources and returns each vertex a source reaches, with its path length. The destinations are produced by the operator. 
+\duckpgq rewrites a \texttt{MATCH} clause into a relational query, in which the path pattern becomes a call to a scalar function that we call the marker.
+The rewrite chooses the marker by the path function the query projects, one marker for each of the three modes in which the operator answers.
+Projecting \texttt{path\_length(p)} selects the \texttt{lengths} mode, or the \texttt{reach} mode when the destination has no filter, and projecting \texttt{vertices(p)}, \texttt{edges(p)} or \texttt{element\_id(p)} selects \texttt{paths}.
+In the \texttt{lengths} mode the operator returns the length of the path per pair, and in the \texttt{paths} mode one list of alternating vertices and edges.
+The list names its vertices by key and its edges by their row id in the edge table, so a path can be joined back to both tables.
+A pair without a path yields \texttt{NULL} in both modes.
+In the \texttt{reach} mode the operator receives only the sources and returns each vertex a source reaches, with its path length.
 
-The marker is in the select list as part of a subquery where the \texttt{FROM} clause is a cross join of the (source, destination) pairs and the edges of the graph or just the pairs if the edge table has a CSR index. 
-The marker function is never executed. 
-Instead, an optimizer rule changes the marker into a reference to the operator's output column and inserts a logical operator beneath the projection with the two sides of the cross join forming the operator's children.
-The optimizer rule is applied before \duckdb's own optimizer.
-If the rule were applied after \duckdb's own optimizer rules, the cross join may be rewritten by join ordering or altered by the filter push-down, making it harder to recognize the input to the operator.
+The marker is in the select list of a subquery whose \texttt{FROM} clause produces the (source, destination) pairs.
+The marker function is never executed, because an optimizer rule changes it into a reference to the operator's output column and inserts a logical operator beneath the projection, with the pairs as its child.
+The rule is applied before \duckdb's own optimizer, since join ordering and filter push-down could otherwise rewrite the subquery and make the input to the operator harder to recognize.
 
-Three details for the rewrite are important to mention, both for performance and correctness. 
-First, a filter on the source or the destination is pushed down to reduce the number of resulting pairs. 
-This avoids the materialization of a full cross join between the source vertex table and the destination vertex table. 
-Second, if the path pattern holds an upper bound, this is passed on with the marker as an argument to ensure the search stops at that depth. 
-Third, if a persistent CSR index is present, the operator resolves the index to a snapshot and the pairs are vertex keys rather than row ids, because the index identifies the vertices by key. 
+Three details of the rewrite matter for performance and correctness.
+First, a filter on the source or the destination is pushed down into the subquery that produces the pairs, which avoids materializing the full cross join of the source and destination vertex tables.
+Second, an upper bound in the path pattern is passed on as an argument of the marker, so that the search stops at that depth.
+Third, the operator resolves the CSR index on the edge table to a snapshot (\autoref{sec:index-read}), and the pairs are vertex keys, because the index identifies the vertices by key.
 
-In \duckdb's execution model the physical operator is a sink for the pipelines of its children and the source for the pipeline above it. 
-Vectors of the child operators are pushed into the operator. The pairs are collected, while the edges are partitioned as soon as they arrive (\autoref{sec:csr}). 
-During the finalize step, executed after the final vector has arrived, four things happen: (1) pairs are translated to vertex ids, (2) the orientation, starting the search from the source or the destination, is chosen, (3) pairs are grouped by the vertex their search starts from and the traversal method is chosen (\autoref{sec:choice}), and (4) the events that build the CSR and traverse it are scheduled (\autoref{sec:traversals} and \autoref{sec:phases}).
-Once the events are finished, the next pipeline starts to read the results. 
-From the perspective of \duckdb's query planner, the path finding operator is like any other operator with one or two children and a cardinality. 
+In \duckdb's execution model the physical operator is a sink for the pipeline of its child and the source for the pipeline above it.
+Vectors of pairs are pushed into the operator and collected.
+In the finalize step, which runs after the last vector has arrived, the operator (1) translates the pairs to vertex ids, (2) chooses the orientation, whether the searches start from the sources or from the destinations, (3) groups the pairs by the vertex their search starts from and chooses the traversal (\autoref{sec:choice}), and (4) schedules the events that traverse the graph (\autoref{sec:traversals} and \autoref{sec:phases}).
+Once the events are finished, the next pipeline starts to read the results.
+To \duckdb's query planner, the path-finding operator is like any other operator with a child and a cardinality.
 
 \subsection{The partitioned CSR}
 \label{sec:csr}
 
 % Declared here so that it lands on the page where Section 3.2 first refers to it; it is discussed in Section 3.3
 \begin{algorithm}[t]
-\caption{\rev{One level of the multi-source traversal for one batch. $A$ holds the bits of the batch's active lanes
-and $L_\ell$ the destinations that lane $\ell$ has not reached yet.}}
+\caption{One level of the multi-source traversal for one batch. $A$ holds the bits of the batch's active lanes
+and $L_\ell$ the destinations that lane $\ell$ has not reached yet. The listing shows a dense level; on a sparse level,
+line~2 visits only the rows of the vertices on the frontier and line~7 only the vertices that \texttt{Explore} wrote to.}
 \label{alg:msbfs-level}
 \footnotesize
 \begin{algorithmic}[1]
-\ForAll{destination ranges $R$ \textbf{in parallel}} \Comment{explore}
+\ForAll{destination ranges $R$ \textbf{in parallel}} \Comment{\textup{\texttt{Explore}}}
   \ForAll{sparse rows $(s, E_s)$ of the partition of $R$}
     \If{$\texttt{frontier}[s] \neq 0$}
       \ForAll{$d \in E_s$ with $d \in R$}
@@ -55,14 +51,14 @@ and $L_\ell$ the destinations that lane $\ell$ has not reached yet.}}
     \EndIf
   \EndFor
 \EndFor
-\ForAll{destination ranges $R$ \textbf{in parallel}} \Comment{check}
+\ForAll{destination ranges $R$ \textbf{in parallel}} \Comment{\textup{\texttt{Check}}}
   \ForAll{vertices $v \in R$}
     \State $\texttt{next}[v] \mathrel{\&}= A \mathbin{\&} {\sim}\texttt{seen}[v]$
     \State $\texttt{seen}[v] \mathrel{|}= \texttt{next}[v]$
     \State $\texttt{frontier}[v] \gets 0$
   \EndFor
 \EndFor
-\ForAll{lanes $\ell$ in $A$} \Comment{serial}
+\ForAll{lanes $\ell$ in $A$} \Comment{\textup{\texttt{Write result}}}
   \State move every $d \in L_\ell$ with bit $\ell$ in $\texttt{seen}[d]$ to the results
   \If{$L_\ell$ is empty}
     \State remove $\ell$ from $A$
@@ -72,48 +68,38 @@ and $L_\ell$ the destinations that lane $\ell$ has not reached yet.}}
 \end{algorithmic}
 \end{algorithm}
 
-Both the CSR built on the fly and the index have the same layout, the \emph{partitioned} CSR (\autoref{fig:partitioned-csr}). 
-It is different from the CSR explained in \autoref{sec:background} as it splits the edges by the range of the destinations. 
-A single partition holds all the edges belonging to a range.
-The task that processes a partition will write only to the vertices of that range .
-This provides the benefit that the tasks, one per thread, executing the multi-source traversal never write the same vertex. 
-The update of an edge therefore becomes an OR operation (See~\autoref{alg:msbfs-level} line 5), requiring no locks or atomic operations. 
-Furthermore, the writes of a task also stay within one range of at most 65,535 vertices, so they miss cache less often than writes spread over all vertices.  
-Splitting the edges by the destination range is also referred to as CSR segmenting~\cite{zhang2017cagra}. 
-\autoref{sec:eval-ablation} compares the performance between the partitioned CSR against an unpartitioned CSR with atomics or locks. 
+The operator traverses the CSR of the index, which is a \emph{partitioned} CSR (\autoref{fig:partitioned-csr}). 
+Unlike the CSR explained in \autoref{sec:background}, it splits the edges by the range of their destinations, and one partition holds all the edges whose destination lies in one range. 
+A task that processes a partition therefore writes only to the vertices of that range, so two tasks of the multi-source traversal never write to the same vertex. 
+The update for an edge is then an OR operation (\autoref{alg:msbfs-level}, line~5) that requires no locks or atomic operations. 
+The writes of a task also stay within one range of at most 65,535 vertices, so they miss the cache less often than writes spread over all vertices. 
+Splitting the edges by destination range is also known as CSR segmenting~\cite{zhang2017cagra}. 
+\autoref{sec:eval-ablation} compares the partitioned CSR with an unpartitioned CSR that uses atomics or locks. 
 
-The vertices for the entire graph are numbered $0$ to $V-1$. 
-If the CSR is built on the fly, the row ids can be used for this.
-The index has to number the vertices through a dictionary from vertex key to a dense id. 
-These ids are then divided into equal destination ranges of at most 65,535 ids each (See~\autoref{fig:partitioned-csr}b).
-The edges inside a partition are sorted by source, making sure the edges of one source are contigious (See~\autoref{fig:partitioned-csr}c).
-Sources with at least one edge in the range have a sparse row, containing both the source id and the offset of the first edge. 
-A source with no edges in the range have no row. 
-This ensures that the memory is proportional to the edges.
-Each destination id of an edge is stored as a 16-bit offset from the start of the range. 
-Furthermore, a source index divides the source ids into blocks of $2^k$ ids, for each block holding the first row whose source is in it, allowing for faster lookups and avoiding a full scan of all vertex rows. 
-If the query projects the \texttt{paths} or the edge table holds an index, a second \texttt{E} array holds each edge's row id in the edge table. 
-Finally, a partition can also be built in the reverse direction, by the range of the source and grouped by destination. 
-This is used for searches with few destinations and many sources, bidirectional searches. 
+The dictionary of the index numbers the vertices of the graph $0$ to $V-1$, mapping each vertex key to a dense id (\autoref{sec:index-structure}).
+These ids are divided into equal destination ranges of at most 65,535 ids each, and into at least eight ranges, so that a small graph still has eight chunks of parallel work (\autoref{fig:partitioned-csr}a).
+The edges inside a partition are sorted by source, so that the edges of one source are contiguous (\autoref{fig:partitioned-csr}c).
+A source with at least one edge into the range has a sparse row, which holds the source id and the offset of its first edge, and a source without such an edge has no row. 
+The memory of a partition is therefore proportional to its edges.
+The destination of each edge is stored as a 16-bit offset from the start of the range, and a second \texttt{E} array holds each edge's row id in the edge table.
+A source index divides the source ids into blocks of $2^k$ ids and holds, for each block, the first row whose source is in it, so that a lookup reads one entry and a few adjacent rows instead of searching all rows of the partition. 
+The index can also contain reverse partitions, split by the range of the source and sorted by destination, which serve the searches that start from the destinations and the searches from both ends (\autoref{sec:choice}).
 For undirected graphs, every edge is stored in both directions, so the forward partitions also serve as the reverse ones. 
 
-When there is no CSR index on the edge table, every query has to build the CSR on the fly. 
-This is done during the operator as the edges arrive from the join of the edge table with the two vertex tables. 
-The sink converts each edge into 64 bits with up to 12 bits reserved for the destination range.
-These 12 bits are then used to scatter each edge into the partition by \duckdb's radix partitioning. 
-By partitioning the edges as they arrive, we avoid having to temporarily store them and traverse them a second time to scatter them. 
-There are always at least eight ranges, even for a small graph that would fit in a single partition to ensure the build and traversal have at least eight tasks.
-Once all edges have arrived, a task per partition sorts the edges by source, emits the sparse rows and builds the source index (See~\autoref{fig:partitioned-csr}a). 
+A partitioned CSR is built in two parallel steps.
+First, every edge is scattered into the partition of its destination range.
+Then a task per partition sorts its edges by source and writes the sparse rows and the source index.
+\texttt{CREATE INDEX} builds the index this way (\autoref{sec:index-structure}).
+When the edge table has no index, the operator runs the same two steps itself before the search starts, numbering the vertices by their row ids and using \duckdb's radix partitioning to scatter the edges as they arrive.
 
 \begin{figure}[t]
   \centering
   \input{figures/partitioned_csr}
-  \caption{The partitioned CSR. (a) The build on the fly: the sink packs each edge into 64 bits whose high bits
-  select its partition, and tasks then sort each partition by source and build its sparse rows and source index.
-  (b) The edges of a graph with $V = 30$ whose destinations fall into range $p$, ids 20 to 29. (c) The partition these
+  \caption{The partitioned CSR of the index. (a) The dictionary numbers the vertices in key order, the ids are cut into
+  destination ranges with one partition each, and the partition list names the partitions that hold a vertex's edges.
+  (b) The edges of a graph with $V = 30$ whose destinations fall into range $p$, ids 20 to 29, the only vertices that the task holding this range writes to. (c) The partition these
   edges form: one sparse row per source with an edge into the range, each destination as an offset into the range, a
-  source index with one entry per block of 8 source ids, and the edges' row ids (orange), which the index always
-  keeps and the build keeps when a query asks for paths.}
+  source index with one entry per block of 8 source ids, and the edges' row ids (orange).}
   \label{fig:partitioned-csr}
 \end{figure}
 
@@ -121,67 +107,56 @@ Once all edges have arrived, a task per partition sorts the edges by source, emi
 \label{sec:traversals}
 
 A \emph{search} is one breadth-first search starting from one source. 
-Before any search starts the operator deduplicates the sources using a hash table to avoid repeated work, collecting the destinations into a list per source.
-Therefore, we run as many searches as there are distinct sources.
-A search runs until it has reached all destinations, is at the depth bound, or when there are no new vertices to explore. 
+Before any search starts, the operator deduplicates the sources with a hash table and collects the destinations of each source into a list, so it runs as many searches as there are distinct sources.
+A search ends when it has reached all its destinations, when a level reaches no new vertex, or at the depth bound. 
 
-There are two traversal methods in which the operator can run. 
+The operator runs the searches with one of two traversals. 
 In the single-source traversal every search runs on its own, with a frontier and per-vertex arrays of its own.
-In the multi-source traversal up to 256 searches run together, each represented as one bit lane of a multi-source BFS. 
-These searches can share the pass over the graph's edges per level.
-Both traversals explore the graph level by level, and at every level decide between a sparse and a dense level.
-A sparse level visits only the vertices on the frontier, cheap when the frontier is small. 
-Each vertex on the frontier is looked up in every partition using the source index. 
-On the other hand, a dense level goes through every row of every partition, and follows the rows whose source is on the frontier.
-Both kinds go from source to destination, as opposed to a direction-optimizing BFS which has a pull step.
+In the multi-source traversal up to 256 searches run together, each as one bit lane of a multi-source BFS, and share one pass over the graph's edges per level.
+Both traversals explore the graph level by level, and choose at every level between a sparse and a dense level.
+A sparse level visits only the vertices on the frontier and finds their rows through the source index, which is cheap when the frontier is small. 
+A dense level goes through every row of every partition and follows the rows whose source is on the frontier.
+Both kinds of level go from source to destination, as opposed to a direction-optimizing BFS~\cite{beamer2012direction}, which has a pull step.
 
-\paragraph{Single-source traversal} Each search has its own frontier, stored as a list of vertex ids. 
-Each search keeps three arrays with one entry per vertex: the distance (8 bytes), a seen flag (1 byte) and a mark for the current frontier (4 bytes). 
+\paragraph{Single-source traversal} Each search has its own frontier, stored as a list of vertex ids, and three arrays with one entry per vertex, which hold the distance (8 bytes), a seen flag (1 byte) and a mark for the current frontier (4 bytes). 
 The mark lets the dense level test whether a row's source is on the frontier.
-In the \texttt{paths} mode the vertex and edge (4 and 8 bytes) through which the vertex was reached are also stored to reconstruct the path later. 
-A sparse level is executed when the frontier holds fewer than $1/64$th of the vertices.
-In a sparse level the workers take slices of the frontier. 
-In a dense level they take whole partitions or ranges of a partition's rows when there are more workers than partitions.
-Two workers can reach the same vertex in one level. 
-The vertex is claimed with a compare-and-swap on its seen flag.
-The worker that wins sets the distance, adds the vertex to the next frontier and, in \texttt{paths} mode, records where it came from. 
+In the \texttt{paths} mode the search also stores, for each vertex, the vertex and the edge through which it was reached (4 and 8 bytes), to reconstruct the path later. 
+A level is sparse when the frontier holds fewer than $1/64$th of the vertices.
+On a sparse level the tasks take slices of the frontier and look each vertex up only in the partitions that the partition list names for it (\autoref{sec:index-structure}). 
+On a dense level they take whole partitions, or ranges of a partition's rows when there are more tasks than partitions.
+Two tasks can reach the same vertex in one level, so a vertex is claimed with a compare-and-swap on its seen flag.
+The task that wins sets the distance, adds the vertex to the next frontier and, in \texttt{paths} mode, records where it came from. 
 
-A search with only a single destination runs from both ends when the reverse direction of the graph is available in the index or the graph is undirected.
+A search with a single destination runs from both ends when the index has reverse partitions or the graph is undirected.
 The forward side follows edges from the source, while the backward side follows the reverse edges from the destination. 
-Each level expands the side with the smaller, cheaper frontier.
-The search ends as soon as one side reaches a vertex seen by the other, making the shortest distance equal to $\text{forward depth} + \text{backward depth}$. 
-If one side's frontier becomes empty, there is no path. 
+Each level expands the side with the smaller frontier.
+The search ends as soon as one side reaches a vertex that the other has seen, and the shortest distance is then the sum of the depths of the two sides. 
+If the frontier of one side becomes empty, there is no path. 
 With an average of $b$ edges per vertex and a destination at distance $d$, a search from one end reaches about $b^d$ vertices, while two searches that meet in the middle reach about $2b^{d/2}$.
-The bidirectional search keeps only one bit per vertex for each side, which records whether that side has seen the vertex, where the search from one end keeps 13 bytes per vertex.
+The search from both ends also keeps less state, for each side one seen bit per vertex and a second bit once a level is dense, whereas a search from one end keeps 13 bytes per vertex.
 
-\paragraph{Multi-source traversal} Many searches can also be run together, each forming a lane as part of the multi-source BFS (\autoref{sec:background}).
-Up to 256 lanes form a batch, sharing one \emph{working set} and being exactly the width of an AVX2 register, making the OR a single SIMD instruction.
-The working set holds three bit sets per vertex: \texttt{seen} for the vertices each lane has reached, \texttt{frontier} for the current frontier vertices, and \texttt{next} for the following level.
-Each bit set holds 256 bits, 32 bytes, per vertex, adding up to 96 bytes per vertex.
-With $k$ distinct sources, the operator runs $\lceil k/256 \rceil$ batches; 1024 distinct sources run in four. 
-Each batch has its own working set and runs its levels independently of any other batches. 
+\paragraph{Multi-source traversal} Each search is one lane of a multi-source BFS (\autoref{sec:background}), and up to 256 lanes form a \emph{batch} that shares one \emph{working set}.
+The 256 lanes are exactly the width of an AVX2 register, so the OR for an edge is a single SIMD instruction.
+The working set holds three bit sets per vertex, each with one bit per lane: \texttt{seen} for the lanes that have reached the vertex, \texttt{frontier} for the lanes that have it on their current frontier, and \texttt{next} for the following level.
+Each bit set takes 32 bytes per vertex, which adds up to 96 bytes per vertex.
+With $k$ distinct sources, the operator runs $\lceil k/256 \rceil$ batches; 1024 distinct sources run in four.
+Each batch has its own working set and runs its levels independently of the other batches.
 
-For the multi-source traversal a level contains two parallel phases and one serial step.
-\texttt{Explore} (\autoref{alg:msbfs-level} lines 1 to 5): One task per destination range goes through the sparse rows of that range's partition. 
-For a row with a non-empty \texttt{frontier}, the task ORs that entry into \texttt{next} of every destination in the row. 
-A task writes \texttt{next} only for vertices in its own range, so no two tasks write the same vertex and the OR needs no lock or atomic operation. 
-\texttt{Check} (\autoref{alg:msbfs-level} lines 6 to 10): over the same ranges, for every vertex: keep in \texttt{next} only the active lanes that have not seen the vertex, add them to \texttt{seen}, clear \texttt{frontier}.
+A level of the multi-source traversal consists of two parallel phases and one serial step.
+In \texttt{Explore} (\autoref{alg:msbfs-level}, lines 1 to 5), one task per destination range goes through the sparse rows of that range's partition and, for a row with a non-empty \texttt{frontier}, ORs that entry into \texttt{next} of every destination in the row. 
+In \texttt{Check} (lines 6 to 10), the tasks go over the same ranges and, for every vertex, keep in \texttt{next} only the active lanes that have not seen the vertex, add them to \texttt{seen} and clear \texttt{frontier}.
 After the check, \texttt{next[v]} holds exactly the lanes that reached \texttt{v} for the first time at this level. 
-\texttt{Write result} (\autoref{alg:msbfs-level} lines 11 to 14): Serially go through the active lanes, check the destinations reached, store the current level as their distance and take these out of the list. 
+The serial step, \texttt{Write result} (lines 11 to 14), goes through the active lanes, stores the current level as the distance of each destination the lane has reached and takes these destinations off the lane's list. 
 A lane with an empty list becomes inactive. 
-Line 15 swaps \texttt{frontier} and \texttt{next}, with the cleared \texttt{frontier} becoming the empty \texttt{next} for the following level. 
+Line 15 swaps \texttt{frontier} and \texttt{next}, so that the cleared \texttt{frontier} becomes the empty \texttt{next} of the following level. 
 A batch ends when no lane is active, when a level reaches no new vertex, or at the depth bound. 
 
 The working set also contains a summary bitmap, one bit per vertex, set when any lane has the vertex on its frontier.
-The \texttt{Check} phase sets these bits for the next level and counts the marked vertices. 
-The count is used to choose between a sparse and dense level of exploration. 
-A sparse level is chosen when fewer than $1/16$th of all vertices are marked. 
-In this case, \texttt{Explore} visits only the rows of the marked vertices, using the source index.
-On a sparse level, \texttt{Check} only visits the vertices that \texttt{Explore} wrote to.
-Only when \texttt{Explore} has written to a quarter or more of the vertices does \texttt{Check} visit all vertices.
-Each task still makes sure that it writes only its own range. 
-On a dense level, \texttt{Explore} goes through all rows, having the same cost for one active lane or 256. 
-The first level is always sparse and often later levels, with few active lanes left, are sparse as well. 
+\texttt{Check} sets these bits for the next level and counts the marked vertices, and the next level is sparse when fewer than $1/16$th of all vertices are marked. 
+On a sparse level, \texttt{Explore} visits only the rows of the marked vertices, which it finds through the source index, and \texttt{Check} visits only the vertices that \texttt{Explore} wrote to, unless these are a quarter or more of all vertices.
+Each task still writes only to its own range. 
+On a dense level, \texttt{Explore} goes through all rows, at the same cost for one active lane as for 256. 
+The first level is always sparse, and later levels with few active lanes left often are as well. 
 
 \subsection{Choosing a traversal and an orientation}
 \label{sec:choice}
@@ -249,4 +224,3 @@ A task is not tied to a partition.
 It takes the next destination range that no other task has taken, a whole partition or part of one, until none is left.
 On a large graph a batch thus has more tasks than threads of its own, so a thread that finishes early takes a task of another batch instead of idling.
 On a small graph a batch gets only as many tasks as it has threads, often a single one, because its levels are too short to divide further.
-

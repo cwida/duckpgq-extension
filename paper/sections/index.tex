@@ -50,7 +50,7 @@ Therefore, we require the edge table to declare a foreign key from its source an
   \label{fig:index-timeline}
 \end{figure}
 
-\texttt{CREATE INDEX} runs the bulk build and produces the first \emph{epoch}.
+\texttt{CREATE INDEX} runs the bulk build (\autoref{sec:csr}) and produces the first \emph{epoch}.
 An epoch holds the four structures of~\autoref{fig:index-timeline}b.
 Its partitions are the partitioned CSR of~\autoref{sec:csr} over the edges that the creating transaction sees, together with the reverse partitions if these were asked for at creation.
 Its dictionary maps the vertex keys to the dense ids used by the CSR.
@@ -154,6 +154,11 @@ With two epochs in use, the change log cannot be emptied at a fold, since the pr
 Instead, the fold marks each log entry with the first epoch that includes its change.
 The marking has to be done while the folding transaction runs, because \duckdb discards row versions once no running transaction needs them (\autoref{sec:index-interface}).
 A snapshot can then skip the entries already included in its epoch, and the change log drops an entry once both retained epochs include it.
+
+Taken together, these rules give a transaction exactly the edges that the edge table shows it.
+The epoch it reads holds the edge table as it was at the epoch's bound, and that bound is not after the transaction's start.
+Every change committed after the bound is still in the change log, because an entry is dropped only once both retained epochs include it.
+Of these changes the overlay applies the groups that the transaction sees, and since a group is committed as a whole, the answer for one of its rows holds for all of them.
 
 \subsection{Persisting and loading the index}
 \label{sec:index-storage}

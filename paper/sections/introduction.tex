@@ -18,11 +18,12 @@
   \centering
   \input{figures/overview}
   \caption{Path finding in \duckpgq. A \texttt{MATCH} path pattern is rewritten to SQL with a marker function that an
-  optimizer extension replaces by the path-finding operator (Section~\ref{sec:planner}). The operator traverses a
-  partitioned CSR that is either built inside the query from the edge table (Section~\ref{sec:csr}) or read as a
-  transaction-consistent snapshot of a CSR index (Section~\ref{sec:index}); both have the same layout. The two traversals, multi-source for many distinct sources and single-source for few, run as chains of per-phase events
-  (Sections~\ref{sec:traversals} and~\ref{sec:phases}). Everything in colour is the extension; the grey band is
-  \duckdb, with the four of its extension interfaces that carry the query.}
+  optimizer extension replaces by the path-finding operator (Section~\ref{sec:planner}). The operator traverses the
+  partitioned CSR of a CSR index (Section~\ref{sec:csr}), reading a transaction-consistent snapshot of it
+  (Section~\ref{sec:index}); without an index it builds the same CSR for the query. It chooses an orientation and a
+  traversal per query (Section~\ref{sec:choice}), and the two traversals, multi-source and single-source, run as
+  chains of events (Sections~\ref{sec:traversals} and~\ref{sec:phases}). Everything in colour is the extension; the
+  grey band is \duckdb, with the four of its extension interfaces that carry the query.}
   \label{fig:overview}
 \end{figure}
 

@@ -1,4 +1,5 @@
-% Figure 1, column width (8.4 cm): the extension around the partitioned CSR, framed by the engine hooks it uses.
+% Figure 2, column width (8.4 cm): the extension around the partitioned CSR of the index, framed by the engine
+% hooks it uses. The CSR built per query, for an edge table without an index, is the dashed box.
 % Colours follow paper/figures: operator blue, index orange, engine grey. Coordinates in cm.
 \begin{tikzpicture}[
   font=\tiny,
@@ -31,47 +32,50 @@
 \node[sql, text width=3.75cm] (match) at (0,-0.95)
   {\kw{MATCH} p = \kw{ANY SHORTEST}\\ \ (a)-[k:Knows]->\{1,8\}(b)\\ \ \kw{WHERE} a.id = 7 \kw{AND} b.id < 50\\ \kw{COLUMNS} (b.id, \fn{path\_length}(p))};
 \node[sql, text width=3.6cm] (marker) at (4.25,-0.95)
-  {\kw{SELECT} b.id, \fn{iterativelengthoperator}(\\ \ a.rowid, b.rowid, edges, V, E, key, 8)\\ \kw{FROM} Person a, Person b, edges\\ \kw{WHERE} a.id = 7 \kw{AND} b.id < 50};
+  {\kw{SELECT} b.id, \fn{iterativelengthoperator}(\\ \ a.id, b.id, V, E, key, 8)\\ \kw{FROM} Person a, Person b\\ \kw{WHERE} a.id = 7 \kw{AND} b.id < 50};
 \draw[flow] (match) -- (marker);
 \draw[hooked] (h-grammar.south) -- (h-grammar.south |- match.north);
 \draw[hooked] (h-opt.south) -- (h-opt.south |- marker.north);
 
 % ---------------------------------------------------------------- row 2: the operator
 \node[op, text width=\W cm-4pt] (operator) at (0,-2.05)
-  {\textbf{path-finding operator}: sinks the pairs $(a,b)$ and the edges, or reads an index snapshot;\\ one length or one path per pair};
+  {\textbf{path-finding operator}: sinks the pairs $(a,b)$ and reads a snapshot of the CSR index;\\ one length or one path per pair, or every vertex a source reaches};
 \draw[flow] (marker.south) -- node[lbl, right, xshift=2pt] {marker $\rightarrow$ operator (\S\ref{sec:planner})} (marker.south |- operator.north);
 \draw[hooked] (h-physop.south) -- ++(0,-0.12) -| (4.0,-1.6) -- (4.0,-2.05);
 
 % ---------------------------------------------------------------- row 3: build per query | CSR index
-\node[op, text width=3.75cm] (build) at (0,-2.95)
-  {\textbf{build per query} (\S\ref{sec:csr})\\ edge table $\bowtie$ vertices $\rightarrow$ (src, dst) row ids\\ radix partition by destination range\\ sort by source, emit sparse rows};
-\node[ix, text width=3.6cm] (index) at (4.25,-2.95)
-  {\textbf{CSR index} (\S\ref{sec:index})\\ immutable epoch CSR + dictionary\\ change log stamped per commit group\\ snapshot = epoch + overlay for txn $T$};
+% the index box is the wider of the two, so that the parts of an epoch fit on one line and the box stays four lines
+% tall: with a fifth line the arrow below it was too short for its label
+\node[box, draw=black!45, densely dashed, fill=white, text=black!60, text width=3.0cm] (build) at (0,-2.95)
+  {\textbf{without an index} (\S\ref{sec:csr})\\ the operator builds the same CSR\\ for the query, from the edge table};
+\node[ix, text width=4.35cm] (index) at (3.5,-2.95)
+  {\textbf{CSR index} (\S\ref{sec:index})\\ epoch: partitions, dictionary, row ids, partition list\\ change log in change groups\\ snapshot = epoch + overlay for transaction $T$};
 \draw[hooked] (h-index.south) -- ++(0,-0.12) -| (8.35,-3.2) -- (index.east |- 0,-3.2);
 
 % ---------------------------------------------------------------- row 4: the partitioned CSR
 \node[box, draw=black!60, fill=white, text width=\W cm-4pt, inner sep=2pt] (csr) at (0,-4.35) {%
   \begin{tikzpicture}[font=\tiny, inner sep=0pt]
-    \node[anchor=north west, text=black!70] (title) at (0,0) {\textbf{partitioned CSR}: one partition per destination range, same layout for both};
+    \node[anchor=north west, text=black!70] (title) at (0,0) {\textbf{partitioned CSR} (\S\ref{sec:csr}): one partition per destination range};
     \foreach \i/\t in {0/0,1/1,2/2,3/$\cdots$,4/$p$} {
       \node[draw=black!60, fill=black!4, minimum width=4.6mm, minimum height=3.4mm, anchor=north west] (p\i) at ($(title.south west)+(\i*4.9mm,-0.8mm)$) {\t};
     }
     \node[anchor=north west, align=left, text=black!70] at ($(p4.north east)+(1.2mm,0)$)
-      {sparse rows: source id, offsets, source index\\ edges: 16-bit destination (+ row id for paths)};
+      {sparse rows: source id, offsets, source index\\ edges: 16-bit destination and row id};
   \end{tikzpicture}};
-\draw[opflow] (build.south) -- node[lbl, right] {per query} (build.south |- csr.north);
+\draw[->, densely dashed, black!50] (build.south) -- node[lbl, right] {per query} (build.south |- csr.north);
 \draw[ixflow] (index.south) -- node[lbl, right] {snapshot} (index.south |- csr.north);
 
 % ---------------------------------------------------------------- row 5: traversals, phases, result
-\node[op, text width=3.75cm] (ms) at (0,-5.55)
+\node[op, text width=3.75cm] (ms) at (0,-5.68)
   {\textbf{multi-source traversal} (\S\ref{sec:traversals})\\ 256 sources per batch in bit lanes\\ one sweep over all partitions per level};
-\node[op, text width=3.6cm] (ss) at (4.25,-5.55)
+\node[op, text width=3.6cm] (ss) at (4.25,-5.68)
   {\textbf{single-source traversal} (\S\ref{sec:traversals})\\ frontier list, source-index lookups, parents\\ stops at depth bound or last destination};
 \draw[opflow] (csr.south -| ms.north) -- (ms.north);
 \draw[opflow] (csr.south -| ss.north) -- (ss.north);
-\node[op, text width=\W cm-4pt] (phases) at (0,-6.5)
-  {\textbf{phases as events} (\S\ref{sec:phases}): one or two events per BFS level, no task waits for a task\\
-   one row per pair, \texttt{(b.id, len)}; the query keeps the rows with $1 \leq$ len $\leq 8$};
+\node[lbl] at ($(csr.south)!0.5!(csr.south |- ms.north)$) {orientation and traversal chosen per query (\S\ref{sec:choice})};
+\node[op, text width=\W cm-4pt] (phases) at (0,-6.63)
+  {\textbf{events} (\S\ref{sec:phases}): one or two events per BFS level, no task waits for a task\\
+   one row per pair, \texttt{(b.id, len)}; the query keeps the rows with a length of 1 to 8};
 \draw[opflow] (ms.south) -- (ms.south |- phases.north);
 \draw[opflow] (ss.south) -- (ss.south |- phases.north);
 \end{tikzpicture}
