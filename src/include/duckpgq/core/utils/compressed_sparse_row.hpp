@@ -46,7 +46,13 @@ public:
 	bool initialized_e = false;
 	bool initialized_w = false;
 
+	//! The number of entries of v: the vertex count plus two padding entries.
 	size_t vsize {};
+
+	//! The number of vertices of the CSR, without the padding entries of v.
+	idx_t VertexCount() const {
+		return vsize - 2;
+	}
 
 	string ToString() const;
 };

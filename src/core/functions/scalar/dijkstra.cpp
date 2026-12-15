@@ -184,7 +184,7 @@ static void ComputeDistances(DuckPGQState &duckpgq_state, const DijkstraFunction
 		state.reached[source] = true;
 		return;
 	}
-	auto vertex_count = static_cast<int64_t>(csr->vsize) - 2;
+	auto vertex_count = NumericCast<int64_t>(csr->VertexCount());
 	if (source < 0 || source >= vertex_count) {
 		throw InvalidInputException("dijkstra: source vertex %d is outside the vertex range", source);
 	}

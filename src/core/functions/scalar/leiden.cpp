@@ -510,7 +510,7 @@ static void LeidenFunction(DataChunk &args, ExpressionState &state, Vector &resu
 				throw ConstraintException("Need to initialize CSR before running leiden.");
 			}
 			auto *v = reinterpret_cast<int64_t *>(csr.v);
-			auto vertex_count = NumericCast<idx_t>(csr.vsize - 2);
+			auto vertex_count = csr.VertexCount();
 			info.community_memory = DuckPGQMemoryReservation(info.context);
 			info.community_memory.Reserve(vertex_count * sizeof(int64_t));
 			info.community.resize(vertex_count);

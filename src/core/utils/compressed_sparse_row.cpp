@@ -22,7 +22,7 @@ string CSR::ToString() const {
 
 	if (initialized_e) {
 		result << "e (Edges):\n";
-		for (size_t i = 0; i < vsize - 2; i++) {
+		for (idx_t i = 0; i < VertexCount(); i++) {
 			result << "  Node " << i << " connects to: ";
 			for (size_t j = v[i].load(); j < v[i + 1].load(); j++) {
 				result << e[j] << " ";

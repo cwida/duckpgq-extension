@@ -86,8 +86,7 @@ static void StronglyConnectedComponentFunction(DataChunk &args, ExpressionState 
 	if (!csr.initialized_v) {
 		throw ConstraintException("Need to initialize CSR before doing strongly connected components.");
 	}
-	// The CSR pads v with two entries beyond the vertex count
-	int64_t vertex_count = static_cast<int64_t>(csr.vsize) - 2;
+	auto vertex_count = NumericCast<int64_t>(csr.VertexCount());
 
 	{
 		std::lock_guard<std::mutex> guard(info.scc_lock);
