@@ -32,6 +32,13 @@ optional_ptr<TableCatalogEntry> TryGetPropertyGraphTableEntry(ClientContext &con
 //! any of them does not exist or the edge table has an endpoint in another vertex table.
 shared_ptr<PropertyGraphTable> ValidateVertexAndEdgeTable(ClientContext &context, const string &graph_name,
                                                           const string &node_label, const string &edge_label);
+//! The edge table of a single-source algorithm [function_name](graph, vertex_label, edge_label, ...) whose source
+//! vertex key is inputs[source_index]: throws an InvalidInputException for a NULL graph, label or source, and a
+//! BinderException as ValidateVertexAndEdgeTable does.
+shared_ptr<PropertyGraphTable> ValidateSingleSourceEdgeTable(ClientContext &context, const string &function_name,
+                                                             const vector<Value> &inputs, idx_t source_index);
+//! Scalar subquery of the rowid of the vertex of [vertex_table] whose [key] equals [source]; NULL when there is none
+string SourceVertexRowidSQL(const PropertyGraphTable &vertex_table, const Identifier &key, const Value &source);
 //! SELECT of every source vertex's key and [function_name](csr_id, rowid[, extra_arguments]) AS [function_alias], made
 //! to depend on the CSR CTE csr_cte
 unique_ptr<SelectNode> CreateSelectNode(const shared_ptr<PropertyGraphTable> &edge_pg_entry,
