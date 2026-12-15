@@ -1,0 +1,47 @@
+# name: test/sql/conformance/G019_shortest_k.test
+# description: 10.6: the k of SHORTEST k is a positive count of paths (G019); the search itself is not implemented
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE Person(id BIGINT); INSERT INTO Person VALUES (1), (2), (3);
+
+statement ok
+CREATE TABLE knows(src BIGINT, dst BIGINT); INSERT INTO knows VALUES (1, 2), (2, 3);
+
+statement ok
+CREATE PROPERTY GRAPH pg
+VERTEX TABLES (Person)
+EDGE TABLES (knows SOURCE KEY (src) REFERENCES Person (id) DESTINATION KEY (dst) REFERENCES Person (id));
+
+# k must be positive.
+statement error
+FROM GRAPH_TABLE (pg MATCH SHORTEST 0 (a:Person)-[e:knows]->+(b:Person) COLUMNS (a.id, b.id));
+----
+Parser Error: SHORTEST k requires a positive k
+
+# A k beyond the supported range is a parser error, not an internal one (issue #455).
+statement error
+FROM GRAPH_TABLE (pg MATCH SHORTEST 2147483648 (a:Person)-[e:knows]->+(b:Person) COLUMNS (a.id, b.id));
+----
+Parser Error: SHORTEST k supports a k of at most 2147483647, got 2147483648
+
+statement error
+FROM GRAPH_TABLE (pg MATCH SHORTEST 99999999999 (a:Person)-[e:knows]->+(b:Person) COLUMNS (a.id, b.id));
+----
+Parser Error: SHORTEST k supports a k of at most 2147483647, got 99999999999
+
+# The largest supported k parses; the search for k shortest paths then raises a not-implemented error.
+statement error
+FROM GRAPH_TABLE (pg MATCH SHORTEST 2147483647 (a:Person)-[e:knows]->+(b:Person) COLUMNS (a.id, b.id));
+----
+Not implemented Error: TopK has not been implemented yet.
+
+statement error
+FROM GRAPH_TABLE (pg MATCH SHORTEST 2 (a:Person)-[e:knows]->+(b:Person) COLUMNS (a.id, b.id));
+----
+Not implemented Error: TopK has not been implemented yet.
