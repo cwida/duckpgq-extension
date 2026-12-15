@@ -5,6 +5,7 @@ namespace duckdb {
 
 struct CoreTableFunctions {
 	static void Register(ExtensionLoader &loader) {
+		RegisterAStarTableFunction(loader);
 		RegisterCreatePropertyGraphTableFunction(loader);
 		RegisterMatchTableFunction(loader);
 		RegisterDropPropertyGraphTableFunction(loader);
@@ -20,6 +21,7 @@ struct CoreTableFunctions {
 	}
 
 private:
+	static void RegisterAStarTableFunction(ExtensionLoader &loader);
 	static void RegisterCreatePropertyGraphTableFunction(ExtensionLoader &loader);
 	static void RegisterMatchTableFunction(ExtensionLoader &loader);
 	static void RegisterDropPropertyGraphTableFunction(ExtensionLoader &loader);
