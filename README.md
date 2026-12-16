@@ -8,7 +8,7 @@ For user documentation, examples, and background, see [duckpgq.org](https://duck
 
 ## Status
 
-DuckPGQ is a research project and a work in progress. Feedback, bug reports, and contributions are welcome.
+DuckPGQ is a work in progress. Feedback, bug reports, and contributions are welcome.
 
 The SQL/PGQ syntax (`CREATE`, `DROP`, `DESCRIBE` and `SUMMARIZE PROPERTY GRAPH`, and `GRAPH_TABLE` queries) is
 provided through DuckDB's composable `GrammarExtension` API, so DuckPGQ needs no patched or vendored parser.

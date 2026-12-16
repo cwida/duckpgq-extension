@@ -152,6 +152,16 @@ SELECT * FROM dijkstra('g', 'v', 'e', NULL, 0);
 Invalid Input Error: dijkstra: the weight property must not be NULL
 
 statement error
+SELECT * FROM bellman_ford(NULL, 'v', 'e', 'w', 0);
+----
+Invalid Input Error: bellman_ford: the property graph name must not be NULL
+
+statement error
+SELECT * FROM bellman_ford('g', 'v', 'e', NULL, 0);
+----
+Invalid Input Error: bellman_ford: the weight property must not be NULL
+
+statement error
 SELECT * FROM k_hop_neighborhood('g', NULL, 'e', 0, 1);
 ----
 Invalid Input Error: k_hop_neighborhood: the vertex label must not be NULL
