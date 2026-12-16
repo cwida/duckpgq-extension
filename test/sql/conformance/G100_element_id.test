@@ -149,8 +149,8 @@ FROM GRAPH_TABLE (pg MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->(b:Person) COL
 A	[0, 0, 1]
 B	[1, 1, 2]
 
-# ... and only as a whole column.
+# ... and only in the COLUMNS clause.
 statement error
 FROM GRAPH_TABLE (pg MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->(b:Person) WHERE len(element_id(p)) = 3 COLUMNS (a.name));
 ----
-Not implemented Error: element_id(p) of the path variable p is only supported as a whole column of the COLUMNS clause
+Not implemented Error: element_id(p) of the path variable p is only supported in the COLUMNS clause
