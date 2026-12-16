@@ -29,24 +29,33 @@ static void LocalClusteringCoefficientFunction(DataChunk &args, ExpressionState 
 	InterruptChecker interrupt(state.GetContext());
 
 	UnaryExecutor::Execute<int64_t, float>(args.data[1], result, args.size(), [&](int64_t src_node) {
-		int64_t number_of_edges = v[src_node + 1] - v[src_node];
+		// A self-loop is not a neighbour: the degree counts the other vertices only
+		int64_t number_of_edges = 0;
+		for (int64_t offset = v[src_node]; offset < v[src_node + 1]; offset++) {
+			number_of_edges += e[offset] != src_node;
+		}
 		if (number_of_edges < 2) {
 			return static_cast<float>(0.0);
 		}
 		neighbors.reset();
 		for (int64_t offset = v[src_node]; offset < v[src_node + 1]; offset++) {
-			neighbors.set(e[offset]);
+			if (e[offset] != src_node) {
+				neighbors.set(e[offset]);
+			}
 		}
 
-		// Count connections between neighbors
+		// Count connections between two different neighbors; the self-loop of a neighbor is not one
 		int64_t count = 0;
 		int64_t edges_read = 0;
 		for (int64_t offset = v[src_node]; offset < v[src_node + 1]; offset++) {
 			int64_t neighbor = e[offset];
+			if (neighbor == src_node) {
+				continue;
+			}
 			edges_read += v[neighbor + 1] - v[neighbor];
 			for (int64_t offset2 = v[neighbor]; offset2 < v[neighbor + 1]; offset2++) {
-				int is_connected = neighbors.test(e[offset2]);
-				count += is_connected; // Add 1 if connected, 0 otherwise
+				int64_t other = e[offset2];
+				count += other != neighbor && neighbors.test(other);
 			}
 		}
 		interrupt.Step(NumericCast<idx_t>(edges_read));
