@@ -1,6 +1,7 @@
 set(EXTENSION_SOURCES
     ${EXTENSION_SOURCES}
     ${CMAKE_CURRENT_SOURCE_DIR}/astar.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/bellman_ford.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/cheapest_path_length.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/csr_creation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/csr_deletion.cpp
@@ -16,6 +17,7 @@ set(EXTENSION_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/pagerank.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/reachability.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/shortest_path.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/single_source_cheapest_path.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/strongly_connected_component.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/csr_creation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/local_clustering_coefficient.cpp

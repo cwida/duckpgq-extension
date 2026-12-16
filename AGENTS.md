@@ -74,7 +74,8 @@ SQL text
 ```
 
 The graph algorithms (`pagerank`, `weakly_connected_component`, `strongly_connected_component`,
-`local_clustering_coefficient`, `dijkstra`, `graph_coloring`, `label_propagation`, `k_hop_neighborhood`, `astar`) take the same last
+`local_clustering_coefficient`, `dijkstra`, `bellman_ford`, `graph_coloring`, `label_propagation`, `k_hop_neighborhood`,
+`astar`) take the same last
 steps: their table function's `bind_replace` returns a query with a CSR CTE and a call to the scalar kernel.
 
 ## 4. The parts
@@ -118,7 +119,9 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   `ELEMENT_ID`, `MATCHNUM` and bare element variables are rewritten in `match_element_rewrite.cpp`
   (`PGQRewriteMatchFunctions`).
 - Algorithm front ends: `pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
-  `local_clustering_coefficient.cpp`, `dijkstra.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`, `astar.cpp`, each a `bind_replace` that builds SQL; and `pgq_scan.cpp`, the inspection functions `get_csr_v/e/w/ptr` and
+  `local_clustering_coefficient.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`,
+  `astar.cpp`, and `single_source_cheapest_path.cpp` (`SingleSourceCheapestPathFunction`, one class for `dijkstra`,
+  `bellman_ford` and any other cheapest-path search from one source), each a `bind_replace` that builds SQL; and `pgq_scan.cpp`, the inspection functions `get_csr_v/e/w/ptr` and
   `get_pg_vtablenames/etablenames/vcolnames/ecolnames`.
 
 **Scalar functions** (`src/core/functions/scalar/`, bind data in `src/core/functions/function_data/`, headers in
@@ -127,9 +130,10 @@ construction (`csr_creation.cpp`: `create_csr_vertex`, `create_csr_edge`), `dele
 finding (`iterativelength.cpp`, `shortest_path.cpp` with the bounded variants, `cheapest_path_length.cpp`, and
 `iterativelength2`, `iterativelength_bidirectional`, `reachability`, which the translation does not generate), and
 the algorithm kernels (`pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
-`local_clustering_coefficient.cpp`, `dijkstra.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`,
-`astar.cpp`).
-They read the CSR by the id in their first argument. No SQL generation and no graph lookups belong here.
+`local_clustering_coefficient.cpp`, `dijkstra.cpp`, `bellman_ford.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`,
+`k_hop_neighborhood.cpp`, `astar.cpp`). A cheapest-path search from one source is only its search function, registered with
+`CreateSingleSourceCheapestPathFunction` (`single_source_cheapest_path.cpp`), which owns the bind, the once-per-query
+state and the output. They read the CSR by the id in their first argument. No SQL generation and no graph lookups belong here.
 
 **Optimizer and operator** (`src/core/optimizer/`, `src/core/operator/`). `FactorizedJoinOptimizer` rewrites
 aggregates over n:m joins, for every query on the connection (`docs/FACTORIZED_JOINS.md`); it may emit
@@ -205,7 +209,7 @@ the result. A prepared `GRAPH_TABLE` query is tested with SQL `PREPARE` in a sql
   `CSR` class itself.
   In `match.cpp`, `GetPathFindingCSR` shares one CSR between quantified edges with the same table, direction and
   filter.
-- **Weighted searches.** `weighted_csr.hpp`, for the table functions (`dijkstra`, `astar`): `GetNumericProperty`
+- **Weighted searches.** `weighted_csr.hpp`, for the table functions (`dijkstra`, `bellman_ford`, `astar`): `GetNumericProperty`
   (a property checked to be a number) and `CreateWeightedCSR` (the weighted CSR CTE over the edges with a weight);
   the rowid of a vertex given by its key is `SourceVertexRowidSQL` (`duckpgq_utils.hpp`). `weighted_search.hpp`, for their kernels:
   `WeightedSearchHeap` (a min-heap counted against `memory_limit`), `CheckNonNegativeWeights`, `AddPathLength`.
@@ -248,7 +252,7 @@ Tracked:
 - The CSR: `v`, `e`, `edge_ids`, `w`, `w_double` (`CSR::memory`, reserved in `csr_creation.cpp`).
 - The working arrays of `iterativelength`, `iterativelength2`, `iterativelength_bidirectional`, `reachability`,
   `shortestpath`, `shortestpathbounded`, `iterativelengthbounded`, `cheapest_path_length`, `dijkstra`,
-  `k_hop_neighborhood` and `astar`.
+  `bellman_ford`, `k_hop_neighborhood` and `astar`.
 - The working arrays and the result of `graph_coloring` and `label_propagation`.
 - The hash table of `PhysicalFactorizedGroupJoin`, which is DuckDB's `RadixPartitionedHashTable`.
 
