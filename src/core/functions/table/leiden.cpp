@@ -16,13 +16,9 @@ LeidenFunction::LeidenFunction()
 }
 
 unique_ptr<TableRef> LeidenFunction::LeidenBindReplace(ClientContext &context, TableFunctionBindInput &input) {
-	Value resolution = Value::DOUBLE(1.0);
-	auto entry = input.named_parameters.find("resolution");
-	if (entry != input.named_parameters.end()) {
-		resolution = entry->second.DefaultCastAs(LogicalType::DOUBLE);
-		// Checked here as well as in the scalar bind: a NULL argument folds the scalar call to NULL before its bind
-		LeidenFunctionData::CheckResolution(resolution);
-	}
+	auto resolution = GetNamedParameter(input, "resolution", Value::DOUBLE(LeidenFunctionData::DEFAULT_RESOLUTION));
+	// Checked here as well as in the scalar bind: a NULL argument folds the scalar call to NULL before its bind
+	LeidenFunctionData::CheckResolution(resolution);
 
 	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, input, "leiden");
 
