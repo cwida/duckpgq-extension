@@ -54,6 +54,9 @@ public:
 		return vsize - 2;
 	}
 
+	//! Completes a CSR whose vertices are built but that no edge was inserted into: every vertex gets degree 0.
+	void InitializeWithoutEdges();
+
 	string ToString() const;
 };
 

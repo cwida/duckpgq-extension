@@ -27,10 +27,12 @@ EDGE TABLES (
             DESTINATION KEY ( dst ) REFERENCES IsolatedStudent ( id )
     );
 
-statement error
+query II
 select id, local_clustering_coefficient from local_clustering_coefficient(no_edge_pg, isolatedstudent, noedgeknow);
 ----
-Constraint Error: CSR not found. Is the graph populated?
+0	0.0
+1	0.0
+2	0.0
 
 
 # Test with an empty graph
