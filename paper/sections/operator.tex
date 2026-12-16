@@ -5,6 +5,13 @@ A path pattern in \sqlpgq asks, for a set of (source, destination) pairs, whethe
 We introduce a path-finding operator that answers this question.
 Everything else in the pattern stays relational and is left to \duckdb's planner, including the filters on labels and on the source and destination vertices, the join back to the vertex tables and the filter that the quantifier puts on the path length.
 
+The operator builds on two known techniques.
+Multi-source BFS~\cite{then2014msbfs} has two phases per level, and its parallel form~\cite{kaufmann2017mspbfs} runs both across threads, with atomic compare-and-swap operations on \texttt{next} and a barrier between the phases.
+CSR segmenting~\cite{zhang2017cagra} splits the edges by the range of the vertices that are read at random, which keeps these reads in the cache.
+We split the edges by the vertices that are written, the destinations, which also gives each task exclusive write access to its range and turns the update into a plain OR over all 256 lanes (\autoref{sec:csr}).
+A level can also visit only the frontier (\autoref{sec:traversals}), and the traversal and its orientation are chosen for each query (\autoref{sec:choice}).
+The search runs as a chain of events on \duckdb's shared thread pool, with no barrier (\autoref{sec:phases}).
+
 \subsection{From \texttt{MATCH} to an operator}
 \label{sec:planner}
 
@@ -73,7 +80,6 @@ Unlike the CSR explained in \autoref{sec:background}, it splits the edges by the
 A task that processes a partition therefore writes only to the vertices of that range, so two tasks of the multi-source traversal never write to the same vertex.
 The update for an edge is then an OR operation (\autoref{alg:msbfs-level}, line~5) that requires no locks or atomic operations.
 The writes of a task also stay within one range of at most 65,535 vertices, so they miss the cache less often than writes spread over all vertices.
-Splitting the edges by destination range is also known as CSR segmenting~\cite{zhang2017cagra}.
 \autoref{sec:eval-ablation} compares the partitioned CSR with an unpartitioned CSR that uses atomics or locks.
 
 The dictionary of the index numbers the vertices of the graph $0$ to $V-1$, mapping each vertex key to a dense id (\autoref{sec:index-structure}).
@@ -142,8 +148,8 @@ Each bit set takes 32 bytes per vertex, which adds up to 96 bytes per vertex.
 With $k$ distinct sources, the operator runs $\lceil k/256 \rceil$ batches; 1024 distinct sources run in four.
 Each batch has its own working set and runs its levels independently of the other batches.
 
-A level of the multi-source traversal consists of two parallel phases and one serial step.
-In \texttt{Explore} (\autoref{alg:msbfs-level}, lines 1 to 5), one task per destination range goes through the sparse rows of that range's partition and, for a row with a non-empty \texttt{frontier}, ORs that entry into \texttt{next} of every destination in the row.
+A level of the multi-source traversal consists of two parallel phases and one serial step~\cite{then2014msbfs,kaufmann2017mspbfs}.
+In \texttt{Explore} (\autoref{alg:msbfs-level}, lines 1 to 5), each task takes a destination range, goes through the sparse rows of that range's partition and, for a row with a non-empty \texttt{frontier}, ORs that entry into \texttt{next} of every destination in the row.
 In \texttt{Check} (lines 6 to 10), the tasks go over the same ranges and, for every vertex, keep in \texttt{next} only the active lanes that have not seen the vertex, add them to \texttt{seen} and clear \texttt{frontier}.
 After the check, \texttt{next[v]} holds exactly the lanes that reached \texttt{v} for the first time at this level.
 The serial step, \texttt{Write result} (lines 11 to 14), goes through the active lanes, stores the current level as the distance of each destination the lane has reached and takes these destinations off the lane's list.
@@ -161,66 +167,52 @@ The first level is always sparse, and later levels with few active lanes left of
 \subsection{Choosing a traversal and an orientation}
 \label{sec:choice}
 
-The \texttt{Finalize} step runs once all pairs have arrived and before any search starts. 
-It first materializes the pairs and makes a parallel pass over them, translating the vertex keys to ids and adding the source and destination ids to two HyperLogLog sketches. 
-These sketches provide estimates on the number of distinct sources and destinations, which are used when choosing the orientation. 
-Pairs are then grouped by the vertex the search starts from, using the source for the forward orientation and the destination in the reverse one.
-Each group forms one search with its own list of destinations. 
-The groups are ordered by the id of their starting vertex, so that the searches of one batch start close together and their searches are more likely to overlap. 
+The finalize step (\autoref{sec:planner}) prepares the searches before any of them starts.
+It first materializes the pairs and makes a parallel pass over them, translating the vertex keys to ids and adding the source and destination ids to two HyperLogLog sketches.
+The sketches estimate the number of distinct sources and destinations for the choice of orientation.
+The pairs are then grouped by the vertex their search starts from, the source in the forward orientation and the destination in the reverse one, and each group becomes one search with its own list of destinations.
+The groups are ordered by the id of their starting vertex, so that the searches of one batch start close together and are more likely to overlap.
 Finally, the event that chooses a traversal for the groups is scheduled.
 
-A search can start from the sources, following the edges forward, or start from the destinations and follow them in reverse over the reverse partitions. 
-The operator runs one search per distinct starting vertex, so the side with fewer distinct vertices is the cheaper one to start from. 
-One such query is LDBC BI20, which queries the distance from every employee of one company to one person. 
-Using the reverse orientation, this becomes a single search.
-Searches in the \texttt{lengths} mode start from the destinations when the estimated number of distinct sources is at least four times the estimated number of distinct destinations.  
-This does require that the graph is either undirected or reverse partitions are available. 
-Searches in the \texttt{paths} and \texttt{reach} modes always search forward. 
-This is because paths are rebuilt from parent pointers in source-to-destination order, and reach has no destinations to start from.  
-The orientation has to be decided before pairs are grouped, since it decides the grouping key. 
-Therefore, we rely on the sketches, whose standard error of about 13\% with 64 registers is well within the factor of four.
+A search can start from the sources and follow the edges forward, or start from the destinations and follow them backward over the reverse partitions.
+The operator runs one search per distinct starting vertex, so the side with fewer distinct vertices is the cheaper one to start from.
+LDBC BI20, for example, asks for the distance from every employee of one company to one person, which is a single search from that person.
+A query in the \texttt{lengths} mode therefore starts from the destinations when the estimated number of distinct sources is at least four times the estimated number of distinct destinations, provided that the index has reverse partitions or the graph is undirected.
+Queries in the \texttt{paths} and \texttt{reach} modes always start from the sources, because paths are rebuilt from parent pointers in source-to-destination order and \texttt{reach} has no destinations to start from.
+The orientation decides the grouping key, so it has to be chosen before the pairs are grouped, from the sketches alone.
+Their standard error of about 13\% with 64 registers is well within the factor of four.
 
 The scheduled event then chooses between single-source searches and batches of the multi-source traversal (\autoref{sec:traversals}).
 A \texttt{paths} query always runs single-source searches, because a path needs a parent per vertex and a lane keeps none.
-A \texttt{reach} query runs single-source searches for a handful of sources and batches for more, and a \texttt{lengths} query whose sources have several destinations runs batches from two sources on.
-A \texttt{lengths} query of pairs, with one destination per source, is treated differently.
-When the index has both directions, each pair is searched from both ends, which reads far less of the graph than a search to many destinations.
-Up to a few hundred pairs always run this way.
-Beyond that, the operator searches a sample of 32 pairs and counts the edges these searches read and the levels they take.
+A \texttt{reach} query runs single-source searches for up to eight sources and batches for more, and a \texttt{lengths} query whose sources have several destinations runs batches from two sources on.
+In a \texttt{lengths} query of pairs, with one destination per source, each pair is searched from both ends where the graph allows it (\autoref{sec:traversals}), which reads far less of the graph than a search to many destinations.
+When there are too few pairs to fill a sample and one batch, fewer than 288, they all run this way.
+For more pairs, their number does not show how much of the graph the searches read, so the operator searches a sample of 32 pairs and counts the rows and edges these searches read and the levels they take.
 It compares what the 256 searches of a batch would read on their own with what the batch reads as lanes, the whole graph once per level, and runs the remaining pairs with the cheaper of the two.
-The same sample decides whether a source with a few destinations runs as one search per destination.
-Finally, a batch is expensive on a deep and sparse graph, where it pays for many levels.
-Where the number of sources alone chose batches and the graph has at most 32 partitions, a short probe from a few of the sources tests for such a graph first, and the groups run as single-source searches if it finds one.
-
-We use samples because the number of sources does not show how much of the graph a search reads.
-A search between two nearby vertices reads a few edges, while a search for an unreachable destination reads a whole component.
+The same sample decides whether a source with several destinations instead runs as one search from both ends per destination.
+Finally, where the number of sources alone chose batches and the graph has at most 32 partitions, a short probe from a few of the sources tests for a deep and sparse graph, on which a batch pays for many levels, and the groups run as single-source searches if it finds one.
 \autoref{sec:eval-ablation} measures where the two traversals cross over.
 
 \subsection{Parallel execution as a chain of events}
 \label{sec:phases}
 
-\duckdb breaks the work of an operator down into tasks, which run on a fixed pool of threads. 
-An event is a set of tasks. 
-When the last task has finished, the event's completion step runs once, on one thread, and can introduce new events. 
+\duckdb breaks the work of an operator down into tasks, which run on a fixed pool of threads shared by all queries.
+An event is a set of tasks that run in parallel and independently of each other.
+When the last task has finished, the event's completion step runs once, on one thread, and can schedule a next event.
 The operator writes each traversal as a chain of such events.
-The tasks attached to an event are run in parallel, independently of each other, managed by \duckdb's scheduler. 
-When all tasks of an event have finished, the serial completion step runs once to decide if a next event needs to be scheduled. 
-For the multi-source traversal the two parallel phases of a level, \texttt{Explore} and \texttt{Check}, are two events. 
-The completion step of the second is the end of a level (see~\autoref{alg:msbfs-level} lines 11 to 15). It records which searches reached their destination and whether another level is required. 
-For the single-source traversal a level is one event. 
-A search that has a single thread runs all its levels in one task, because an event per level would cost more than the level itself. 
-Because the next event is started by a completion step, no task has to wait for another task. 
-Within an event of the multi-source traversal the tasks need no locks either, since the partitioning of the CSR gives each task its own destination ranges. 
-Additionally, other queries can run concurrently, as the operator shares \duckdb's thread pool with them.
+In the multi-source traversal the two parallel phases of a level, \texttt{Explore} and \texttt{Check}, are two events, and the completion step of the second is the serial step that ends the level (\autoref{alg:msbfs-level}, lines 11 to 15) and decides whether another level follows.
+In the single-source traversal a level is one event, and a search that has a single thread runs all its levels in one task, because an event per level would cost more than the level itself.
+Because the next event is started by a completion step, no task waits for another task.
+With a barrier between the phases~\cite{kaufmann2017mspbfs}, a waiting task would keep its thread, and once the waiting tasks of concurrent queries held every thread of the pool, the tasks they wait for could never run.
+Within an event the tasks of the multi-source traversal need no locks either, as each writes only to its own destination ranges (\autoref{sec:csr}).
 
 Within a query, the batches are independent of each other, as are the single-source searches, so several can run at the same time.
-The operator runs at most one per thread, and the others wait in a queue until a running one finishes.
-Memory limits this number further.
-A running batch needs its working set of 96 bytes per vertex, and a running single-source search its arrays of 13 bytes per vertex, or 25 with paths (\autoref{sec:traversals}).
+The operator runs at most one per thread and starts the next when a running one finishes.
+Memory limits this number further, because a running batch needs its working set of 96 bytes per vertex and a running single-source search its arrays of 13 bytes per vertex, or 25 with paths (\autoref{sec:traversals}).
 The operator keeps their total within a quarter of \duckdb's memory limit by default, and a batch that starts reuses the working set of the one that finished.
 The threads are divided evenly among the batches or searches that are running.
 Each event of a batch is then cut into tasks, one per four million edges of the graph for each of its threads, and never more than there are threads.
-A task is not tied to a partition.
-It takes the next destination range that no other task has taken, a whole partition or part of one, until none is left.
+A task is not tied to a partition and takes the next destination range that no other task has taken, a whole partition or part of one, until none is left.
 On a large graph a batch thus has more tasks than threads of its own, so a thread that finishes early takes a task of another batch instead of idling.
 On a small graph a batch gets only as many tasks as it has threads, often a single one, because its levels are too short to divide further.
+
