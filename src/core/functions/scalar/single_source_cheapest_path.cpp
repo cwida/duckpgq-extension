@@ -40,11 +40,9 @@ static unique_ptr<FunctionData> SingleSourceCheapestPathBind(BindScalarFunctionI
 	if (!arguments[0]->IsFoldable()) {
 		throw InvalidInputException("Id must be constant.");
 	}
-	if (!arguments[3]->IsFoldable()) {
-		throw InvalidInputException("The weight type of %s must be constant.", name);
-	}
+	auto weight_type = BindConstantArgument(input, 3, name, "weight type");
 	auto csr_id = ExpressionExecutor::EvaluateScalar(context, *arguments[0]).GetValue<int32_t>();
-	auto integer_weights = ExpressionExecutor::EvaluateScalar(context, *arguments[3]).GetValue<bool>();
+	auto integer_weights = weight_type.GetValue<bool>();
 	bound_function.SetReturnType(integer_weights ? LogicalType::BIGINT : LogicalType::DOUBLE);
 	GetDuckPGQState(context)->csr_to_delete.insert(csr_id);
 	auto &search = bound_function.GetExtraFunctionInfo().Cast<SingleSourceCheapestPathInfo>();

@@ -19,6 +19,7 @@ struct CoreTableFunctions {
 		RegisterWeaklyConnectedComponentTableFunction(loader);
 		RegisterPageRankTableFunction(loader);
 		RegisterLeidenTableFunction(loader);
+		RegisterLabelPropagationTableFunction(loader);
 		RegisterStronglyConnectedComponentTableFunction(loader);
 	}
 
@@ -36,6 +37,7 @@ private:
 	static void RegisterWeaklyConnectedComponentTableFunction(ExtensionLoader &loader);
 	static void RegisterPageRankTableFunction(ExtensionLoader &loader);
 	static void RegisterLeidenTableFunction(ExtensionLoader &loader);
+	static void RegisterLabelPropagationTableFunction(ExtensionLoader &loader);
 	static void RegisterStronglyConnectedComponentTableFunction(ExtensionLoader &loader);
 	static void RegisterSummarizePropertyGraphTableFunction(ExtensionLoader &loader);
 };

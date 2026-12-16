@@ -27,13 +27,9 @@ unique_ptr<FunctionData> LeidenFunctionData::LeidenBind(BindScalarFunctionInput 
 	if (!arguments[0]->IsFoldable()) {
 		throw InvalidInputException("Id must be constant.");
 	}
-	if (!arguments[2]->IsFoldable()) {
-		throw InvalidInputException("The resolution of leiden must be constant.");
-	}
+	auto resolution = CheckResolution(BindConstantArgument(input, 2, "leiden", "resolution"));
 
 	int32_t csr_id = ExpressionExecutor::EvaluateScalar(context, *arguments[0]).GetValue<int32_t>();
-	auto resolution_value = ExpressionExecutor::EvaluateScalar(context, *arguments[2]);
-	auto resolution = CheckResolution(resolution_value);
 	auto duckpgq_state = GetDuckPGQState(context);
 	duckpgq_state->csr_to_delete.insert(csr_id);
 

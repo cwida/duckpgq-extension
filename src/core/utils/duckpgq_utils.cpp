@@ -34,6 +34,15 @@ int32_t BindCSRId(BindScalarFunctionInput &input) {
 	return csr_id;
 }
 
+Value BindConstantArgument(BindScalarFunctionInput &input, idx_t index, const string &function_name,
+                           const string &argument_name) {
+	auto &arguments = input.GetArguments();
+	if (!arguments[index]->IsFoldable()) {
+		throw InvalidInputException("The %s of %s must be constant.", argument_name, function_name);
+	}
+	return ExpressionExecutor::EvaluateScalar(input.GetClientContext(), *arguments[index]);
+}
+
 static QualifiedName PropertyGraphTableName(const PropertyGraphTable &table) {
 	return QualifiedName(table.catalog_name, table.schema_name, table.table_name);
 }
@@ -93,6 +102,14 @@ string GetStringArgument(const TableFunctionBindInput &input, idx_t index, const
 		throw InvalidInputException("%s: the %s must not be NULL", function_name, argument_name);
 	}
 	return StringValue::Get(value);
+}
+
+Value GetNamedParameter(const TableFunctionBindInput &input, const string &name, const Value &default_value) {
+	auto entry = input.named_parameters.find(Identifier(name));
+	if (entry == input.named_parameters.end()) {
+		return default_value;
+	}
+	return entry->second.DefaultCastAs(default_value.type());
 }
 
 //! The graph, vertex label and edge label of a graph algorithm: its first three arguments
