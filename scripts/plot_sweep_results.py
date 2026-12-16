@@ -1834,11 +1834,31 @@ def seconds_label(s):
     return f"{s / 60:.0f}\\,min"
 
 
-# Measures of the fixed-costs file that the run of 8 Dec does not have yet. The names are those this script looks
-# for (system duckpgq_index or duckdb); when the harness writes them under other names, change them here. Until a
-# file has them the three columns are "--" and reported.
-RESTART_LOAD_MEASURE = "index_load_after_restart"
-BULK_LOAD_MEASURES = {"fk": "bulk_load_fk", "plain": "bulk_load_plain"}
+# Bulk load of the edge table and the index's load after a restart are not measures of the fixed-costs step: two
+# probes write them, one CSV each, into a top-up folder (DUCKPGQ_TOPUP_DIRS), for the LDBC scale factors only.
+#   load_and_point.csv      scale_factor, schema (fk | plain), repeat, load_s: COPY into the edge table
+#   load_after_restart.csv  scale_factor, schema, repeat, load_s: first query on a freshly attached database
+#                           minus the second, with the index created and checkpointed before
+# The table shows the median of the repeats; the load after a restart is the one of the default schema (fk).
+PROBE_FILES = {"bulk": "load_and_point.csv", "restart": "load_after_restart.csv"}
+
+
+def probe_seconds(kind, sf, schema):
+    """Median load_s of one probe for a scale factor and schema, from the last top-up folder that has the file;
+    None when no folder has it or it has no row for the scale factor."""
+    found = None
+    for entry in filter(None, os.environ.get("DUCKPGQ_TOPUP_DIRS", "").split(":")):
+        path = Path(entry).expanduser() / PROBE_FILES[kind]
+        if path.is_file():
+            found = path
+    if found is None:
+        return None
+    values = [float(r["load_s"]) for r in read_rows(found)
+              if r["scale_factor"] == str(sf) and r["schema"] == schema and r["load_s"] not in ("", "None")]
+    if not values:
+        return None
+    print(f"   uses probe {found.name}: SF{sf} {schema}, {len(values)} repeats")
+    return statistics.median(values)
 
 
 def fixed_costs_table(filename):
@@ -1874,17 +1894,16 @@ def fixed_costs_table(filename):
         imp = lambda key: seconds_label(loads[key][0]) if key in loads else "--"
         kuzu_bpe = f"{loads['kuzu'][1]:.0f}" if "kuzu" in loads else "--"
 
-        def measured(measure, what):
-            values = [float(r["seconds"]) for r in rows if r["measure"].startswith(measure) and r["seconds"]]
-            if not values:
-                absent[f"{what}: no row with measure {measure} in the fixed-costs step"].append(name)
+        def measured(kind, schema, what):
+            v = probe_seconds(kind, sf, schema)
+            if v is None:
+                absent[f"{what}: no row in {PROBE_FILES[kind]} of a top-up folder"].append(name)
                 return "--"
-            v = statistics.median(values)
             return f"{v * 1000:.0f}\\,ms" if v < 1 else seconds_label(v)
 
-        restart = measured(RESTART_LOAD_MEASURE, "load after a restart")
-        with_keys = measured(BULK_LOAD_MEASURES["fk"], "bulk load with the keys")
-        without_keys = measured(BULK_LOAD_MEASURES["plain"], "bulk load without the keys")
+        restart = measured("restart", "fk", "load after a restart")
+        with_keys = measured("bulk", "fk", "bulk load with the keys")
+        without_keys = measured("bulk", "plain", "bulk load without the keys")
         lines.append(f"{tex(name)} & {edges / 1e6:.1f}\\,M & {seconds_label(build)} & "
                      f"{'--' if bpe is None else f'{bpe:.1f}'} & {restart} & {with_keys} & {without_keys} & "
                      f"{imp('kuzu')} & {kuzu_bpe} & {imp('ladybug')} & {imp('neo4j')} & {imp('memgraph')} & {imp('falkordb')} \\\\")
