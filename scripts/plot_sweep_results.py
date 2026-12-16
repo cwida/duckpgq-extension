@@ -151,11 +151,12 @@ def build_step_index():
                     exits[match.group(1)] = int(match.group(2))
         for log in sorted(topup.glob("*.out")):
             step = log.stem
+            if exits.get(step, 0) != 0:
+                notes.append(f"top-up step {step} exited with {exits[step]}"
+                             f"{' (stopped at its time limit)' if exits[step] == 124 else ''}, not used")
+                continue
             wrote = wrote_line(log)
             if wrote is None:
-                continue
-            if exits.get(step, 0) != 0:
-                notes.append(f"top-up step {step} exited with {exits[step]}, not used")
                 continue
             directory, name = wrote
             path = topup / "results" / f"{step}__{name}"
@@ -256,9 +257,9 @@ def read_rows(path):
 OUT_OF_MEMORY_FROM = {("graphalytics_datagen_7_7_zf", "memgraph@32"): ("random_pairs", 128)}
 
 # Which step of a family is read first; a point that an earlier step has is not taken from a later one
-SWEEP_STEP_ORDER = [r"^sweep_pairs_(?!.*(_client32|_ladybug)).*$", r"^sweep_pairs_.*_client32$",
+SWEEP_STEP_ORDER = [r"^sweep_pairs_(?!.*(_client32|_ladybug|_umbra)).*$", r"^sweep_pairs_.*_client32$",
                     r"^sweep_pairs_(?!.*_client32).*_ladybug$", r"^sweep_pairs_.*_client32_ladybug$",
-                    r"^native_baselines_"]
+                    r"^sweep_pairs_.*_umbra(_navindex)?$", r"^native_baselines_"]
 LDBC_STEP_ORDER = [r"^ldbc_queries_(?!.*(_client32|_ladybug)).*$", r"^ldbc_queries_.*_client32$",
                    r"^ldbc_queries_(?!.*_client32).*_ladybug$", r"^ldbc_queries_.*_client32_ladybug$"]
 FAMILIES = {"sweep_pairs": (r"^(sweep_pairs|native_baselines)_", SWEEP_STEP_ORDER),
@@ -1634,7 +1635,12 @@ EXTRA_SYSTEMS = [
     ("neo4j_gds", "Neo4j GDS", "#1baf7a", (0, (3, 1.5))),
     ("duckpgq_scalar", "DuckPGQ 2023 UDFs", INK2, (0, (3, 1.5))),
     ("duckpgq_recursive", "DuckDB recursive CTE", MUTED, (0, (1, 1.5))),
+    ("umbra", "Umbra", "#7b5cd6", "-"),
+    ("umbra_navindex", "Umbra NavIndex", "#7b5cd6", (0, (3, 1.5))),
 ]
+# Umbra answers sources x all with one shortest_path call per destination, which is not a single-source search:
+# its rows of that shape are in the result files and in the extra table, and in no figure (decided 16 Dec)
+PAIRS_ONLY = {"umbra", "umbra_navindex"}
 LINESTYLE = {key: style for key, _, _, style in EXTRA_SYSTEMS}
 ALL_SYSTEMS = SYSTEMS + [(key, name, color) for key, name, color, _ in EXTRA_SYSTEMS]
 
@@ -1668,6 +1674,8 @@ def scaling_grid_figure(filename):
                 ax.text(counts[0], TIMEOUT_S * 1.25, "600 s timeout", color=MUTED, fontsize=6.5, va="bottom")
             label_positions = []
             for system, name, color in ALL_SYSTEMS:
+                if system in PAIRS_ONLY and shape == "multi_source":
+                    continue
                 xs, ys, exceeded_x = [], [], []
                 for count in counts:
                     point = fastest_path(points, system, shape, count)
@@ -2304,6 +2312,8 @@ def scaling_column_figure(filename):
             ax.set_yscale("log")
             ax.axhline(TIMEOUT_S, color=AXIS, linewidth=0.6)
             for system, name, color in ALL_SYSTEMS:
+                if system in PAIRS_ONLY and shape == "multi_source":
+                    continue
                 xs, ys, exceeded_x = [], [], []
                 for count in counts:
                     point = fastest_path(points, system, shape, count)
@@ -2338,8 +2348,8 @@ def scaling_column_figure(filename):
     labels = [n for _, n, _ in used]
     handles.append(Line2D([], [], linestyle="none", marker="^", markersize=4.5, markerfacecolor=SURFACE, markeredgecolor=INK2))
     labels.append("timed out (600 s)")
-    fig.legend(handles, labels, loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.005), handlelength=1.8,
-               columnspacing=0.8, fontsize=6.3, labelspacing=0.3)
+    fig.legend(handles, labels, loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.005), handlelength=1.5,
+               columnspacing=0.6, handletextpad=0.4, fontsize=5.4, labelspacing=0.3)
     fig.tight_layout(rect=(0, 0.11, 1.0, 1.0), h_pad=0.6, w_pad=0.6)
     save(fig, filename)
 

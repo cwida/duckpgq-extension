@@ -1972,3 +1972,16 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   datagen-7_7-zf are shown as such, not as timeouts. Checked against the raw files: the update table's DuckPGQ
   cells, the LDBC index cells, the explore figure's 180 rows. Outputs of this run are in `~/sweep/rc16_out` on the
   desk, nothing under paper/.
+- 16 Dec (author: Umbra on SNB). Run on the sweep machine with the sweep's binary, the matrix's pair sweep at SF10
+  and SF100, Umbra without a stored index and with its navigational index, each beside DuckPGQ's index route (all
+  completed points agree). Seconds per query, median of three, 32 threads. SF10 random pairs, 1 / 1,024 / 65,536:
+  Umbra 0.313 / 1.15 / 52.6; with the navigational index 0.021 / 0.164 / 8.58; DuckPGQ index 0.002 / 0.018 / 0.281.
+  SF100 random pairs, 1 / 1,024 / 16,384: Umbra 2.55 / 14.3 / 177, over 600 s at 65,536; DuckPGQ 0.003 / 0.104 /
+  0.566. The navigational index (a contraction hierarchy) was not built at SF100 within the step's two hours (32
+  cores, 8 GB): no rows. Sources x all, numbers only (one shortest_path call per destination is not a single-source
+  search): SF10 Umbra 31.7 s for 1 source, 356 s for 16, over 600 s from 128; with the navigational index 8.5 s and
+  85.6 s, over 600 s from 128; SF100 over 600 s for 1 source; DuckPGQ 0.003 to 0.080 s at SF10. Decided (author):
+  the random-pairs rows go in beside the other systems, sources x all stays out of the figures. The plot script
+  reads the steps `sweep_pairs_sf<N>_umbra[_navindex]` from a top-up folder after the matrix's steps, draws them in
+  the random-pairs panels only, and reports a step that was stopped at its time limit. Results: bucket
+  `rc15/rc15_umbra_snb.tar.gz` (sha256 de6905ba...).
