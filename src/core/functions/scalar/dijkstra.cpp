@@ -1,4 +1,3 @@
-#include "duckdb/common/operator/add.hpp"
 #include "duckdb/execution/expression_executor.hpp"
 #include "duckdb/planner/expression/bound_function_expression.hpp"
 #include "duckpgq/common.hpp"
@@ -6,9 +5,8 @@
 #include <duckpgq/core/functions/scalar.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
 #include <duckpgq/core/utils/memory_reservation.hpp>
+#include <duckpgq/core/utils/weighted_search.hpp>
 #include <duckpgq_extension.hpp>
-#include <algorithm>
-#include <type_traits>
 
 namespace duckdb {
 
@@ -74,99 +72,15 @@ static unique_ptr<FunctionData> DijkstraBind(BindScalarFunctionInput &input) {
 	return make_uniq<DijkstraFunctionData>(context, csr_id, integer_weights, make_shared_ptr<DijkstraState>(context));
 }
 
-template <class T>
-static void CheckWeights(const vector<T> &weights) {
-	for (auto weight : weights) {
-		// The negated comparison also rejects NaN.
-		if (!(weight >= T(0))) {
-			throw InvalidInputException("dijkstra requires non-negative edge weights, found the weight %s",
-			                            Value::CreateValue<T>(weight).ToString());
-		}
-	}
-}
-
-//! Orders heap entries so that the one with the smallest distance is on top.
-template <class T>
-struct DijkstraEntryGreater {
-	bool operator()(const pair<T, int64_t> &left, const pair<T, int64_t> &right) const {
-		return left > right;
-	}
-};
-
-//! A binary min-heap of (distance, vertex) whose buffer is counted against memory_limit before it grows.
-template <class T>
-class DijkstraHeap {
-public:
-	using entry_t = pair<T, int64_t>;
-
-	explicit DijkstraHeap(ClientContext &context) : memory(context) {
-	}
-	bool Empty() const {
-		return entries.empty();
-	}
-	void Push(T distance, int64_t vertex) {
-		if (entries.size() == entries.capacity()) {
-			auto capacity = MaxValue<idx_t>(INITIAL_CAPACITY, 2 * entries.capacity());
-			memory.Resize(capacity * sizeof(entry_t));
-			entries.reserve(capacity);
-		}
-		entries.emplace_back(distance, vertex);
-		std::push_heap(entries.begin(), entries.end(), DijkstraEntryGreater<T>());
-	}
-	entry_t Pop() {
-		std::pop_heap(entries.begin(), entries.end(), DijkstraEntryGreater<T>());
-		auto top = entries.back();
-		entries.pop_back();
-		return top;
-	}
-
-private:
-	static constexpr idx_t INITIAL_CAPACITY = 1024;
-	vector<entry_t> entries;
-	DuckPGQMemoryReservation memory;
-};
-
-//! Dijkstra's algorithm with a binary heap. Entries that a shorter distance has superseded are skipped when popped.
+//! The distances from the source to every vertex it reaches: the weighted search with a zero estimate.
 template <class T>
 static void RunDijkstra(ClientContext &context, const CSR &csr, int64_t vertex_count, int64_t source,
                         const vector<T> &weights, DijkstraState &state, vector<T> &dist) {
-	CheckWeights(weights);
+	CheckNonNegativeWeights(context, weights, "dijkstra");
 	state.Allocate(vertex_count, dist);
-	auto &reached = state.reached;
-	DuckPGQMemoryReservation settled_memory(context);
-	settled_memory.Reserve(DijkstraState::BitmapBytes(vertex_count));
-	vector<bool> settled(vertex_count, false);
-	DijkstraHeap<T> queue(context);
-	reached[source] = true;
-	queue.Push(T(0), source);
-	while (!queue.Empty()) {
-		context.InterruptCheck();
-		auto top = queue.Pop();
-		auto vertex = top.second;
-		if (settled[vertex]) {
-			continue;
-		}
-		settled[vertex] = true;
-		for (int64_t index = csr.v[vertex]; index < csr.v[vertex + 1]; index++) {
-			auto neighbour = csr.e[index];
-			if (settled[neighbour]) {
-				continue;
-			}
-			T candidate;
-			if constexpr (std::is_integral<T>::value) {
-				if (!TryAddOperator::Operation<T, T, T>(top.first, weights[index], candidate)) {
-					throw OutOfRangeException("dijkstra: the length of a path overflows BIGINT");
-				}
-			} else {
-				candidate = top.first + weights[index];
-			}
-			if (!reached[neighbour] || candidate < dist[neighbour]) {
-				reached[neighbour] = true;
-				dist[neighbour] = candidate;
-				queue.Push(candidate, neighbour);
-			}
-		}
-	}
+	RunWeightedSearch(
+	    context, csr, source, weights, dist, state.reached, "dijkstra", [](int64_t) { return T(0); },
+	    [](int64_t, int64_t) {}, [](int64_t) { return false; });
 }
 
 static void ComputeDistances(DuckPGQState &duckpgq_state, const DijkstraFunctionData &info, int64_t source) {
