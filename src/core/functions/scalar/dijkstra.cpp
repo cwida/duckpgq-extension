@@ -62,11 +62,9 @@ static unique_ptr<FunctionData> DijkstraBind(BindScalarFunctionInput &input) {
 	if (!arguments[0]->IsFoldable()) {
 		throw InvalidInputException("Id must be constant.");
 	}
-	if (!arguments[3]->IsFoldable()) {
-		throw InvalidInputException("The weight type of dijkstra must be constant.");
-	}
+	auto weight_type = BindConstantArgument(input, 3, "dijkstra", "weight type");
 	auto csr_id = ExpressionExecutor::EvaluateScalar(context, *arguments[0]).GetValue<int32_t>();
-	auto integer_weights = ExpressionExecutor::EvaluateScalar(context, *arguments[3]).GetValue<bool>();
+	auto integer_weights = weight_type.GetValue<bool>();
 	input.GetBoundFunction().SetReturnType(integer_weights ? LogicalType::BIGINT : LogicalType::DOUBLE);
 	GetDuckPGQState(context)->csr_to_delete.insert(csr_id);
 	return make_uniq<DijkstraFunctionData>(context, csr_id, integer_weights, make_shared_ptr<DijkstraState>(context));
@@ -99,7 +97,7 @@ static void ComputeDistances(DuckPGQState &duckpgq_state, const DijkstraFunction
 		return;
 	}
 	auto vertex_count = NumericCast<int64_t>(csr->VertexCount());
-	if (source < 0 || source >= vertex_count) {
+	if (!csr->IsVertex(source)) {
 		throw InvalidInputException("dijkstra: source vertex %d is outside the vertex range", source);
 	}
 	if (info.integer_weights) {

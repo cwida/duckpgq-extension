@@ -49,9 +49,10 @@ using CSRVertexKernel =
 CSRVertexValuesBase &GetCSRVertexValuesSlot(ClientContext &context, int32_t csr_id, const string &function_name,
                                             const std::function<unique_ptr<CSRVertexValuesBase>()> &make);
 
-//! CSR [csr_id] of the running query. Throws an InvalidInputException naming [function_name] when it does not exist or
-//! is not built.
-CSR &GetBuiltCSR(ClientContext &context, int32_t csr_id, const string &function_name);
+//! CSR [csr_id] of the running query, completed as a graph without edges when no edge reached it
+//! (DuckPGQState::GetCompleteCSR). Throws an InvalidInputException naming [function_name] when it does not exist or
+//! its vertices are not built.
+CSR &GetCompleteCSR(ClientContext &context, int32_t csr_id, const string &function_name);
 
 //! The values of every vertex of CSR [csr_id] of the running query, computed once by [kernel], under the lock of the
 //! slot, so that every thread of the query reads the same values. [function_name] names the slot and the caller in the
@@ -66,7 +67,7 @@ const vector<T> &ComputeCSRVertexValues(ClientContext &context, int32_t csr_id, 
 	if (slot.computed) {
 		return slot.values;
 	}
-	auto &csr = GetBuiltCSR(context, csr_id, function_name);
+	auto &csr = GetCompleteCSR(context, csr_id, function_name);
 	auto *v = reinterpret_cast<int64_t *>(csr.v);
 	auto vertex_count = csr.VertexCount();
 	slot.memory = DuckPGQMemoryReservation(context);

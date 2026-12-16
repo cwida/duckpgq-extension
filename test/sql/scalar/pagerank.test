@@ -70,10 +70,11 @@ SELECT pagerank(99, 0);
 ----
 Invalid Input Error: CSR not found. Is the graph populated?
 
-statement error
+# A CSR that no edge reached is a graph without edges: its one vertex has all the rank
+query R
 SELECT c.t + pagerank(42, 0) FROM (SELECT create_csr_vertex(42, 1, 0, 0) AS t) c;
 ----
-Invalid Input Error: Need to initialize CSR before running pagerank.
+1.0
 
 statement error
 SELECT pagerank(id::INTEGER, id) FROM student;

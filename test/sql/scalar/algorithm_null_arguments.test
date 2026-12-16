@@ -122,6 +122,21 @@ SELECT * FROM graph_coloring('g', 'v', NULL);
 Invalid Input Error: graph_coloring: the edge label must not be NULL
 
 statement error
+SELECT * FROM label_propagation(NULL, 'v', 'e');
+----
+Invalid Input Error: label_propagation: the property graph name must not be NULL
+
+statement error
+SELECT * FROM label_propagation('g', NULL, 'e');
+----
+Invalid Input Error: label_propagation: the vertex label must not be NULL
+
+statement error
+SELECT * FROM label_propagation('g', 'v', NULL);
+----
+Invalid Input Error: label_propagation: the edge label must not be NULL
+
+statement error
 SELECT * FROM dijkstra('g', NULL, 'e', 'w', 0);
 ----
 Invalid Input Error: dijkstra: the vertex label must not be NULL

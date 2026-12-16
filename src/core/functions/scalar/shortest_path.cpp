@@ -49,21 +49,12 @@ static void ShortestPathFunction(DataChunk &args, ExpressionState &state, Vector
 	auto &info = func_expr.BindInfo()->Cast<IterativeLengthFunctionData>();
 	auto duckpgq_state = GetDuckPGQState(info.context);
 
-	D_ASSERT(duckpgq_state->csr_list[info.csr_id]);
-	auto csr_entry = duckpgq_state->csr_list.find(info.csr_id);
-	if (csr_entry == duckpgq_state->csr_list.end()) {
-		throw ConstraintException("Invalid ID");
-	}
-	auto &csr = csr_entry->second;
-
-	if (!csr->initialized_v) {
-		throw ConstraintException("Need to initialize CSR before doing shortest path");
-	}
+	auto &csr = duckpgq_state->GetCompleteCSR(info.csr_id, "shortestpath");
 	int64_t v_size = args.data[1].GetValue(0).GetValue<int64_t>();
 
-	auto *v = reinterpret_cast<int64_t *>(csr->v);
-	vector<int64_t> &e = csr->e;
-	vector<int64_t> &edge_ids = csr->edge_ids;
+	auto *v = reinterpret_cast<int64_t *>(csr.v);
+	vector<int64_t> &e = csr.e;
+	vector<int64_t> &edge_ids = csr.edge_ids;
 
 	auto src_values = args.data[2].Values<int64_t>();
 	auto dst_values = args.data[3].Values<int64_t>();
@@ -491,22 +482,15 @@ BoundedInput ReadBoundedInput(DataChunk &args, ExpressionState &state, Vector &r
 	auto &info = func_expr.BindInfo()->Cast<IterativeLengthFunctionData>();
 	auto duckpgq_state = GetDuckPGQState(info.context);
 
-	auto csr_entry = duckpgq_state->csr_list.find(info.csr_id);
-	if (csr_entry == duckpgq_state->csr_list.end()) {
-		throw ConstraintException("Invalid ID");
-	}
-	auto &csr = csr_entry->second;
-	if (!csr->initialized_v) {
-		throw ConstraintException("Need to initialize CSR before doing shortest path");
-	}
+	auto &csr = duckpgq_state->GetCompleteCSR(info.csr_id, "bounded path search");
 	int64_t v_size = args.data[1].GetValue(0).GetValue<int64_t>();
 	BoundedInput input {state.GetContext(),
 	                    duckpgq_state,
 	                    info.csr_id,
 	                    v_size,
-	                    reinterpret_cast<int64_t *>(csr->v),
-	                    csr->e,
-	                    csr->edge_ids,
+	                    reinterpret_cast<int64_t *>(csr.v),
+	                    csr.e,
+	                    csr.edge_ids,
 	                    {},
 	                    InterruptChecker(state.GetContext())};
 

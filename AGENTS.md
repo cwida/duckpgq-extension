@@ -74,7 +74,7 @@ SQL text
 ```
 
 The graph algorithms (`pagerank`, `weakly_connected_component`, `strongly_connected_component`,
-`local_clustering_coefficient`, `dijkstra`, `graph_coloring`, `k_hop_neighborhood`, `astar`) take the same last
+`local_clustering_coefficient`, `dijkstra`, `graph_coloring`, `label_propagation`, `k_hop_neighborhood`, `astar`) take the same last
 steps: their table function's `bind_replace` returns a query with a CSR CTE and a call to the scalar kernel.
 
 ## 4. The parts
@@ -118,7 +118,7 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   `ELEMENT_ID`, `MATCHNUM` and bare element variables are rewritten in `match_element_rewrite.cpp`
   (`PGQRewriteMatchFunctions`).
 - Algorithm front ends: `pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
-  `local_clustering_coefficient.cpp`, `dijkstra.cpp`, `graph_coloring.cpp`, `k_hop_neighborhood.cpp`, `astar.cpp`, each a `bind_replace` that builds SQL; and `pgq_scan.cpp`, the inspection functions `get_csr_v/e/w/ptr` and
+  `local_clustering_coefficient.cpp`, `dijkstra.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`, `astar.cpp`, each a `bind_replace` that builds SQL; and `pgq_scan.cpp`, the inspection functions `get_csr_v/e/w/ptr` and
   `get_pg_vtablenames/etablenames/vcolnames/ecolnames`.
 
 **Scalar functions** (`src/core/functions/scalar/`, bind data in `src/core/functions/function_data/`, headers in
@@ -127,7 +127,8 @@ construction (`csr_creation.cpp`: `create_csr_vertex`, `create_csr_edge`), `dele
 finding (`iterativelength.cpp`, `shortest_path.cpp` with the bounded variants, `cheapest_path_length.cpp`, and
 `iterativelength2`, `iterativelength_bidirectional`, `reachability`, which the translation does not generate), and
 the algorithm kernels (`pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
-`local_clustering_coefficient.cpp`, `dijkstra.cpp`, `graph_coloring.cpp`, `k_hop_neighborhood.cpp`, `astar.cpp`).
+`local_clustering_coefficient.cpp`, `dijkstra.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`,
+`astar.cpp`).
 They read the CSR by the id in their first argument. No SQL generation and no graph lookups belong here.
 
 **Optimizer and operator** (`src/core/optimizer/`, `src/core/operator/`). `FactorizedJoinOptimizer` rewrites
@@ -151,7 +152,8 @@ data in `src/core/functions/function_data/` (header in `src/include/duckpgq/core
 `<name>(graph, vertex_label, edge_label)` goes in `src/core/functions/table/<name>.cpp`; its `bind_replace` uses
 `ValidateVertexAndEdgeTable` (which reads the three arguments, rejects a NULL one, and finds the graph with
 `DuckPGQState::GetPropertyGraph` and the tables by label; `ValidateSingleSourceEdgeTable` also checks a source
-vertex argument, and `GetStringArgument` reads a further string argument the same way),
+vertex argument, `GetStringArgument` reads a further string argument the same way, and `GetNamedParameter` an
+option with its default),
 `CreateSelectNode`, `CreateTableFunctionSubquery` and a CSR CTE builder (`CreateDirectedCSRCTE`,
 `CreateUndirectedCSRCTE`), the way `pagerank.cpp` does. Take the CSR id from `DuckPGQState::NextCSRId` and pass it
 to both the CTE builder and `CreateSelectNode`, keep the working state out of the bind data
@@ -210,11 +212,16 @@ the result. A prepared `GRAPH_TABLE` query is tested with SQL `PREPARE` in a sql
 - **State.** `GetDuckPGQState`; `DuckPGQState::GetPropertyGraph` / `TryGetPropertyGraph` (with the catalog and
   schema check) and `ResolvePropertyGraphName`; `StagePropertyGraph`; `TakeParseData` (the parsed DDL statement for
   its table function's bind; throws a `BinderException` when the function was called from SQL); `NextCSRId`; `GetCSR` and `TryGetCSR`
-  (which takes `csr_lock`); `csr_to_delete`.
-- **Scalar kernels.** `BindCSRId` (`duckpgq_utils.hpp`) checks and registers the CSR id argument in a bind;
+  (which takes `csr_lock`); `GetCompleteCSR`, the CSR of a graph algorithm's kernel or of `iterativelength`,
+  `shortestpath` and their bounded forms, which raises an
+  `InvalidInputException` when it is missing and completes one that no edge reached as a graph without edges;
+  `csr_to_delete`.
+- **Scalar kernels.** `BindCSRId` (`duckpgq_utils.hpp`) checks and registers the CSR id argument in a bind, and
+  `BindConstantArgument` evaluates a further argument that must be constant;
   `ComputeCSRVertexValues<T>` (`csr_vertex_values.hpp`) computes a per-vertex result once per query, under a lock,
   into a slot per CSR and kernel that `DuckPGQState` drops with the CSR, so the result stays out of the bind data and
-  every thread reads the same values (`graph_coloring.cpp` and `pagerank.cpp` use both).
+  every thread reads the same values (`graph_coloring.cpp`, `pagerank.cpp` and `label_propagation.cpp` use both).
+  `RenumberDensely` (`dense_numbering.hpp`) numbers communities 0, 1, ... in rowid order of their first vertex.
 - **Interrupts.** `InterruptChecker` (`interrupt_checker.hpp`) for the loops of a kernel, see section 8.
 - **Memory.** `DuckPGQMemoryReservation` (`memory_reservation.hpp`), see section 7. `DuckPGQBitmap` for a
   per-vertex bit set.
@@ -243,7 +250,7 @@ Tracked:
 - The working arrays of `iterativelength`, `iterativelength2`, `iterativelength_bidirectional`, `reachability`,
   `shortestpath`, `shortestpathbounded`, `iterativelengthbounded`, `cheapest_path_length`, `dijkstra`,
   `k_hop_neighborhood` and `astar`.
-- The working arrays and the results of `graph_coloring` and `pagerank`.
+- The working arrays and the results of `graph_coloring`, `pagerank` and `label_propagation`.
 - The hash table of `PhysicalFactorizedGroupJoin`, which is DuckDB's `RadixPartitionedHashTable`.
 
 Not tracked:

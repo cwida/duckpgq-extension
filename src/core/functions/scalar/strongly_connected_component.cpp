@@ -78,36 +78,20 @@ static void StronglyConnectedComponentFunction(DataChunk &args, ExpressionState 
 	auto &info = func_expr.BindInfo()->Cast<StronglyConnectedComponentFunctionData>();
 	auto duckpgq_state = GetDuckPGQState(info.context);
 
-	auto csr_entry = duckpgq_state->csr_list.find(info.csr_id);
-	if (csr_entry == duckpgq_state->csr_list.end()) {
-		throw ConstraintException("CSR not found. Is the graph populated?");
-	}
-	auto &csr = *csr_entry->second;
-	if (!csr.initialized_v) {
-		throw ConstraintException("Need to initialize CSR before doing strongly connected components.");
-	}
+	auto &csr = duckpgq_state->GetCompleteCSR(info.csr_id, "strongly connected components");
 	auto vertex_count = NumericCast<int64_t>(csr.VertexCount());
 
 	{
 		std::lock_guard<std::mutex> guard(info.scc_lock);
 		if (!info.computed) {
-			if (csr.initialized_e) {
-				ComputeStronglyConnectedComponents(state.GetContext(), reinterpret_cast<int64_t *>(csr.v), csr.e,
-				                                   vertex_count, info.component);
-			} else {
-				// create_csr_edge runs once per edge, so an edge table without rows leaves e uninitialized: every
-				// vertex is a component of its own
-				info.component.resize(vertex_count);
-				for (int64_t i = 0; i < vertex_count; i++) {
-					info.component[i] = i;
-				}
-			}
+			ComputeStronglyConnectedComponents(state.GetContext(), reinterpret_cast<int64_t *>(csr.v), csr.e,
+			                                   vertex_count, info.component);
 			info.computed = true;
 		}
 	}
 
 	UnaryExecutor::Execute<int64_t, int64_t>(args.data[1], result, args.size(), [&](int64_t src_node) {
-		if (src_node < 0 || src_node >= vertex_count) {
+		if (!csr.IsVertex(src_node)) {
 			return optional<int64_t>();
 		}
 		return optional<int64_t>(info.component[src_node]);

@@ -14,45 +14,50 @@ static void LocalClusteringCoefficientFunction(DataChunk &args, ExpressionState 
 	auto &info = func_expr.BindInfo()->Cast<LocalClusteringCoefficientFunctionData>();
 	auto duckpgq_state = GetDuckPGQState(info.context);
 
-	auto csr_entry = duckpgq_state->csr_list.find(info.csr_id);
-	if (csr_entry == duckpgq_state->csr_list.end()) {
-		throw ConstraintException("CSR not found. Is the graph populated?");
-	}
-
-	if (!(csr_entry->second->initialized_v && csr_entry->second->initialized_e)) {
-		throw ConstraintException("Need to initialize CSR before doing local clustering coefficient.");
-	}
-	int64_t *v = reinterpret_cast<int64_t *>(duckpgq_state->csr_list[info.csr_id]->v);
-	vector<int64_t> &e = duckpgq_state->csr_list[info.csr_id]->e;
-	size_t v_size = duckpgq_state->csr_list[info.csr_id]->vsize;
-	DuckPGQBitmap neighbors(v_size);
+	auto &csr = duckpgq_state->GetCompleteCSR(info.csr_id, "local clustering coefficient");
+	int64_t *v = reinterpret_cast<int64_t *>(csr.v);
+	vector<int64_t> &e = csr.e;
+	DuckPGQBitmap neighbors(csr.vsize);
 	InterruptChecker interrupt(state.GetContext());
 
 	UnaryExecutor::Execute<int64_t, float>(args.data[1], result, args.size(), [&](int64_t src_node) {
-		int64_t number_of_edges = v[src_node + 1] - v[src_node];
+		// Only the vertices have a coefficient, not the padding entries of v
+		if (!csr.IsVertex(src_node)) {
+			return optional<float>();
+		}
+		// A self-loop is not a neighbour: the degree counts the other vertices only
+		int64_t number_of_edges = 0;
+		for (int64_t offset = v[src_node]; offset < v[src_node + 1]; offset++) {
+			number_of_edges += e[offset] != src_node;
+		}
 		if (number_of_edges < 2) {
-			return static_cast<float>(0.0);
+			return optional<float>(0.0f);
 		}
 		neighbors.reset();
 		for (int64_t offset = v[src_node]; offset < v[src_node + 1]; offset++) {
-			neighbors.set(e[offset]);
+			if (e[offset] != src_node) {
+				neighbors.set(e[offset]);
+			}
 		}
 
-		// Count connections between neighbors
+		// Count connections between two different neighbors; the self-loop of a neighbor is not one
 		int64_t count = 0;
 		int64_t edges_read = 0;
 		for (int64_t offset = v[src_node]; offset < v[src_node + 1]; offset++) {
 			int64_t neighbor = e[offset];
+			if (neighbor == src_node) {
+				continue;
+			}
 			edges_read += v[neighbor + 1] - v[neighbor];
 			for (int64_t offset2 = v[neighbor]; offset2 < v[neighbor + 1]; offset2++) {
-				int is_connected = neighbors.test(e[offset2]);
-				count += is_connected; // Add 1 if connected, 0 otherwise
+				int64_t other = e[offset2];
+				count += other != neighbor && neighbors.test(other);
 			}
 		}
 		interrupt.Step(NumericCast<idx_t>(edges_read));
 
 		const float num_edges_float = static_cast<float>(number_of_edges);
-		return static_cast<float>(count) / (num_edges_float * (num_edges_float - 1.0f));
+		return optional<float>(static_cast<float>(count) / (num_edges_float * (num_edges_float - 1.0f)));
 	});
 	duckpgq_state->csr_to_delete.insert(info.csr_id);
 }

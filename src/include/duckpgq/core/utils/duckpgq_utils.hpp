@@ -21,6 +21,10 @@ shared_ptr<DuckPGQState> GetDuckPGQState(ClientContext &context, bool throw_erro
 //! The CSR id in the first argument of a CSR scalar function, which must be a constant that is not NULL. The CSR is
 //! registered to be dropped at the end of the query.
 int32_t BindCSRId(BindScalarFunctionInput &input);
+//! The value of argument [index] of the scalar function [function_name] in its bind. Throws an InvalidInputException
+//! naming the function and [argument_name] when the argument is not a constant.
+Value BindConstantArgument(BindScalarFunctionInput &input, idx_t index, const string &function_name,
+                           const string &argument_name);
 //! The catalog entry of the table an element table refers to, or null when nothing has its name. Throws a
 //! CatalogException when the name is not a table (e.g. a view), a BinderException when its catalog does not exist.
 optional_ptr<TableCatalogEntry> GetPropertyGraphTableEntry(ClientContext &context, const PropertyGraphTable &table);
@@ -32,6 +36,9 @@ optional_ptr<TableCatalogEntry> TryGetPropertyGraphTableEntry(ClientContext &con
 //! function and [argument_name] when it is NULL.
 string GetStringArgument(const TableFunctionBindInput &input, idx_t index, const string &function_name,
                          const string &argument_name);
+//! The named parameter [name] of a table function, cast to the type of [default_value], or [default_value] when it is
+//! not given
+Value GetNamedParameter(const TableFunctionBindInput &input, const string &name, const Value &default_value);
 //! The input of the graph algorithm [function_name]: the edge table labelled by its third argument in the property
 //! graph named by its first (qualified or not), checked to have the vertex table labelled by its second argument as
 //! both its source and its destination. Throws an InvalidInputException when one of the three arguments is NULL, a

@@ -27,10 +27,12 @@ EDGE TABLES (
             DESTINATION KEY ( dst ) REFERENCES IsolatedStudent ( id )
     );
 
-statement error
+query II
 select id, local_clustering_coefficient from local_clustering_coefficient(no_edge_pg, isolatedstudent, noedgeknow);
 ----
-Constraint Error: CSR not found. Is the graph populated?
+0	0.0
+1	0.0
+2	0.0
 
 
 # Test with an empty graph
@@ -208,6 +210,32 @@ select id, local_clustering_coefficient from local_clustering_coefficient(self_l
 0	0.0
 1	0.0
 2	0.0
+
+# A self-loop is neither a neighbour nor a link between two neighbours (cwida/duckpgq-extension#476): a triangle
+# with self-loops on 0 and 1 has coefficient 1 everywhere, and vertex 3, joined to 0 and to itself, has degree 1.
+statement ok
+CREATE TABLE TriLoopStudent(id BIGINT);INSERT INTO TriLoopStudent VALUES (0), (1), (2), (3);
+
+statement ok
+CREATE TABLE TriLoopKnow(src BIGINT, dst BIGINT);INSERT INTO TriLoopKnow VALUES (0,1), (1,2), (2,0), (0,0), (1,1), (3,0), (3,3);
+
+statement ok
+CREATE PROPERTY GRAPH tri_loop_pg
+VERTEX TABLES (
+    TriLoopStudent
+    )
+EDGE TABLES (
+    TriLoopKnow    SOURCE KEY ( src ) REFERENCES TriLoopStudent ( id )
+            DESTINATION KEY ( dst ) REFERENCES TriLoopStudent ( id )
+    );
+
+query II
+select id, local_clustering_coefficient from local_clustering_coefficient(tri_loop_pg, triloopstudent, triloopknow) ORDER BY id;
+----
+0	0.33333334
+1	1.0
+2	1.0
+3	0.0
 
 # Test with a disconnected graph
 statement ok

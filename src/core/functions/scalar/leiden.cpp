@@ -2,6 +2,7 @@
 #include "duckpgq/common.hpp"
 #include "duckpgq/core/functions/function_data/leiden_function_data.hpp"
 #include <duckpgq/core/functions/scalar.hpp>
+#include <duckpgq/core/utils/dense_numbering.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
 #include <duckpgq/core/utils/memory_reservation.hpp>
 
@@ -310,29 +311,6 @@ static unsafe_vector<ID> RefinePartition(ClientContext &context, const LeidenGra
 	return refined;
 }
 
-//! Numbers the count values of a partition 0, 1, ... in order of first occurrence and writes the numbers to out, which
-//! may be the partition itself
-template <class ID, class OUT>
-static idx_t RenumberDensely(ClientContext &context, const ID *partition, idx_t count, idx_t id_count, OUT *out) {
-	DuckPGQMemoryReservation memory(context);
-	memory.Reserve(id_count * sizeof(ID));
-	unsafe_vector<ID> new_id(id_count, NumericLimits<ID>::Maximum());
-	idx_t next = 0;
-	for (idx_t i = 0; i < count; i++) {
-		auto id = partition[i];
-		if (new_id[id] == NumericLimits<ID>::Maximum()) {
-			new_id[id] = ID(next++);
-		}
-		out[i] = OUT(new_id[id]);
-	}
-	return next;
-}
-
-template <class ID>
-static idx_t RenumberDensely(ClientContext &context, unsafe_vector<ID> &partition, idx_t id_count) {
-	return RenumberDensely(context, partition.data(), partition.size(), id_count, partition.data());
-}
-
 //! Builds the graph with a vertex per value of the (densely numbered) partition. The neighbours of an aggregate are
 //! listed in the order they are first reached from its members in vertex order; sorting them costs time and does not
 //! make the result more deterministic.
@@ -501,14 +479,7 @@ static void LeidenFunction(DataChunk &args, ExpressionState &state, Vector &resu
 	{
 		std::lock_guard<std::mutex> guard(info.state_lock);
 		if (!info.computed) {
-			auto csr_entry = duckpgq_state->csr_list.find(info.csr_id);
-			if (csr_entry == duckpgq_state->csr_list.end()) {
-				throw ConstraintException("CSR not found. Is the graph populated?");
-			}
-			auto &csr = *csr_entry->second;
-			if (!(csr.initialized_v && csr.initialized_e)) {
-				throw ConstraintException("Need to initialize CSR before running leiden.");
-			}
+			auto &csr = duckpgq_state->GetCompleteCSR(info.csr_id, "leiden");
 			auto *v = reinterpret_cast<int64_t *>(csr.v);
 			auto vertex_count = csr.VertexCount();
 			info.community_memory = DuckPGQMemoryReservation(info.context);

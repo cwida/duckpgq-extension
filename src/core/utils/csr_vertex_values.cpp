@@ -10,15 +10,8 @@ CSRVertexValuesBase &GetCSRVertexValuesSlot(ClientContext &context, int32_t csr_
 	return GetDuckPGQState(context)->GetCSRVertexValues(csr_id, function_name, make);
 }
 
-CSR &GetBuiltCSR(ClientContext &context, int32_t csr_id, const string &function_name) {
-	auto csr = GetDuckPGQState(context)->TryGetCSR(csr_id);
-	if (!csr) {
-		throw InvalidInputException("CSR not found. Is the graph populated?");
-	}
-	if (!(csr->initialized_v && csr->initialized_e)) {
-		throw InvalidInputException("Need to initialize CSR before running %s.", function_name);
-	}
-	return *csr;
+CSR &GetCompleteCSR(ClientContext &context, int32_t csr_id, const string &function_name) {
+	return GetDuckPGQState(context)->GetCompleteCSR(csr_id, function_name);
 }
 
 } // namespace duckdb
