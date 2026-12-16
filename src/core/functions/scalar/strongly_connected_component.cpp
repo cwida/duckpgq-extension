@@ -91,7 +91,7 @@ static void StronglyConnectedComponentFunction(DataChunk &args, ExpressionState 
 	}
 
 	UnaryExecutor::Execute<int64_t, int64_t>(args.data[1], result, args.size(), [&](int64_t src_node) {
-		if (src_node < 0 || src_node >= vertex_count) {
+		if (!csr.IsVertex(src_node)) {
 			return optional<int64_t>();
 		}
 		return optional<int64_t>(info.component[src_node]);

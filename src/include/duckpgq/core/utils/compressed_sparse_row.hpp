@@ -54,6 +54,11 @@ public:
 		return vsize - 2;
 	}
 
+	//! Whether id names a vertex of the CSR; ids outside it, padding entries included, must not index v.
+	bool IsVertex(int64_t id) const {
+		return id >= 0 && static_cast<idx_t>(id) < VertexCount();
+	}
+
 	//! Completes a CSR whose vertices are built but that no edge was inserted into: every vertex gets degree 0.
 	void InitializeWithoutEdges();
 
