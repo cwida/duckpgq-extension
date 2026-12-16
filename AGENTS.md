@@ -208,8 +208,9 @@ the result. A prepared `GRAPH_TABLE` query is tested with SQL `PREPARE` in a sql
   its table function's bind; throws a `BinderException` when the function was called from SQL); `NextCSRId`; `GetCSR` and `TryGetCSR`
   (which takes `csr_lock`); `csr_to_delete`.
 - **Scalar kernels.** `BindCSRId` (`duckpgq_utils.hpp`) checks and registers the CSR id argument in a bind;
-  `ComputeCSRVertexValues` (`csr_vertex_values.hpp`) computes a per-vertex result once per query into a slot that
-  `DuckPGQState` drops with the CSR, so the result stays out of the bind data (`graph_coloring.cpp` uses both).
+  `ComputeCSRVertexValues<T>` (`csr_vertex_values.hpp`) computes a per-vertex result once per query, under a lock,
+  into a slot per CSR and kernel that `DuckPGQState` drops with the CSR, so the result stays out of the bind data and
+  every thread reads the same values (`graph_coloring.cpp` and `pagerank.cpp` use both).
 - **Interrupts.** `InterruptChecker` (`interrupt_checker.hpp`) for the loops of a kernel, see section 8.
 - **Memory.** `DuckPGQMemoryReservation` (`memory_reservation.hpp`), see section 7. `DuckPGQBitmap` for a
   per-vertex bit set.
@@ -237,12 +238,12 @@ Tracked:
 - The CSR: `v`, `e`, `edge_ids`, `w`, `w_double` (`CSR::memory`, reserved in `csr_creation.cpp`).
 - The working arrays of `iterativelength`, `iterativelength2`, `iterativelength_bidirectional`, `reachability`,
   `shortestpath`, `shortestpathbounded`, `iterativelengthbounded`, `cheapest_path_length`, `dijkstra` and `k_hop_neighborhood`.
-- The working arrays and the result of `graph_coloring`.
+- The working arrays and the results of `graph_coloring` and `pagerank`.
 - The hash table of `PhysicalFactorizedGroupJoin`, which is DuckDB's `RadixPartitionedHashTable`.
 
 Not tracked:
 
-- `pagerank` (`rank`, `temp_rank` in its bind data), `weakly_connected_component` (`forest`),
+- `weakly_connected_component` (`forest`),
   `strongly_connected_component` (`component` in its bind data, and the `std::vector`s of Tarjan's search) and
   `local_clustering_coefficient` (a `DuckPGQBitmap` of the vertex count): cwida/duckpgq-extension#428,
   cwida/duckpgq-extension#435.
@@ -290,8 +291,8 @@ Not tracked:
 - **`CSR` keeps `v` as a raw `new[]` array** of `atomic<int64_t>`, read through `reinterpret_cast<int64_t *>`. It
   should own its arrays through an owning type or a buffer-manager allocation: cwida/duckpgq-extension#434,
   cwida/duckpgq-extension#428.
-- **Algorithm state lives in bind data.** `PageRankFunctionData`, `WeaklyConnectedComponentFunctionData` and
-  `StronglyConnectedComponentFunctionData` hold the
+- **Algorithm state lives in bind data.** `WeaklyConnectedComponentFunctionData`,
+  `StronglyConnectedComponentFunctionData` and `LeidenFunctionData` hold the
   result arrays, flags and mutexes and change them during execution, and every `*FunctionData` keeps a
   `ClientContext &`. It should move to an execution state with tracked memory: cwida/duckpgq-extension#435.
 - **Errors of the wrong kind.** The CSR functions report a missing CSR as `ConstraintException`, and

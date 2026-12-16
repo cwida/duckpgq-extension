@@ -2,106 +2,85 @@
 #include "duckpgq/common.hpp"
 #include "duckpgq/core/functions/function_data/pagerank_function_data.hpp"
 #include <duckpgq/core/functions/scalar.hpp>
-#include <duckpgq/core/functions/table/pagerank.hpp>
-#include <duckpgq/core/utils/duckpgq_bitmap.hpp>
+#include <duckpgq/core/utils/csr_vertex_values.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
 #include <duckpgq/core/utils/interrupt_checker.hpp>
+#include <duckpgq/core/utils/memory_reservation.hpp>
 
 namespace duckdb {
+
+static constexpr double PAGERANK_DAMPING_FACTOR = 0.85;
+//! The iteration stops when no rank changes by this much or more
+static constexpr double PAGERANK_CONVERGENCE_THRESHOLD = 1e-6;
+
+//! Writes the PageRank of every vertex to rank, which has vertex_count elements, by power iteration until it converges.
+//! The rank of a vertex without outgoing edges is spread over all vertices.
+static void ComputePageRank(ClientContext &context, const int64_t *v, const vector<int64_t> &e, idx_t vertex_count,
+                            vector<double> &rank) {
+	D_ASSERT(rank.size() == vertex_count);
+	if (vertex_count == 0) {
+		return;
+	}
+	auto vertex_share = 1.0 / static_cast<double>(vertex_count);
+	std::fill(rank.begin(), rank.end(), vertex_share);
+	DuckPGQMemoryReservation memory(context);
+	memory.Reserve(vertex_count * sizeof(double));
+	vector<double> next_rank(vertex_count);
+
+	InterruptChecker interrupt(context);
+	double max_delta;
+	do {
+		interrupt.Step(vertex_count + e.size());
+		std::fill(next_rank.begin(), next_rank.end(), 0.0);
+		double dangling_rank = 0.0;
+		for (idx_t i = 0; i < vertex_count; i++) {
+			auto start_edge = v[i];
+			auto end_edge = v[i + 1];
+			if (end_edge == start_edge) {
+				dangling_rank += rank[i];
+				continue;
+			}
+			double contribution = rank[i] / static_cast<double>(end_edge - start_edge);
+			for (auto j = start_edge; j < end_edge; j++) {
+				next_rank[NumericCast<idx_t>(e[NumericCast<idx_t>(j)])] += contribution;
+			}
+		}
+
+		double dangling_share = dangling_rank / static_cast<double>(vertex_count);
+		max_delta = 0.0;
+		for (idx_t i = 0; i < vertex_count; i++) {
+			next_rank[i] = (1 - PAGERANK_DAMPING_FACTOR) / static_cast<double>(vertex_count) +
+			               PAGERANK_DAMPING_FACTOR * (next_rank[i] + dangling_share);
+			max_delta = MaxValue(max_delta, std::abs(next_rank[i] - rank[i]));
+		}
+		rank.swap(next_rank);
+	} while (max_delta >= PAGERANK_CONVERGENCE_THRESHOLD);
+}
 
 static void PageRankFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
 	auto &info = func_expr.BindInfo()->Cast<PageRankFunctionData>();
-	auto duckpgq_state = GetDuckPGQState(info.context);
+	auto &context = state.GetContext();
 
-	// Locate the CSR representation of the graph
-	auto csr_entry = duckpgq_state->csr_list.find(info.csr_id);
-	if (csr_entry == duckpgq_state->csr_list.end()) {
-		throw ConstraintException("CSR not found. Is the graph populated?");
-	}
-
-	if (!(csr_entry->second->initialized_v && csr_entry->second->initialized_e)) {
-		throw ConstraintException("Need to initialize CSR before running PageRank.");
-	}
-
-	auto *v = reinterpret_cast<int64_t *>(duckpgq_state->csr_list[info.csr_id]->v);
-	vector<int64_t> &e = duckpgq_state->csr_list[info.csr_id]->e;
-	// Only the vertices are ranked, not the padding entries of v
-	idx_t v_size = duckpgq_state->csr_list[info.csr_id]->VertexCount();
-
-	// State initialization (only once)
-	if (!info.state_initialized) {
-		info.rank.resize(v_size, 1.0 / static_cast<double>(v_size)); // Initial rank for each node
-		info.temp_rank.resize(v_size,
-		                      0.0);        // Temporary storage for ranks during iteration
-		info.damping_factor = 0.85;        // Typical damping factor
-		info.convergence_threshold = 1e-6; // Convergence threshold
-		info.state_initialized = true;
-		info.converged = false;
-		info.iteration_count = 0;
-	}
-
-	// Check if already converged
-	if (!info.converged) {
-		std::lock_guard<std::mutex> guard(info.state_lock); // Thread safety
-
-		InterruptChecker interrupt(state.GetContext());
-		bool continue_iteration = true;
-		while (continue_iteration) {
-			interrupt.Step(v_size + e.size());
-			fill(info.temp_rank.begin(), info.temp_rank.end(), 0.0);
-
-			double total_dangling_rank = 0.0; // For dangling nodes
-
-			for (idx_t i = 0; i < v_size; i++) {
-				auto start_edge = v[i];
-				auto end_edge = v[i + 1];
-				if (end_edge > start_edge) {
-					double rank_contrib = info.rank[i] / static_cast<double_t>(end_edge - start_edge);
-					for (int64_t j = start_edge; j < end_edge; j++) {
-						int64_t neighbor = e[j];
-						info.temp_rank[neighbor] += rank_contrib;
-					}
-				} else {
-					total_dangling_rank += info.rank[i];
-				}
-			}
-
-			// Apply damping factor and handle dangling node ranks
-			double correction_factor = total_dangling_rank / static_cast<double>(v_size);
-			double max_delta = 0.0;
-			for (idx_t i = 0; i < v_size; i++) {
-				info.temp_rank[i] = (1 - info.damping_factor) / static_cast<double>(v_size) +
-				                    info.damping_factor * (info.temp_rank[i] + correction_factor);
-				max_delta = std::max(max_delta, std::abs(info.temp_rank[i] - info.rank[i]));
-			}
-
-			info.rank.swap(info.temp_rank);
-			info.iteration_count++;
-			if (max_delta < info.convergence_threshold) {
-				info.converged = true;
-				continue_iteration = false;
-			}
-		}
-	}
-
-	// Output the PageRank value of each source vertex; an id outside the graph has none
-	UnaryExecutor::Execute<int64_t, double>(args.data[1], result, args.size(), [&](int64_t node_id) {
-		if (node_id < 0 || node_id >= static_cast<int64_t>(v_size)) {
-			return optional<double>();
-		}
-		return optional<double>(info.rank[node_id]);
-	});
-
-	duckpgq_state->csr_to_delete.insert(info.csr_id);
+	// Computed once per query, under the lock of its slot, so every thread reads the converged ranks
+	auto &rank = ComputeCSRVertexValues<double>(
+	    context, info.csr_id, "pagerank",
+	    [&](const int64_t *v, const vector<int64_t> &e, idx_t vertex_count, vector<double> &values) {
+		    ComputePageRank(context, v, e, vertex_count, values);
+	    });
+	// An id outside the graph has no rank
+	LookUpVertexValues(args.data[1], args.size(), rank, result);
 }
 
 //------------------------------------------------------------------------------
 // Register functions
 //------------------------------------------------------------------------------
 void CoreScalarFunctions::RegisterPageRankScalarFunction(ExtensionLoader &loader) {
-	loader.RegisterFunction(ScalarFunction("pagerank", {LogicalType::INTEGER, LogicalType::BIGINT}, LogicalType::DOUBLE,
-	                                       PageRankFunction, PageRankFunctionData::PageRankBind));
+	ScalarFunction function("pagerank", {LogicalType::INTEGER, LogicalType::BIGINT}, LogicalType::DOUBLE,
+	                        PageRankFunction, PageRankFunctionData::PageRankBind);
+	// A CSR id that is not a CSR of the query is reported as an error.
+	function.SetFallible();
+	loader.RegisterFunction(function);
 }
 
 } // namespace duckdb

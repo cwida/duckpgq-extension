@@ -59,6 +59,21 @@ SELECT x, (pagerank(0, x) IS NULL)::INTEGER FROM (VALUES (-1::BIGINT), (4), (5),
 5	1
 6	1
 
+# Two kernels on the same CSR in one query keep their per-query results apart
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(*) FROM Student),
+    CAST ((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(*) FROM Student), sub.dense_id, sub.cnt))
+           FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM Student a
+                 LEFT JOIN KnowU k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM KnowU k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid) AS temp
+    FROM KnowU k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst;
+
+query RT
+SELECT round(sum(pagerank(0, range)), 6), string_agg(graph_coloring(0, range)::VARCHAR, ',' ORDER BY range) FROM range(5);
+----
+1.0	1,2,0,1,0
+
 # A constant vertex is the same vertex on every row; vertex 4 is alone in its component, unlike the vertex at row 0
 statement ok
 SELECT CREATE_CSR_EDGE(0, (SELECT count(*) FROM Student),
