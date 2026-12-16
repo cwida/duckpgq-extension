@@ -1,0 +1,4 @@
+SF10 plain: used 130.8 MiB (523 blocks), free blocks 1610, file 533.3 MiB; indexes=pathfinding_benchmark_csr
+SF10 fk: used 180.2 MiB (721 blocks), free blocks 1412, file 533.3 MiB; indexes=pathfinding_benchmark_csr
+SF100 plain: used 661.8 MiB (2647 blocks), free blocks 12769, file 3854.0 MiB; indexes=pathfinding_benchmark_csr
+SF100 fk: used 1145.8 MiB (4583 blocks), free blocks 10833, file 3854.0 MiB; indexes=pathfinding_benchmark_csr

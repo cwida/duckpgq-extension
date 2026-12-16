@@ -1,3 +1,4 @@
+#include "duckdb/parser/constraints/foreign_key_constraint.hpp"
 #include "duckpgq/core/utils/parallel_for.hpp"
 #include "duckpgq/core/index/csr_index.hpp"
 #include "duckdb/main/attached_database.hpp"
@@ -350,6 +351,38 @@ unique_ptr<IndexBuildBindData> CSRBuildBind(IndexBuildBindInput &input) {
 		    physical == PhysicalType::INT128 || physical == PhysicalType::UINT128) {
 			throw BinderException("CSR index keys must be integer columns that fit a BIGINT, got %s",
 			                      expr->GetReturnType().ToString());
+		}
+	}
+	// duckpgq_csr_index_requires_foreign_key (probe, 9 Dec): the index holds every edge row, also one whose vertex row
+	// is missing; a foreign key on each key column lets DuckDB refuse such rows. CREATE INDEX names the edge table
+	// and its key columns but no vertex table, so here every key column needs a foreign key of its own; that the keys
+	// reference the vertex tables of the graph is checked when a query chooses its route (match.cpp).
+	if (GetCSRIndexRequiresForeignKey(input.context)) {
+		for (auto column_id : input.info.column_ids) {
+			auto column_name = input.table.GetColumns().GetColumn(PhysicalIndex(column_id)).GetName().GetIdentifierName();
+			bool held = false;
+			for (auto &constraint : input.table.GetConstraints()) {
+				if (constraint->type != ConstraintType::FOREIGN_KEY) {
+					continue;
+				}
+				auto &foreign_key = constraint->Cast<ForeignKeyConstraint>();
+				if (foreign_key.info.type != ForeignKeyType::FK_TYPE_PRIMARY_KEY_TABLE &&
+				    foreign_key.fk_columns.size() == 1 &&
+				    StringUtil::CIEquals(foreign_key.fk_columns[0].GetIdentifierName(), column_name)) {
+					held = true;
+					break;
+				}
+			}
+			if (!held) {
+				throw BinderException(
+				    "CSR index on table \"%s\": column \"%s\" has no FOREIGN KEY. With "
+				    "duckpgq_csr_index_requires_foreign_key the source and the destination column of the edge table "
+				    "must each reference the key of the vertex table, so that every edge in the index has both of "
+				    "its vertices. Declare them in CREATE TABLE, for example %s BIGINT REFERENCES <vertex table>(<key>): "
+				    "DuckDB cannot add a foreign key to an existing table. To create the index without the keys, "
+				    "SET duckpgq_csr_index_requires_foreign_key = false",
+				    input.table.name, column_name, column_name);
+			}
 		}
 	}
 	return make_uniq<CSRBuildBindData>();

@@ -4,15 +4,25 @@
 
 require duckpgq
 
+
 statement ok
 SET experimental_path_finding_operator = true;
 
 # 1190 vertices on a ring with chords
 statement ok
-CREATE TABLE pv AS SELECT range AS id FROM range(1190);
+CREATE TABLE pv(id BIGINT PRIMARY KEY);
 
 statement ok
-CREATE TABLE pe AS SELECT id AS src, (id + 1) % 1190 AS dst FROM pv UNION ALL SELECT id, (id + 13) % 1190 FROM pv UNION ALL SELECT id, (id + 211) % 1190 FROM pv
+INSERT INTO pv SELECT range AS id FROM range(1190);
+
+statement ok
+CREATE TABLE pe_rows AS SELECT id AS src, (id + 1) % 1190 AS dst FROM pv UNION ALL SELECT id, (id + 13) % 1190 FROM pv UNION ALL SELECT id, (id + 211) % 1190 FROM pv;
+
+statement ok
+CREATE TABLE pe(src BIGINT REFERENCES pv(id), dst BIGINT REFERENCES pv(id));
+
+statement ok
+INSERT INTO pe SELECT * FROM pe_rows;
 
 statement ok
 CREATE INDEX pe_csr ON pe USING CSR (src, dst);

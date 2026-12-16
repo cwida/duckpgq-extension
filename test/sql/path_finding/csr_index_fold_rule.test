@@ -4,6 +4,7 @@
 
 require duckpgq
 
+
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
@@ -20,13 +21,13 @@ statement ok
 SET duckpgq_csr_index_merge_fold_verify = true;
 
 statement ok
-CREATE TABLE person(id BIGINT);
+CREATE TABLE person(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO person SELECT range FROM range(1, 2001);
 
 statement ok
-CREATE TABLE knows(src BIGINT, dst BIGINT);
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 # A chain 1 -> 2 -> ... -> 50: fifty vertices in key order
 statement ok

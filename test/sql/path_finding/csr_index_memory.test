@@ -4,6 +4,7 @@
 
 require duckpgq
 
+
 # An in-memory database: nothing is serialized, so the EXTENSION tag holds the index and nothing else between queries
 
 # The SQL/PGQ grammar is connection-local and must be activated explicitly.
@@ -23,13 +24,13 @@ statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
 
 statement ok
-CREATE TABLE person(id BIGINT);
+CREATE TABLE person(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO person SELECT range FROM range(100000);
 
 statement ok
-CREATE TABLE knows(src BIGINT, dst BIGINT);
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 # 2 000 000 edges over 100 000 vertices, 20 distinct destinations per source; vertex 99999 has no incoming edge
 statement ok

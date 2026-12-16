@@ -6,6 +6,7 @@ require duckpgq
 
 load {TEST_DIR}/csr_index_merge_fold_persist.db
 
+
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
@@ -26,13 +27,13 @@ statement ok
 SET duckpgq_csr_index_renumber_ratio = 0;
 
 statement ok
-CREATE TABLE person(id BIGINT);
+CREATE TABLE person(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO person SELECT range FROM range(1, 41);
 
 statement ok
-CREATE TABLE knows(src BIGINT, dst BIGINT);
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 # A chain 1 -> 2 -> ... -> 10
 statement ok
@@ -85,6 +86,7 @@ statement ok
 CHECKPOINT;
 
 restart
+
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];

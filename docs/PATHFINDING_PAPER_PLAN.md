@@ -1880,3 +1880,31 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   `grouped`, configuration `no_pairs_cost_split`; sweep steps `microbench_pairs_split_*`, 177 steps. Suite 8936
   assertions in 128 test cases. Paper, section 3.4: three cases (pairs; sources with several destinations: split or
   lanes; deep graph).
+- 9 to 10 Dec (author: price and prove a foreign-key requirement for the index route; then: flip the switch and
+  report those numbers; branch fk-requirement-probe, README of repro/results/probes_9dec_foreign_key). An edge whose
+  vertex row is missing is a hop on the index route and is dropped by the build route's join. Setting
+  `duckpgq_csr_index_requires_foreign_key`, on by default since 10 Dec: CREATE INDEX ... USING CSR fails with a
+  descriptive error unless each key column has a FOREIGN KEY, and the route choice takes the index only when the
+  keys reference the graph's vertex tables (otherwise the query builds its CSR). With the keys DuckDB rejects both
+  changes; the correctness oracle has 0 mismatches. Cost, the desk: queries unchanged (65,536 pairs at SF100 1.900 s
+  against 1.911 s); commits of 2000 operations 1.5 to 1.9 times slower (9.0 -> 15.0 ms at SF10, 14.0 -> 24.0 ms at
+  SF100 in the stream); bulk load 63 to 78 times slower (0.45 -> 35.3 s at SF100), because DuckDB has no ALTER TABLE
+  ... ADD FOREIGN KEY and checks every row against the key; used blocks 1.4 to 1.7 times. Still ahead of the other
+  systems' commit times at SF10 in the rc14 sweep (Memgraph 28.6 ms, Neo4j 68.5 ms, FalkorDB 109 ms, Kuzu 347 ms).
+  Tests of the index's mechanics switch the requirement off; the harness switches it off for the key-less benchmark
+  databases. Sweep: the matrix of 8 Dec keeps running on c98aa632; subset `foreign_key` (13 steps) runs after it on
+  the same binary and gives the update numbers for the paper. Paper, section 4.1: "creating the index requires a
+  foreign key from the source and the destination column of the edge table to the key of the vertex table, and
+  CREATE INDEX fails without one, so every edge in the index has both of its vertices".
+- 10 Dec (author: keys are the better answer for the vertices of a path; branch fk-requirement-probe). Found while
+  the tests were given their foreign keys: `vertices(p)` and `element_id(p)` named a vertex by its key over a CSR
+  index and by its row id on the build route and in the SQL translation (keys 30, 10, 20, 40 in that row order:
+  [10, 20, 30, 40] against [1, 2, 0, 3]). Unnoticed because nearly every test and benchmark has keys equal to row
+  positions. Now keys on every route: `duckpgq_path_vertex_keys(path, source vertex table, destination vertex
+  table, interleaved)` fetches the key column by row id; the build route's result and the SQL translation's path go
+  through it. Edges stay row ids (an edge table has no key). Limits, stated in the code: an integer key that fits a
+  BIGINT (as the index requires; other key types later, the row ids stay for them), and a path over one edge table
+  whose two ends are the same vertex table (otherwise the row ids stay). Test path_vertices_are_keys.test (three
+  routes, keys not in row order); complex_matching, edgeless_graph and kleene_star now expect keys. The cost of the
+  look-up on the build route was not measured. Suite 9158 assertions in 130 test cases. The sweep of 8 Dec is not
+  affected: no measured number depends on what vertices(p) lists.
