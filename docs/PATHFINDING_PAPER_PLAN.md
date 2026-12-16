@@ -1908,3 +1908,31 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   routes, keys not in row order); complex_matching, edgeless_graph and kleene_star now expect keys. The cost of the
   look-up on the build route was not measured. Suite 9158 assertions in 130 test cases. The sweep of 8 Dec is not
   affected: no measured number depends on what vertices(p) lists.
+- 9 Dec (author: a finding from reading, a delete reverted after a late commit failure; the sweep of 8 Dec runs on
+  c98aa632 without this fix). Confirmed by running it. DuckDB reverts the delete of a commit that fails inside the
+  undo-buffer commit by appending the row to the index again (IndexRemovalType::REVERT_MAIN_INDEX*); the CSR index
+  logged that as a new edge beside the epoch's. While the row lived, readers saw the edge twice (no effect on
+  lengths). A merge fold, the default, then wrote both into the next epoch (4 edges for a table of 3), and a later
+  committed delete of the row removed one: the deleted edge stayed traversable. A fold that scans the table was not
+  affected, and without a fold the stale tombstone of the failed commit hid the edge by accident. Fix: an append of
+  a row the newest epoch holds (its keys and row id are looked up in the epoch; rows above the epoch's largest row
+  id are new without a look-up) logs no edge and cancels the tombstones of the reverted delete (dead tombstones:
+  never applied, dropped at compaction, not persisted); a delta row an epoch has taken in is undeleted. Test
+  csr_index_failed_commit_delete.test (merge fold and scan fold; an edge of the epoch, one a fold took in, one
+  still in the log). Cost: one pass over the epoch's row ids at the first append after each fold, on all threads;
+  not measured. Suite 9035 assertions in 129 test cases. Paper: the index's claim about failed commits covers
+  reverted inserts and, with this commit, reverted deletes; the sweep's numbers do not exercise either.
+- 14 Dec (the sweep of 8 Dec on c98aa632, dedicated machine). The matrix stopped on 11 Dec 04:21 UTC at step 63 of
+  177, `sweep_pairs_datagen_7_7_zf_client32`: Memgraph with 32 clients ran out of memory at 128 random pairs (87 GB
+  resident on a 123 GB machine with Neo4j and FalkorDB beside it; killed by the kernel at 01:32 and, after a
+  rerun, at 03:07 UTC). The machine then sat idle for three days: the watcher reported new failures only, not a
+  run that had stopped. Author, 14 Dec: the out-of-memory is accepted as Memgraph's result on that graph. The
+  step passes `--expected-errors memgraph` for datagen-7_7-zf (run_all.sh; the same edit was made on the machine,
+  whose checkout stays c98aa632 otherwise; the original is kept as `~/sweep/rc15/run_all.sh.c98aa632`), the two
+  failed attempts' files were moved to `~/sweep/rc15/failed_attempts/`, and the matrix was resumed at 09:13 UTC:
+  first the rest of the validation subset (the step kills Memgraph a third time, by design), then the containers
+  are started again and the whole matrix continues. For the tables: Memgraph with 32 clients on datagen-7_7-zf has
+  measurements at 1 and 16 random pairs (about 34 s and 37 s); from 128 pairs on, and for sources x all, the
+  harness writes `timed_out` / `timed_out_inferred` after the error row, and those are out of memory, not timeouts.
+  Harness weakness to fix after the sweep: once a server has died, its later points should be recorded as skipped
+  after an error, not as timeouts.

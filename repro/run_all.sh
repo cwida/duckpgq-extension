@@ -170,8 +170,14 @@ if [ "$what" = all ] || [ "$what" = validation ]; then
     name="${ds//-/_}"
     step "fixed_costs_${name}" ${HARNESS} fixed-costs --dataset "$ds" --threads "${THREADS}" --repeats "${REPEATS}" --notes "fixed costs ${ds} ${NOTE}"
     step "sweep_pairs_${name}" ${HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" --notes "validation sweep ${ds} ${NOTE}"
+    # Memgraph with 32 clients runs out of memory on datagen-7_7-zf at 128 random pairs (87 GB resident on a 123 GB
+    # machine, killed by the kernel on 11 Dec 2026, twice): accepted as its result there (author, 14 Dec), so the
+    # error row is an expected one. Its later points on this graph are recorded as timeouts by the harness and are
+    # out of memory as well.
+    known_errors=()
+    [ "$ds" = "datagen-7_7-zf" ] && known_errors=(--expected-errors memgraph)
     step "sweep_pairs_${name}_client${CLIENT_THREADS}" ${HARNESS} sweep-pairs --dataset "$ds" "${COMMON[@]}" \
-      --client-threads "${CLIENT_THREADS}" --systems memgraph falkordb kuzu --notes "validation ${ds} client threads ${CLIENT_THREADS} ${NOTE}"
+      --client-threads "${CLIENT_THREADS}" --systems memgraph falkordb kuzu --notes "validation ${ds} client threads ${CLIENT_THREADS} ${NOTE}" "${known_errors[@]}"
     step "microbench_pairs_rule_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline no_pairs_cost_rule single_source_kernel --routes index --shapes random --pair-counts 1024 4096 16384 65536 --notes "pairs cost rule ${ds} ${NOTE}"
     # A source's few destinations as searches from both ends (8 Dec): n pairs over n / d sources with d
     # destinations of their own, the default against no_pairs_cost_split (one search from the source). Index route.
