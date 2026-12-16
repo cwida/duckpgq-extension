@@ -78,7 +78,7 @@ static void PageRankFunction(DataChunk &args, ExpressionState &state, Vector &re
 
 	// Output the PageRank value of each source vertex; an id outside the graph has none
 	UnaryExecutor::Execute<int64_t, double>(args.data[1], result, args.size(), [&](int64_t node_id) {
-		if (node_id < 0 || node_id >= static_cast<int64_t>(v_size)) {
+		if (!csr.IsVertex(node_id)) {
 			return optional<double>();
 		}
 		return optional<double>(info.rank[node_id]);
