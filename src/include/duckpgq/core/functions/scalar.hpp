@@ -6,6 +6,7 @@ namespace duckdb {
 struct CoreScalarFunctions {
 	static void Register(ExtensionLoader &loader) {
 		RegisterAStarScalarFunction(loader);
+		RegisterBellmanFordScalarFunction(loader);
 		RegisterCheapestPathLengthScalarFunction(loader);
 		RegisterCSRCreationScalarFunctions(loader);
 		RegisterCSRDeletionScalarFunction(loader);
@@ -27,6 +28,7 @@ struct CoreScalarFunctions {
 
 private:
 	static void RegisterAStarScalarFunction(ExtensionLoader &loader);
+	static void RegisterBellmanFordScalarFunction(ExtensionLoader &loader);
 	static void RegisterCheapestPathLengthScalarFunction(ExtensionLoader &loader);
 	static void RegisterCSRCreationScalarFunctions(ExtensionLoader &loader);
 	static void RegisterCSRDeletionScalarFunction(ExtensionLoader &loader);
