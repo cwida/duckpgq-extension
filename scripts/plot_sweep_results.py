@@ -257,12 +257,14 @@ def read_rows(path):
 OUT_OF_MEMORY_FROM = {("graphalytics_datagen_7_7_zf", "memgraph@32"): ("random_pairs", 128)}
 
 # Which step of a family is read first; a point that an earlier step has is not taken from a later one
-SWEEP_STEP_ORDER = [r"^sweep_pairs_(?!.*(_client32|_ladybug|_umbra)).*$", r"^sweep_pairs_.*_client32$",
+# one_pair_<graph>[_ladybug]: the one-pair point measured again with the first pair of the sample that has a path
+# (16 Dec); those steps hold only that point and are read first, so every system's one-pair value is of that run
+SWEEP_STEP_ORDER = [r"^one_pair_", r"^sweep_pairs_(?!.*(_client32|_ladybug|_umbra)).*$", r"^sweep_pairs_.*_client32$",
                     r"^sweep_pairs_(?!.*_client32).*_ladybug$", r"^sweep_pairs_.*_client32_ladybug$",
                     r"^sweep_pairs_.*_umbra(_navindex)?$", r"^native_baselines_"]
 LDBC_STEP_ORDER = [r"^ldbc_queries_(?!.*(_client32|_ladybug)).*$", r"^ldbc_queries_.*_client32$",
                    r"^ldbc_queries_(?!.*_client32).*_ladybug$", r"^ldbc_queries_.*_client32_ladybug$"]
-FAMILIES = {"sweep_pairs": (r"^(sweep_pairs|native_baselines)_", SWEEP_STEP_ORDER),
+FAMILIES = {"sweep_pairs": (r"^(sweep_pairs|native_baselines|one_pair)_", SWEEP_STEP_ORDER),
             "ldbc_queries": (r"^ldbc_queries_", LDBC_STEP_ORDER)}
 LOAD_CACHE = {}
 LOAD_REPORTED = set()

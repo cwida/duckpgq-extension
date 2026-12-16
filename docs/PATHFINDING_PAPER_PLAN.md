@@ -1985,3 +1985,25 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   reads the steps `sweep_pairs_sf<N>_umbra[_navindex]` from a top-up folder after the matrix's steps, draws them in
   the random-pairs panels only, and reports a step that was stopped at its time limit. Results: bucket
   `rc15/rc15_umbra_snb.tar.gz` (sha256 de6905ba...).
+- 16 Dec (author: the follow-up runs on the sweep machine, all steps exit 0, all answers agree). The instance had
+  been stopped and started; the sweep's binary is slower in today's runs than in the matrix's rows (BI19 SF300
+  0.456 -> 0.54 s, 65,536 pairs SF100 1.94 -> 2.2-2.3 s), cause not found, so each run is compared with the
+  DuckPGQ rows of the same run. (1) Control, sweep binary c98aa632 against merged e10f1dd5, back to back in two
+  alternating rounds: within 8 % on BI19/BI20 SF300, 65,536 pairs and 1,024 sources x all at SF100 and the update
+  stream; the merged binary is about 10 % slower at 2,048 pairs (0.119 against 0.103-0.111 s) and in the 16-reader
+  commit median (56 against 50-51 ms). The earlier "merged is slower everywhere" compared across days and is
+  withdrawn. (2) Keys on the build route, mean commit without -> with: SF10 8.1 -> 17.9 ms, random pairs 8.6 ->
+  18.2, one thread 29.4 -> 38.0, SF100 21.9 -> 82.5 ms; queries unchanged. The cost is DuckDB's key checks, the same
+  as on the index route. Concurrency, commit median / p99 without -> with: SF10 4 readers unpaced 15.5 / 24.9 ->
+  27.8 / 43.5 ms; both routes checked 18.5 / 32.9 -> 30.8 / 46.5; SF300 16 readers, fold ratio 0.0005, 97.8 / 184
+  -> 168 / 343 ms. (3) Fixed costs at SF10 / SF100 / SF300, median of three: INSERT ... SELECT of the stored rows
+  into the re-created edge table 0.018 / 0.10 / 0.32 s without the keys, 2.58 / 36.9 / 134 s with them; CREATE
+  INDEX unchanged (0.16-0.18 / 1.5 / 4.0-4.1 s); used size of a fresh copy 80 -> 130, 664 -> 1,148, 1,936 -> 3,378
+  MiB; the index's load on the first query after a restart 26 / 90 / 178 ms, the same without the keys. (4) The
+  four update-run steps with the harness fix (c6537285): the step drops the variants itself (2 at SF10, 1 at
+  SF100); mean commit over the index 9.9 ms at SF10, 38.7 ms at SF100. (5) One-pair point with the first pair of
+  the sample that has a path (54826e7f): SF100 and wiki-Talk take row 1 (length 4 both); DuckPGQ index and build,
+  Neo4j, Kuzu, FalkorDB, Memgraph, Neo4j GDS and LadybugDB measured; not measured with the new pair: the
+  32-connection rows, the recursive CTE and 2023 UDF baselines, Umbra, and the one-pair column of the SF100
+  microbenchmarks (ablation table). The plot script reads `one_pair_<graph>` steps before the sweep's. Archive:
+  bucket `rc15/rc15_followups_16dec.tar.gz` (sha256 370b4378...), with probes_9dec_foreign_key.
