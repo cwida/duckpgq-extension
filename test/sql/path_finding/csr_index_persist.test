@@ -6,6 +6,7 @@ require duckpgq
 
 load {TEST_DIR}/csr_index_persist.db
 
+
 # The SQL/PGQ grammar is connection-local and must be activated explicitly.
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -17,13 +18,13 @@ statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
 
 statement ok
-CREATE TABLE person(id BIGINT);
+CREATE TABLE person(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO person SELECT range FROM range(1, 21);
 
 statement ok
-CREATE TABLE knows(src BIGINT, dst BIGINT);
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 statement ok
 INSERT INTO knows SELECT range, range + 1 FROM range(1, 10);
@@ -49,6 +50,7 @@ statement ok
 CHECKPOINT;
 
 restart
+
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -94,6 +96,7 @@ DELETE FROM knows WHERE src = 9;
 
 restart
 
+
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
@@ -133,7 +136,7 @@ statement ok
 PRAGMA disable_checkpoint_on_shutdown;
 
 statement ok
-CREATE TABLE likes(src BIGINT, dst BIGINT);
+CREATE TABLE likes(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 statement ok
 INSERT INTO likes VALUES (1, 5), (5, 9);
@@ -145,6 +148,7 @@ statement ok
 INSERT INTO likes VALUES (9, 13);
 
 restart
+
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -186,6 +190,7 @@ statement ok
 CHECKPOINT;
 
 restart
+
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];

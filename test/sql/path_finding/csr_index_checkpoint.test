@@ -7,6 +7,7 @@ require duckpgq
 
 load {TEST_DIR}/csr_index_checkpoint.db
 
+
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
@@ -14,13 +15,13 @@ statement ok
 SET experimental_path_finding_operator = true;
 
 statement ok
-CREATE TABLE person(id BIGINT);
+CREATE TABLE person(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO person SELECT range FROM range(0, 20000);
 
 statement ok
-CREATE TABLE knows(src BIGINT, dst BIGINT);
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 # 200000 edges: the serialized index spans about nine 256 KiB blocks, so a rewrite or a release shows in the block count
 statement ok
@@ -64,6 +65,7 @@ true
 # The reused blocks are the ones a restart loads
 restart
 
+
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
@@ -88,6 +90,7 @@ statement ok
 CHECKPOINT;
 
 restart
+
 
 statement ok
 SET active_grammar_extensions = ['duckpgq'];

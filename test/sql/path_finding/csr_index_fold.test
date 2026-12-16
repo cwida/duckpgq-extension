@@ -4,6 +4,7 @@
 
 require duckpgq
 
+
 # The SQL/PGQ grammar is connection-local and must be activated explicitly.
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
@@ -24,13 +25,13 @@ statement ok con2
 SET experimental_path_finding_operator = true;
 
 statement ok
-CREATE TABLE person(id BIGINT);
+CREATE TABLE person(id BIGINT PRIMARY KEY);
 
 statement ok
 INSERT INTO person SELECT range FROM range(1, 101);
 
 statement ok
-CREATE TABLE knows(src BIGINT, dst BIGINT);
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 # A chain 1 -> 2 -> ... -> 50
 statement ok
