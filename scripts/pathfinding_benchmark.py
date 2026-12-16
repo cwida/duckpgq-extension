@@ -3851,6 +3851,28 @@ CREATE TABLE person_knows_person({", ".join(definitions)});
     return load_s
 
 
+def drop_index_variants(work_db):
+    """A working copy of a workload that writes keeps one CSR index, the benchmark's. The microbenchmarks create
+    their variants (partition geometry, row buckets, the undirected index) in the benchmark database with CREATE
+    INDEX IF NOT EXISTS and leave them there, and a copy of that database carries them along: every commit of the
+    update stream then maintained all of them. In the sweep of 8 Dec 2026 the update steps ran with 16 CSR indexes
+    on person_knows_person; the mean update took 21.8 ms where it takes 9.2 ms with one index at SF10, and 205 ms
+    against 33.2 ms at SF100. Returns the names dropped."""
+    load = f"LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()} "
+    listed = run_duckdb(BENCH_DUCKDB, None,
+                        load + f"ATTACH {sql_string(work_db)} AS ldbc (READ_ONLY); "
+                        "SELECT 'csr_index', schema_name, index_name FROM duckdb_indexes() WHERE database_name = 'ldbc' "
+                        "AND sql ILIKE '%USING CSR%' ORDER BY ALL;", quiet=True)[0]
+    variants = [line.split(",")[1:] for line in listed.splitlines()
+                if line.startswith("csr_index,") and line.split(",")[2] != CSR_INDEX_NAME]
+    if variants:
+        drops = "".join(f"DROP INDEX ldbc.{schema}.{name}; " for schema, name in variants)
+        run_duckdb(BENCH_DUCKDB, None, load + f"ATTACH {sql_string(work_db)} AS ldbc; {drops}CHECKPOINT ldbc;", quiet=True)
+        print(f"   working copy {Path(work_db).name}: dropped {len(variants)} CSR index variants "
+              f"({', '.join(name for _, name in variants)})")
+    return [name for _, name in variants]
+
+
 def run_update_config(config, args, options, batch_rows, run_metadata):
     base_db = db_path(args.scale_factor)
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
@@ -3859,6 +3881,7 @@ def run_update_config(config, args, options, batch_rows, run_metadata):
         if stale.exists():
             stale.unlink()
     shutil.copyfile(base_db, work_db)
+    dropped_variants = drop_index_variants(work_db)
     apply_knows_schema(work_db, getattr(args, "knows_schema", "stored"))
     statements = update_run_statements(config, args, options, batch_rows, work_db)
     started = time.time()
@@ -3922,6 +3945,7 @@ def run_update_config(config, args, options, batch_rows, run_metadata):
                                  and wal_by_step[step] < wal_by_step[step - 1] else "0",
             "index_build_s": f"{index_build_s:.6f}",
             "config_wall_s": f"{wall_s:.3f}",
+            "index_variants_dropped": len(dropped_variants),
         })
     for row in rows:
         row.update(run_metadata)
@@ -4040,6 +4064,7 @@ def run_update_concurrent(args):
         if stale.exists():
             stale.unlink()
     shutil.copyfile(db_path(args.scale_factor), work_db)
+    # The concurrent driver drops every other CSR index of its copy itself (dropped_other_indexes in its log)
     if args.knows_schema != "stored":
         # The re-created table has no CSR index: the driver creates it before the clock starts
         apply_knows_schema(work_db, args.knows_schema)

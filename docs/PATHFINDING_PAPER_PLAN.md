@@ -1936,3 +1936,13 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   harness writes `timed_out` / `timed_out_inferred` after the error row, and those are out of memory, not timeouts.
   Harness weakness to fix after the sweep: once a server has died, its later points should be recorded as skipped
   after an error, not as timeouts.
+- 16 Dec (author's check of the archive). The four update-run steps of the matrix ran with 16 CSR indexes on
+  person_knows_person at SF10 and SF100: the microbenchmarks create their variants in the benchmark database with
+  CREATE INDEX IF NOT EXISTS and leave them, update-run copies that database and re-creates only the benchmark
+  index. Mean update 21.8 ms where one index takes 9.2 ms (SF10), 205 ms against 33.2 ms (SF100); queries
+  unchanged. The concurrent driver drops the other indexes of its copy itself (dropped_other_indexes=15 in the
+  matrix's logs), so those steps were not affected. On the sweep machine the four steps were rerun after
+  refresh-indexes (first runs kept); in the harness update-run now drops the variants from its working copy
+  (drop_index_variants) and records their number per row (index_variants_dropped), so the step does not depend on
+  what an earlier step left in the database. Checked on a private SF10 database with two variants: both dropped
+  from the copy, the base untouched, all steps agree.
