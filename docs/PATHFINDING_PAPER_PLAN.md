@@ -1946,3 +1946,12 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   (drop_index_variants) and records their number per row (index_variants_dropped), so the step does not depend on
   what an earlier step left in the database. Checked on a private SF10 database with two variants: both dropped
   from the copy, the base untouched, all steps agree.
+- 16 Dec (author: the samples). (1) The one-pair point of the sweep is now the first pair of the random sample that
+  has a path (`ensure_first_reachable_pair`: the first 256 rows searched over the benchmark index; table
+  `benchmark_pairs_1_reachable`, a name of its own so that no earlier export is taken for it; the choice is kept
+  in `benchmark_pair_choice` and printed). In the sweep of 8 Dec the sample's first pair had no path at SF100 and
+  on wiki-Talk, so the point timed a search that ends empty; on the other graphs the first pair has a path and
+  stays the pair. Desk: wiki-Talk takes row 1 of the sample (2 -> 1396271, length 4), SF10 row 0. (2) cit-Patents is
+  taken out of `microbench_lengths_crossover` and `microbench_pairs_split`: all 15 points reached 0 pairs (the
+  samples' sources are the oldest patents of a DAG), and a sample with paths would be built from reachability
+  itself; the sweep on cit-Patents is sources x all and is not affected. The matrix has 174 steps.

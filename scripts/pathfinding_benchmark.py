@@ -1203,7 +1203,9 @@ def pair_table_sql(pair_count):
 
 def pair_table_name(pair_count, pair_shape, source_count=None, target_count=None):
     if pair_shape == "random":
-        return f"benchmark_pairs_{pair_count}"
+        # The one-pair point is the first pair of the sample that is reachable (ensure_first_reachable_pair); its
+        # table has a name of its own so that no export or copy of the earlier one-pair table is taken for it
+        return ONE_PAIR_TABLE if pair_count == 1 else f"benchmark_pairs_{pair_count}"
     if pair_shape == "same_dst":
         return f"benchmark_pairs_same_dst_{pair_count}"
     if pair_shape == "same_src":
@@ -1321,8 +1323,72 @@ FROM pairs;
 """
 
 
+ONE_PAIR_TABLE = "benchmark_pairs_1_reachable"
+#: Rows of the sample that are tried for the one-pair point
+ONE_PAIR_CANDIDATES = 256
+
+
+def ensure_first_reachable_pair(out_db, label):
+    """The table of the one-pair point: the first pair of the random sample that has a path. The sample's first
+    pair is unreachable on LDBC SF100 and on wiki-Talk (16 Dec 2026), where the point then timed a search that
+    ends empty; on the other graphs the first pair is reachable and stays the pair. The first ONE_PAIR_CANDIDATES
+    rows of the sample are searched over the benchmark's CSR index; a pair of a vertex with itself does not count.
+    Which row it is, its keys and its length are kept in the table benchmark_pair_choice and printed. Without the
+    index, or when none of the rows has a path, the sample's first pair is taken and that is said."""
+    sample = f"""WITH rows AS (SELECT range::BIGINT AS rn FROM range({ONE_PAIR_CANDIDATES})),
+{PAIR_CANDIDATES_SQL}
+SELECT rn, s.rid AS src, d.rid AS dst
+FROM rows, n
+JOIN srcs s ON s.pos = rn % src_count
+JOIN dsts d ON d.pos = (rn * 104729 + 15485863) % dst_count"""
+    key = f"csr-index|ldbc|main|person_knows_person|{CSR_INDEX_NAME}"
+    searched = f"""LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()}
+SET experimental_path_finding_operator=true;
+ATTACH {sql_string(out_db)} AS ldbc;
+USE ldbc;
+CREATE OR REPLACE TEMP TABLE one_pair_sample AS {sample};
+CREATE OR REPLACE TEMP TABLE one_pair_keys AS SELECT p.rn, a.id::BIGINT AS src, b.id::BIGINT AS dst
+FROM one_pair_sample p JOIN person a ON a.rowid = p.src JOIN person b ON b.rowid = p.dst;
+CREATE OR REPLACE TEMP TABLE one_pair_lengths AS SELECT rn, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, {sql_string(key)}) AS len FROM one_pair_keys;
+CREATE OR REPLACE TABLE benchmark_pair_choice AS
+SELECT {sql_string(ONE_PAIR_TABLE)} AS pair_table, p.rn AS sample_row, p.src, p.dst, k.src AS src_key, k.dst AS dst_key, l.len AS length
+FROM one_pair_sample p JOIN one_pair_keys k USING (rn) JOIN one_pair_lengths l USING (rn)
+WHERE l.len > 0 ORDER BY p.rn LIMIT 1;
+"""
+    fallback = f"""LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()}
+ATTACH {sql_string(out_db)} AS ldbc;
+USE ldbc;
+CREATE OR REPLACE TABLE benchmark_pair_choice AS
+SELECT {sql_string(ONE_PAIR_TABLE)} AS pair_table, p.rn AS sample_row, p.src, p.dst, a.id::BIGINT AS src_key, b.id::BIGINT AS dst_key, NULL::BIGINT AS length
+FROM ({sample}) p JOIN person a ON a.rowid = p.src JOIN person b ON b.rowid = p.dst WHERE p.rn = 0;
+"""
+    finish = f"""CREATE OR REPLACE TABLE {ONE_PAIR_TABLE} AS SELECT src, dst FROM benchmark_pair_choice;
+ANALYZE {ONE_PAIR_TABLE};
+SELECT 'pair_choice', sample_row, src_key, dst_key, coalesce(length::VARCHAR, 'not searched') FROM benchmark_pair_choice;
+CHECKPOINT ldbc;
+"""
+    reason = ""
+    try:
+        out = run_duckdb(BENCH_DUCKDB, None, searched + f"SELECT 'chosen', count(*) FROM benchmark_pair_choice;\n", quiet=True)[0]
+        if "chosen,1" not in out.replace(" ", ""):
+            reason = f"none of the first {ONE_PAIR_CANDIDATES} pairs of the sample has a path"
+    except (RuntimeError, subprocess.CalledProcessError, SystemExit) as error:
+        reason = f"the sample could not be searched over the index ({str(error).strip().splitlines()[-1][:120]})"
+    if reason:
+        run_duckdb(BENCH_DUCKDB, None, fallback, quiet=True)
+    # The extension is loaded for these as well: a checkpoint of a table with a CSR index needs the index type
+    out = run_duckdb(BENCH_DUCKDB, None, f"LOAD {sql_string(DUCKPGQ_EXTENSION)};{foreign_key_setting_sql()}\n"
+                     f"ATTACH {sql_string(out_db)} AS ldbc;\nUSE ldbc;\n" + finish, quiet=True)[0]
+    chosen = next((line for line in out.splitlines() if line.startswith("pair_choice,")), "pair_choice,?,?,?,?").split(",")
+    print(f"{label} one-pair point: row {chosen[1]} of the sample, {chosen[2]} -> {chosen[3]}, length {chosen[4]}"
+          + (f" (the sample's first pair: {reason})" if reason else ""))
+
+
 def ensure_pair_table_for_db(out_db, label, pair_count, pair_shape="random", source_count=None, target_count=None):
     if not out_db.exists():
+        return
+    if pair_shape == "random" and pair_count == 1:
+        ensure_first_reachable_pair(out_db, label)
         return
 
     table_name = pair_table_name(pair_count, pair_shape, source_count, target_count)

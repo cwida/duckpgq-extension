@@ -102,10 +102,10 @@ if [ "$what" = all ] || [ "$what" = graphalytics ]; then
     # finds a deep graph), the per-source kernel and the lanes at every count. Index route.
     step "microbench_lengths_crossover_${name}" ${HARNESS} microbench --dataset "$ds" "${COMMON[@]}" --configs baseline single_source_kernel multi_source_dedup --routes index --shapes all_pairs --source-count 2 4 8 16 32 64 256 --target-count 200 --notes "lengths crossover ${ds} ${NOTE}"
   done
-  step "microbench_lengths_crossover_cit_patents" ${HARNESS} microbench --dataset cit-Patents "${COMMON[@]}" --configs baseline single_source_kernel multi_source_dedup --routes index --shapes all_pairs --source-count 2 4 8 16 32 64 256 --target-count 200 --notes "lengths crossover cit-Patents ${NOTE}"
-  # A source's few destinations as searches from both ends (8 Dec): n pairs over n / d sources with d
-  # destinations of their own, the default against no_pairs_cost_split (one search from the source). Index route.
-  step "microbench_pairs_split_cit_patents" ${HARNESS} microbench --dataset cit-Patents "${COMMON[@]}" --configs baseline no_pairs_cost_split --routes index --shapes grouped --pair-counts 1024 16384 --group-destinations 2 4 8 16 --notes "pairs split cit-Patents ${NOTE}"
+  # cit-Patents is not in the two pair-list microbenchmarks (lengths_crossover, pairs_split), as it has no random
+  # pairs in the sweep: a citation graph is a DAG in row order, the samples' sources are its oldest patents, and
+  # all 15 points of the two steps reached 0 pairs in the sweep of 8 Dec (searches that end empty). A sample whose
+  # sources reach their destinations would have to be built from reachability itself (16 Dec).
   # The batch scheduler on a graph whose multi-source working set (192 B per vertex, 1.7 GB per wave) exceeds the
   # 512 MiB budget: the memory-bound regime of the adaptive scheduler, index route
   # Ablation of the partitioned CSR on the dense graph (see the microbench block): the ten variants at the run's
