@@ -1,18 +1,33 @@
 #!/usr/bin/env python3
-"""Figures for the W27/W17 sweeps: random pairs, sources x all, LDBC queries, client-side concurrency.
+"""Figures and LaTeX tables of the paper from the sweep's result files.
 
-Reads every sweep_pairs_*.csv and ldbc_queries_*.csv under data/ldbc-pathfinding/results/sf{10,100,300}; when a
-(system, shape, count) point appears in several files the newest file wins, so reruns replace earlier numbers.
-Writes the paper's PDFs to paper/figures/ and its LaTeX tables to paper/tables/ (DUCKPGQ_FIGURES_DIR and
-DUCKPGQ_TABLES_DIR override them); PNG previews go to DUCKPGQ_PREVIEW_DIR and the diagnostic figures to
-DUCKPGQ_EXTRA_DIR, when set. Colours follow the entity (one colour per system across every figure), six
-categorical slots in the validated order of the data-viz palette; the three slots with low contrast on the light
-surface get direct labels at the line ends (relief rule) and every number is also in the plan's tables.
+File selection is by STEP (rule of 16 Dec 2026): "one value per point: figures and tables that compare systems take
+the sweep step's file; an ablation compares configurations inside one step's file". Every step of repro/run_all.sh
+writes a log <step>.out that ends in "Wrote <path>.csv"; the script reads those lines (matched by file name, the path
+prefix is the sweep machine's) and each output names the steps it takes its numbers from. A results folder holds
+files of earlier runs and of later steps with the same name patterns (the LadybugDB steps write fixed_costs_*.csv,
+the foreign_key subset writes update_sssp_*.csv and concurrent_sssp_*_fk_*.csv), so "the newest file per pattern" is
+used only when no step log is found; the mode is printed, and so are the step and the file behind every output.
+
+Environment:
+  DUCKPGQ_RESULTS_DIR   results folder (default data/ldbc-pathfinding/results; repro/results for an archive)
+  DUCKPGQ_LOGS_DIR      step logs (default: logs/ beside the results folder, then repro/logs of the checkout)
+  DUCKPGQ_TOPUP_DIRS    top-up folders, separated by ':' (steps.log, <step>.out, results/<step>__<file>.csv); a
+                        top-up step replaces the step of the same name in the logs and may add new steps
+  DUCKPGQ_FIGURES_DIR, DUCKPGQ_TABLES_DIR   outputs (default paper/figures, paper/tables)
+  DUCKPGQ_PREVIEW_DIR   PNG previews; DUCKPGQ_EXTRA_DIR   the diagnostic figures and earlier table layouts
+  DUCKPGQ_FOLD_RATIO    fold ratio in the concurrent file names when falling back to patterns (default 0.001)
+
+A cell whose input is not there is written as "--" and reported on stdout under "MISSING"; nothing is taken from
+another step or an earlier run to fill it. Colours follow the entity (one colour per system across every figure),
+six categorical slots in the validated order of the data-viz palette; the three slots with low contrast on the
+light surface get direct labels at the line ends (relief rule).
 """
 import csv
 import os
 import re
 import statistics
+import sys
 import textwrap
 from collections import defaultdict
 from pathlib import Path
@@ -65,37 +80,292 @@ plt.rcParams.update({
 })
 
 
-def load(prefix, sf):
-    """{(system, shape_or_query, count_or_param): {"mean": s, "status": ok|exceeded|not_run|error}}"""
+# ---------------------------------------------------------------------------------------------------------------
+# Selection of result files by step
+
+def results_dir(sf):
+    """sf is an LDBC scale factor ("10") or a results directory ("graphalytics_cit_Patents")"""
+    return RESULTS / (f"sf{sf}" if sf.replace(".", "").isdigit() else sf)
+
+
+def logs_dir():
+    if os.environ.get("DUCKPGQ_LOGS_DIR"):
+        return Path(os.environ["DUCKPGQ_LOGS_DIR"]).expanduser()
+    for candidate in (RESULTS.parent / "logs", REPO / "repro" / "logs"):
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def wrote_line(log):
+    """(results directory name, file name) of the last "Wrote <path>.csv" line of a step log, or None"""
+    found = None
+    with open(log, errors="replace") as handle:
+        for line in handle:
+            match = re.match(r"^Wrote (\S+\.csv)\s*$", line)
+            if match:
+                found = match.group(1)
+    if not found:
+        return None
+    parts = found.replace("\\", "/").split("/")
+    return (parts[-2] if len(parts) > 1 else ""), parts[-1]
+
+
+def build_step_index():
+    """{step: {"path", "directory", "origin"}} from the step logs and the top-up folders, and the notes to print"""
+    steps, notes = {}, []
+    logs = logs_dir()
+    if logs is not None:
+        unfinished, unresolved = [], []
+        for log in sorted(logs.glob("*.out")):
+            step = log.stem
+            wrote = wrote_line(log)
+            if wrote is None:
+                continue
+            if not (logs / f"{step}.done").is_file():
+                unfinished.append(step)
+                continue
+            directory, name = wrote
+            path = RESULTS / directory / name
+            if not path.is_file():
+                others = sorted(RESULTS.glob(f"*/{name}"))
+                if not others:
+                    unresolved.append(f"{step} ({directory}/{name})")
+                    continue
+                path, directory = others[0], others[0].parent.name
+            steps[step] = {"path": path, "directory": directory, "origin": f"logs {logs}"}
+        if unfinished:
+            notes.append(f"steps with a result line and no .done marker, not used: {', '.join(unfinished)}")
+        if unresolved:
+            notes.append(f"steps whose result file is not under {RESULTS}, not used: {', '.join(unresolved)}")
+    for entry in filter(None, os.environ.get("DUCKPGQ_TOPUP_DIRS", "").split(":")):
+        topup = Path(entry).expanduser()
+        if not topup.is_dir():
+            notes.append(f"top-up folder {topup} does not exist")
+            continue
+        exits = {}
+        if (topup / "steps.log").is_file():
+            for line in (topup / "steps.log").read_text().splitlines():
+                match = re.match(r"^(\S+) exit=(-?\d+)", line)
+                if match:
+                    exits[match.group(1)] = int(match.group(2))
+        for log in sorted(topup.glob("*.out")):
+            step = log.stem
+            wrote = wrote_line(log)
+            if wrote is None:
+                continue
+            if exits.get(step, 0) != 0:
+                notes.append(f"top-up step {step} exited with {exits[step]}, not used")
+                continue
+            directory, name = wrote
+            path = topup / "results" / f"{step}__{name}"
+            if not path.is_file():
+                notes.append(f"top-up step {step}: {path} is not there, not used")
+                continue
+            if step in steps:
+                notes.append(f"top-up replaces step {step}: {path.name} instead of {steps[step]['path'].name}")
+            steps[step] = {"path": path, "directory": directory, "origin": f"top-up {topup}"}
+    return steps, notes
+
+
+STEPS, STEP_NOTES = build_step_index()
+STEP_MODE = bool(STEPS)
+CURRENT_OUTPUT = [None]
+USED = defaultdict(list)       # output -> ["step: file", ...] in the order of use
+MISSING = defaultdict(list)    # output -> [what is not in the inputs, ...]
+FAILED = []
+
+
+def note_use(step, path):
+    """Record (and print once per output) the step and the file a number of the current output comes from"""
+    try:
+        shown = Path(path).resolve().relative_to(RESULTS.resolve().parent)
+    except ValueError:
+        shown = path
+    line = f"{step or 'newest file of its pattern'}: {shown}"
+    if line not in USED[CURRENT_OUTPUT[0]]:
+        USED[CURRENT_OUTPUT[0]].append(line)
+        print(f"   uses {line}")
+
+
+def note_missing(text):
+    if text not in MISSING[CURRENT_OUTPUT[0]]:
+        MISSING[CURRENT_OUTPUT[0]].append(text)
+        print(f"   MISSING {text}")
+
+
+def note(text):
+    print(f"   note: {text}")
+
+
+def steps_in(directory, regex):
+    """[(step, path)] of the steps that wrote into a results directory and whose name matches, by name"""
+    return sorted((step, entry["path"]) for step, entry in STEPS.items()
+                  if entry["directory"] == directory and re.search(regex, step))
+
+
+def first_row_notes(path):
+    with open(path) as handle:
+        row = next(csv.DictReader(handle), None)
+    return (row or {}).get("benchmark_notes") or ""
+
+
+def pick(sf, step_regex, pattern, notes=None, what=None, quiet=False):
+    """One result file of a results directory: (step, path), or (None, None) and a MISSING line.
+    Step mode: the one step that wrote into the directory and whose name matches step_regex.
+    Pattern mode: the newest file of the pattern, among those whose benchmark notes start with `notes` when given."""
+    directory = results_dir(sf)
+    if STEP_MODE:
+        found = steps_in(directory.name, step_regex)
+        if len(found) > 1:
+            note(f"{len(found)} steps match {step_regex} in {directory.name}: {', '.join(s for s, _ in found)}; "
+                 f"taking {found[0][0]}")
+        if found:
+            note_use(*found[0])
+            return found[0]
+    else:
+        files = newest_files(directory, pattern)
+        if notes is not None:
+            files = [f for f in files if first_row_notes(f).startswith(notes)]
+        if files:
+            note_use(None, files[-1])
+            return None, files[-1]
+    if not quiet:
+        note_missing(what or f"no step {step_regex} in {directory.name}")
+    return None, None
+
+
+def family(sf, step_regex, pattern, exclude=None):
+    """Several result files of a results directory, [(step, path)].
+    Step mode: every step that wrote into the directory and whose name matches, by step name.
+    Pattern mode: every file of the pattern, oldest first (step is None); `exclude` drops file names."""
+    directory = results_dir(sf)
+    if STEP_MODE:
+        return steps_in(directory.name, step_regex)
+    return [(None, path) for path in newest_files(directory, pattern) if not (exclude and re.search(exclude, path.name))]
+
+
+def read_rows(path):
+    with open(path) as handle:
+        return list(csv.DictReader(handle))
+
+
+# Points that ran out of memory and that the harness wrote as timed_out / timed_out_inferred (NOTES.txt of the run of
+# 8 to 16 Dec 2026): (results directory, row label) -> the (shape, count) at which the server was killed. Every
+# point of that label without a completed repeat from there on, in the order of the file, is "oom".
+OUT_OF_MEMORY_FROM = {("graphalytics_datagen_7_7_zf", "memgraph@32"): ("random_pairs", 128)}
+
+# Which step of a family is read first; a point that an earlier step has is not taken from a later one
+SWEEP_STEP_ORDER = [r"^sweep_pairs_(?!.*(_client32|_ladybug)).*$", r"^sweep_pairs_.*_client32$",
+                    r"^sweep_pairs_(?!.*_client32).*_ladybug$", r"^sweep_pairs_.*_client32_ladybug$",
+                    r"^native_baselines_"]
+LDBC_STEP_ORDER = [r"^ldbc_queries_(?!.*(_client32|_ladybug)).*$", r"^ldbc_queries_.*_client32$",
+                   r"^ldbc_queries_(?!.*_client32).*_ladybug$", r"^ldbc_queries_.*_client32_ladybug$"]
+FAMILIES = {"sweep_pairs": (r"^(sweep_pairs|native_baselines)_", SWEEP_STEP_ORDER),
+            "ldbc_queries": (r"^ldbc_queries_", LDBC_STEP_ORDER)}
+LOAD_CACHE = {}
+LOAD_REPORTED = set()
+
+
+def summarise(rows):
+    """One point from the repeats of a (system, shape or query, count or parameter) group"""
+    ok = [float(r["query_s"]) for r in rows if r["status"] == "ok"]
+    if ok:
+        reached = [float(r["reachable_count"]) for r in rows if r["status"] == "ok" and r.get("reachable_count")]
+        # "mean" is the summary every figure and table plots: the median of the repeats (decided 29 Oct, a
+        # baseline's first repeat is often cold); the arithmetic mean stays available as "arith_mean"
+        return {"mean": statistics.median(ok), "median": statistics.median(ok), "arith_mean": statistics.mean(ok),
+                "status": "ok", "reachable": statistics.mean(reached) if reached else None}
+    if any(r["status"].startswith(("timed_out", "budget_exceeded")) for r in rows):
+        return {"mean": None, "status": "exceeded"}
+    if any(r["status"].startswith("exceeds_pair_limit") for r in rows):
+        return {"mean": None, "status": "not_run"}
+    return {"mean": None, "status": "error"}
+
+
+def file_points(prefix, path, directory):
+    """The points of one sweep or LDBC file, in the order of the file, with the out-of-memory rows marked"""
+    groups = {}
+    for row in read_rows(path):
+        if prefix == "sweep_pairs":
+            count = row["pairs"] if row["shape"] == "random_pairs" else row["sources"]
+            key = (row["system"], row["shape"], int(count))
+        else:
+            key = (row["system"], row["query"], int(row["param_index"]))
+        groups.setdefault(key, []).append(row)
+    points = {key: summarise(rows) for key, rows in groups.items()}
+    for (oom_directory, label), start in OUT_OF_MEMORY_FROM.items():
+        if oom_directory != directory or prefix != "sweep_pairs":
+            continue
+        reached = False
+        for key in groups:
+            if key[0] != label:
+                continue
+            reached = reached or (key[1], key[2]) == start
+            if reached and points[key]["status"] != "ok":
+                points[key] = {"mean": None, "status": "oom"}
+    if prefix == "sweep_pairs":
+        # The one-pair point of a sample whose first pair has no path timed a search that ends empty (SF100 and
+        # wiki-Talk in the sweep of 8 Dec); it is not a point of the one-pair series until the rerun is in
+        for key, point in points.items():
+            if key[1] == "random_pairs" and key[2] == 1 and point["status"] == "ok" and point["reachable"] == 0:
+                points[key] = {"mean": None, "status": "no_path"}
+    return points
+
+
+def load(prefix, sf, one_pair=True):
+    """{(system, shape_or_query, count_or_param): {"mean": s, "status": ok|exceeded|not_run|oom|no_path|error}}
+
+    Step mode: the files of the sweep (or LDBC) steps of the graph, the sweep step first, then the 32-connection
+    step, the LadybugDB steps and the native baselines; a point is taken from the first step that has it, so that
+    DuckPGQ's rows are the sweep step's and not those a later step measured again beside its own systems.
+    Pattern mode (no step logs): every file of the pattern, the newest file wins per point.
+    one_pair=False: the caller does not read the one-pair point, so its absence is not reported as missing."""
+    directory = results_dir(sf)
+    if (prefix, directory.name) in LOAD_CACHE:
+        points, uses, empty = LOAD_CACHE[(prefix, directory.name)]
+        for use in uses:
+            note_use(*use)
+        if empty and one_pair:
+            note_missing(empty)
+        return points
+    step_regex, order = FAMILIES[prefix]
     # The run's start time is the last field of the file name; modification times change with every copy or checkout
-    # sf is an LDBC scale factor ("10") or a Graphalytics results directory ("graphalytics_cit_Patents")
-    directory = RESULTS / (f"sf{sf}" if sf.replace(".", "").isdigit() else sf)
-    files = sorted(directory.glob(f"{prefix}_*.csv"), key=lambda p: int(p.stem.rsplit("_", 1)[1]))
-    points = {}
-    for path in files:
-        groups = defaultdict(list)
-        for row in csv.DictReader(open(path)):
-            if prefix == "sweep_pairs":
-                count = row["pairs"] if row["shape"] == "random_pairs" else row["sources"]
-                key = (row["system"], row["shape"], int(count))
-            else:
-                key = (row["system"], row["query"], int(row["param_index"]))
-            groups[key].append(row)
-        for key, rows in groups.items():
-            ok = [float(r["query_s"]) for r in rows if r["status"] == "ok"]
-            if ok:
-                reached = [float(r["reachable_count"]) for r in rows if r["status"] == "ok" and r.get("reachable_count")]
-                # "mean" is the summary every figure and table plots: the median of the repeats (decided 29 Oct, a
-                # baseline's first repeat is often cold); the arithmetic mean stays available as "arith_mean"
-                points[key] = {"mean": statistics.median(ok), "median": statistics.median(ok),
-                               "arith_mean": statistics.mean(ok), "status": "ok",
-                               "reachable": statistics.mean(reached) if reached else None}
-            elif any(r["status"].startswith(("timed_out", "budget_exceeded")) for r in rows):
-                points[key] = {"mean": None, "status": "exceeded"}
-            elif any(r["status"].startswith("exceeds_pair_limit") for r in rows):
-                points[key] = {"mean": None, "status": "not_run"}
-            else:
-                points[key] = {"mean": None, "status": "error"}
+    files = family(sf, step_regex, f"{prefix}_*.csv")
+    if STEP_MODE:
+        rank = lambda step: next((i for i, regex in enumerate(order) if re.search(regex, step)), len(order))
+        files.sort(key=lambda item: (rank(item[0]), item[0]))
+    points, source, uses, messages = {}, {}, [], []
+    for step, path in files:
+        uses.append((step, path))
+        skipped = defaultdict(int)
+        for key, point in file_points(prefix, path, directory.name).items():
+            if STEP_MODE and key in points and not (points[key]["status"] == "no_path" and point["status"] == "ok"):
+                skipped[(key[0], source[key])] += 1
+                continue
+            points[key], source[key] = point, step
+        for (label, owner), count in sorted(skipped.items()):
+            messages.append(f"{directory.name}: {count} points of {label} in {step} not used, {owner} has them")
+    for label in sorted({key[0] for key, point in points.items() if point["status"] == "oom"}):
+        counts = sorted({(key[1], key[2]) for key, point in points.items() if key[0] == label and point["status"] == "oom"})
+        messages.append(f"{directory.name}: {label} out of memory (written as timed out by the harness) at "
+                        + ", ".join(f"{shape} {count}" for shape, count in counts))
+    empty = sorted({key[0] for key, point in points.items() if point["status"] == "no_path"})
+    if empty:
+        empty = (f"{directory.name}: the one-pair point has no path (reachable_count 0) in the rows of all "
+                 f"{len(empty)} systems that have it; left out until the one-pair rerun is in" if
+                 len(empty) == len({key[0] for key in points if key[1] == "random_pairs" and key[2] == 1}) else
+                 f"{directory.name}: the one-pair point has no path (reachable_count 0) for {', '.join(empty)}; "
+                 f"left out until the one-pair rerun is in")
+    LOAD_CACHE[(prefix, directory.name)] = (points, uses, empty)
+    for use in uses:
+        note_use(*use)
+    for message in messages:
+        if message not in LOAD_REPORTED:
+            LOAD_REPORTED.add(message)
+            note(message)
+    if empty and one_pair:
+        note_missing(empty)
     return points
 
 
@@ -551,25 +821,36 @@ def throughput_figure(filename):
     save(fig, filename)
 
 
-# Load or import times in seconds, read from the run logs under ~/sweep on the m7a.8xlarge (23 Oct 2026):
-# "loaded in" lines of sweep_pairs_sf*.out for the graph databases, "Loaded Kuzu database" for Kuzu's import.
-LOAD_S = {
-    "memgraph": {"10": 5.8, "100": 71.0, "300": 278.9},
-    "neo4j": {"10": 22.8, "100": 257.8, "300": 841.3},
-    "falkordb": {"10": 85.3, "100": 872.1, "300": 2596.7},
-    "kuzu": {"10": 0.9, "100": 3.0, "300": 7.9},
-}
+def fixed_cost_rows(sf):
+    """(rows of the graph's fixed-costs step, rows of its LadybugDB step); either is [] when the step is not there.
+    Step mode: fixed_costs_<graph> and fixed_costs_<graph>_ladybug. Pattern mode: the newest fixed_costs file that
+    has rows of other systems than LadybugDB, and the newest that has LadybugDB's."""
+    directory = results_dir(sf)
+    if STEP_MODE:
+        main_step = [item for item in steps_in(directory.name, r"^fixed_costs_") if not item[0].endswith("_ladybug")]
+        ladybug_step = steps_in(directory.name, r"^fixed_costs_.*_ladybug$")
+        if len(main_step) > 1:
+            note(f"{directory.name}: several fixed-costs steps ({', '.join(s for s, _ in main_step)}), taking {main_step[0][0]}")
+        chosen = [main_step[0] if main_step else None, ladybug_step[0] if ladybug_step else None]
+    else:
+        chosen = [None, None]
+        for path in newest_files(directory, "fixed_costs_*.csv"):
+            has_ladybug = any(r["system"] == "ladybug" for r in read_rows(path))
+            chosen[1 if has_ladybug else 0] = (None, path)
+    out = []
+    for item in chosen:
+        if item is None:
+            out.append([])
+            continue
+        note_use(*item)
+        out.append(read_rows(item[1]))
+    return out
 
 
-def index_build_s(sf):
-    """CSR index build time at 32 threads from the index_comparison summaries (mode index_build)"""
-    files = sorted((RESULTS / f"sf{sf}").glob("summary_sssp_same_src_pairs1024_threads32_modeindex_comparison_*.csv"))
-    values = []
-    for path in files:
-        for r in csv.DictReader(open(path)):
-            if r.get("mode") == "index_build" and r.get("csr_build_s"):
-                values.append(float(r["csr_build_s"]))
-    return statistics.mean(values) if values else None
+def index_build_s(rows):
+    """Median of the index-creation repeats of a fixed-costs file"""
+    values = [float(r["seconds"]) for r in rows if r["system"] == "duckpgq_index" and r["measure"].startswith("index_build") and r["seconds"]]
+    return statistics.median(values) if values else None
 
 
 def first_query_figure(filename):
@@ -578,6 +859,8 @@ def first_query_figure(filename):
     fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.5), sharex=True, sharey=True)
     for ax, sf in zip(axes, SCALE_FACTORS):
         points = load("sweep_pairs", sf)
+        costs, _ = fixed_cost_rows(sf)
+        imports = {r["system"]: float(r["seconds"]) for r in costs if r["measure"] == "load" and r["seconds"]}
         entries = []
         for system, name, color in SYSTEMS:
             first = best_path(points, system, "random_pairs", 1)
@@ -587,13 +870,16 @@ def first_query_figure(filename):
             if system == "duckpgq_build":
                 total = first_s
             elif system == "duckpgq_index":
-                build = index_build_s(sf)
+                build = index_build_s(costs)
                 if build is None:
                     continue
                 total = build + first_s
                 name = "DuckPGQ index (build + query)"
+            elif system in imports:
+                total = imports[system] + first_s
             else:
-                total = LOAD_S[system][sf] + first_s
+                note_missing(f"SF{sf}: no import time of {system} in the fixed-costs step")
+                continue
             entries.append((name, total, color))
         ys = range(len(entries))
         ax.barh(list(ys), [t for _, t, _ in entries], color=[c for _, _, c in entries], height=0.62, zorder=3)
@@ -618,29 +904,35 @@ def first_query_figure(filename):
     save(fig, filename)
 
 
-def update_rows(pattern, system):
-    """Rows of the newest one-query-per-batch update run for a system at SF10"""
-    files = sorted((RESULTS / "sf10").glob(pattern), key=lambda p: int(p.stem.rsplit("_", 1)[1]))
-    for path in reversed(files):
-        rows = list(csv.DictReader(open(path)))
-        if rows and rows[0].get("queries_per_batch", "1") == "1":
-            return rows
-    return []
+def update_rows(system, query="sssp"):
+    """Rows of the one-query-per-batch update run of a system at SF10: the matrix step update_sf10_<query> for
+    DuckPGQ (system None), update_<system>_sf10_<query> for another system"""
+    short = {"sssp": "sssp", "point_to_point": "p2p"}[query]
+    if system is None:
+        _, path = pick("10", rf"^update_sf10_{short}$", f"update_{query}_pairs1024_threads32_batch2000x190_*.csv",
+                       notes="W16 repro", what=f"no step update_sf10_{short}")
+    else:
+        _, path = pick("10", rf"^update_{system}_sf10_{short}$", f"update_{system}_{query}_pairs1024_threads32_batch2000x*.csv",
+                       what=f"no step update_{system}_sf10_{short}")
+    if path is None:
+        return []
+    rows = read_rows(path)
+    return rows if rows and rows[0].get("queries_per_batch", "1") == "1" else []
 
 
 def updates_figure(filename):
     """The LDBC insert/delete stream at SF10: 190 commits of 2000 operations, one single-source query (1024
     destinations) after each commit. Left: query latency during the stream; right: cost of applying a commit."""
-    series = [("duckpgq_index", "DuckPGQ index", COLOR["duckpgq_index"], ("update_sssp_pairs1024_threads32_batch2000x190_*.csv", "index_auto")),
-              ("duckpgq_build", "DuckPGQ build", COLOR["duckpgq_build"], ("update_sssp_pairs1024_threads32_batch2000x190_*.csv", "build")),
-              ("neo4j", "Neo4j", COLOR["neo4j"], ("update_neo4j_sssp_pairs1024_threads32_batch2000x190_*.csv", None)),
-              ("kuzu", "Kuzu", COLOR["kuzu"], ("update_kuzu_sssp_pairs1024_threads32_batch2000x190_*.csv", None)),
-              ("falkordb", "FalkorDB", COLOR["falkordb"], ("update_falkordb_sssp_pairs1024_threads32_batch2000x190_*.csv", None)),
-              ("memgraph", "Memgraph", COLOR["memgraph"], ("update_memgraph_sssp_pairs1024_threads32_batch2000x190_*.csv", None))]
+    series = [("duckpgq_index", "DuckPGQ index", COLOR["duckpgq_index"], (None, "index_auto")),
+              ("duckpgq_build", "DuckPGQ build", COLOR["duckpgq_build"], (None, "build")),
+              ("neo4j", "Neo4j", COLOR["neo4j"], ("neo4j", None)),
+              ("kuzu", "Kuzu", COLOR["kuzu"], ("kuzu", None)),
+              ("falkordb", "FalkorDB", COLOR["falkordb"], ("falkordb", None)),
+              ("memgraph", "Memgraph", COLOR["memgraph"], ("memgraph", None))]
     fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.5), sharey=True)
     names, queries, updates, colors = [], [], [], []
-    for system, name, color, (pattern, config) in series:
-        rows = update_rows(pattern, system)
+    for system, name, color, (source, config) in series:
+        rows = update_rows(source)
         if config:
             rows = [r for r in rows if r["config"] == config]
         if not rows:
@@ -678,10 +970,10 @@ def updates_timeline_figure(filename):
     figure shows where their costs fall."""
     panels = []
     for sf in SCALE_FACTORS:
-        files = newest_files(RESULTS / f"sf{sf}", "update_sssp_pairs1024_threads32_batch*.csv")
-        if not files:
+        _, path = pick(sf, rf"^update_sf{sf}_sssp$", "update_sssp_pairs1024_threads32_batch*.csv", notes="W16 repro", quiet=True)
+        if path is None:
             continue
-        rows = [r for r in csv.DictReader(open(files[-1])) if r.get("step") and int(r["step"]) > 0 and r.get("update_s")]
+        rows = [r for r in read_rows(path) if r.get("step") and int(r["step"]) > 0 and r.get("update_s")]
         if not rows or "checkpoint" not in rows[0]:
             continue
         panels.append((sf, rows))
@@ -781,20 +1073,9 @@ def concurrent_figure(filename):
     index's saving shows."""
     panels = []
     for sf in SCALE_FACTORS:
+        full = concurrent_series(sf)
         # route -> readers -> (query median, query p99, commit median), all ms
-        series = {"query_index": {}, "query_build": {}}
-        for path in newest_files(RESULTS / f"sf{sf}",
-                                 f"concurrent_sssp_pairs1024_threads32_readers*_pause200_fold{DEFAULT_FOLD_RATIO}_*.csv"):
-            rows = list(csv.DictReader(open(path)))
-            if not rows or not rows[0].get("readers"):
-                continue
-            readers = int(rows[0]["readers"])
-            commits = [1000 * float(r["elapsed_s"]) for r in rows if r["kind"] == "commit"]
-            for kind in series:
-                values = [1000 * float(r["elapsed_s"]) for r in rows if r["kind"] == kind]
-                if values:
-                    series[kind][readers] = (statistics.median(values), p99(values),
-                                             statistics.median(commits) if commits else None)
+        series = {kind: {readers: values[:3] for readers, values in by_readers.items()} for kind, by_readers in full.items()}
         if series["query_index"] or series["query_build"]:
             panels.append((sf, series))
     if not panels:
@@ -852,11 +1133,9 @@ def client_throughput_figure(filename):
     workload = None
     for sf in SCALE_FACTORS:
         points = {}
-        for path in newest_files(RESULTS / f"sf{sf}", "throughput_sf*_threads32_*.csv"):
-            for r in csv.DictReader(open(path)):
-                if r["queries_per_s"]:
-                    points[(r["route"], int(r["clients"]))] = (float(r["queries_per_s"]), float(r["median_ms"]), float(r["p99_ms"]))
-                    workload = (r["threads"], float(r["duration_s"]))
+        for r in throughput_rows(sf):
+            points[(r["route"], int(r["clients"]))] = (float(r["queries_per_s"]), float(r["median_ms"]), float(r["p99_ms"]))
+            workload = (r["threads"], float(r["duration_s"]))
         if points:
             panels.append((sf, points))
     if not panels:
@@ -908,17 +1187,18 @@ def fold_timeline_figure(filename):
     writer's commits. The reading: the p99 line stays near its usual level through a fold, one point sits at the
     fold's duration, and the commits do not move (before 2 Nov the fold held the index entry's read handle and
     every reader and the writer waited for it)."""
-    files = newest_files(RESULTS / "sf300", "concurrent_sssp_pairs1024_threads32_readers16_*_pause200_fold0.0005_*.csv")
-    if not files:
+    _, path = pick("300", r"^concurrent_sf300_r16_fold$", "concurrent_sssp_pairs1024_threads32_readers16_*_pause200_fold0.0005_*.csv",
+                   what="no fold-latency step (concurrent_sf300_r16_fold)")
+    if path is None:
         print("no fold-latency step results yet, skipping", filename)
         return
-    rows = list(csv.DictReader(open(files[-1])))
+    rows = read_rows(path)
     t0 = min(float(r["start_s"]) for r in rows)
     queries = sorted((float(r["start_s"]) - t0, 1000 * float(r["elapsed_s"]), stats_value(r, "folds") or 0,
                       stats_value(r, "last_fold_ms") or 0) for r in rows if r["kind"] == "query_index")
     commits = [(float(r["start_s"]) - t0, 1000 * float(r["elapsed_s"])) for r in rows if r["kind"] == "commit"]
     if not queries:
-        print("no index queries in", files[-1].name, "skipping", filename)
+        print("no index queries in", path.name, "skipping", filename)
         return
     # Fold spans and the queries that ran them (a query longer than a second here is a fold: the others take ~60 ms)
     fold_count = int(max(q[2] for q in queries))
@@ -985,101 +1265,6 @@ def fold_timeline_figure(filename):
     save(fig, filename)
 
 
-CROSSOVER_KERNELS = [("single_source_kernel", "single-source traversal", "#2a78d6"),
-                     ("multi_source_dedup", "MS-BFS, lane per distinct source", "#1baf7a"),
-                     ("lane_per_pair", "MS-BFS, lane per pair", "#eb6834")]
-
-
-def crossover_figure(filename):
-    """Section 3: where the single-source traversal stops winning, and what the lanes pay for it. Rows: k random
-    pairs (one destination per source) and k sources x 200 destinations, each as a time row and a memory row below
-    it; columns: scale factors. For each k the three ways of running the searches are forced by settings
-    (few_sources_limit, source_group_ratio) and timed on the index route; the line is the median of the repeats.
-    Memory is the kernel's working set from the strategy string (the per-source search's bytes, or the MS-BFS
-    batches' working sets), not the process peak, which the index load dominates. A dotted vertical line marks the
-    smallest k at which the single-source traversal is no longer the fastest; the default kernel choice (few-sources
-    limit) should sit at or below it. The reading: the lanes buy time with memory that grows with k, the per-source
-    kernel holds a few MB whatever k is, and one lane per pair is never the best choice."""
-    kernels = {c for c, _, _ in CROSSOVER_KERNELS}
-    panels = {}
-    for sf in SCALE_FACTORS:
-        # newest rows per (config, shape, k) across the microbenchmark files of the scale factor
-        latest = {}
-        for path in newest_files(RESULTS / f"sf{sf}", "microbench_sf*_threads32_*.csv"):
-            for r in csv.DictReader(open(path)):
-                if r["config"] not in kernels or r["status"] != "ok":
-                    continue
-                k = int(r["pairs"]) if r["shape"] == "random_pairs" else int(r["sources"] or 0)
-                latest.setdefault((r["config"], r["shape"], k, path.name), []).append(r)
-        series = {}
-        for (config, shape, k, _), rows in sorted(latest.items(), key=lambda item: item[0][3]):
-            working = [m for m in (strategy_working_set_mb(r.get("strategy")) for r in rows) if m is not None]
-            series[(config, shape, k)] = (statistics.median(float(r["query_s"]) for r in rows),
-                                          max(working) if working else None)  # the newest file wins
-        if series:
-            panels[sf] = series
-    if not panels:
-        print("no crossover results yet, skipping", filename)
-        return
-    shapes = [("random_pairs", "k random pairs, one destination per source"),
-              ("all_pairs", "k sources × 200 destinations each")]
-    sfs = [sf for sf in SCALE_FACTORS if sf in panels]
-    fig, axes = plt.subplots(2 * len(shapes), len(sfs), figsize=(2.4 * len(sfs) + 0.6, 6.4), sharex=True,
-                             squeeze=False, gridspec_kw={"height_ratios": [3, 2] * len(shapes)})
-    for shape_idx, (shape, shape_title) in enumerate(shapes):
-        time_row, memory_row = 2 * shape_idx, 2 * shape_idx + 1
-        for col, sf in enumerate(sfs):
-            series = panels[sf]
-            ks = sorted({k for (c, s_, k) in series if s_ == shape})
-            # The same rule as the harness's crossover-table: the k after the largest one where the single-source
-            # traversal is still within 10% of the best other way (the margin absorbs noise; for one source every
-            # way runs the same per-source search)
-            last_winning = None
-            for k in ks:
-                times = {c: series[(c, shape, k)][0] for c, _, _ in CROSSOVER_KERNELS if (c, shape, k) in series}
-                if "single_source_kernel" in times and len(times) >= 2 and times["single_source_kernel"] <= 1.1 * min(
-                        t for c, t in times.items() if c != "single_source_kernel"):
-                    last_winning = k
-            later = [k for k in ks if last_winning is None or k > last_winning]
-            crossover = later[0] if later else None
-            for row, value_idx in ((time_row, 0), (memory_row, 1)):
-                ax = axes[row][col]
-                ax.set_xscale("log", base=2)
-                ax.set_yscale("log")
-                style_axes(ax)
-                for config, name, color in CROSSOVER_KERNELS:
-                    xs = [k for k in ks if (config, shape, k) in series and series[(config, shape, k)][value_idx]]
-                    ys = [series[(config, shape, k)][value_idx] for k in xs]
-                    plot_series(ax, xs, ys, [], color, linewidth=1.6 if config == "single_source_kernel" else 1.3,
-                                zorder=5 if config == "single_source_kernel" else 3)
-                if crossover is not None:
-                    ax.axvline(crossover, color=INK2, linestyle=(0, (1.5, 2)), linewidth=0.8, zorder=2)
-                    if value_idx == 0:
-                        ax.annotate(f"k = {crossover}", (crossover, ax.get_ylim()[1]), xytext=(3, -2),
-                                    textcoords="offset points", fontsize=6.5, color=INK2, va="top", ha="left")
-                if ks:
-                    ax.set_xticks(ks)
-                    ax.set_xticklabels([str(k) if k in (1, 4, 16, 64, 256, 1024, 4096) else "" for k in ks],
-                                       fontsize=6.5)
-            if time_row == 0:
-                axes[0][col].set_title(f"LDBC SF{sf}", loc="left")
-            if memory_row == 2 * len(shapes) - 1:
-                axes[memory_row][col].set_xlabel("distinct sources k")
-        axes[time_row][0].set_ylabel("query time (s)")
-        axes[memory_row][0].set_ylabel("working set (MB)", fontsize=7)
-        axes[time_row][0].annotate(shape_title, (0, 1.0), xycoords="axes fraction",
-                                   xytext=(0, 16 if time_row == 0 else 4), textcoords="offset points", fontsize=7,
-                                   color=INK2, va="bottom", ha="left")
-    handles = [Line2D([], [], color=c, linewidth=1.6, marker="o", markersize=3.6, markeredgecolor=SURFACE)
-               for _, _, c in CROSSOVER_KERNELS]
-    fig.legend(handles, [n for _, n, _ in CROSSOVER_KERNELS], loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.01),
-               handlelength=2.0, columnspacing=1.0, fontsize=7)
-    top = wrapped_title(fig, "Where the single-source traversal stops winning, and what the lanes pay: the three ways "
-                             "of running k distinct sources, forced, on the index route")
-    fig.tight_layout(rect=(0, 0.05, 1, top))
-    save(fig, filename)
-
-
 def strategy_working_set_mb(strategy):
     """The kernel's working memory from the strategy string: the MS-BFS waves' or batches' working sets, or the
     per-source search's bytes (whichever the run recorded), in MB"""
@@ -1093,12 +1278,14 @@ def strategy_working_set_mb(strategy):
 TABLES = Path(os.environ.get("DUCKPGQ_TABLES_DIR", str(REPO / "paper" / "tables")))
 NAME_OF = {key: name for key, name, _ in SYSTEMS}
 NAME_OF["neo4j_gds"] = "Neo4j GDS (4 thr.)"
-NAME_OF["ladybug"] = "LadybugDB"
-# Systems measured as probes only (LadybugDB 0.15.3 at SF10, 9 Nov) stay out of the paper's tables
-EXCLUDED = {"ladybug"}
+NAME_OF["ladybug"] = "LadybugDB"   # in the matrix since 8 Dec (the *_ladybug steps); rows ladybug and ladybug@32
+NAME_OF["umbra"] = "Umbra"
+NAME_OF["umbra_navindex"] = "Umbra NavIndex"
+EXCLUDED = set()
 NAME_OF["duckpgq_recursive"] = "DuckDB recursive CTE"
 NAME_OF["duckpgq_scalar"] = "DuckPGQ 2023 UDFs"
-ORDER = [key for key, _, _ in SYSTEMS] + ["duckpgq_scalar", "duckpgq_recursive", "neo4j_gds"]
+ORDER = ([key for key, _, _ in SYSTEMS[:4]] + ["ladybug"] + [key for key, _, _ in SYSTEMS[4:]]
+         + ["umbra", "umbra_navindex", "duckpgq_scalar", "duckpgq_recursive", "neo4j_gds"])
 
 
 def cell(point, bold=False):
@@ -1110,8 +1297,12 @@ def cell(point, bold=False):
         return f"\\textbf{{{text}}}" if bold else text
     if point["status"] == "exceeded":
         return "timeout"
+    if point["status"] == "oom":
+        return "OOM"
     if point["status"] == "not_run":
         return "n/r"
+    if point["status"] == "no_path":
+        return "--"
     return "err"
 
 
@@ -1120,7 +1311,7 @@ def seconds_cell(point, bold=False):
     if point is None:
         return "--"
     if point["status"] != "ok":
-        return "$>$600" if point["status"] == "exceeded" else "err"
+        return {"exceeded": "$>$600", "oom": "OOM", "no_path": "--"}.get(point["status"], "err")
     v = point["mean"]
     text = f"{v:.3f}" if v < 1 else (f"{v:.1f}" if v < 100 else f"{v:.0f}")
     return f"\\textbf{{{text}}}" if bold else text
@@ -1203,16 +1394,22 @@ def ldbc_table(filename):
                     cells[(sf, query)] = None
                 elif all(v["status"] == "ok" for v in values):
                     cells[(sf, query)] = {"status": "ok", "mean": statistics.mean(v["median"] for v in values)}
+                elif any(v["status"] == "oom" for v in values):
+                    cells[(sf, query)] = {"status": "oom"}
                 elif any(v["status"] == "exceeded" for v in values):
                     cells[(sf, query)] = {"status": "exceeded"}
                 else:
                     cells[(sf, query)] = {"status": "err"}
+        for name in ("umbra",):
+            if not any(k[0].split("@")[0] == name for k in points):
+                note_missing(f"SF{sf}: no rows of {NAME_OF[name]} in the LDBC steps")
     columns = [(sf, q) for sf in SCALE_FACTORS for q in queries]
     table_rows = [(lab, [rows[lab].get(c) for c in columns]) for lab in sorted_labels(rows)]
     lines = [r"\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{1.4pt}",
              r"\caption{LDBC IC13 (one pair), BI19 (city $\times$ city) and BI20 (company $\to$ one person) as hop-count "
              r"shortest paths on the undirected knows graph: seconds per query, the median of three runs per parameter set "
-             r"averaged over five sets, 32 threads, each system in its fastest formulation; GDS at its four-thread limit.}"
+             r"averaged over five sets, 32 threads, each system in its fastest formulation (one query, or the work split over "
+             r"32 client connections); GDS at its four-thread limit.}"
              r"\label{tab:ldbc}",
              r"\begin{tabular}{l" + "rrr" * len(SCALE_FACTORS) + r"}\toprule",
              r" & \multicolumn{9}{c}{seconds per query} \\",
@@ -1511,41 +1708,120 @@ def scaling_grid_figure(filename):
     save(fig, filename)
 
 
+GRAPH_TABLE = [("graphalytics_cit_Patents", "cit-Patents"), ("graphalytics_datagen_8_4_fb", "datagen-8_4-fb"),
+               ("graphalytics_graph500_24", "graph500-24"), ("graphalytics_osm_oberbayern", "osm-oberbayern"),
+               ("graphalytics_wiki_Talk", "wiki-Talk"), ("graphalytics_kgs", "kgs"),
+               ("graphalytics_dota_league", "dota-league"), ("graphalytics_datagen_7_7_zf", "datagen-7_7-zf")]
+
+
+def tex(text):
+    return text.replace("_", r"\_")
+
+
+def plain_seconds(v):
+    return f"{v:.3f}" if v < 1 else (f"{v:.1f}" if v < 100 else f"{v:.0f}")
+
+
+def fastest_other(points, shape, count):
+    """(seconds, row label) of the fastest completed row of a system other than DuckPGQ at a point; (None, state)
+    when none completed: state is "none" (no other system has the point), "oom", or "exceeded" """
+    candidates = [(key[0], point) for key, point in points.items()
+                  if key[1] == shape and key[2] == count and not key[0].startswith("duckpgq")]
+    done = [(point["mean"], label) for label, point in candidates if point["status"] == "ok"]
+    if done:
+        return min(done)
+    if not candidates:
+        return None, "none"
+    return None, "exceeded" if any(point["status"] == "exceeded" for _, point in candidates) else candidates[0][1]["status"]
+
+
 def graphalytics_table(filename):
-    """Table: sources x all on the three Graphalytics graphs (k = 1, 16, 128, 1024) and the 65,536-pair point where
-    pairs are meaningful (not on the citation DAG, where every random pair is unreachable)."""
-    sources = [1, 16, 128, 1024]
-    lines = [r"\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{3pt}",
-             r"\caption{Three Graphalytics graphs: seconds per query for $k$ sources to every reachable vertex and for 65\,536 "
-             r"random pairs (none on the citation DAG is reachable); median of three runs, 32 threads, fastest formulation; "
-             r"the fastest cell per column in bold.}\label{tab:graphalytics}",
-             r"\begin{tabular}{lrrrrr}\toprule",
-             r" & \multicolumn{5}{c}{seconds per query} \\",
-             r"system & 1 source & 16 & 128 & 1024 & 65\,536 pairs \\ \midrule"]
-    blocks = 0
-    for directory, name, note in GRAPHALYTICS:
-        points = load("sweep_pairs", directory)
+    """Table: the eight graphs beside LDBC knows, one row each: edges; 1,024 sources to every reachable vertex on the
+    index route and the fastest other system; 65,536 random pairs on the index route, the same pairs with the pairs
+    cost rule switched off, and the fastest other system.
+    Edges: the graph's fixed-costs step. DuckPGQ and the other systems: the graph's sweep steps (sweep_pairs_<graph>,
+    its 32-connection step and its LadybugDB steps). Rule off: config no_pairs_cost_rule of microbench_pairs_rule_<graph>,
+    the one cell of the table from another step than the sweep; that step's own default (config baseline) at the same
+    point is printed beside the sweep's value so that the two runs can be compared."""
+    lines = [r"\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{2.6pt}",
+             r"\caption{The graphs beside LDBC knows: seconds per query over the CSR index for 1024 sources to every "
+             r"reachable vertex and for 65\,536 random pairs, the same pairs with the pairs cost rule switched off, and "
+             r"the fastest other system at each point (32~c.: the work split over 32 client connections); median of three "
+             r"runs, 32 threads, 600\,s limit; the faster of DuckPGQ and the other system in bold. cit-Patents is swept "
+             r"for sources $\times$ all only.}\label{tab:graphalytics}",
+             r"\begin{tabular}{lrrlrrl}\toprule",
+             r" & & \multicolumn{2}{c}{1024 sources $\times$ all} & \multicolumn{3}{c}{65\,536 random pairs} \\",
+             r"graph & edges & DuckPGQ & fastest other & DuckPGQ & rule off & fastest other \\ \midrule"]
+
+    def other_cell(points, shape, count, ours):
+        seconds, label = fastest_other(points, shape, count)
+        if seconds is None:
+            return {"none": "--", "oom": "OOM", "exceeded": "all $>$600"}.get(label, "err"), None
+        base, _, connections = label.partition("@")
+        text = plain_seconds(seconds)
+        if ours is not None and seconds < ours:
+            text = f"\\textbf{{{text}}}"
+        return f"{text} {SHORT_NAME.get(base, base)}" + (f", {connections}~c." if connections else ""), seconds
+
+    def ours_cell(point, other):
+        if point is None:
+            return "--"
+        if point["status"] != "ok":
+            return seconds_cell(point)
+        text = plain_seconds(point["mean"])
+        return f"\\textbf{{{text}}}" if other is None or point["mean"] <= other else text
+
+    for directory, name in GRAPH_TABLE:
+        costs, _ = fixed_cost_rows(directory)
+        edges = int(costs[0]["edges"]) if costs else None
+        if edges is None:
+            note_missing(f"{name}: no fixed-costs step, edges unknown")
+        points = load("sweep_pairs", directory, one_pair=False)
         if not points:
-            continue
-        if blocks:
-            lines.append(r"\addlinespace")
-        blocks += 1
-        lines.append(f"\\multicolumn{{6}}{{l}}{{\\textit{{{name.replace(chr(95), chr(92) + chr(95))}: {note}}}}} \\\\")
-        rows = []
-        for sysname in sorted_labels({k[0].split("@")[0] for k in points}):
-            pts = [fastest_path(points, sysname, "multi_source", k) for k in sources]
-            pair_pt = None if "cit_Patents" in directory else fastest_path(points, sysname, "random_pairs", 65536)
-            if all(p is None for p in pts) and pair_pt is None:
-                continue
-            rows.append((sysname, pts + [pair_pt]))
-        lines += format_rows(rows, formatter=seconds_cell)
+            note_missing(f"{name}: no sweep step")
+        sources = points.get(("duckpgq_index", "multi_source", 1024))
+        pairs = points.get(("duckpgq_index", "random_pairs", 65536))
+        has_pairs = any(key[1] == "random_pairs" for key in points)
+        sources_ok = sources["mean"] if sources and sources["status"] == "ok" else None
+        pairs_ok = pairs["mean"] if pairs and pairs["status"] == "ok" else None
+        other_sources, other_sources_s = other_cell(points, "multi_source", 1024, sources_ok)
+        cells = [f"{edges / 1e6:.1f}\\,M" if edges else "--", ours_cell(sources, other_sources_s), other_sources]
+        if has_pairs:
+            other_pairs, other_pairs_s = other_cell(points, "random_pairs", 65536, pairs_ok)
+            rule_off = "--"
+            _, path = pick(directory, r"^microbench_pairs_rule_", "microbench_*.csv", notes="pairs cost rule",
+                           what=f"{name}: no step microbench_pairs_rule_<graph>, rule-off cell left empty")
+            if path is not None:
+                by = defaultdict(list)
+                for r in read_rows(path):
+                    if r["system"] == "duckpgq_index" and r["shape"] == "random_pairs" and r["pairs"] == "65536":
+                        by[r["config"]].append(r)
+                off = by.get("no_pairs_cost_rule", [])
+                setting = "experimental_path_finding_operator_pairs_cost_rule=false"
+                if off and not all(setting in r["settings"] for r in off):
+                    note(f"{name}: config no_pairs_cost_rule does not carry {setting}; cell left empty")
+                    off = []
+                done = [float(r["query_s"]) for r in off if r["status"] == "ok"]
+                if done:
+                    rule_off = plain_seconds(statistics.median(done))
+                elif off:
+                    rule_off = seconds_cell(summarise(off))
+                else:
+                    note_missing(f"{name}: no rows of config no_pairs_cost_rule at 65,536 pairs")
+                default = [float(r["query_s"]) for r in by.get("baseline", []) if r["status"] == "ok"]
+                if default and done and pairs_ok is not None:
+                    note(f"{name}, 65,536 pairs: sweep step {pairs_ok:.3f} s; rule step default {statistics.median(default):.3f} s, "
+                         f"rule off {statistics.median(done):.3f} s")
+            cells += [ours_cell(pairs, other_pairs_s), rule_off, other_pairs]
+        else:
+            note(f"{name}: the sweep has no random-pairs points; the three pairs columns are left empty")
+            cells += ["--", "--", "--"]
+        lines.append(f"{tex(name)} & " + " & ".join(cells) + r" \\")
     lines.append(r"\bottomrule\end{tabular}\end{table}")
     write_table(filename, lines)
 
 
-FIXED_COST_GRAPHS = [("10", "SNB SF10"), ("100", "SNB SF100"), ("300", "SNB SF300"),
-                     ("graphalytics_cit_Patents", "cit-Patents"), ("graphalytics_datagen_8_4_fb", r"datagen-8\_4-fb"),
-                     ("graphalytics_graph500_24", "graph500-24")]
+FIXED_COST_GRAPHS = [("10", "SNB SF10"), ("100", "SNB SF100"), ("300", "SNB SF300")] + GRAPH_TABLE
 
 
 def seconds_label(s):
@@ -1558,101 +1834,114 @@ def seconds_label(s):
     return f"{s / 60:.0f}\\,min"
 
 
-LOAD_NAMES = {"SNB SF10": "SF10", "SNB SF100": "SF100", "SNB SF300": "SF300", "cit-Patents": "cit-Patents",
-              r"datagen-8\_4-fb": "datagen-8_4-fb", "graph500-24": "graph500-24"}
-
-
-def load_after_restart():
-    """{graph: (warm load s, cold load s)} from the 9 Nov probe file: first query minus the warm second query, median
-    of three, with the database file in the page cache (warm) or evicted from it (cold)"""
-    path = RESULTS / "probes_9nov" / "load_after_restart.txt"
-    if not path.is_file():
-        return {}
-    out = {}
-    for line in path.read_text().splitlines():
-        m = re.match(r"^(\S+)\s+cold\s+(.*?)\s+warm\s+(.*)$", line.strip())
-        if not m:
-            continue
-        def median_load(pairs):
-            diffs = [float(a) - float(b) for a, b in (pair.split("/") for pair in pairs.split())]
-            return statistics.median(diffs)
-        out[m.group(1)] = (median_load(m.group(3)), median_load(m.group(2)))
-    return out
+# Measures of the fixed-costs file that the run of 8 Dec does not have yet. The names are those this script looks
+# for (system duckpgq_index or duckdb); when the harness writes them under other names, change them here. Until a
+# file has them the three columns are "--" and reported.
+RESTART_LOAD_MEASURE = "index_load_after_restart"
+BULK_LOAD_MEASURES = {"fk": "bulk_load_fk", "plain": "bulk_load_plain"}
 
 
 def fixed_costs_table(filename):
-    """Table: edges, index creation, bytes per edge and load after a restart against the native systems' import time
-    and store size."""
-    restart_loads = load_after_restart()
+    """Table: per graph, the edges, the CSR index's creation, bytes per edge and load on the first query after a
+    restart, the bulk load of the edge table with and without the keys, and the other systems' imports.
+    Index creation, bytes per edge and the imports of Kuzu, Neo4j, Memgraph and FalkorDB: the step fixed_costs_<graph>.
+    LadybugDB's import: the step fixed_costs_<graph>_ladybug (that step measures the index again beside it; those
+    rows are not used)."""
     lines = [r"\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{1.6pt}",
              r"\caption{Fixed costs per graph, 32 threads: creating the CSR index over the loaded edge table, its bytes per edge, "
-             r"its load on the first query after a restart (database file in the page cache), the native systems' import of "
-             r"the same data (Kuzu from Parquet) and Kuzu's bytes per edge.}\label{tab:fixed-costs}",
-             r"\begin{tabular}{lrrrrrrrrr}\toprule",
-             r"graph & edges & \multicolumn{3}{c}{CSR index} & \multicolumn{2}{c}{Kuzu} & Neo4j & Memgraph & FalkorDB \\",
-             r" & & create & B/edge & load & import & B/edge & import & import & import \\ \midrule"]
+             r"its load on the first query after a restart, the bulk load of the edge table with and without the keys, and "
+             r"the other systems' import of the same data (Kuzu and LadybugDB from Parquet) with Kuzu's bytes per edge; "
+             r"a dash where a system was not run on the graph or the measurement is not in yet.}\label{tab:fixed-costs}",
+             r"\begin{tabular}{lrrrrrrrrrrrr}\toprule",
+             r"graph & edges & \multicolumn{3}{c}{CSR index} & \multicolumn{2}{c}{bulk load} & \multicolumn{2}{c}{Kuzu} & LadybugDB & Neo4j & Memgraph & FalkorDB \\",
+             r" & & create & B/edge & load & keys & no keys & import & B/edge & import & import & import & import \\ \midrule"]
+    absent = defaultdict(list)   # what is not there -> graphs
     for sf, name in FIXED_COST_GRAPHS:
-        directory = RESULTS / (f"sf{sf}" if sf.isdigit() else sf)
-        files = newest_files(directory, "fixed_costs_*.csv")
-        if not files:
+        rows, ladybug_rows = fixed_cost_rows(sf)
+        if not rows:
+            note_missing(f"{name}: no fixed-costs step; row left out")
             continue
-        rows = list(csv.DictReader(open(files[-1])))
         edges = int(rows[0]["edges"])
-        builds = [float(r["seconds"]) for r in rows if r["system"] == "duckpgq_index" and r["measure"].startswith("index_build")]
-        bpe = next((float(r["bytes_per_edge"]) for r in rows if r["system"] == "duckpgq_index"), None)
+        build = index_build_s(rows)
+        bpe = next((float(r["bytes_per_edge"]) for r in rows if r["system"] == "duckpgq_index" and r["bytes_per_edge"]), None)
         # A load row without a store size (Umbra's in-memory database) has no bytes per edge
         loads = {r["system"]: (float(r["seconds"]), float(r["bytes_per_edge"] or "nan")) for r in rows if r["measure"] == "load"}
+        loads.update({r["system"]: (float(r["seconds"]), float(r["bytes_per_edge"] or "nan"))
+                      for r in ladybug_rows if r["measure"] == "load" and r["system"] == "ladybug"})
+        for system in ("kuzu", "ladybug", "neo4j", "memgraph", "falkordb"):
+            if system not in loads:
+                absent[f"import of {NAME_OF[system]}: no load row in the fixed-costs step"].append(name)
         imp = lambda key: seconds_label(loads[key][0]) if key in loads else "--"
         kuzu_bpe = f"{loads['kuzu'][1]:.0f}" if "kuzu" in loads else "--"
-        load = restart_loads.get(LOAD_NAMES.get(name, name))
-        load_label = "--" if load is None else (f"{load[0] * 1000:.0f}\\,ms" if load[0] < 1 else f"{load[0]:.2f}\\,s")
-        lines.append(f"{name} & {edges / 1e6:.1f}\\,M & {seconds_label(statistics.median(builds) if builds else None)} & "
-                     f"{bpe:.1f} & {load_label} & {imp('kuzu')} & {kuzu_bpe} & {imp('neo4j')} & {imp('memgraph')} & {imp('falkordb')} \\\\")
+
+        def measured(measure, what):
+            values = [float(r["seconds"]) for r in rows if r["measure"].startswith(measure) and r["seconds"]]
+            if not values:
+                absent[f"{what}: no row with measure {measure} in the fixed-costs step"].append(name)
+                return "--"
+            v = statistics.median(values)
+            return f"{v * 1000:.0f}\\,ms" if v < 1 else seconds_label(v)
+
+        restart = measured(RESTART_LOAD_MEASURE, "load after a restart")
+        with_keys = measured(BULK_LOAD_MEASURES["fk"], "bulk load with the keys")
+        without_keys = measured(BULK_LOAD_MEASURES["plain"], "bulk load without the keys")
+        lines.append(f"{tex(name)} & {edges / 1e6:.1f}\\,M & {seconds_label(build)} & "
+                     f"{'--' if bpe is None else f'{bpe:.1f}'} & {restart} & {with_keys} & {without_keys} & "
+                     f"{imp('kuzu')} & {kuzu_bpe} & {imp('ladybug')} & {imp('neo4j')} & {imp('memgraph')} & {imp('falkordb')} \\\\")
+    for what, graphs in absent.items():
+        note_missing(f"{what}; \"--\" for {'every graph' if len(graphs) == len(FIXED_COST_GRAPHS) else ', '.join(graphs)}")
     lines.append(r"\bottomrule\end{tabular}\end{table}")
     write_table(filename, lines)
 
 
-UPDATE_ROWS = [("index_auto", "DuckPGQ index, automatic folds"), ("index_nofold", "DuckPGQ index, no fold"),
-               ("index_per_row", "DuckPGQ index, visibility per row"), ("build", "DuckPGQ build")]
-BASELINE_UPDATE = [("kuzu", "Kuzu"), ("memgraph", "Memgraph"), ("neo4j", "Neo4j"), ("falkordb", "FalkorDB")]
+KEY_ROWS = [("fk", "index with the keys"), ("plain", "index without")]
+BASELINE_UPDATE = [("kuzu", "Kuzu"), ("ladybug", "LadybugDB"), ("memgraph", "Memgraph"), ("neo4j", "Neo4j"), ("falkordb", "FalkorDB")]
 
 
 def update_metrics(path, config=None):
-    """(query median ms, query p99 ms, commit median ms) over an update-stream file, optionally one DuckPGQ config"""
+    """(query median ms, query p99 ms, commit median ms, commits) over an update-stream file, optionally one DuckPGQ
+    config"""
     if path is None:
         return None
-    rows = [r for r in csv.DictReader(open(path)) if config is None or r["config"] == config]
+    rows = [r for r in read_rows(path) if config is None or r["config"] == config]
     queries = [1000 * float(r["query_s"]) for r in rows if r.get("query_s")]
     commits = [1000 * float(r["update_s"]) for r in rows if r.get("update_s")]
     if not queries or not commits:
         return None
-    return statistics.median(queries), p99(queries), statistics.median(commits)
+    return statistics.median(queries), p99(queries), statistics.median(commits), len(commits)
 
 
 def update_stream_table(filename):
-    """Table: the SF10 update stream (190 commits of 2000 edge changes, one query after each) for the DuckPGQ routes
-    and the baselines: query latency for one source to 1024 destinations and for 1024 random pairs, commit latency;
-    the fastest cell per column in bold, DuckPGQ's configurations grouped under one label."""
-    directory = RESULTS / "sf10"
-
-    def newest(pattern):
-        files = newest_files(directory, pattern)
-        return files[-1] if files else None
-
+    """Table: the SF10 update stream (190 commits of 2000 edge changes, one query after each): query latency for one
+    source to 1024 destinations and for 1024 random pairs, and the commit latency.
+    DuckPGQ: config index_auto of the foreign-key steps update_sf10_<sssp|p2p>_fk (the edge table declares its keys)
+    and _plain (it does not); a top-up step replaces the foreign_key subset's step of the same name (see the "top-up
+    replaces" lines at the start). The other systems: their steps update_<system>_sf10_<sssp|p2p>. The commit column
+    is the single-source run's; a system whose random-pairs run has fewer commits than 190 gets them in the caption."""
     def ms(value):
         return f"{value:,.0f}".replace(",", "\\,")
 
-    ours_sssp = newest("update_sssp_pairs1024_threads32_batch2000x190_*.csv")
-    ours_p2p = newest("update_point_to_point_pairs1024_threads32_batch2000x190_*.csv")
-    rows = []  # (label, indent, [sssp median, sssp p99, p2p median, p2p p99, commit])
-    for config, label in UPDATE_ROWS:
-        a, b = update_metrics(ours_sssp, config), update_metrics(ours_p2p, config)
+    rows, short_runs = [], {}  # (label, indent, [sssp median, sssp p99, p2p median, p2p p99, commit])
+    for schema, label in KEY_ROWS:
+        found = []
+        for query, short in (("sssp", "sssp"), ("point_to_point", "p2p")):
+            _, path = pick("10", rf"^update_sf10_{short}_{schema}$", f"update_{query}_pairs1024_threads32_batch2000x190_*.csv",
+                           notes=f"W16 foreign key {schema}", what=f"no step update_sf10_{short}_{schema}")
+            found.append(update_metrics(path, "index_auto"))
+        a, b = found
         commit = a[2] if a else (b[2] if b else None)
-        rows.append((label.replace("DuckPGQ ", ""), True, [a[0] if a else None, a[1] if a else None,
-                                                             b[0] if b else None, b[1] if b else None, commit]))
+        rows.append((label, True, [a[0] if a else None, a[1] if a else None, b[0] if b else None, b[1] if b else None, commit]))
     for sysname, label in BASELINE_UPDATE:
-        a = update_metrics(newest(f"update_{sysname}_sssp_pairs1024_threads32_batch2000x*.csv"))
-        b = update_metrics(newest(f"update_{sysname}_point_to_point_pairs1024_threads32_batch2000x*.csv"))
+        found = []
+        for query, short in (("sssp", "sssp"), ("point_to_point", "p2p")):
+            _, path = pick("10", rf"^update_{sysname}_sf10_{short}$", f"update_{sysname}_{query}_pairs1024_threads32_batch2000x*.csv",
+                           what=f"no step update_{sysname}_sf10_{short}")
+            found.append(update_metrics(path))
+        a, b = found
+        if b and b[3] != 190:
+            short_runs.setdefault(b[3], []).append(label)
+        if a and a[3] != 190:
+            note(f"{label}: the single-source run has {a[3]} commits, not 190")
         commit = a[2] if a else (b[2] if b else None)
         rows.append((label, False, [a[0] if a else None, a[1] if a else None, b[0] if b else None, b[1] if b else None, commit]))
     minima = [min((r[2][i] for r in rows if r[2][i] is not None), default=None) for i in range(5)]
@@ -1663,10 +1952,15 @@ def update_stream_table(filename):
         text = ms(value)
         return f"\\textbf{{{text}}}" if minima[i] is not None and round(value) == round(minima[i]) else text
 
+    shorter = "".join(f" {', '.join(names)}: the random-pairs run has {count} commits." for count, names in sorted(short_runs.items()))
+    for count, names in sorted(short_runs.items()):
+        note(f"random-pairs run of {count} commits, not 190: {', '.join(names)}")
     lines = [r"\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{3pt}",
              r"\caption{The update stream at SF10, 190 commits of 2000 edge changes with one query after each, 32 threads: "
-             r"query latency for one source to 1024 destinations and for 1024 random pairs (median and p99 over the 190 "
-             r"queries) and the writer's median commit; the fastest cell per column in bold.}\label{tab:updates}",
+             r"query latency for one source to 1024 destinations and for 1024 random pairs (median and p99 over the "
+             r"queries) and the writer's median commit in the single-source run; DuckPGQ over the CSR index with automatic "
+             r"folds, the edge table with and without its foreign keys; the fastest cell per column in bold."
+             + shorter + r"}\label{tab:updates}",
              r"\begin{tabular}{lrrrrr}\toprule",
              r" & \multicolumn{4}{c}{query latency (ms)} & commit (ms) \\",
              r" & \multicolumn{2}{c}{1 source $\to$ 1024 dest.} & \multicolumn{2}{c}{1024 random pairs} & \\",
@@ -1682,22 +1976,39 @@ def update_stream_table(filename):
 
 def concurrent_series(sf):
     """route -> readers -> (query median ms, query p99 ms, commit median ms, peak RSS MiB) for the readers-under-a-writer
-    runs with the default fold ratio and the 200 ms writer pause; the newest file per (route, readers) wins"""
+    runs with the default fold ratio and the 200 ms writer pause.
+    Step mode: the matrix steps concurrent_sf<sf>_r<readers>_index and _build, one route per step; the foreign-key
+    steps (_index_fk, _index_plain), the correctness checks, the unpaced and the fold-latency steps are other
+    populations and are not read. Pattern mode: the files of the pattern without a tag, the newest per (route,
+    readers) wins."""
     series = {"query_index": {}, "query_build": {}}
-    for path in newest_files(RESULTS / f"sf{sf}",
-                             f"concurrent_sssp_pairs1024_threads32_readers*_pause200_fold{DEFAULT_FOLD_RATIO}_*.csv"):
-        rows = list(csv.DictReader(open(path)))
+    files = family(sf, rf"^concurrent_sf{sf}_r\d+_(index|build)$",
+                   f"concurrent_sssp_pairs1024_threads32_readers*_pause200_fold{DEFAULT_FOLD_RATIO}_*.csv",
+                   exclude=rf"_fold{re.escape(DEFAULT_FOLD_RATIO)}_\D")
+    for step, path in files:
+        rows = read_rows(path)
         if not rows or not rows[0].get("readers"):
             continue
+        note_use(step, path)
         readers = int(rows[0]["readers"])
         commits = [1000 * float(r["elapsed_s"]) for r in rows if r["kind"] == "commit"]
         peaks = [float(r["peak_rss_mib"]) for r in rows if r.get("peak_rss_mib")]
         for kind in series:
+            if step is not None and not step.endswith(kind.split("_")[1]):
+                continue  # a step measures its own route
             values = [1000 * float(r["elapsed_s"]) for r in rows if r["kind"] == kind]
             if values:
                 series[kind][readers] = (statistics.median(values), p99(values),
                                          statistics.median(commits) if commits else None, max(peaks) if peaks else None)
+    if not files:
+        note_missing(f"SF{sf}: no readers-under-a-writer steps")
     return series
+
+
+def throughput_rows(sf):
+    """Rows with a rate of the single-pair throughput step of a scale factor (throughput_sf<sf>)"""
+    _, path = pick(sf, rf"^throughput_sf{sf}$", "throughput_sf*_threads32_*.csv", what=f"SF{sf}: no throughput step")
+    return [r for r in read_rows(path) if r["queries_per_s"]] if path is not None else []
 
 
 def concurrency_figure(filename):
@@ -1708,11 +2019,9 @@ def concurrency_figure(filename):
     columns = []
     for sf in SCALE_FACTORS:
         points = {}
-        for path in newest_files(RESULTS / f"sf{sf}", "throughput_sf*_threads32_*.csv"):
-            for r in csv.DictReader(open(path)):
-                if r["queries_per_s"]:
-                    points[(r["route"], int(r["clients"]))] = (float(r["queries_per_s"]), float(r["median_ms"]),
-                                                               float(r["p99_ms"]), float(r.get("peak_rss_mib") or 0))
+        for r in throughput_rows(sf):
+            points[(r["route"], int(r["clients"]))] = (float(r["queries_per_s"]), float(r["median_ms"]),
+                                                       float(r["p99_ms"]), float(r.get("peak_rss_mib") or 0))
         series = concurrent_series(sf)
         if points or series["query_index"]:
             columns.append((sf, points, series))
@@ -1780,124 +2089,185 @@ def concurrency_figure(filename):
     save(fig, filename)
 
 
-# The paper's crossover figure shows two ways; the one-lane-per-pair path (kept in crossover_figure) runs the waves of
-# a batch one after another, so its times mix a scheduling difference into the comparison (desk, 12 Nov)
-CROSSOVER_PAPER = CROSSOVER_KERNELS[:2]
-
-
-def crossover_sf100_figure(filename, sf="100"):
-    """Section 3.4: the three ways of running k distinct sources on the index route at one scale factor, k random
-    pairs (left) and k sources x 200 destinations (right); the dotted line is the smallest k at which the frontier
-    traversal is no longer within 10% of the best."""
-    kernels = {c for c, _, _ in CROSSOVER_PAPER}
-    latest = {}
-    for path in newest_files(RESULTS / f"sf{sf}", "microbench_sf*_threads32_*.csv"):
-        for r in csv.DictReader(open(path)):
-            if r["config"] not in kernels or r["status"] != "ok":
-                continue
-            k = int(r["pairs"]) if r["shape"] == "random_pairs" else int(r["sources"] or 0)
-            latest.setdefault((r["config"], r["shape"], k, path.name), []).append(r)
-    series = {}
-    for (config, shape, k, _), rows in sorted(latest.items(), key=lambda item: item[0][3]):
-        series[(config, shape, k)] = statistics.median(float(r["query_s"]) for r in rows)
-    if not series:
-        print("no crossover results yet, skipping", filename)
-        return
-    shapes = [("random_pairs", "k random pairs"), ("all_pairs", "k sources × 200 destinations")]
-    fig, axes = plt.subplots(1, 2, figsize=(3.6, 2.3), sharey=True, squeeze=False)
-    for ax, (shape, title) in zip(axes[0], shapes):
-        ks = sorted({k for (c, s_, k) in series if s_ == shape})
-        last_winning = None
-        for k in ks:
-            times = {c: series[(c, shape, k)] for c, _, _ in CROSSOVER_PAPER if (c, shape, k) in series}
-            if "single_source_kernel" in times and len(times) >= 2 and times["single_source_kernel"] <= 1.1 * min(
-                    t for c, t in times.items() if c != "single_source_kernel"):
-                last_winning = k
-        later = [k for k in ks if last_winning is None or k > last_winning]
-        crossover = later[0] if later else None
-        ax.set_xscale("log", base=2)
-        ax.set_yscale("log")
-        style_axes(ax)
-        for config, name, color in CROSSOVER_PAPER:
-            xs = [k for k in ks if (config, shape, k) in series]
-            plot_series(ax, xs, [series[(config, shape, k)] for k in xs], [], color,
-                        linewidth=1.6 if config == "single_source_kernel" else 1.3,
-                        zorder=5 if config == "single_source_kernel" else 3)
-        if crossover is not None:
-            ax.axvline(crossover, color=INK2, linestyle=(0, (1.5, 2)), linewidth=0.8, zorder=2)
-            ax.annotate(f"k = {crossover}", (crossover, ax.get_ylim()[1]), xytext=(3, -2), textcoords="offset points",
-                        fontsize=6.5, color=INK2, va="top", ha="left")
-        ax.set_xticks(ks)
-        ax.set_xticklabels([str(k) if k in (1, 16, 256, 4096) else "" for k in ks], fontsize=6.5)
-        ax.set_title(title, loc="left", fontsize=7.5)
-        ax.set_xlabel("distinct sources k", fontsize=7.5)
-    axes[0][0].set_ylabel("seconds per query")
-    handles = [Line2D([], [], color=c, linewidth=1.6, marker="o", markersize=3.6, markeredgecolor=SURFACE)
-               for _, _, c in CROSSOVER_PAPER]
-    fig.legend(handles, ["single-source traversal", "multi-source traversal"],
-               loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.02), handlelength=2.0, fontsize=6.5)
-    fig.tight_layout(rect=(0, 0.09, 1, 1))
-    save(fig, filename)
-
-
-
-ABLATION_ROWS = [
-    ("baseline", "default, 32 threads"),
-    ("single_source_kernel", "single-source traversal for every query"),
-    ("multi_source_dedup", "multi-source traversal for every query"),
-    ("no_grouped_batches", "batches not grouped by the scheduler"),
-    ("sched_g1_w32", "one batch at a time"),
-    ("no_frontier_bitmap", "no summary bitmap"),
-    ("partitions_4096", "destination ranges of 4096"),
-    ("reverse_index", "with reverse partitions"),
-    ("pair_mode", "sources $\\times$ all in \\texttt{lengths} mode"),
-    ("reach_per_source", "\\texttt{reach} as one search per source"),
-    ("paths", "\\texttt{paths} instead of \\texttt{lengths}"),
-    ("threads_1", "1 thread"),
+# The ablation table: one block per microbenchmark step, each with the default row ("baseline") of its own file.
+# (step name with {sf}, notes prefix for the pattern mode, [(config, label)])
+ABLATION_BLOCKS = [
+    ("microbench_sf{sf}", "W19 microbenchmark", [
+        ("baseline", "default, 32 threads"),
+        ("single_source_kernel", "single-source traversal for every query"),
+        ("multi_source_dedup", "multi-source traversal for every query"),
+        ("no_grouped_batches", "batches not grouped by the scheduler"),
+        ("reverse_index", "with reverse partitions"),
+        ("pair_mode", "sources $\\times$ all in \\texttt{lengths} mode"),
+        ("reach_per_source", "\\texttt{reach} as one search per source"),
+        ("paths", "\\texttt{paths} instead of \\texttt{lengths}"),
+        ("threads_1", "1 thread")]),
+    ("microbench_scheduling_sf{sf}", "W31 scheduling", [
+        ("baseline", "default of this step"),
+        ("sched_g1_w32", "one batch at a time")]),
+    ("microbench_memory_sf{sf}", "W31 explore memory traffic", [
+        ("baseline", "default of this step"),
+        ("no_frontier_bitmap", "no summary bitmap")]),
+    ("microbench_partitions_sf{sf}", "W32 partition geometry", [
+        ("baseline", "default of this step"),
+        ("partitions_4096", "destination ranges of 4096")]),
 ]
 ABLATION_COLUMNS = [("random_pairs", "1"), ("random_pairs", "65536"),
                     ("multi_source", "1"), ("multi_source", "1024"), ("same_dst", "1024")]
+RULE_OFF = "experimental_path_finding_operator_pairs_cost_rule=false"
 
 
-def ablation_table(filename, sf="100", since_ns=1793830000000000000, system="duckpgq_index"):
-    """Table: the operator's mechanisms switched off or changed one at a time, index route at SF100, six query
-    shapes; medians of the microbenchmark repeats on the frozen build (files from the rc13 run only)."""
-    by = defaultdict(list)
-    for path in newest_files(RESULTS / f"sf{sf}", "microbench_sf*_threads32_*.csv"):
-        if int(path.stem.rsplit("_", 1)[1]) < since_ns:
-            continue
-        for r in csv.DictReader(open(path)):
-            if r["system"] != system or r["status"] != "ok":
-                continue
-            count = r["pairs"] if r["shape"] != "multi_source" else r["sources"]
-            by[(r["config"], r["shape"], count)].append(float(r["query_s"]))
-    if not by:
-        print("no rc13 microbenchmark rows, skipping", filename)
-        return
-
-    def fmt(config, shape, count):
-        values = by.get((config, shape, count))
-        if not values:
-            return "--"
-        v = statistics.median(values)
-        return f"{v:.3f}" if v < 1 else (f"{v:.1f}" if v < 100 else f"{v:.0f}")
-
+def ablation_table(filename, sf="100", system="duckpgq_index"):
+    """Table: the operator's mechanisms switched off or changed one at a time, index route at SF100, five query
+    shapes; medians of the microbenchmark repeats. A configuration is compared with the default row of the SAME
+    step: the scheduling, memory and partition steps run with the pairs cost rule switched off (--set
+    pairs_cost_rule=false), so their default is another configuration than the main microbenchmark's and gets a
+    block of its own; rows of two steps are never pooled into one cell."""
     lines = [r"\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{2.6pt}",
              r"\caption{One mechanism switched off or changed at a time, over the index at SF100, 32 threads unless stated; "
              r"seconds per query, median of three runs, for 1 and 65\,536 random pairs, 1 and 1024 sources to every "
-             r"reachable person, and 1024 sources to one destination. A dash marks a combination that was not measured; "
-             r"the scheduling and bitmap switches were run on 2048 random pairs and more.}\label{tab:ablation}",
+             r"reachable person, and 1024 sources to one destination. Each block is one run with its own default row; the "
+             r"runs marked so have the pairs cost rule switched off in every row. A dash marks a combination that was "
+             r"not measured.}\label{tab:ablation}",
              r"\begin{tabular}{lrrrrr}\toprule",
              r" & \multicolumn{5}{c}{seconds per query} \\",
              r" & \multicolumn{2}{c}{random pairs} & \multicolumn{2}{c}{sources $\times$ all} & $\to$ 1 \\",
              r"configuration & 1 & 65\,536 & 1 & 1024 & 1024 \\ \midrule"]
-    for config, label in ABLATION_ROWS:
-        if not any((config, shape, count) in by for shape, count in ABLATION_COLUMNS):
+    blocks = 0
+    for step_name, notes, configs in ABLATION_BLOCKS:
+        step_name = step_name.format(sf=sf)
+        _, path = pick(sf, rf"^{step_name}$", "microbench_sf*_threads32_*.csv", notes=notes, what=f"no step {step_name}; its block is left out")
+        if path is None:
             continue
-        lines.append(f"{label} & " + " & ".join(fmt(config, shape, count) for shape, count in ABLATION_COLUMNS) + r" \\")
+        by, settings, empty = defaultdict(list), defaultdict(set), set()
+        for r in read_rows(path):
+            if r["system"] != system:
+                continue
+            count = r["pairs"] if r["shape"] != "multi_source" else r["sources"]
+            settings[r["config"]].add(r["settings"])
+            if r["status"] != "ok":
+                continue
+            if r["shape"] == "random_pairs" and count == "1" and r.get("reachable_count") == "0":
+                empty.add(r["config"])
+                continue
+            by[(r["config"], r["shape"], count)].append(float(r["query_s"]))
+        if empty:
+            note_missing(f"{step_name}: the one-pair point has no path (reachable_count 0); column \"random pairs 1\" "
+                         f"left empty in this block ({len(empty)} of the file's {len(settings)} configurations) until "
+                         f"the one-pair rerun is in")
+        rule_off = all(RULE_OFF in text for text in settings.get("baseline", {""}))
+        if any((RULE_OFF in text) != rule_off for config, _ in configs for text in settings.get(config, ())):
+            note(f"{step_name}: the configurations of the block do not agree on the pairs cost rule; block left out")
+            continue
+        note(f"{step_name}: pairs cost rule {'off in every row' if rule_off else 'at its default'}")
+
+        def fmt(config, shape, count):
+            values = by.get((config, shape, count))
+            return plain_seconds(statistics.median(values)) if values else "--"
+
+        if blocks:
+            lines.append(r"\addlinespace")
+        blocks += 1
+        title = {"microbench_sf": "main run", "microbench_scheduling": "scheduling run", "microbench_memory": "memory run",
+                 "microbench_partitions": "partition run"}[step_name.rsplit("_sf", 1)[0] + ("_sf" if step_name.startswith("microbench_sf") else "")]
+        lines.append(f"\\multicolumn{{6}}{{l}}{{\\textit{{{title}{', pairs cost rule off' if rule_off else ''}}}}} \\\\")
+        for config, label in configs:
+            if not any((config, shape, count) in by for shape, count in ABLATION_COLUMNS):
+                note_missing(f"{step_name}: no completed rows of config {config}")
+                continue
+            lines.append(f"\\quad {label} & " + " & ".join(fmt(config, shape, count) for shape, count in ABLATION_COLUMNS) + r" \\")
+    if not blocks:
+        print("no microbenchmark steps, skipping", filename)
+        return
     lines.append(r"\bottomrule\end{tabular}\end{table}")
     write_table(filename, lines)
 
+
+EXPLORE_VARIANTS = [("partitioned", "partitioned", "#2a78d6"), ("flat_ranges", "flat with ranges", "#eb6834"),
+                    ("flat_locked", "flat locked", "#1baf7a"), ("flat_atomic", "flat atomic", "#eda100"),
+                    ("flat_serial", "flat serial", "#e87ba4")]
+
+
+def explore_scaling_figure(filename, sf="300"):
+    """Seconds against threads (1 to 32) for the explore variants of the CSR ablation at one scale factor: 2,048
+    random pairs (left) and 1,024 sources to every reachable person (right), index route, median of the repeats.
+    Only rows of the steps microbench_explore_scaling_sf<sf> and microbench_explore_variants_sf<sf> are read. Both run
+    with the pairs cost rule switched off (every row carries the setting, which is checked), so their "baseline"
+    row is the partitioned variant at 32 threads of THIS configuration and is never pooled with the default of
+    another step. The variant and the thread count are read from the row's settings, not from the config name."""
+    panels = [("random_pairs", "2048", "2048 random pairs"), ("multi_source", "1024", "1024 sources × all")]
+    series = defaultdict(lambda: defaultdict(list))   # (shape, count) -> (variant, threads) -> seconds
+    statuses = defaultdict(set)
+    seen_step = {}
+    for kind, notes in (("scaling", "CSR ablation scaling"), ("variants", "CSR ablation variants")):
+        step, path = pick(sf, rf"^microbench_explore_{kind}_sf{sf}$", "microbench_sf*_threads32_*.csv", notes=notes,
+                          what=f"no step microbench_explore_{kind}_sf{sf}")
+        if path is None:
+            continue
+        used = 0
+        for r in read_rows(path):
+            if r["system"] != "duckpgq_index":
+                continue
+            count = r["sources"] if r["shape"] == "multi_source" else r["pairs"]
+            if (r["shape"], count) not in {(shape, c) for shape, c, _ in panels}:
+                continue
+            text = r["settings"]
+            if RULE_OFF not in text:
+                note(f"{path.name}: config {r['config']} runs with the pairs cost rule on; row not used")
+                continue
+            rest = text.replace(RULE_OFF, "").split()
+            variant = next((m.group(1) for m in (re.match(r"^experimental_path_finding_operator_explore_variant='(\w+)'$", x) for x in rest) if m), "partitioned")
+            threads = next((int(m.group(1)) for m in (re.match(r"^threads=(\d+)$", x) for x in rest) if m), int(r["threads"]))
+            other = [x for x in rest if not re.match(r"^(threads=\d+|experimental_path_finding_operator_explore_variant='\w+')$", x)]
+            if other:
+                continue  # another switch of the ablation (partition geometry), not an explore variant
+            key = ((r["shape"], count), (variant, threads))
+            if seen_step.setdefault(key, step or path.name) != (step or path.name):
+                note(f"{variant} at {threads} threads, {r['shape']} {count}: in two steps, taking {seen_step[key]}")
+                continue
+            statuses[key].add(r["status"])
+            if r["status"] == "ok":
+                series[key[0]][key[1]].append(float(r["query_s"]))
+                used += 1
+        note(f"{step or path.name}: {used} completed rows used")
+    if not series:
+        print("no explore-variant rows, skipping", filename)
+        return
+    for key, found in sorted(statuses.items()):
+        if found != {"ok"}:
+            note(f"{key[1][0]} at {key[1][1]} threads, {key[0][0]} {key[0][1]}: statuses {sorted(found)}")
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.7), sharey=False, squeeze=False)
+    for ax, (shape, count, title) in zip(axes[0], panels):
+        data = series.get((shape, count), {})
+        ax.set_xscale("log", base=2)
+        ax.set_yscale("log")
+        style_axes(ax)
+        thread_counts = sorted({threads for _, threads in data})
+        labels = []
+        for variant, name, color in EXPLORE_VARIANTS:
+            xs = [t for t in thread_counts if (variant, t) in data]
+            if not xs:
+                note_missing(f"SF{sf}, {title}: no rows of variant {variant}")
+                continue
+            ys = [statistics.median(data[(variant, t)]) for t in xs]
+            missing = [t for t in (1, 2, 4, 8, 16, 32) if t not in xs]
+            if missing:
+                note_missing(f"SF{sf}, {title}: variant {variant} has no completed rows at threads {missing}")
+            plot_series(ax, xs, ys, [], color, linewidth=2.0 if variant == "partitioned" else 1.3,
+                        zorder=5 if variant == "partitioned" else 3)
+            labels.append((ys[-1], xs[-1], name, color))
+        ax.set_ylim(*ax.get_ylim())
+        if thread_counts:
+            direct_labels(ax, labels, thread_counts[-1] * 1.12, factor=1.32)
+            ax.set_xticks(thread_counts)
+            ax.set_xticklabels([str(t) for t in thread_counts], fontsize=6.5)
+        ax.set_xticks([], minor=True)
+        ax.set_title(f"LDBC SF{sf}, {title}", loc="left")
+        ax.set_xlabel("threads")
+        ax.set_ylabel("seconds per query (median of 3)")
+    series_legend(fig, EXPLORE_VARIANTS, ncol=5, y=-0.02, timed_out=False)
+    fig.tight_layout(rect=(0, 0.07, 1, 1), w_pad=5.5)
+    save(fig, filename)
 
 
 def scaling_column_figure(filename):
@@ -1961,11 +2331,9 @@ def concurrency_column_figure(filename):
     columns = []
     for sf in SCALE_FACTORS:
         points = {}
-        for path in newest_files(RESULTS / f"sf{sf}", "throughput_sf*_threads32_*.csv"):
-            for r in csv.DictReader(open(path)):
-                if r["queries_per_s"]:
-                    points[(r["route"], int(r["clients"]))] = (float(r["queries_per_s"]), float(r["median_ms"]),
-                                                               float(r["p99_ms"]), float(r.get("peak_rss_mib") or 0))
+        for r in throughput_rows(sf):
+            points[(r["route"], int(r["clients"]))] = (float(r["queries_per_s"]), float(r["median_ms"]),
+                                                       float(r["p99_ms"]), float(r.get("peak_rss_mib") or 0))
         columns.append((sf, points, concurrent_series(sf)))
     fig, axes = plt.subplots(3, 2, figsize=(3.3, 5.0), squeeze=False)
     for row, (sf, points, series) in enumerate(columns):
@@ -2015,7 +2383,7 @@ def concurrency_column_figure(filename):
                            (0.03, 0.96), xycoords="axes fraction", fontsize=5.5, color=INK2, va="top", ha="left", linespacing=1.2)
         right.set_xticks(readers)
         right.set_xticklabels([str(r) for r in readers], fontsize=5.5)
-        right.set_ylim(5, 20000)
+        right.set_ylim(1, 20000)   # the index's median at SF10 is under 5 ms
         if row == 0:
             left.set_title("queries per second", loc="left", fontsize=7.5)
             right.set_title("latency under a writer (ms)", loc="left", fontsize=7.5)
@@ -2032,43 +2400,6 @@ def concurrency_column_figure(filename):
 
 
 
-def numbering_table(filename):
-    """Table: 2048 and 65,536 random pairs at SF100 and SF300 over three CSRs that differ in how they come about and
-    how they number vertices: built per query (row order), an index keyed by row ids (row order, no build), and the
-    index keyed by person ids (sorted keys, no build). From the 9 Nov probe file and the sweep's build route."""
-    path = RESULTS / "probes_9nov" / "rowid_index.txt"
-    if not path.is_file():
-        print("no row-id index probe, skipping", filename)
-        return
-    cells = {}
-    for line in path.read_text().splitlines():
-        m = re.match(r"^SF(\d+) (\d+) pairs:\s+rowid-keyed ([\d. ]+)\| id-keyed ([\d. ]+)\| sweep build route ([\d.]+)", line)
-        if not m:
-            continue
-        sf, pairs = m.group(1), int(m.group(2))
-        cells[(sf, pairs)] = (float(m.group(5)), statistics.median(float(x) for x in m.group(3).split()),
-                              statistics.median(float(x) for x in m.group(4).split()))
-    columns = [(sf, pairs) for sf in ("100", "300") for pairs in (2048, 65536) if (sf, pairs) in cells]
-
-    def fmt(v):
-        return f"{v:.3f}" if v < 1 else f"{v:.1f}"
-
-    rows = [("built per query (build route)", 0, "row order"), ("index keyed by row ids", 1, "row order"),
-            ("index keyed by person ids", 2, "sorted keys")]
-    lines = [r"\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{3pt}",
-             r"\caption{Random pairs over three CSRs of the same layout that differ in whether they are built inside the "
-             r"query and in how they number vertices; seconds per query, median of three runs, 32 threads. The two indexes "
-             r"were measured on copies of the sweep's databases.}\label{tab:numbering}",
-             r"\begin{tabular}{llrrrr}\toprule",
-             r" & & \multicolumn{4}{c}{seconds per query} \\",
-             r" & & \multicolumn{2}{c}{SF100} & \multicolumn{2}{c}{SF300} \\",
-             r"CSR & vertex ids & 2048 & 65\,536 & 2048 & 65\,536 \\ \midrule"]
-    for label, idx, numbering in rows:
-        lines.append(f"{label} & {numbering} & " + " & ".join(fmt(cells[c][idx]) for c in columns) + r" \\")
-    lines.append(r"\bottomrule\end{tabular}\end{table}")
-    write_table(filename, lines)
-
-
 def save(fig, filename):
     """The PDF goes to the figures directory; a PNG preview is written only where DUCKPGQ_PREVIEW_DIR points, so
     paper/figures holds nothing the build does not read"""
@@ -2082,47 +2413,83 @@ def save(fig, filename):
     print(f"wrote {FIGURES / filename}.pdf")
 
 
+def produce(name, function, *args):
+    """Run one output under its name: the steps and files it reads and what it misses are printed beneath it. An
+    output that raises is reported and the others still run; the script then exits with status 1."""
+    CURRENT_OUTPUT[0] = name
+    print(f"\n== {name}")
+    try:
+        function(*args)
+    except Exception as error:  # noqa: BLE001  (reported, and the exit status says so)
+        import traceback
+        traceback.print_exc()
+        FAILED.append(name)
+        print(f"   FAILED {name}: {type(error).__name__}: {error}")
+    CURRENT_OUTPUT[0] = None
+
+
 if __name__ == "__main__":
+    print(f"results: {RESULTS}")
+    if STEP_MODE:
+        origins = defaultdict(int)
+        for entry in STEPS.values():
+            origins[entry["origin"]] += 1
+        print("selection: by step, " + "; ".join(f"{count} steps from {origin}" for origin, count in sorted(origins.items())))
+    else:
+        print(f"selection: NEWEST FILE PER PATTERN (no step logs with a result line under {logs_dir()}); files of "
+              f"other runs and of other steps with the same pattern are not told apart in this mode")
+    for line in STEP_NOTES:
+        print(f"   note: {line}")
     # The figures and tables the paper includes (paper/figures, paper/tables)
-    teaser_bi19_scales_figure("teaser")
-    scaling_column_figure("scaling_column")
-    concurrency_column_figure("concurrency_column")
-    crossover_sf100_figure("crossover_sf100")
-    graphalytics_table("graphalytics")
-    ldbc_table("ldbc_queries")
-    fixed_costs_table("fixed_costs")
-    numbering_table("numbering")
-    update_stream_table("update_stream")
-    ablation_table("ablation")
+    produce("figure teaser", teaser_bi19_scales_figure, "teaser")
+    produce("figure scaling_column", scaling_column_figure, "scaling_column")
+    produce("figure concurrency_column", concurrency_column_figure, "concurrency_column")
+    produce("figure explore_scaling", explore_scaling_figure, "explore_scaling")
+    produce("table graphalytics", graphalytics_table, "graphalytics")
+    produce("table ldbc_queries", ldbc_table, "ldbc_queries")
+    produce("table fixed_costs", fixed_costs_table, "fixed_costs")
+    produce("table update_stream", update_stream_table, "update_stream")
+    produce("table ablation", ablation_table, "ablation")
     # Diagnostic figures and the earlier table layouts are not part of the paper. They are written only when
     # DUCKPGQ_EXTRA_DIR names a directory for them, never into paper/.
     extra = os.environ.get("DUCKPGQ_EXTRA_DIR")
     if extra:
         FIGURES = TABLES = Path(extra)
-        sweep_figure("random_pairs", "pairs per query", "random_pairs",
-                     "Bound pairs: n random pairs per query; the other systems on their best path")
-        sweep_figure("multi_source", "sources per query (each to every person)", "sources_all",
-                     "Sources × all persons: distances to every reachable vertex from k sources")
-        ldbc_figure("ldbc_queries")
-        client_threads_figure("client_threads")
-        speedup_figure("speedup")
-        teaser_figure("teaser_pairs")
-        teaser_bi19_figure("teaser_bi19_sf300")
-        scaling_figure("scaling")
-        throughput_figure("throughput")
-        first_query_figure("first_query")
-        updates_figure("updates")
-        updates_timeline_figure("updates_timeline")
-        graphalytics_figure("graphalytics")
-        concurrent_figure("concurrent")
-        fold_timeline_figure("fold_timeline")
-        client_throughput_figure("throughput_clients")
-        crossover_figure("crossover")
-        scaling_grid_figure("scaling_grid")
-        concurrency_figure("concurrency")
-        sweep_table("random_pairs", "random_pairs",
-                    r"Shortest-path lengths for $n$ random pairs per query, median of three runs, 32 threads, 600\,s timeout; "
-                    r"rows marked conn.\ split the pairs over 32 client connections.", "tab:random-pairs", "system / pairs")
-        sweep_table("multi_source", "sources_all",
-                    r"Distances from $k$ sources to every reachable person, median of three runs; n/r: not run above 500M pairs.",
-                    "tab:sources-all", "system / sources")
+        produce("extra random_pairs", sweep_figure, "random_pairs", "pairs per query", "random_pairs",
+                "Bound pairs: n random pairs per query; the other systems on their best path")
+        produce("extra sources_all", sweep_figure, "multi_source", "sources per query (each to every person)", "sources_all",
+                "Sources × all persons: distances to every reachable vertex from k sources")
+        produce("extra ldbc_queries", ldbc_figure, "ldbc_queries")
+        produce("extra client_threads", client_threads_figure, "client_threads")
+        produce("extra speedup", speedup_figure, "speedup")
+        produce("extra teaser_pairs", teaser_figure, "teaser_pairs")
+        produce("extra teaser_bi19_sf300", teaser_bi19_figure, "teaser_bi19_sf300")
+        produce("extra scaling", scaling_figure, "scaling")
+        produce("extra throughput", throughput_figure, "throughput")
+        produce("extra first_query", first_query_figure, "first_query")
+        produce("extra updates", updates_figure, "updates")
+        produce("extra updates_timeline", updates_timeline_figure, "updates_timeline")
+        produce("extra graphalytics", graphalytics_figure, "graphalytics")
+        produce("extra concurrent", concurrent_figure, "concurrent")
+        produce("extra fold_timeline", fold_timeline_figure, "fold_timeline")
+        produce("extra throughput_clients", client_throughput_figure, "throughput_clients")
+        produce("extra scaling_grid", scaling_grid_figure, "scaling_grid")
+        produce("extra concurrency", concurrency_figure, "concurrency")
+        produce("extra table random_pairs", sweep_table, "random_pairs", "random_pairs",
+                r"Shortest-path lengths for $n$ random pairs per query, median of three runs, 32 threads, 600\,s timeout; "
+                r"rows marked conn.\ split the pairs over 32 client connections.", "tab:random-pairs", "system / pairs")
+        produce("extra table sources_all", sweep_table, "multi_source", "sources_all",
+                r"Distances from $k$ sources to every reachable person, median of three runs; n/r: not run above 500M pairs.",
+                "tab:sources-all", "system / sources")
+    print("\n== summary")
+    print("not produced any more: table numbering, figure crossover_sf100 (and the diagnostic crossover figure)")
+    if any(MISSING.values()):
+        print("cells and points left empty because their input is not there:")
+        for name, items in MISSING.items():
+            for item in items:
+                print(f"   {name}: {item}")
+    else:
+        print("no missing inputs")
+    if FAILED:
+        print(f"FAILED outputs: {', '.join(FAILED)}")
+        sys.exit(1)

@@ -1955,3 +1955,20 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   taken out of `microbench_lengths_crossover` and `microbench_pairs_split`: all 15 points reached 0 pairs (the
   samples' sources are the oldest patents of a DAG), and a sample with paths would be built from reachability
   itself; the sweep on cit-Patents is sources x all and is not affected. The matrix has 174 steps.
+- 16 Dec (author: the plot script). `scripts/plot_sweep_results.py` selects every input by sweep step, through the
+  `Wrote` line of the step's log (`DUCKPGQ_LOGS_DIR`), and no longer by "newest file of a pattern": in the sweep of
+  8 Dec the LadybugDB steps wrote later files of the same patterns, so the fixed-cost table lost the other systems,
+  the update table took the run with the keys and the concurrency pattern matched the `_fk_` files. Rule: a figure
+  or table that compares systems takes the sweep step's file; an ablation compares configurations inside one
+  step's file, and a step that runs with the pairs cost rule off is never pooled with another step's default.
+  Every output prints the files it used (`uses <step>: <file>`), notes, and `MISSING` for cells without input.
+  New: `explore_scaling.pdf` (SF300, seconds against 1 to 32 threads, five explore variants, 2,048 random pairs and
+  1,024 sources x all, from microbench_explore_scaling_sf300 only: the variants step measured 65,536 pairs),
+  `graphalytics.tex` over eight graphs (1,024 sources x all; 65,536 random pairs with the rule and with it off,
+  from the pairs-cost-rule step; the fastest other system by name; cit-Patents without pairs columns),
+  `update_stream.tex` with two DuckPGQ rows (index with the keys, index without) and `fixed_costs.tex` with
+  LadybugDB and columns for load after a restart and bulk load with and without the keys (empty until those runs
+  are in). Removed: the numbering table and the crossover figures. Memgraph's out-of-memory rows with 32 clients on
+  datagen-7_7-zf are shown as such, not as timeouts. Checked against the raw files: the update table's DuckPGQ
+  cells, the LDBC index cells, the explore figure's 180 rows. Outputs of this run are in `~/sweep/rc16_out` on the
+  desk, nothing under paper/.
