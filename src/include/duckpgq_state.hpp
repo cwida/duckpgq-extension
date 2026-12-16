@@ -45,6 +45,10 @@ public:
 	CSR *GetCSR(int32_t id);
 	//! Like GetCSR, but returns nullptr when no CSR with this id exists. Takes csr_lock for the lookup.
 	optional_ptr<CSR> TryGetCSR(int32_t id);
+	//! CSR [id] of the running query for the kernel [function_name], with its edges in place. create_csr_edge
+	//! runs once per edge, so a CSR that no edge reached is completed here as a graph without edges. Throws an
+	//! InvalidInputException when there is no CSR [id] or its vertices are not built. Takes csr_lock.
+	CSR &GetCompleteCSR(int32_t id, const string &function_name);
 	//! The per-vertex values computed from CSR [id] in the running query, created empty on first use and dropped
 	//! with the CSR at the end of the query. Takes csr_lock.
 	CSRVertexValues &GetCSRVertexValues(int32_t id);

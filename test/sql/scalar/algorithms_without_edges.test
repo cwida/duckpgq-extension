@@ -1,0 +1,202 @@
+# name: test/sql/scalar/algorithms_without_edges.test
+# description: The graph algorithms answer a row per vertex when the edge table has no rows (cwida/duckpgq-extension#479)
+# group: [scalar]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE v(id BIGINT);
+
+statement ok
+INSERT INTO v VALUES (1), (2), (3);
+
+statement ok
+CREATE TABLE e(src BIGINT, dst BIGINT);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (v) EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+# Every vertex is dangling, so the ranks stay uniform
+query IR
+SELECT id, pagerank FROM pagerank('g', 'v', 'e') ORDER BY id;
+----
+1	0.3333333333333333
+2	0.3333333333333333
+3	0.3333333333333333
+
+# Every vertex is a component of its own
+query I
+SELECT count(DISTINCT componentId) FROM weakly_connected_component('g', 'v', 'e');
+----
+3
+
+query I
+SELECT count(DISTINCT componentId) FROM strongly_connected_component('g', 'v', 'e');
+----
+3
+
+query I
+SELECT count(DISTINCT community) FROM leiden('g', 'v', 'e');
+----
+3
+
+query IR
+SELECT id, local_clustering_coefficient FROM local_clustering_coefficient('g', 'v', 'e') ORDER BY id;
+----
+1	0.0
+2	0.0
+3	0.0
+
+query II
+SELECT id, color FROM graph_coloring('g', 'v', 'e') ORDER BY id;
+----
+1	0
+2	0
+3	0
+
+# An undirected quantified edge builds the same CSR
+query I
+SELECT count(*) FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:v)-[x:e]-{1,3}(b:v) COLUMNS (a.id AS a));
+----
+0
+
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:v)-[x:e]-{0,3}(b:v) COLUMNS (a.id AS a, b.id AS b)) ORDER BY a;
+----
+1	1
+2	2
+3	3
+
+# The CSR builders take the rowid as the dense vertex id, so every graph below is built from tables that were only
+# inserted into
+
+# A single vertex without edges
+statement ok
+CREATE TABLE v1(id BIGINT);
+
+statement ok
+INSERT INTO v1 VALUES (1);
+
+statement ok
+CREATE TABLE e1(src BIGINT, dst BIGINT);
+
+statement ok
+CREATE PROPERTY GRAPH g1 VERTEX TABLES (v1) EDGE TABLES (e1 SOURCE KEY (src) REFERENCES v1 (id) DESTINATION KEY (dst) REFERENCES v1 (id));
+
+query IR
+SELECT id, pagerank FROM pagerank('g1', 'v1', 'e1');
+----
+1	1.0
+
+query II
+SELECT id, componentId FROM weakly_connected_component('g1', 'v1', 'e1');
+----
+1	0
+
+query II
+SELECT id, componentId FROM strongly_connected_component('g1', 'v1', 'e1');
+----
+1	0
+
+query II
+SELECT id, community FROM leiden('g1', 'v1', 'e1');
+----
+1	0
+
+query IR
+SELECT id, local_clustering_coefficient FROM local_clustering_coefficient('g1', 'v1', 'e1');
+----
+1	0.0
+
+query II
+SELECT id, color FROM graph_coloring('g1', 'v1', 'e1');
+----
+1	0
+
+# Edges added later are seen by the next query
+statement ok
+INSERT INTO e VALUES (1, 2);
+
+query I
+SELECT count(DISTINCT componentId) FROM weakly_connected_component('g', 'v', 'e');
+----
+2
+
+query III
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:v)-[x:e]-{1,3}(b:v) COLUMNS (a.id AS a, b.id AS b, path_length(p) AS l)) ORDER BY a, b;
+----
+1	1	2
+1	2	1
+2	1	1
+2	2	2
+
+# An undirected quantified edge between two vertex tables builds its CSR over the vertices of both
+statement ok
+CREATE TABLE s(id BIGINT);
+
+statement ok
+INSERT INTO s VALUES (1), (2);
+
+statement ok
+CREATE TABLE t(id BIGINT);
+
+statement ok
+INSERT INTO t VALUES (10), (20);
+
+statement ok
+CREATE TABLE st(src BIGINT, dst BIGINT);
+
+statement ok
+CREATE PROPERTY GRAPH h VERTEX TABLES (s, t) EDGE TABLES (st SOURCE KEY (src) REFERENCES s (id) DESTINATION KEY (dst) REFERENCES t (id));
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (h MATCH p = ANY SHORTEST (a:s)-[x:st]-{1,3}(b:t) COLUMNS (a.id AS a));
+----
+0
+
+# Edges whose ends are all missing vertices are not inserted into the CSR, which then has no edges; the degrees they
+# left in v are not read as offsets
+statement ok
+CREATE TABLE w(id BIGINT);
+
+statement ok
+INSERT INTO w VALUES (1), (2), (3);
+
+statement ok
+CREATE TABLE we(src BIGINT, dst BIGINT);
+
+statement ok
+CREATE PROPERTY GRAPH k VERTEX TABLES (w) EDGE TABLES (we SOURCE KEY (src) REFERENCES w (id) DESTINATION KEY (dst) REFERENCES w (id));
+
+statement ok
+INSERT INTO we VALUES (7, 8), (1, 8), (9, 2);
+
+query I
+SELECT count(DISTINCT componentId) FROM weakly_connected_component('k', 'w', 'we');
+----
+3
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (k MATCH p = ANY SHORTEST (a:w)-[x:we]-{1,3}(b:w) COLUMNS (a.id AS a));
+----
+0
+
+query II
+FROM GRAPH_TABLE (k MATCH p = ANY SHORTEST (a:w)-[x:we]-{0,3}(b:w) COLUMNS (a.id AS a, b.id AS b)) ORDER BY a;
+----
+1	1
+2	2
+3	3
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (k MATCH p = ANY SHORTEST (a:w)-[x:we]-{2,3}(b:w) COLUMNS (a.id AS a));
+----
+0
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (k MATCH p = ANY SHORTEST (a:w)-[x:we]->{1,3}(b:w) COLUMNS (a.id AS a));
+----
+0

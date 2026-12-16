@@ -501,14 +501,7 @@ static void LeidenFunction(DataChunk &args, ExpressionState &state, Vector &resu
 	{
 		std::lock_guard<std::mutex> guard(info.state_lock);
 		if (!info.computed) {
-			auto csr_entry = duckpgq_state->csr_list.find(info.csr_id);
-			if (csr_entry == duckpgq_state->csr_list.end()) {
-				throw ConstraintException("CSR not found. Is the graph populated?");
-			}
-			auto &csr = *csr_entry->second;
-			if (!(csr.initialized_v && csr.initialized_e)) {
-				throw ConstraintException("Need to initialize CSR before running leiden.");
-			}
+			auto &csr = duckpgq_state->GetCompleteCSR(info.csr_id, "leiden");
 			auto *v = reinterpret_cast<int64_t *>(csr.v);
 			auto vertex_count = csr.VertexCount();
 			info.community_memory = DuckPGQMemoryReservation(info.context);

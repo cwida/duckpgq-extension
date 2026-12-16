@@ -14,20 +14,11 @@ static void PageRankFunction(DataChunk &args, ExpressionState &state, Vector &re
 	auto &info = func_expr.BindInfo()->Cast<PageRankFunctionData>();
 	auto duckpgq_state = GetDuckPGQState(info.context);
 
-	// Locate the CSR representation of the graph
-	auto csr_entry = duckpgq_state->csr_list.find(info.csr_id);
-	if (csr_entry == duckpgq_state->csr_list.end()) {
-		throw ConstraintException("CSR not found. Is the graph populated?");
-	}
-
-	if (!(csr_entry->second->initialized_v && csr_entry->second->initialized_e)) {
-		throw ConstraintException("Need to initialize CSR before running PageRank.");
-	}
-
-	auto *v = reinterpret_cast<int64_t *>(duckpgq_state->csr_list[info.csr_id]->v);
-	vector<int64_t> &e = duckpgq_state->csr_list[info.csr_id]->e;
+	auto &csr = duckpgq_state->GetCompleteCSR(info.csr_id, "PageRank");
+	auto *v = reinterpret_cast<int64_t *>(csr.v);
+	vector<int64_t> &e = csr.e;
 	// Only the vertices are ranked, not the padding entries of v
-	idx_t v_size = duckpgq_state->csr_list[info.csr_id]->VertexCount();
+	idx_t v_size = csr.VertexCount();
 
 	// State initialization (only once)
 	if (!info.state_initialized) {

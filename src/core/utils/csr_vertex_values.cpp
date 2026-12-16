@@ -13,19 +13,13 @@ const vector<int64_t> &ComputeCSRVertexValues(ClientContext &context, int32_t cs
 	if (slot.computed) {
 		return slot.values;
 	}
-	auto csr = duckpgq_state->TryGetCSR(csr_id);
-	if (!csr) {
-		throw InvalidInputException("CSR not found. Is the graph populated?");
-	}
-	if (!(csr->initialized_v && csr->initialized_e)) {
-		throw InvalidInputException("Need to initialize CSR before running %s.", function_name);
-	}
-	auto *v = reinterpret_cast<int64_t *>(csr->v);
-	auto vertex_count = NumericCast<idx_t>(csr->vsize - 2);
+	auto &csr = duckpgq_state->GetCompleteCSR(csr_id, function_name);
+	auto *v = reinterpret_cast<int64_t *>(csr.v);
+	auto vertex_count = NumericCast<idx_t>(csr.VertexCount());
 	slot.memory = DuckPGQMemoryReservation(context);
 	slot.memory.Reserve(vertex_count * sizeof(int64_t));
 	slot.values.resize(vertex_count);
-	kernel(v, csr->e, vertex_count, slot.values);
+	kernel(v, csr.e, vertex_count, slot.values);
 	slot.computed = true;
 	return slot.values;
 }
