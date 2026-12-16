@@ -406,12 +406,13 @@ CSR *DuckPGQState::GetCSR(int32_t id) {
 	return csr_entry->second.get();
 }
 
-CSRVertexValues &DuckPGQState::GetCSRVertexValues(int32_t id) {
+CSRVertexValuesBase &DuckPGQState::GetCSRVertexValues(int32_t id, const string &function_name,
+                                                      const std::function<unique_ptr<CSRVertexValuesBase>()> &make) {
 	lock_guard<mutex> guard(csr_lock);
 	csr_to_delete.insert(id);
-	auto &slot = csr_vertex_values[id];
+	auto &slot = csr_vertex_values[id][function_name];
 	if (!slot) {
-		slot = make_uniq<CSRVertexValues>();
+		slot = make();
 	}
 	return *slot;
 }

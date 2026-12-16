@@ -1,73 +1,23 @@
 #include "duckpgq/core/functions/function_data/pagerank_function_data.hpp"
 
-#include "duckdb/execution/expression_executor.hpp"
-
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
 
 namespace duckdb {
 
-// Constructor
-PageRankFunctionData::PageRankFunctionData(ClientContext &ctx, int32_t csr)
-    : context(ctx), csr_id(csr), damping_factor(0.85), convergence_threshold(1e-6), iteration_count(0),
-      state_initialized(false), converged(false) {
+PageRankFunctionData::PageRankFunctionData(int32_t csr_id) : csr_id(csr_id) {
 }
 
 unique_ptr<FunctionData> PageRankFunctionData::PageRankBind(BindScalarFunctionInput &input) {
-	auto &context = input.GetClientContext();
-	auto &arguments = input.GetArguments();
-	if (!arguments[0]->IsFoldable()) {
-		throw InvalidInputException("Id must be constant.");
-	}
-
-	int32_t csr_id = ExpressionExecutor::EvaluateScalar(context, *arguments[0]).GetValue<int32_t>();
-	auto duckpgq_state = GetDuckPGQState(context);
-	duckpgq_state->csr_to_delete.insert(csr_id);
-
-	return make_uniq<PageRankFunctionData>(context, csr_id);
+	return make_uniq<PageRankFunctionData>(BindCSRId(input));
 }
 
-// Copy method
 unique_ptr<FunctionData> PageRankFunctionData::Copy() const {
-	auto result = make_uniq<PageRankFunctionData>(context, csr_id);
-	result->rank = rank;           // Deep copy of rank vector
-	result->temp_rank = temp_rank; // Deep copy of temp_rank vector
-	result->damping_factor = damping_factor;
-	result->convergence_threshold = convergence_threshold;
-	result->iteration_count = iteration_count;
-	result->state_initialized = state_initialized;
-	result->converged = converged;
-	// Note: state_lock is not copied as mutexes are not copyable
-	return std::move(result);
+	return make_uniq<PageRankFunctionData>(csr_id);
 }
 
-// Equals method
 bool PageRankFunctionData::Equals(const FunctionData &other_p) const {
 	auto &other = other_p.Cast<PageRankFunctionData>();
-	if (csr_id != other.csr_id) {
-		return false;
-	}
-	if (rank != other.rank) {
-		return false;
-	}
-	if (temp_rank != other.temp_rank) {
-		return false;
-	}
-	if (damping_factor != other.damping_factor) {
-		return false;
-	}
-	if (convergence_threshold != other.convergence_threshold) {
-		return false;
-	}
-	if (iteration_count != other.iteration_count) {
-		return false;
-	}
-	if (state_initialized != other.state_initialized) {
-		return false;
-	}
-	if (converged != other.converged) {
-		return false;
-	}
-	return true;
+	return csr_id == other.csr_id;
 }
 
 } // namespace duckdb

@@ -177,7 +177,7 @@ static void LabelPropagationFunction(DataChunk &args, ExpressionState &state, Ve
 	auto &info = func_expr.BindInfo()->Cast<LabelPropagationFunctionData>();
 	auto &context = state.GetContext();
 
-	auto &community = ComputeCSRVertexValues(
+	auto &community = ComputeCSRVertexValues<int64_t>(
 	    context, info.csr_id, "label_propagation",
 	    [&](const int64_t *v, const vector<int64_t> &e, idx_t vertex_count, vector<int64_t> &values) {
 		    RunLabelPropagation(context, v, e, vertex_count, info, values);

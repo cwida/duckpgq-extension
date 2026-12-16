@@ -64,6 +64,28 @@ select count(*) from pagerank(pg, nostudent, know);
 ----
 Binder Error: Label 'nostudent' not found. Did you mean the vertex label 'student'?
 
+# The scalar function behind the table function needs the id of a built CSR of the query
+statement error
+SELECT pagerank(99, 0);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+# A CSR that no edge reached is a graph without edges: its one vertex has all the rank
+query R
+SELECT c.t + pagerank(42, 0) FROM (SELECT create_csr_vertex(42, 1, 0, 0) AS t) c;
+----
+1.0
+
+statement error
+SELECT pagerank(id::INTEGER, id) FROM student;
+----
+Invalid Input Error: Id must be constant.
+
+# DuckDB folds a call with a constant NULL argument to NULL before the function is bound
+query I
+SELECT pagerank(NULL::INTEGER, 0);
+----
+NULL
 
 statement ok
 CREATE OR REPLACE TABLE Student (
@@ -216,3 +238,38 @@ query R
 SELECT round(sum(pagerank), 6) FROM pagerank('pg', 'student', 'know');
 ----
 1.0
+
+# The scores do not depend on the number of threads, also when the vertex table is scanned in parallel
+# (cwida/duckpgq-extension#478)
+statement ok
+CREATE TABLE par_v AS SELECT range AS id FROM range(250000);
+
+statement ok
+CREATE TABLE par_e AS SELECT range AS src, (range * 7 + 1) % 250000 AS dst FROM range(250000)
+UNION ALL SELECT range, range // 2 FROM range(250000);
+
+statement ok
+CREATE PROPERTY GRAPH par VERTEX TABLES (par_v)
+EDGE TABLES (par_e SOURCE KEY (src) REFERENCES par_v (id) DESTINATION KEY (dst) REFERENCES par_v (id));
+
+statement ok
+SET threads = 1;
+
+statement ok
+CREATE TABLE par_rank1 AS SELECT * FROM pagerank('par', 'par_v', 'par_e');
+
+statement ok
+SET threads = 4;
+
+loop i 0 3
+
+statement ok
+CREATE OR REPLACE TABLE par_rank4 AS SELECT * FROM pagerank('par', 'par_v', 'par_e');
+
+query IIR
+SELECT count(*), count(*) FILTER (WHERE a.pagerank IS DISTINCT FROM b.pagerank), round(sum(b.pagerank), 9)
+FROM par_rank1 a FULL OUTER JOIN par_rank4 b USING (id);
+----
+250000	0	1.0
+
+endloop

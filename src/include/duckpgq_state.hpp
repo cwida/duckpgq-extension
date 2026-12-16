@@ -49,9 +49,10 @@ public:
 	//! runs once per edge, so a CSR that no edge reached is completed here as a graph without edges. Throws an
 	//! InvalidInputException when there is no CSR [id] or its vertices are not built. Takes csr_lock.
 	CSR &GetCompleteCSR(int32_t id, const string &function_name);
-	//! The per-vertex values computed from CSR [id] in the running query, created empty on first use and dropped
-	//! with the CSR at the end of the query. Takes csr_lock.
-	CSRVertexValues &GetCSRVertexValues(int32_t id);
+	//! The per-vertex values kernel [function_name] computes from CSR [id] in the running query, made empty by [make]
+	//! on first use and dropped with the CSR at the end of the query. Takes csr_lock.
+	CSRVertexValuesBase &GetCSRVertexValues(int32_t id, const string &function_name,
+	                                        const std::function<unique_ptr<CSRVertexValuesBase>()> &make);
 
 	void RetrievePropertyGraphs(const shared_ptr<Connection> &context);
 	void ProcessPropertyGraphs(ClientContext &context, unique_ptr<QueryResult> &property_graphs, bool is_vertex);
@@ -70,8 +71,8 @@ public:
 	std::unordered_map<int32_t, unique_ptr<CSR>> csr_list;
 	std::mutex csr_lock;
 	std::unordered_set<int32_t> csr_to_delete;
-	//! Results of the algorithm kernels, keyed by the id of the CSR they were computed from
-	std::unordered_map<int32_t, unique_ptr<CSRVertexValues>> csr_vertex_values;
+	//! Results of the algorithm kernels, keyed by the id of the CSR they were computed from and the kernel
+	std::unordered_map<int32_t, std::unordered_map<string, unique_ptr<CSRVertexValuesBase>>> csr_vertex_values;
 
 	//! Returns a CSR id that no other GRAPH_TABLE of the current query uses. Reset at the end of every query.
 	int32_t NextCSRId() {

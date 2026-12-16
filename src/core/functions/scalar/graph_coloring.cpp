@@ -101,10 +101,11 @@ static void GraphColoringFunction(DataChunk &args, ExpressionState &state, Vecto
 	auto &info = func_expr.BindInfo()->Cast<GraphColoringFunctionData>();
 	auto &context = state.GetContext();
 
-	auto &color =
-	    ComputeCSRVertexValues(context, info.csr_id, "graph_coloring",
-	                           [&](const int64_t *v, const vector<int64_t> &e, idx_t vertex_count,
-	                               vector<int64_t> &values) { ColorGreedily(context, v, e, vertex_count, values); });
+	auto &color = ComputeCSRVertexValues<int64_t>(
+	    context, info.csr_id, "graph_coloring",
+	    [&](const int64_t *v, const vector<int64_t> &e, idx_t vertex_count, vector<int64_t> &values) {
+		    ColorGreedily(context, v, e, vertex_count, values);
+	    });
 	LookUpVertexValues(args.data[1], args.size(), color, result);
 }
 
