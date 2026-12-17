@@ -1,57 +1,59 @@
 \section{Background}
 \label{sec:background}
 
-% Draft 26 Oct 2026. Defines only what Sections 3 and 4 use.
 
-\paragraph{Path patterns in \sqlpgq} A property graph in \sqlpgq is a view over tables. \texttt{CREATE PROPERTY
-GRAPH} names vertex tables and edge tables and says which edge columns reference which vertex keys. A \texttt{MATCH}
-clause inside \texttt{GRAPH\_TABLE} binds a pattern against it. A \emph{path pattern} such as
+
+
+
+
+\paragraph{Path patterns in \sqlpgq} A property graph in \sqlpgq is a view over tables~\cite{iso2023sqlpgq,deutsch2022gql}.
+\texttt{CREATE PROPERTY GRAPH} names vertex tables and edge tables, whose rows are the vertices and the edges.
+An edge table has a \emph{source} and a \emph{destination} column, each referencing a \emph{vertex key}, and an edge is directed from its source to its destination.
+A \texttt{MATCH} clause inside \texttt{GRAPH\_TABLE} binds a pattern against the graph, and \texttt{COLUMNS} lists the columns of the result.
+The query
 \begin{lstlisting}[basicstyle=\ttfamily\footnotesize, aboveskip=3pt, belowskip=3pt, xleftmargin=0pt]
-p = ANY SHORTEST (a:Person)-[k:Knows]->{1,8}(b:Person)
+SELECT * FROM GRAPH_TABLE (snb
+  MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->{1,8}(b:Person)
+  WHERE a.id = 7 AND b.id < 50
+  COLUMNS (b.id, path_length(p)))
 \end{lstlisting}
-asks for one shortest path of one to eight \texttt{Knows} edges between every pair of persons $a$ and $b$ that
-satisfies the rest of the pattern; the quantifier bounds the length, and
-\texttt{ANY SHORTEST} fixes which of the possibly many paths is returned. Shortest means fewest edges; \sqlpgq
-defines no edge weights, so every path search in this paper is a breadth-first search. Four functions expose the path,
-\texttt{path\_length(p)}, \texttt{vertices(p)}, \texttt{edges(p)} and \texttt{element\_id(p)}; the last returns the whole path as the alternating list of vertex and edge identifiers, $v_a, e_0, v_1, \dots, v_b$. Everything in this paper concerns these patterns on a single
-edge table, directed or undirected. In \duckpgq's rewrite of \texttt{MATCH} into SQL, vertex and edge patterns become
-joins over the vertex and edge tables and the pattern's predicates become filters; that part of the rewrite is
-unchanged by this work. Only the variable-length and shortest-path patterns change. They become the marker function
-that the optimizer rule replaces by the path-finding operator (Section~\ref{sec:planner}).
+contains a \emph{path pattern}, which asks for one shortest path of one to eight \texttt{Knows} edges from $a$ to $b$.
+The pattern is answered for every \emph{pair} of a source $a$ and a destination $b$ that satisfies the rest of the pattern, here person~7 with every person whose id is below 50, and a pair without a path yields no row.
+The quantifier \texttt{\{1,8\}} bounds the length, and \texttt{ANY SHORTEST} returns one of the shortest paths of a pair, whichever the implementation chooses.
+Shortest means fewest edges.
+A query can ask for the length of the path, as \texttt{path\_length(p)} does in the example, or for the path itself, the list of its vertices and edges.
+Everything in this paper concerns \texttt{ANY SHORTEST} over one quantified edge pattern on a single edge table; \texttt{ALL SHORTEST} and \texttt{SHORTEST}~$k$ are not covered.
+The edge pattern is directed, as in the example, or undirected, written \texttt{-[k:Knows]-}, which follows an edge in either direction.
+In \duckpgq's rewrite of \texttt{MATCH} into SQL, vertex and edge patterns become joins over the vertex and edge tables and the pattern's predicates become filters~\cite{tenwolde2023duckpgq}, and the path pattern is executed by the path-finding operator (\autoref{sec:operator}).
 
-\paragraph{\duckdb, pipelines and extensions} \duckdb~\cite{raasveldt2020duckdb} executes a query plan as pipelines that push one \duckdb
-vector, 2048 rows, at a time from a source through operators into a sink; a sink that must see all its input, a hash join build or a
-sort, ends one pipeline and starts the next. Pipelines are broken into tasks that a fixed pool of worker threads
-executes, and a pipeline's completion is an \emph{event} whose callback can schedule further events, which is how operators run multi-phase work without blocking a thread. Operator memory comes from \duckdb's
-buffer manager, which keeps the process within a configurable \texttt{memory\_limit}. \duckdb has an extension mechanism through which external code
-adds to the system behind defined interfaces, among them parser extensions, scalar and table functions, optimizer
-extensions, custom operators and index types. \duckpgq is such an extension. It adds \sqlpgq parsing, the path-finding operator and the CSR index through these interfaces. The storage
-format, the transaction manager and the executor are \duckdb's and are unchanged.
+\paragraph{\duckdb, pipelines and extensions} \duckdb~\cite{raasveldt2020duckdb} executes a query plan as pipelines that push one vector of up to 2048 rows at a time from a source through operators into a sink, and it runs a pipeline on several threads at once, each on its own morsel of the input~\cite{leis2014morsel}.
+A sink that must see all its input, a hash join build or a sort, ends one pipeline and starts the next.
+\duckdb breaks the work of an operator down into tasks, which run on a fixed pool of threads shared by all queries.
+An \emph{event} is a set of tasks that run in parallel and independently of each other.
+When the last task has finished, the event's completion step runs once, on one thread, and can schedule a next event.
+\duckdb has an extension mechanism through which external code adds to the system behind defined interfaces, among them grammar extensions, scalar and table functions, optimizer extensions, custom operators and index types.
+An extension is compiled against \duckdb's source, so it can also call \duckdb's internal classes.
+\duckpgq is such an extension and adds \sqlpgq parsing, the path-finding operator and the CSR index through these interfaces.
+The storage format, the transaction manager and the executor are \duckdb's and are unchanged.
 
-\paragraph{MVCC and row visibility} \duckdb implements the serializable multi-version concurrency control of HyPer~\cite{neumann2015mvcc,duckdb2019}.
-It keeps multiple versions of a row and gives each transaction a \emph{visibility bound}. Commits are applied one
-at a time, and a transaction's bound is its position in that commit order. A row inserted by a commit before the bound, and not deleted by a commit before it, is
-visible. The check is \texttt{CanFetch(transaction, row)}; a table scan applies it to every row it reads, and
-an index such as \duckdb's ART returns row identifiers without checking, because the index scan that fetches those rows from the table applies it. Versions are garbage-collected once no active transaction can observe the earlier state, so
-visibility can be asked about a live transaction only. A database is one file of fixed-size blocks behind a block manager; a commit is written to a write-ahead log and
-merged into the file at a checkpoint, and after a crash the log is replayed. Row identifiers are stable while a table carries any index
-other than an ART, except that a commit that fails reverts its appends and their identifiers go to the next insert
-(Section~\ref{sec:index-interface}).
+\paragraph{MVCC and row visibility} \duckdb implements the multi-version concurrency control of HyPer~\cite{neumann2015mvcc,duckdb2019} and provides snapshot isolation.
+A transaction sees the rows that were committed before it started, and its own changes.
+For every row \duckdb keeps a row version, which records the transaction that inserted the row and the one that deleted it, and a table scan checks it against the reading transaction.
+\duckdb discards a row version once no running transaction can still need it.
+Every row of a table has a \emph{row id}, a number that identifies it.
+An index such as \duckdb's ART~\cite{leis2013art} maps keys to row ids and holds no row versions.
+A lookup can therefore return a row that the transaction does not see, and \duckdb checks the row version when it fetches the row from the table.
 
-\paragraph{Compressed sparse row} A CSR stores a graph with $V$ vertices and $E$ edges in two arrays. The vertices are
-numbered $0$ to $V-1$; an offset array of $V+1$ entries gives, for vertex $v$, the range $[\mathit{off}[v],
-\mathit{off}[v+1])$ in an edge array of $E$ destination ids sorted by source. The neighbours of $v$ are one contiguous
-slice, a traversal reads the edge array sequentially, and the whole structure costs $4$ to $8$ bytes per edge. Its
-weakness is that an insert in the middle moves everything behind it, so a CSR is built once from a sorted edge list
-and rebuilt when the graph changes; Section~\ref{sec:index} is about keeping one under updates without rebuilding it
-per query. A \emph{sparse-row} CSR keeps offsets only for the sources that have edges, as a sorted list of (source,
-offset) pairs, which matters when only a small part of the vertices has outgoing edges.
+\paragraph{Compressed sparse row} A CSR stores a graph in two arrays.
+Its vertices are numbered $0$ to $V-1$, and we call this number the \emph{id} of a vertex.
+The destination array holds the destination id of every edge, sorted by source, and the offset array gives for vertex $v$ the range $[\mathit{off}[v], \mathit{off}[v+1])$ of its edges in the destination array, so the neighbours of a vertex are contiguous.
+Both arrays are dense and sorted, and inserting an edge moves every entry behind it.
+A CSR is therefore built once and rebuilt when the graph changes.
+It gives the outgoing edges of a vertex, and the incoming edges need a second CSR over the reversed edges.
 
-\paragraph{Multi-source BFS} A breadth-first search from one source visits each vertex at most once and each edge
-once; the cost of a level is the frontier plus its edges, but the memory access is one random read per edge.
-Multi-source BFS~\cite{then2014msbfs} runs $w$ searches together, with $w$ the width of a machine word or a SIMD
-register, and keeps for each vertex a bit set of the searches that have seen it and a bit set of the searches whose
-frontier it is on. Relaxing an edge $u \to v$ becomes $\mathit{next}[v] \mathrel{|}= \rev{\mathit{frontier}}[u]$, one read and one write
-of $w$ bits for all $w$ searches at once, and a search ends when its frontier is empty, or earlier once all its destinations have been seen. Its cost per
-level is a sweep over all vertices whose visit bits are non-zero, which is cheap per search when many searches are
-live and expensive when one is. \duckpgq runs 256 lanes per batch, the width of one AVX2 register.
+\paragraph{Multi-source BFS} A breadth-first search (BFS) explores a graph in levels.
+Each level follows the edges of the \emph{frontier}, the vertices first reached by the previous level, and the level at which a vertex is first reached is its distance from the source.
+Multi-source BFS~\cite{then2014msbfs} runs many searches at once and keeps three bit sets per vertex, \texttt{seen}, \texttt{frontier} and \texttt{next}, in which each search has one bit, its \emph{lane}.
+The first of a level's two phases ORs \texttt{frontier} of every vertex into \texttt{next} of its neighbours, which follows an edge for all lanes at once.
+The second removes from \texttt{next} the lanes that have already seen the vertex and adds the others to \texttt{seen}.
+Both phases pass over all vertices, however few searches are still running.

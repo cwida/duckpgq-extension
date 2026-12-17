@@ -196,10 +196,7 @@ Finally, where the number of sources alone chose batches and the graph has at mo
 \subsection{Parallel execution as a chain of events}
 \label{sec:phases}
 
-\duckdb breaks the work of an operator down into tasks, which run on a fixed pool of threads shared by all queries.
-An event is a set of tasks that run in parallel and independently of each other.
-When the last task has finished, the event's completion step runs once, on one thread, and can schedule a next event.
-The operator writes each traversal as a chain of such events.
+The operator writes each traversal as a chain of events on \duckdb's shared pool of threads (\autoref{sec:background}).
 In the multi-source traversal the two parallel phases of a level, \texttt{Explore} and \texttt{Check}, are two events, and the completion step of the second is the serial step that ends the level (\autoref{alg:msbfs-level}, lines 11 to 15) and decides whether another level follows.
 In the single-source traversal a level is one event, and a search that has a single thread runs all its levels in one task, because an event per level would cost more than the level itself.
 Because the next event is started by a completion step, no task waits for another task.
