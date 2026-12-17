@@ -1,0 +1,156 @@
+# name: test/sql/scalar/cheapest_path_length_typed.test
+# description: cheapest_path_length with its weight type as the fifth argument, the search of ANY CHEAPEST
+# group: [scalar]
+
+require duckpgq
+
+statement ok
+CREATE TABLE Student(id BIGINT);
+
+statement ok
+INSERT INTO Student VALUES (0), (1), (2), (3);
+
+statement ok
+CREATE TABLE Know(src BIGINT, dst BIGINT, w BIGINT, d DOUBLE);
+
+statement ok
+INSERT INTO Know VALUES (0, 1, 5, 0.5), (1, 2, 1, 0.25), (0, 2, 9, 2.0);
+
+# A query that reads a CSR deletes it at its end, so each query builds its own.
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(a.id) FROM Student a),
+    CAST ((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(a.id) FROM Student a), sub.dense_id, sub.cnt))
+           FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM Student a
+                 LEFT JOIN Know k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid, k.w) AS temp
+    FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst;
+
+query I
+SELECT cheapest_path_length(0, 4, 0, 2, true);
+----
+6
+
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(a.id) FROM Student a),
+    CAST ((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(a.id) FROM Student a), sub.dense_id, sub.cnt))
+           FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM Student a
+                 LEFT JOIN Know k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid, k.d) AS temp
+    FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst;
+
+query I
+SELECT cheapest_path_length(0, 4, 0, 2, false);
+----
+0.75
+
+# The weight type must be the one of the CSR, which has BIGINT, DOUBLE or no weights.
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(a.id) FROM Student a),
+    CAST ((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(a.id) FROM Student a), sub.dense_id, sub.cnt))
+           FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM Student a
+                 LEFT JOIN Know k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid, k.w) AS temp
+    FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst;
+
+statement error
+SELECT cheapest_path_length(0, 4, 0, 2, false);
+----
+Invalid Input Error: cheapest_path_length: the CSR 0 has no DOUBLE weight for every edge
+
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(a.id) FROM Student a),
+    CAST ((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(a.id) FROM Student a), sub.dense_id, sub.cnt))
+           FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM Student a
+                 LEFT JOIN Know k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid, k.d) AS temp
+    FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst;
+
+statement error
+SELECT cheapest_path_length(0, 4, 0, 2, true);
+----
+Invalid Input Error: cheapest_path_length: the CSR 0 has no BIGINT weight for every edge
+
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(a.id) FROM Student a),
+    CAST ((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(a.id) FROM Student a), sub.dense_id, sub.cnt))
+           FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM Student a
+                 LEFT JOIN Know k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid) AS temp
+    FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst;
+
+statement error
+SELECT cheapest_path_length(0, 4, 0, 2, true);
+----
+Invalid Input Error: cheapest_path_length: the CSR 0 has no BIGINT weight for every edge
+
+# A NULL argument gives NULL, as for any scalar function; the weight type must be a constant.
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(a.id) FROM Student a),
+    CAST ((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(a.id) FROM Student a), sub.dense_id, sub.cnt))
+           FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM Student a
+                 LEFT JOIN Know k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid, k.w) AS temp
+    FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst;
+
+query I
+SELECT cheapest_path_length(0, 4, 0, 2, NULL::BOOLEAN);
+----
+NULL
+
+statement error
+SELECT cheapest_path_length(0, 4, 0, 2, x) FROM (VALUES (true)) t(x);
+----
+weight type
+
+# A negative weight has no cheapest walk around a cycle.
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(a.id) FROM Student a),
+    CAST ((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(a.id) FROM Student a), sub.dense_id, sub.cnt))
+           FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM Student a
+                 LEFT JOIN Know k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid, k.w - 2) AS temp
+    FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst;
+
+statement error
+SELECT cheapest_path_length(0, 4, 0, 2, true);
+----
+Invalid Input Error: ANY CHEAPEST requires non-negative edge costs, found the cost -1
+
+# A path whose cost overflows BIGINT is an error, not a wrong cost.
+statement ok
+INSERT INTO Know VALUES (2, 3, 9223372036854775805, 1.0);
+
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(a.id) FROM Student a),
+    CAST ((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(a.id) FROM Student a), sub.dense_id, sub.cnt))
+           FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM Student a
+                 LEFT JOIN Know k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid, k.w) AS temp
+    FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst;
+
+query I
+SELECT cheapest_path_length(0, 4, 2, 3, true);
+----
+9223372036854775805
+
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(a.id) FROM Student a),
+    CAST ((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(a.id) FROM Student a), sub.dense_id, sub.cnt))
+           FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM Student a
+                 LEFT JOIN Know k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid, k.w) AS temp
+    FROM Know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst;
+
+statement error
+SELECT cheapest_path_length(0, 4, 0, 3, true);
+----
+Out of Range Error: ANY CHEAPEST: the length of a path overflows BIGINT

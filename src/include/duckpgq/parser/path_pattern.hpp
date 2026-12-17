@@ -19,6 +19,8 @@ public:
 
 	bool all = false;
 	bool shortest = false;
+	//! ANY CHEAPEST, a DuckPGQ extension: the path whose edges have the lowest total COST.
+	bool cheapest = false;
 	bool group = false;
 	int32_t topk = false;
 

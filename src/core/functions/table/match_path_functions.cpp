@@ -1,4 +1,5 @@
 #include "duckpgq/core/functions/table/match.hpp"
+#include "duckpgq/core/functions/table/match_cheapest_path.hpp"
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
 
 #include "duckpgq/parser/subpath_element.hpp"
@@ -89,10 +90,25 @@ void PGQMatchFunction::CheckNamedSubpath(SubPath &subpath, MatchExpression &orig
                                          CreatePropertyGraphInfo &pg_table, unique_ptr<SelectNode> &final_select_node,
                                          vector<unique_ptr<ParsedExpression>> &conditions, PathFindingCSRs &csrs) {
 	PGQPathFunctionTranslator translate = [&](const string &function_name) {
+		if (function_name == PGQ_PATH_COST_FUNCTION) {
+			throw BinderException("path_cost(%s) requires an ANY CHEAPEST path pattern", subpath.path_variable);
+		}
 		return PGQPathFunctionExpression(function_name,
 		                                 CreatePathFindingFunction(subpath.path_list, pg_table, subpath.path_variable,
 		                                                           final_select_node, conditions, csrs));
 	};
+	if (PGQIsCheapestPath(subpath.path_list)) {
+		// The search of ANY CHEAPEST computes the cost of the cheapest walk, not the walk itself.
+		translate = [&](const string &function_name) {
+			if (function_name != PGQ_PATH_COST_FUNCTION) {
+				throw NotImplementedException("%s(%s) of the ANY CHEAPEST path %s is not supported; path_cost(%s) "
+				                              "gives its cost",
+				                              function_name, subpath.path_variable, subpath.path_variable,
+				                              subpath.path_variable);
+			}
+			return NamedCheapestPathCost(subpath.path_list, pg_table, final_select_node, csrs);
+		};
+	}
 	const case_insensitive_set_t path_variables {subpath.path_variable};
 	for (auto &column : original_ref.column_list) {
 		// A column without AS keeps the name of the expression as written, path_length(p) or (path_length(p) * 2).

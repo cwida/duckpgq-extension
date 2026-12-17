@@ -119,7 +119,8 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   `ELEMENT_ID`, `MATCHNUM` and bare element variables are rewritten in `match_element_rewrite.cpp`
   (`PGQRewriteMatchFunctions`). `match_zero_length.cpp` expands `{0,1}` edges into the branches that take the edge
   once and zero times (`PGQExpandZeroOrOneEdges`, after the label disjunctions) and binds the variable of a `{0,0}`
-  edge to nulls (`PGQBindZeroLengthEdges`).
+  edge to nulls (`PGQBindZeroLengthEdges`). `ANY CHEAPEST` with its `COST` and `path_cost(p)` are translated in
+  `match_cheapest_path.cpp` (`PGQMatchFunction::CheapestPathCost`, over the weighted CSR of `GetPathFindingCSR`).
 - Algorithm front ends: `pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
   `local_clustering_coefficient.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`,
   `astar.cpp`, `k_core.cpp`, and `single_source_cheapest_path.cpp` (`SingleSourceCheapestPathFunction`, one class for `dijkstra`,
@@ -311,7 +312,7 @@ Not tracked:
   cwida/duckpgq-extension#428.
 - **Algorithm state lives in bind data.** `StronglyConnectedComponentFunctionData` and `LeidenFunctionData` hold
   the result arrays, flags and mutexes and change them during execution, and they, like the bind data of
-  `iterativelength`, `cheapest_path_length` and `local_clustering_coefficient`, keep a `ClientContext &`. The
+  `iterativelength` and `local_clustering_coefficient`, keep a `ClientContext &`. The
   results should move to the per-CSR slot of `ComputeCSRVertexValues`, as `pagerank` and
   `weakly_connected_component` did: cwida/duckpgq-extension#435.
 - **Errors of the wrong kind.** The CSR functions report a missing CSR as `ConstraintException`, and

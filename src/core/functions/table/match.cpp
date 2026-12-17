@@ -1,5 +1,6 @@
 #include <duckpgq_extension.hpp>
 #include "duckpgq/core/functions/table/match.hpp"
+#include "duckpgq/core/functions/table/match_cheapest_path.hpp"
 #include "duckpgq/core/functions/table/match_element_labels.hpp"
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
 #include "duckpgq/core/functions/table/match_zero_length.hpp"
@@ -50,7 +51,7 @@ static void SetExpressionAlias(ParsedExpression &expr, const string &alias) {
 	expr.SetAlias(Identifier(alias));
 }
 
-static void PGQAppendCrossJoin(unique_ptr<TableRef> &from_clause, unique_ptr<TableRef> new_ref) {
+void PGQAppendCrossJoin(unique_ptr<TableRef> &from_clause, unique_ptr<TableRef> new_ref) {
 	if (from_clause) {
 		auto join = make_uniq<JoinRef>(JoinRefType::CROSS);
 		join->left = std::move(from_clause);
@@ -129,8 +130,11 @@ static void PGQCheckPathModeSupport(const PathPattern &path_pattern) {
 	if (path_pattern.topk) {
 		throw NotImplementedException("TopK has not been implemented yet.");
 	}
+	if (path_pattern.cheapest) {
+		PGQCheckCheapestPathPattern(path_pattern);
+	}
 	for (auto &path_reference : path_pattern.path_elements) {
-		PGQCheckPathModeSupport(*path_reference, path_pattern.shortest);
+		PGQCheckPathModeSupport(*path_reference, path_pattern.shortest || path_pattern.cheapest);
 	}
 }
 
@@ -336,6 +340,9 @@ static void PGQCheckPropertyRefs(const vector<unique_ptr<PathReference>> &path_l
 		if (subpath.where_clause) {
 			PGQCheckPropertyRefs(*subpath.where_clause, alias_map);
 		}
+		if (subpath.cost) {
+			PGQCheckPropertyRefs(*subpath.cost, alias_map);
+		}
 		PGQCheckPropertyRefs(subpath.path_list, alias_map);
 	}
 }
@@ -365,6 +372,9 @@ static void PGQResolvePropertyRefs(vector<unique_ptr<PathReference>> &path_list,
 		auto &subpath = *reinterpret_cast<SubPath *>(path_reference.get());
 		if (subpath.where_clause) {
 			PGQResolvePropertyRefs(*subpath.where_clause, alias_map);
+		}
+		if (subpath.cost) {
+			PGQResolvePropertyRefs(*subpath.cost, alias_map);
 		}
 		PGQResolvePropertyRefs(subpath.path_list, alias_map);
 	}
@@ -486,6 +496,8 @@ GetColRefExprFromPg(const case_insensitive_map_t<shared_ptr<PropertyGraphTable>>
 	return registered_col_names;
 }
 
+} // namespace
+
 bool IsSameGraphVertexReference(const PropertyGraphTable &edge_table) {
 	if (edge_table.source_pg_table || edge_table.destination_pg_table) {
 		return edge_table.source_pg_table && edge_table.destination_pg_table &&
@@ -495,6 +507,8 @@ bool IsSameGraphVertexReference(const PropertyGraphTable &edge_table) {
 	       edge_table.source_schema == edge_table.destination_schema &&
 	       edge_table.source_reference == edge_table.destination_reference;
 }
+
+namespace {
 
 // For each column of the source key, the position of the destination key column that references the same vertex key
 // column, each destination column used once; empty when not every source key column has such a partner.
@@ -818,20 +832,18 @@ SubPath *PGQMatchFunction::GetSubPath(const unique_ptr<PathReference> &path_refe
 	throw InternalException("Unknown path reference type detected");
 }
 
-// Throws unless every column [expression] references is a column of the edge [edge_binding] (or unqualified).
-static void PGQCheckQuantifiedEdgeFilterRefs(ParsedExpression &expression, const string &edge_binding) {
+void PGQCheckQuantifiedEdgeRefs(ParsedExpression &expression, const string &edge_binding, const string &clause) {
 	if (expression.GetExpressionClass() == ExpressionClass::COLUMN_REF) {
 		auto &column_names = expression.Cast<ColumnRefExpression>().ColumnNames();
 		if (column_names.size() > 1 && !StringUtil::CIEquals(column_names[0].GetIdentifierName(), edge_binding)) {
-			throw NotImplementedException(
-			    "The WHERE clause of the quantified edge %s can only reference the properties "
-			    "of %s, not %s.",
-			    edge_binding, edge_binding, column_names[0].GetIdentifierName());
+			throw NotImplementedException("The %s of the quantified edge %s can only reference the properties "
+			                              "of %s, not %s.",
+			                              clause, edge_binding, edge_binding, column_names[0].GetIdentifierName());
 		}
 		return;
 	}
 	ParsedExpressionIterator::EnumerateChildren(
-	    expression, [&](ParsedExpression &child) { PGQCheckQuantifiedEdgeFilterRefs(child, edge_binding); });
+	    expression, [&](ParsedExpression &child) { PGQCheckQuantifiedEdgeRefs(child, edge_binding, clause); });
 }
 
 // The WHERE of a quantified edge, -[e WHERE ...]->*, holds for every edge of the walk, so the CSR the walk is searched
@@ -840,7 +852,7 @@ static string PGQQuantifiedEdgeFilter(SubPath &edge_subpath, const string &edge_
 	if (!edge_subpath.where_clause) {
 		return string();
 	}
-	PGQCheckQuantifiedEdgeFilterRefs(*edge_subpath.where_clause, edge_binding);
+	PGQCheckQuantifiedEdgeRefs(*edge_subpath.where_clause, edge_binding, "WHERE clause");
 	return edge_subpath.where_clause->ToString();
 }
 
@@ -848,9 +860,15 @@ PathFindingCSR &PGQMatchFunction::GetPathFindingCSR(PathFindingCSRs &csrs, uniqu
                                                     const shared_ptr<PropertyGraphTable> &edge_table, bool directed,
                                                     const string &src_binding, const string &edge_binding,
                                                     const string &dst_binding, SubPath &edge_subpath) {
-	const auto edge_filter = PGQQuantifiedEdgeFilter(edge_subpath, edge_binding);
+	auto edge_filter = PGQQuantifiedEdgeFilter(edge_subpath, edge_binding);
+	PGQEdgeCost cost;
+	if (edge_subpath.cost) {
+		cost = PGQBindEdgeCost(csrs.context, *edge_table, edge_binding, *edge_subpath.cost);
+		edge_filter = edge_filter.empty() ? cost.filter_sql : "(" + edge_filter + ") AND " + cost.filter_sql;
+	}
 	for (auto &csr : csrs.csrs) {
-		if (csr.edge_table == edge_table && csr.directed == directed && csr.edge_filter == edge_filter) {
+		if (csr.edge_table == edge_table && csr.directed == directed && csr.edge_filter == edge_filter &&
+		    csr.weight_sql == cost.weight_sql) {
 			return csr;
 		}
 	}
@@ -858,6 +876,11 @@ PathFindingCSR &PGQMatchFunction::GetPathFindingCSR(PathFindingCSRs &csrs, uniqu
 	csr.edge_table = edge_table;
 	csr.directed = directed;
 	csr.edge_filter = edge_filter;
+	csr.weight_sql = cost.weight_sql;
+	csr.integer_weights = cost.integer_weights;
+	if (!csr.weight_sql.empty() && (!directed || !IsSameGraphVertexReference(*edge_table))) {
+		throw InternalException("A weighted path-finding CSR must be directed over one vertex table");
+	}
 	const auto edge_query = CSRFilteredEdgesSQL(*edge_table, edge_binding, edge_filter);
 	csr.csr_id = csrs.state.NextCSRId();
 	// The CTE and alias names are scoped to this MATCH, so they are numbered per MATCH.
@@ -871,7 +894,8 @@ PathFindingCSR &PGQMatchFunction::GetPathFindingCSR(PathFindingCSRs &csrs, uniqu
 		                                                   csr.csr_id, edge_query)
 		               : CreateUndirectedHeterogeneousCSRCTE(edge_table, select_node, csr.csr_id, edge_query);
 	} else if (directed) {
-		cte = CreateDirectedCSRCTE(edge_table, src_binding, edge_binding, dst_binding, csr.csr_id, edge_query);
+		cte = CreateDirectedCSRCTE(edge_table, src_binding, edge_binding, dst_binding, csr.csr_id, edge_query,
+		                           csr.weight_sql);
 	} else {
 		// Adds the edges CTE it reads from to select_node first, so that it precedes this CTE.
 		cte = CreateUndirectedCSRCTE(edge_table, select_node, csr.csr_id, edge_query);
@@ -1290,6 +1314,14 @@ void PGQMatchFunction::AddPathFinding(unique_ptr<SelectNode> &select_node,
 	vertex_joins.MarkRequired(next_binding);
 	if (edge_type == PGQMatchType::MATCH_EDGE_LEFT_RIGHT) {
 		throw NotImplementedException("Cannot do shortest path for edge type %s", "MATCH_EDGE_LEFT_RIGHT");
+	}
+	if (subpath->cost) {
+		// ANY CHEAPEST: the endpoints are connected when the cheapest walk between them has a cost.
+		conditions.push_back(
+		    make_uniq<OperatorExpression>(ExpressionType::OPERATOR_IS_NOT_NULL,
+		                                  CheapestPathCost(csrs, select_node, edge_table, edge_type, prev_binding,
+		                                                   edge_binding, next_binding, *subpath)));
+		return;
 	}
 	// (prev)<-[e]-(next) is (next)-[e]->(prev): search the directed CSR from next to prev.
 	const bool reversed = edge_type == PGQMatchType::MATCH_EDGE_LEFT;
@@ -1898,7 +1930,7 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 	VertexJoinMap vertex_joins;
 
 	int32_t extra_alias_counter = 0;
-	PathFindingCSRs csrs(duckpgq_state);
+	PathFindingCSRs csrs(context, duckpgq_state);
 	OptionalMatches optional_matches;
 	for (auto &path_pattern : ref->path_patterns) {
 		for (auto &path_reference : path_pattern->path_elements) {

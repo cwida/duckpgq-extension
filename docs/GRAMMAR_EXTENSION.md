@@ -116,6 +116,10 @@ ALTER PROPERTY GRAPH g ALTER {VERTEX | EDGE} TABLE t ALTER LABEL l DROP PROPERTI
   `(a:Student)-[s:studyAt]->?(u:University), (a:Student)-[w:workAt]->?(c:Company)`.
 - Path variables, `ANY SHORTEST`, `ALL SHORTEST`, `SHORTEST k`, and the `WALK`/`TRAIL`/`SIMPLE`/`ACYCLIC` modes.
   Which of these the match rewrite can execute is decided in the rewrite, not the grammar.
+- `ANY CHEAPEST` and `COST <expression>` at the end of an edge body, `-[e:Knows WHERE ... COST e.weight]->*`, a
+  DuckPGQ extension. The cost is `SubPath::cost` of the edge's subpath (an edge with a cost and no quantifier becomes a
+  `{1,1}` subpath), `PathPattern::cheapest` marks the prefix. The transform rejects a `COST` without `ANY CHEAPEST`
+  and `ANY CHEAPEST` without a `COST`; the rest is checked in `match_cheapest_path.cpp`.
 
 ### Graph-management statements
 

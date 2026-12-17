@@ -26,7 +26,9 @@ public:
 
 	string path_variable;
 
-	// TODO cost_expr, default_value
+	//! The COST of a quantified edge in an ANY CHEAPEST path pattern, a DuckPGQ extension; null without one.
+	unique_ptr<ParsedExpression> cost;
+
 public:
 	explicit SubPath(PGQPathReferenceType path_reference_type) : PathReference(path_reference_type) {
 		path_mode = PGQPathMode::NONE;
