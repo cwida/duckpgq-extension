@@ -30,6 +30,9 @@ class ClientContext;
 class DuckPGQState;
 class TableCatalogEntry;
 
+//! The most branches a MATCH is translated into, after all its expansions (label disjunctions, {0,1} edges).
+constexpr idx_t PGQ_MAX_MATCH_BRANCHES = 1024;
+
 //! One join between a vertex variable and an edge variable:
 //! vertex.vertex_keys[i] = edge_alias.edge_keys[i] for every i.
 struct VertexEdgeKeyReference {

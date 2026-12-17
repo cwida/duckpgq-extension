@@ -31,6 +31,16 @@ bool PGQEdgeTableConnects(const PropertyGraphTable &edge_table, PGQMatchType dir
                           const shared_ptr<PropertyGraphTable> &prev_table,
                           const shared_ptr<PropertyGraphTable> &next_table);
 
+//! Whether some edge table that the edge pattern can bind to connects the tables of its labelled endpoint vertices.
+//! True when a label is unknown, which the translation reports.
+bool PGQEdgeConnects(const PathElement &edge, const PathElement &prev_vertex, const PathElement &next_vertex,
+                     const CreatePropertyGraphInfo &pg_table);
+
+//! Whether the labels of two vertex patterns name the same vertex table, so that both can bind to one row. True when a
+//! label is unknown, which the translation reports.
+bool PGQVerticesShareTable(const PathElement &prev_vertex, const PathElement &next_vertex,
+                           const CreatePropertyGraphInfo &pg_table);
+
 //! Give every element pattern of the MATCH without a label the label of the one table it can bind to, or throw a
 //! BinderException when there is no such table or more than one.
 void PGQResolveElementLabels(vector<unique_ptr<PathPattern>> &path_patterns, CreatePropertyGraphInfo &pg_table);

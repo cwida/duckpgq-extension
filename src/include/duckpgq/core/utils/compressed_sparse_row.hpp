@@ -23,6 +23,13 @@
 
 namespace duckdb {
 
+//! The kind of weights a CSR holds; the values are those csr_get_w_type returns.
+enum class CSRWeightType : int32_t {
+	UNWEIGHTED = 0,
+	INT64 = 1,  //! weights in w
+	DOUBLE = 2, //! weights in w_double
+};
+
 class CSR {
 public:
 	explicit CSR(ClientContext &context) : memory(context) {
@@ -61,6 +68,9 @@ public:
 
 	//! Completes a CSR whose vertices are built but that no edge was inserted into: every vertex gets degree 0.
 	void InitializeWithoutEdges();
+
+	//! Which of w and w_double holds the weights, if any.
+	CSRWeightType WeightType() const;
 
 	string ToString() const;
 };

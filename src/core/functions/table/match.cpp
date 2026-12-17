@@ -3,6 +3,7 @@
 #include "duckpgq/core/functions/table/match_column_stars.hpp"
 #include "duckpgq/core/functions/table/match_element_labels.hpp"
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
+#include "duckpgq/core/functions/table/match_zero_length.hpp"
 #include "duckpgq/core/parser/duckpgq_grammar.hpp"
 
 #include "duckpgq/core/utils/duckpgq_sql.hpp"
@@ -448,28 +449,79 @@ bool IsSameGraphVertexReference(const PropertyGraphTable &edge_table) {
 	       edge_table.source_reference == edge_table.destination_reference;
 }
 
-string CreateReverseSelfLoopFilter(const PropertyGraphTable &edge_table, const string &edge_binding) {
-	if (!IsSameGraphVertexReference(edge_table)) {
-		return "";
-	}
-
-	vector<string> equality_conditions;
+// For each column of the source key, the position of the destination key column that references the same vertex key
+// column, each destination column used once; empty when not every source key column has such a partner.
+vector<idx_t> PairEdgeKeyColumnsByName(const PropertyGraphTable &edge_table) {
+	vector<idx_t> pairs;
+	vector<bool> paired(edge_table.destination_pk.size(), false);
 	for (idx_t source_idx = 0; source_idx < edge_table.source_pk.size(); source_idx++) {
 		for (idx_t destination_idx = 0; destination_idx < edge_table.destination_pk.size(); destination_idx++) {
-			if (edge_table.source_pk[source_idx] != edge_table.destination_pk[destination_idx]) {
-				continue;
+			if (!paired[destination_idx] &&
+			    edge_table.source_pk[source_idx] == edge_table.destination_pk[destination_idx]) {
+				paired[destination_idx] = true;
+				pairs.push_back(destination_idx);
+				break;
 			}
-			equality_conditions.push_back(DuckPGQSQL::Column(edge_table.source_fk[source_idx], edge_binding) +
-			                              " IS NOT DISTINCT FROM " +
-			                              DuckPGQSQL::Column(edge_table.destination_fk[destination_idx], edge_binding));
-			break;
+		}
+		if (pairs.size() != source_idx + 1) {
+			return {};
 		}
 	}
+	return pairs;
+}
 
-	if (equality_conditions.size() != edge_table.source_pk.size()) {
+// Keeps the reversed half of an undirected edge from matching a self-loop a second time. key_pairs is the result of
+// PairEdgeKeyColumnsByName.
+string CreateReverseSelfLoopFilter(const PropertyGraphTable &edge_table, const string &edge_binding,
+                                   const vector<idx_t> &key_pairs) {
+	if (!IsSameGraphVertexReference(edge_table) || key_pairs.empty()) {
 		return "";
 	}
+	vector<string> equality_conditions;
+	for (idx_t source_idx = 0; source_idx < key_pairs.size(); source_idx++) {
+		equality_conditions.push_back(
+		    DuckPGQSQL::Column(edge_table.source_fk[source_idx], edge_binding) + " IS NOT DISTINCT FROM " +
+		    DuckPGQSQL::Column(edge_table.destination_fk[key_pairs[source_idx]], edge_binding));
+	}
 	return " WHERE NOT (" + StringUtil::Join(equality_conditions, " AND ") + ")";
+}
+
+// The pairs of key columns that reversing an undirected edge swaps: those of PairEdgeKeyColumnsByName, or the columns
+// at the same position when the keys do not reference the same vertex key columns.
+vector<idx_t> UndirectedEdgeSwapPairs(const PropertyGraphTable &edge_table, const vector<idx_t> &key_pairs) {
+	if (edge_table.source_fk.size() != edge_table.destination_fk.size()) {
+		throw NotImplementedException("Undirected edge pattern over edge table %s, whose source key has %llu "
+		                              "columns and destination key %llu: the keys cannot be swapped",
+		                              edge_table.table_name.GetIdentifierName(), edge_table.source_fk.size(),
+		                              edge_table.destination_fk.size());
+	}
+	if (!key_pairs.empty()) {
+		return key_pairs;
+	}
+	vector<idx_t> positional;
+	for (idx_t source_idx = 0; source_idx < edge_table.source_fk.size(); source_idx++) {
+		positional.push_back(source_idx);
+	}
+	return positional;
+}
+
+// The select list of one half of an undirected edge: every source and destination key column under its own name. In
+// the reversed half each one is fed by its partner column of the other key, as given by UndirectedEdgeSwapPairs.
+string UndirectedEdgeKeyColumns(const PropertyGraphTable &edge_table, const string &edge_binding,
+                                const vector<idx_t> &pairs, bool reversed) {
+	vector<string> source_columns;
+	vector<string> destination_columns(pairs.size());
+	for (idx_t source_idx = 0; source_idx < pairs.size(); source_idx++) {
+		const auto &source_fk = edge_table.source_fk[source_idx];
+		const auto &destination_fk = edge_table.destination_fk[pairs[source_idx]];
+		source_columns.push_back(DuckPGQSQL::Column(reversed ? destination_fk : source_fk, edge_binding) + " AS " +
+		                         DuckPGQSQL::Identifier(source_fk));
+		destination_columns[pairs[source_idx]] =
+		    DuckPGQSQL::Column(reversed ? source_fk : destination_fk, edge_binding) + " AS " +
+		    DuckPGQSQL::Identifier(destination_fk);
+	}
+	source_columns.insert(source_columns.end(), destination_columns.begin(), destination_columns.end());
+	return StringUtil::Join(source_columns, ", ");
 }
 
 } // namespace
@@ -754,17 +806,14 @@ void PGQMatchFunction::RecordVertexJoin(VertexJoinMap &vertex_joins, const strin
 void PGQMatchFunction::EdgeTypeAny(const shared_ptr<PropertyGraphTable> &edge_table, const string &edge_binding,
                                    const string &prev_binding, const string &next_binding, VertexJoinMap &vertex_joins,
                                    unique_ptr<TableRef> &from_clause) {
+	const auto key_pairs = PairEdgeKeyColumnsByName(*edge_table);
+	const auto swap_pairs = UndirectedEdgeSwapPairs(*edge_table, key_pairs);
 	std::ostringstream query;
-	query << "SELECT " << DuckPGQSQL::Column(edge_table->source_fk[0], edge_binding) << " AS "
-	      << DuckPGQSQL::Identifier(edge_table->source_fk[0]) << ", "
-	      << DuckPGQSQL::Column(edge_table->destination_fk[0], edge_binding) << " AS "
-	      << DuckPGQSQL::Identifier(edge_table->destination_fk[0]) << ", * FROM "
+	query << "SELECT " << UndirectedEdgeKeyColumns(*edge_table, edge_binding, swap_pairs, false) << ", * FROM "
 	      << DuckPGQSQL::TableRef(*edge_table, edge_binding) << " UNION ALL SELECT "
-	      << DuckPGQSQL::Column(edge_table->destination_fk[0], edge_binding) << " AS "
-	      << DuckPGQSQL::Identifier(edge_table->source_fk[0]) << ", "
-	      << DuckPGQSQL::Column(edge_table->source_fk[0], edge_binding) << " AS "
-	      << DuckPGQSQL::Identifier(edge_table->destination_fk[0]) << ", * FROM "
-	      << DuckPGQSQL::TableRef(*edge_table, edge_binding) << CreateReverseSelfLoopFilter(*edge_table, edge_binding);
+	      << UndirectedEdgeKeyColumns(*edge_table, edge_binding, swap_pairs, true) << ", * FROM "
+	      << DuckPGQSQL::TableRef(*edge_table, edge_binding)
+	      << CreateReverseSelfLoopFilter(*edge_table, edge_binding, key_pairs);
 	PGQAppendCrossJoin(from_clause, DuckPGQSQL::ParseSubqueryRef(query.str(), edge_binding));
 	// The subquery exposes the source key under the source column name and the destination key under the destination
 	// column name, each fed by both underlying columns.
@@ -1247,7 +1296,8 @@ void PGQMatchFunction::ProcessPathList(vector<unique_ptr<PathReference>> &path_l
 			auto edge_table = FindGraphTable(edge_element->label, pg_table);
 
 			if (edge_subpath->upper == 0) {
-				// {0,0} traverses no edge, so the next vertex is the previous vertex itself.
+				// {0,0} traverses no edge, so the next vertex is the previous vertex itself. The edge variable is bound
+				// to nulls by PGQBindZeroLengthEdges.
 				vertex_joins.MarkRequired(previous_vertex_element->variable_binding);
 				vertex_joins.MarkRequired(next_vertex_element->variable_binding);
 				if (previous_vertex_table == next_vertex_table) {
@@ -1266,6 +1316,7 @@ void PGQMatchFunction::ProcessPathList(vector<unique_ptr<PathReference>> &path_l
 				               previous_vertex_table, next_vertex_table, edge_table, pg_table, edge_subpath,
 				               edge_element->match_type, vertex_joins, csrs);
 			} else {
+				// {1,1}, or the branch of a {0,1} edge that takes the edge, see PGQExpandZeroOrOneEdges.
 				AddEdgeJoins(edge_table, previous_vertex_table, next_vertex_table, edge_element->match_type,
 				             edge_element->variable_binding, previous_vertex_element->variable_binding,
 				             next_vertex_element->variable_binding, vertex_joins, alias_map, extra_alias_counter,
@@ -1407,9 +1458,6 @@ struct PGQDisjunctionVariable {
 	vector<PGQLabelGroup> groups;
 };
 
-// The most combinations of element tables a MATCH with label disjunctions is translated into.
-constexpr idx_t PGQ_MAX_LABEL_COMBINATIONS = 1024;
-
 void PGQSetLabels(PathElement &element, const PGQLabelGroup &group) {
 	element.label = group.labels[0];
 	element.label_disjunction.clear();
@@ -1455,8 +1503,10 @@ void PGQCheckDisjunctionPositions(vector<unique_ptr<PathReference>> &path_list) 
 }
 
 // Whether every edge of the branch can connect the tables its endpoint vertices are bound to. A combination of element
-// tables that no edge table connects matches no rows.
+// tables that no edge table connects matches no rows. An edge that may be taken zero times also connects two vertices
+// of one table.
 bool PGQBranchConnects(MatchExpression &branch, const CreatePropertyGraphInfo &pg_table) {
+	auto zero_length_edges = PGQZeroLengthEdgePatterns(branch);
 	for (auto &path_pattern : branch.path_patterns) {
 		vector<PathElement *> elements;
 		PGQFlattenPathElements(path_pattern->path_elements, elements);
@@ -1468,32 +1518,10 @@ bool PGQBranchConnects(MatchExpression &branch, const CreatePropertyGraphInfo &p
 			    next_vertex.match_type != PGQMatchType::MATCH_VERTEX) {
 				continue;
 			}
-			auto prev_entry = pg_table.label_map.find(prev_vertex.label);
-			auto next_entry = pg_table.label_map.find(next_vertex.label);
-			if (prev_entry == pg_table.label_map.end() || next_entry == pg_table.label_map.end()) {
-				// An unknown label is reported by the translation.
+			if (PGQEdgeConnects(edge, prev_vertex, next_vertex, pg_table)) {
 				continue;
 			}
-			auto edge_label =
-			    edge.label.empty() && PGQVariableIsLabel(edge, pg_table) ? edge.variable_binding : edge.label;
-			vector<shared_ptr<PropertyGraphTable>> edge_tables;
-			if (edge_label.empty()) {
-				edge_tables = pg_table.edge_tables;
-			} else {
-				auto edge_entry = pg_table.label_map.find(edge_label);
-				if (edge_entry == pg_table.label_map.end()) {
-					continue;
-				}
-				edge_tables.push_back(edge_entry->second);
-			}
-			bool connects = false;
-			for (auto &edge_table : edge_tables) {
-				connects = PGQEdgeTableConnects(*edge_table, edge.match_type, prev_entry->second, next_entry->second);
-				if (connects) {
-					break;
-				}
-			}
-			if (!connects) {
+			if (!zero_length_edges.count(edge) || !PGQVerticesShareTable(prev_vertex, next_vertex, pg_table)) {
 				return false;
 			}
 		}
@@ -1636,9 +1664,9 @@ static vector<unique_ptr<MatchExpression>> PGQExpandLabelDisjunctions(MatchExpre
 	idx_t combination_count = 1;
 	for (auto &variable : variable_order) {
 		combination_count *= variables[variable].groups.size();
-		if (combination_count > PGQ_MAX_LABEL_COMBINATIONS) {
+		if (combination_count > PGQ_MAX_MATCH_BRANCHES) {
 			throw NotImplementedException("The label disjunctions of the pattern combine more than %llu element tables",
-			                              PGQ_MAX_LABEL_COMBINATIONS);
+			                              PGQ_MAX_MATCH_BRANCHES);
 		}
 	}
 	if (combination_count == 1) {
@@ -1723,15 +1751,19 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 		PGQCheckDisjunctionPositions(path_pattern->path_elements);
 		PGQCheckPathModeSupport(*path_pattern);
 	}
+	// The expansions below may replace the expression ref points to.
+	const Identifier alias(ref->alias);
 	auto branches = PGQExpandLabelDisjunctions(*ref, *pg_table);
-	unique_ptr<QueryNode> node;
 	if (branches.empty()) {
-		node = TranslateMatch(context, *duckpgq_state, *ref, *pg_table, PGQMatchNumberSQL(0, 1));
-	} else if (branches.size() == 1) {
+		branches.push_back(std::move(match_expression));
+	}
+	branches = PGQExpandZeroOrOneEdges(std::move(branches), *pg_table);
+	unique_ptr<QueryNode> node;
+	if (branches.size() == 1) {
 		node = TranslateMatch(context, *duckpgq_state, *branches[0], *pg_table, PGQMatchNumberSQL(0, 1));
 	} else {
-		// One translation per combination of element tables, matched rows are the union of their rows. BY NAME
-		// aligns the columns of element variables whose tables have different properties, filling in NULL.
+		// One translation per branch, matched rows are the union of their rows. BY NAME aligns the columns of element
+		// variables whose tables have different properties, filling in NULL.
 		auto union_node = make_uniq<SetOperationNode>();
 		union_node->setop_type = SetOperationType::UNION_BY_NAME;
 		union_node->setop_all = true;
@@ -1746,7 +1778,7 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 
 	auto subquery = make_uniq<SelectStatement>();
 	subquery->node = std::move(node);
-	auto result = make_uniq<SubqueryRef>(std::move(subquery), Identifier(ref->alias));
+	auto result = make_uniq<SubqueryRef>(std::move(subquery), alias);
 	return std::move(result);
 }
 
@@ -1860,6 +1892,7 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 		    DuckPGQSQL::ParseFromTableRef(DuckPGQSQL::TableRef(*table_alias_entry.second, table_alias_entry.first));
 		PGQAppendCrossJoin(final_select_node->from_table, std::move(table_ref));
 	}
+	PGQBindZeroLengthEdges(ref->path_patterns, alias_map, *pg_table, final_select_node->from_table);
 	for (auto &segment : optional_matches.segments) {
 		PGQAppendOptionalSegment(segment, final_select_node->from_table);
 	}

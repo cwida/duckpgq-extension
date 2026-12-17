@@ -176,10 +176,10 @@ static void CheapestPathLengthFunction(DataChunk &args, ExpressionState &state, 
 	auto duckpgq_state = GetDuckPGQState(info.context);
 
 	CSR *csr = duckpgq_state->GetCSR(info.csr_id);
-	if (csr->w.empty()) {
-		TemplatedBellmanFord<double>(csr, args, input_size, result, csr->w_double, state.GetContext());
-	} else {
+	if (csr->WeightType() == CSRWeightType::INT64) {
 		TemplatedBellmanFord<int64_t>(csr, args, input_size, result, csr->w, state.GetContext());
+	} else {
+		TemplatedBellmanFord<double>(csr, args, input_size, result, csr->w_double, state.GetContext());
 	}
 	duckpgq_state->csr_to_delete.insert(info.csr_id);
 }
