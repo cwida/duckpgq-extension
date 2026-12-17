@@ -9,12 +9,14 @@
 #pragma once
 #include "duckpgq/common.hpp"
 #include "duckdb/function/table_function.hpp"
+#include "duckdb/parser/parser_extension.hpp"
 #include <duckpgq/parser/parsed_data/alter_property_graph_info.hpp>
 
 namespace duckdb {
 
-//! Executes ALTER PROPERTY GRAPH. The bind builds the altered definition from the registered graph and validates the
-//! element tables it adds or changes; the execution replaces the stored definition, like CREATE OR REPLACE does.
+//! Executes ALTER PROPERTY GRAPH. The bind checks the alteration against the registered graph; the execution applies it
+//! again to the graph registered then, which a prepared statement may find changed, and replaces the stored definition,
+//! like CREATE OR REPLACE does.
 class AlterPropertyGraphFunction : public TableFunction {
 public:
 	AlterPropertyGraphFunction() {
@@ -25,10 +27,13 @@ public:
 	}
 
 	struct AlterPropertyGraphBindData : public TableFunctionData {
-		//! The graph as it is after the alteration.
-		unique_ptr<CreatePropertyGraphInfo> altered_graph;
-		//! Edge tables the alteration adds; only these are checked for incomplete edges.
-		vector<shared_ptr<PropertyGraphTable>> added_edge_tables;
+		explicit AlterPropertyGraphBindData(unique_ptr<ParserExtensionParseData> parse_data_p)
+		    : parse_data(std::move(parse_data_p)) {
+		}
+		//! The statement, owned so that a prepared statement can run after later statements.
+		unique_ptr<ParserExtensionParseData> parse_data;
+
+		const AlterPropertyGraphInfo &Info() const;
 	};
 
 	struct AlterPropertyGraphGlobalData : public GlobalTableFunctionState {

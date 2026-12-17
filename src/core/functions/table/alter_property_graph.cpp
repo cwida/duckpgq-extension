@@ -78,7 +78,7 @@ shared_ptr<PropertyGraphTable> FindElementTable(ClientContext &context, CreatePr
 }
 
 //! The element tables named by a DROP list, which must be distinct.
-vector<shared_ptr<PropertyGraphTable>> FindElementTables(ClientContext &context, AlterPropertyGraphInfo &info,
+vector<shared_ptr<PropertyGraphTable>> FindElementTables(ClientContext &context, const AlterPropertyGraphInfo &info,
                                                          CreatePropertyGraphInfo &graph, bool vertex) {
 	vector<shared_ptr<PropertyGraphTable>> result;
 	for (auto &name : info.element_tables) {
@@ -174,7 +174,7 @@ void ResolveEdgeReference(ClientContext &context, CreatePropertyGraphInfo &graph
 	reference = vertex_table->table_name;
 }
 
-void AddTables(ClientContext &context, AlterPropertyGraphInfo &info, CreatePropertyGraphInfo &graph,
+void AddTables(ClientContext &context, const AlterPropertyGraphInfo &info, CreatePropertyGraphInfo &graph,
                vector<shared_ptr<PropertyGraphTable>> &added_edges) {
 	vector<shared_ptr<PropertyGraphTable>> added_vertices;
 	unordered_map<PropertyGraphTable *, shared_ptr<PropertyGraphTable>> statement_vertices;
@@ -211,7 +211,7 @@ void AddTables(ClientContext &context, AlterPropertyGraphInfo &info, CreatePrope
 	check_new(added_edges, false);
 }
 
-void DropVertexTables(ClientContext &context, AlterPropertyGraphInfo &info, CreatePropertyGraphInfo &graph) {
+void DropVertexTables(ClientContext &context, const AlterPropertyGraphInfo &info, CreatePropertyGraphInfo &graph) {
 	for (auto &vertex_table : FindElementTables(context, info, graph, true)) {
 		vector<shared_ptr<PropertyGraphTable>> dependents;
 		for (auto &edge_table : graph.edge_tables) {
@@ -235,14 +235,14 @@ void DropVertexTables(ClientContext &context, AlterPropertyGraphInfo &info, Crea
 	}
 }
 
-void DropEdgeTables(ClientContext &context, AlterPropertyGraphInfo &info, CreatePropertyGraphInfo &graph) {
+void DropEdgeTables(ClientContext &context, const AlterPropertyGraphInfo &info, CreatePropertyGraphInfo &graph) {
 	for (auto &edge_table : FindElementTables(context, info, graph, false)) {
 		RemoveTable(graph.edge_tables, edge_table);
 	}
 }
 
 //! In DuckPGQ the properties belong to the element table and are shared by all of its labels.
-shared_ptr<PropertyGraphTable> FindLabeledTable(ClientContext &context, AlterPropertyGraphInfo &info,
+shared_ptr<PropertyGraphTable> FindLabeledTable(ClientContext &context, const AlterPropertyGraphInfo &info,
                                                 CreatePropertyGraphInfo &graph) {
 	auto table = FindElementTable(context, graph, info.element_tables[0], info.alter_vertex_table);
 	if (table->main_label == info.label) {
@@ -257,7 +257,7 @@ shared_ptr<PropertyGraphTable> FindLabeledTable(ClientContext &context, AlterPro
 	                      table->table_name);
 }
 
-void AddProperties(ClientContext &context, AlterPropertyGraphInfo &info, CreatePropertyGraphInfo &graph) {
+void AddProperties(ClientContext &context, const AlterPropertyGraphInfo &info, CreatePropertyGraphInfo &graph) {
 	auto table = FindLabeledTable(context, info, graph);
 	auto entry = TryGetPropertyGraphTableEntry(context, *table);
 	if (!entry) {
@@ -280,7 +280,7 @@ void AddProperties(ClientContext &context, AlterPropertyGraphInfo &info, CreateP
 	}
 }
 
-void DropProperties(ClientContext &context, AlterPropertyGraphInfo &info, CreatePropertyGraphInfo &graph) {
+void DropProperties(ClientContext &context, const AlterPropertyGraphInfo &info, CreatePropertyGraphInfo &graph) {
 	auto table = FindLabeledTable(context, info, graph);
 	CheckDistinct(info.property_names, "Property");
 	for (auto &property : info.property_names) {
@@ -296,23 +296,10 @@ void DropProperties(ClientContext &context, AlterPropertyGraphInfo &info, Create
 	}
 }
 
-} // namespace
-
-unique_ptr<FunctionData> AlterPropertyGraphFunction::AlterPropertyGraphBind(ClientContext &context,
-                                                                            TableFunctionBindInput &,
-                                                                            vector<LogicalType> &return_types,
-                                                                            vector<Identifier> &names) {
-	names.emplace_back("Success");
-	return_types.emplace_back(LogicalType::BOOLEAN);
-	auto duckpgq_state = GetDuckPGQState(context);
-	auto parse_data = duckpgq_state->TakeParseData("alter_property_graph", "ALTER PROPERTY GRAPH");
-	auto &statement = parse_data->Cast<DuckPGQParseData>().statement->Cast<CreateStatement>();
-	auto &info = statement.info->Cast<AlterPropertyGraphInfo>();
-	auto &existing = *duckpgq_state->GetPropertyGraph(context, info.GetQualifiedName());
-
-	auto result = make_uniq<AlterPropertyGraphBindData>();
-	result->altered_graph = unique_ptr_cast<CreateInfo, CreatePropertyGraphInfo>(existing.Copy());
-	auto &graph = *result->altered_graph;
+//! A copy of the registered graph that an action can change: its edge tables point at its own vertex tables.
+unique_ptr<CreatePropertyGraphInfo> CopyRegisteredGraph(const CreatePropertyGraphInfo &existing) {
+	auto result = unique_ptr_cast<CreateInfo, CreatePropertyGraphInfo>(existing.Copy());
+	auto &graph = *result;
 	// Copied edge tables still point at vertex tables outside the copy (CreatePropertyGraphInfo::Copy keeps the
 	// pointers), so point them at the copied vertex table with the same identity.
 	auto relink = [&](shared_ptr<PropertyGraphTable> &vertex_table) {
@@ -340,10 +327,25 @@ unique_ptr<FunctionData> AlterPropertyGraphFunction::AlterPropertyGraphBind(Clie
 		table->no_columns = false;
 		table->except_columns.clear();
 	}
+	return result;
+}
 
+//! The graph after the alteration and the edge tables it adds; only these are checked for incomplete edges.
+struct AlteredGraph {
+	unique_ptr<CreatePropertyGraphInfo> graph;
+	vector<shared_ptr<PropertyGraphTable>> added_edge_tables;
+};
+
+//! Applies [info] to a copy of the graph as it is registered now, in this connection's transaction. A prepared
+//! statement runs it at every execution, so it sees the changes made since it was prepared.
+AlteredGraph AlterCurrentGraph(ClientContext &context, const AlterPropertyGraphInfo &info) {
+	auto duckpgq_state = GetDuckPGQState(context);
+	AlteredGraph result;
+	result.graph = CopyRegisteredGraph(*duckpgq_state->GetPropertyGraph(context, info.GetQualifiedName()));
+	auto &graph = *result.graph;
 	switch (info.action) {
 	case AlterPropertyGraphAction::ADD_TABLES:
-		AddTables(context, info, graph, result->added_edge_tables);
+		AddTables(context, info, graph, result.added_edge_tables);
 		break;
 	case AlterPropertyGraphAction::DROP_VERTEX_TABLES:
 		DropVertexTables(context, info, graph);
@@ -359,7 +361,29 @@ unique_ptr<FunctionData> AlterPropertyGraphFunction::AlterPropertyGraphBind(Clie
 		break;
 	}
 	RebuildLabelMap(graph);
+	return result;
+}
+
+} // namespace
+
+unique_ptr<FunctionData> AlterPropertyGraphFunction::AlterPropertyGraphBind(ClientContext &context,
+                                                                            TableFunctionBindInput &,
+                                                                            vector<LogicalType> &return_types,
+                                                                            vector<Identifier> &names) {
+	names.emplace_back("Success");
+	return_types.emplace_back(LogicalType::BOOLEAN);
+	// The bind data takes the statement: the connection's parse data is replaced by the next statement it plans.
+	auto parse_data = GetDuckPGQState(context)->TakeParseData("alter_property_graph", "ALTER PROPERTY GRAPH");
+	auto result = make_uniq<AlterPropertyGraphBindData>(std::move(parse_data));
+	// The alteration is checked here, so that an invalid one fails when it is bound or prepared. It is applied when
+	// the statement runs, to the graph as it is then.
+	AlterCurrentGraph(context, result->Info());
 	return std::move(result);
+}
+
+const AlterPropertyGraphInfo &AlterPropertyGraphFunction::AlterPropertyGraphBindData::Info() const {
+	auto &statement = parse_data->Cast<DuckPGQParseData>().statement->Cast<CreateStatement>();
+	return statement.info->Cast<AlterPropertyGraphInfo>();
 }
 
 unique_ptr<GlobalTableFunctionState> AlterPropertyGraphFunction::AlterPropertyGraphInit(ClientContext &,
@@ -370,13 +394,14 @@ unique_ptr<GlobalTableFunctionState> AlterPropertyGraphFunction::AlterPropertyGr
 void AlterPropertyGraphFunction::AlterPropertyGraphFunc(ClientContext &context, TableFunctionInput &data_p,
                                                         DataChunk &) {
 	auto &bind_data = data_p.bind_data->Cast<AlterPropertyGraphBindData>();
-	auto &graph = *bind_data.altered_graph;
+	auto altered = AlterCurrentGraph(context, bind_data.Info());
+	auto &graph = *altered.graph;
 	// ALTER PROPERTY GRAPH is a CreateStatement.
 	DuckPGQState::CheckPersistable(context, StatementType::CREATE_STATEMENT);
 	DuckPGQState::InitializeInternalTable(context);
 	Connection connection(*context.db);
 	// Added edge tables are checked like in CREATE; an incomplete edge fails the statement.
-	auto &added = bind_data.added_edge_tables;
+	auto &added = altered.added_edge_tables;
 	bool verified = true;
 	for (auto &edge_table : added) {
 		verified &= CreatePropertyGraphFunction::VerifyEdgeTable(context, connection, edge_table);
