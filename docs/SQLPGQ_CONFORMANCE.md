@@ -25,6 +25,7 @@ feature IDs they exercise. Each test file states the clause it is derived from.
 | Item | Status |
 |---|---|
 | `vertices(p)`, `edges(p)`, `element_id(p)` on a path variable | DuckPGQ extensions returning lists of `rowid`s. Part 16 only has `PATH_LENGTH`. Like it, they may stand in any expression of `COLUMNS` and are rejected in the graph pattern `WHERE` and in element-local `WHERE` (`NotImplementedException`). |
+| Unqualified `COLUMNS (*)` | DuckPGQ extension; Part 16 only has `v.*` (7.1, G904). It stands for the properties of every element variable, in the order in which the variables first occur in the pattern. Anonymous elements add no columns, nor does the variable of an edge quantified to no step or to more than one (`{0,0}`, `*`, `+`, `{n,m}` with `m > 1`). |
 | `OPTIONAL MATCH`, `CHEAPEST` | Not in Part 16. Not implemented. |
 
 ## Feature inventory
@@ -74,13 +75,14 @@ grammar, rejected by the binder with a clear error), **no**.
 | G810, G811 | `IS BOUND` | no | |
 | G120, G840 | Within-match aggregates | no | |
 | G901 to G903, G910 | `ONE ROW PER MATCH / VERTEX / STEP` | no | |
-| G904, G905 | `v.*`, optional `COLUMNS` | yes | |
+| G904, G905 | `v.*`, optional `COLUMNS` | yes | The unqualified `COLUMNS (*)` is an extension, see above |
 | G906 to G909 | `EXPORT` clause | no | |
 
 ## Progress log
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
 
+- The unqualified `COLUMNS (*)` listed the element variables in the order of a hash table, so the order of the columns changed with the names of the variables and with the platform. `(a:Person)-[w:WorksAt]->(c)` gave `c, w, a` on macOS and `c, a, w` on Linux, and `(x)-[y]->(z)` gave `y, z, x` on macOS. The variables are now listed in the order in which they first occur in the pattern (7.1, G904; the unqualified star is a DuckPGQ extension). Adds `G904_all_properties_reference.test`.
 - An edge pattern `<-[k]->` next to an element variable named `k0` returned no rows: the second copy of the edge table that `<-[k]->` joins was named `k0` as well, so both edges were read from one row. The copy now has a generated name, `__pgq_reverse_k_0`, like anonymous elements (10.6, G043; issue #357). Adds `G043_complete_edge_patterns.test`.
 - `path_length(p)` inside an expression of `COLUMNS`, `path_length(p) * 2`, was a catalog error (no function `path_length`), and so were `vertices(p)` and `edges(p)`; they are now translated wherever they stand in `COLUMNS`, and `element_id(p)` no longer has to be a whole column. In the graph pattern `WHERE` or an element-local `WHERE`, `path_length(p)` is a binder error (6.10 SR 1, G802) and the three extensions are not implemented (issue #483). Adds `G802_path_length.test`.
 - `SHORTEST k` with a `k` above 2^31 - 1 was an internal error; it is now a parser error that names the limit, like `SHORTEST 0` (10.6, G019; issue #455). Adds `G019_shortest_k.test`.

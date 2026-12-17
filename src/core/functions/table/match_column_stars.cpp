@@ -41,21 +41,20 @@ GetColRefExprFromPg(const case_insensitive_map_t<shared_ptr<PropertyGraphTable>>
 }
 
 // Get all fully-qualified column names from the given property graph [pg] for
-// all element variables. Anonymous elements are not element variables (10.6 NOTE 88), so the aliases in
-// [anonymous_aliases] contribute no columns.
+// all element variables, in the order of [element_variables]. Anonymous elements are not element variables
+// (10.6 NOTE 88), so the aliases in [anonymous_aliases] contribute no columns.
 //
 // Return column reference expressions which represent columns to select.
 vector<unique_ptr<ColumnRefExpression>>
 GetColRefExprFromPg(const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map,
-                    const case_insensitive_set_t &anonymous_aliases) {
+                    const vector<string> &element_variables, const case_insensitive_set_t &anonymous_aliases) {
 	vector<unique_ptr<ColumnRefExpression>> registered_col_names;
-	for (const auto &alias_and_table : alias_map) {
-		const auto &alias = alias_and_table.first;
-		const auto &tbl = alias_and_table.second;
-		if (anonymous_aliases.count(alias)) {
+	for (const auto &alias : element_variables) {
+		auto table = alias_map.find(alias);
+		if (table == alias_map.end() || anonymous_aliases.count(alias)) {
 			continue;
 		}
-		AppendPropertyColRefs(*tbl, alias, registered_col_names);
+		AppendPropertyColRefs(*table->second, alias, registered_col_names);
 	}
 	return registered_col_names;
 }
@@ -84,7 +83,11 @@ void PGQCollectUnboundEdgeAliases(vector<unique_ptr<PathReference>> &path_list, 
 
 void PGQExpandColumnStars(MatchExpression &match,
                           const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &element_tables) {
-	// Generated aliases of anonymous elements, which the unqualified COLUMNS (*) does not expand.
+	// The element variables in the order of their first occurrence in the pattern, which is the order of their
+	// columns in the unqualified COLUMNS (*), and the generated aliases of anonymous elements, which it does not
+	// expand.
+	vector<string> element_variables;
+	case_insensitive_set_t seen_variables;
 	case_insensitive_set_t anonymous_aliases;
 	for (auto &path_pattern : match.path_patterns) {
 		vector<PathElement *> elements;
@@ -92,6 +95,9 @@ void PGQExpandColumnStars(MatchExpression &match,
 		for (auto *element : elements) {
 			if (element->anonymous) {
 				anonymous_aliases.insert(element->variable_binding);
+			}
+			if (seen_variables.insert(element->variable_binding).second) {
+				element_variables.push_back(element->variable_binding);
 			}
 		}
 	}
@@ -120,7 +126,7 @@ void PGQExpandColumnStars(MatchExpression &match,
 		}
 
 		auto selected_col_exprs = relation_name.empty()
-		                              ? GetColRefExprFromPg(element_tables, unexpanded_aliases)
+		                              ? GetColRefExprFromPg(element_tables, element_variables, unexpanded_aliases)
 		                              : GetColRefExprFromPg(element_tables, relation_name.GetIdentifierName());
 
 		// Without element variables there is nothing to expand; falling back to the plain star would expose the
