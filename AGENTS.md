@@ -117,7 +117,8 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   `match.hpp`). Entry: `MatchBindReplace`, then `TranslateMatch`. The labels of element patterns written without
   one are resolved in `match_element_labels.cpp` (`PGQResolveElementLabels`), the first stage split off;
   `ELEMENT_ID`, `MATCHNUM` and bare element variables are rewritten in `match_element_rewrite.cpp`
-  (`PGQRewriteMatchFunctions`).
+  (`PGQRewriteMatchFunctions`); the stars of `COLUMNS` are expanded in `match_column_stars.cpp`
+  (`PGQExpandColumnStars`).
 - Algorithm front ends: `pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
   `local_clustering_coefficient.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`,
   `astar.cpp`, `k_core.cpp`, and `single_source_cheapest_path.cpp` (`SingleSourceCheapestPathFunction`, one class for `dijkstra`,
