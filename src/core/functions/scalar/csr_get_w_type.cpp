@@ -6,13 +6,6 @@
 
 namespace duckdb {
 
-enum class CSRWType : int32_t {
-	// possible weight types of a csr
-	UNWEIGHTED,   //! unweighted
-	INTWEIGHT,    //! integer
-	DOUBLEWEIGHT, //! double
-};
-
 static void GetCsrWTypeFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
 	auto &info = func_expr.BindInfo()->Cast<CSRFunctionData>();
@@ -22,17 +15,7 @@ static void GetCsrWTypeFunction(DataChunk &args, ExpressionState &state, Vector 
 	result.SetVectorType(VectorType::CONSTANT_VECTOR);
 	auto result_data = ConstantVector::GetData<int32_t>(result);
 	auto csr = duckpgq_state->GetCSR(info.id);
-	int32_t flag;
-	if (!csr->initialized_w) {
-		flag = static_cast<int32_t>(CSRWType::UNWEIGHTED);
-	} else if (!csr->w.empty()) {
-		flag = static_cast<int32_t>(CSRWType::INTWEIGHT);
-	} else if (!csr->w_double.empty()) {
-		flag = static_cast<int32_t>(CSRWType::DOUBLEWEIGHT);
-	} else {
-		throw InternalException("Corrupted weight vector");
-	}
-	result_data[0] = flag;
+	result_data[0] = static_cast<int32_t>(csr->WeightType());
 }
 
 //------------------------------------------------------------------------------
