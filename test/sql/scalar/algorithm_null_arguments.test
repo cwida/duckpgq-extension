@@ -122,6 +122,21 @@ SELECT * FROM graph_coloring('g', 'v', NULL);
 Invalid Input Error: graph_coloring: the edge label must not be NULL
 
 statement error
+SELECT * FROM k_core(NULL, 'v', 'e');
+----
+Invalid Input Error: k_core: the property graph name must not be NULL
+
+statement error
+SELECT * FROM k_core('g', NULL, 'e');
+----
+Invalid Input Error: k_core: the vertex label must not be NULL
+
+statement error
+SELECT * FROM k_core('g', 'v', NULL);
+----
+Invalid Input Error: k_core: the edge label must not be NULL
+
+statement error
 SELECT * FROM label_propagation(NULL, 'v', 'e');
 ----
 Invalid Input Error: label_propagation: the property graph name must not be NULL

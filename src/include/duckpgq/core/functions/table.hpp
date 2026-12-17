@@ -11,6 +11,7 @@ struct CoreTableFunctions {
 		RegisterDropPropertyGraphTableFunction(loader);
 		RegisterDescribePropertyGraphTableFunction(loader);
 		RegisterSingleSourceCheapestPathTableFunctions(loader);
+		RegisterKCoreTableFunction(loader);
 		RegisterGraphColoringTableFunction(loader);
 		RegisterKHopNeighborhoodTableFunction(loader);
 		RegisterLocalClusteringCoefficientTableFunction(loader);
@@ -30,6 +31,7 @@ private:
 	static void RegisterDropPropertyGraphTableFunction(ExtensionLoader &loader);
 	static void RegisterDescribePropertyGraphTableFunction(ExtensionLoader &loader);
 	static void RegisterSingleSourceCheapestPathTableFunctions(ExtensionLoader &loader);
+	static void RegisterKCoreTableFunction(ExtensionLoader &loader);
 	static void RegisterGraphColoringTableFunction(ExtensionLoader &loader);
 	static void RegisterKHopNeighborhoodTableFunction(ExtensionLoader &loader);
 	static void RegisterLocalClusteringCoefficientTableFunction(ExtensionLoader &loader);
