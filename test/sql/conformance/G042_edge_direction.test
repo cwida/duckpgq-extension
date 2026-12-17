@@ -91,3 +91,66 @@ FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:V)-[x:E]->*(b:V) WHERE a.id = 1
 1	1	[0]	0
 1	2	[0, 0, 1]	1
 1	3	[0, 0, 1, 1, 2]	2
+
+# A full edge any direction over a composite key reverses every key column (issue #354). The edge (1, 1, 10) to
+# (3, 30) shares only its first column with its source, the edge (3, 30) to (3, 30) is a self-loop and matches once.
+statement ok
+CREATE TABLE cv(a INT, b INT, PRIMARY KEY (a, b)); INSERT INTO cv VALUES (1, 10), (2, 20), (3, 30), (1, 20);
+
+statement ok
+CREATE TABLE ce(sa INT, sb INT, da INT, db INT);
+INSERT INTO ce VALUES (1, 10, 2, 20), (1, 10, 1, 20), (3, 30, 3, 30);
+
+statement ok
+CREATE PROPERTY GRAPH cg VERTEX TABLES (cv)
+EDGE TABLES (ce SOURCE KEY (sa, sb) REFERENCES cv (a, b) DESTINATION KEY (da, db) REFERENCES cv (a, b));
+
+# The destination key lists the vertex key columns in another order: columns are paired by the vertex column.
+statement ok
+CREATE PROPERTY GRAPH cg_swapped VERTEX TABLES (cv)
+EDGE TABLES (ce SOURCE KEY (sa, sb) REFERENCES cv (a, b) DESTINATION KEY (db, da) REFERENCES cv (b, a));
+
+foreach elimination true false
+
+statement ok
+SET duckpgq_vertex_join_elimination = {elimination};
+
+query IIII
+FROM GRAPH_TABLE (cg MATCH (x:cv)-[r:ce]-(y:cv) COLUMNS (x.a AS xa, x.b AS xb, y.a AS ya, y.b AS yb)) ORDER BY ALL;
+----
+1	10	1	20
+1	10	2	20
+1	20	1	10
+2	20	1	10
+3	30	3	30
+
+query IIII
+FROM GRAPH_TABLE (cg_swapped MATCH (x:cv)-[r:ce]-(y:cv) COLUMNS (x.a AS xa, x.b AS xb, y.a AS ya, y.b AS yb))
+ORDER BY ALL;
+----
+1	10	1	20
+1	10	2	20
+1	20	1	10
+2	20	1	10
+3	30	3	30
+
+# The edge as traversed: its key columns follow the direction of the match.
+query IIII
+FROM GRAPH_TABLE (cg MATCH (x:cv)-[r:ce]-(y:cv) WHERE x.a = 2 COLUMNS (r.sa, r.sb, r.da, r.db));
+----
+2	20	1	10
+
+endloop
+
+# A source and a destination key of different lengths cannot be swapped: not implemented, no rows.
+statement ok
+CREATE TABLE p(id INT PRIMARY KEY); CREATE TABLE pe(pid INT, ca INT, cb INT);
+
+statement ok
+CREATE PROPERTY GRAPH pg VERTEX TABLES (p, cv)
+EDGE TABLES (pe SOURCE KEY (pid) REFERENCES p (id) DESTINATION KEY (ca, cb) REFERENCES cv (a, b));
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (x:p)-[r:pe]-(y:cv) COLUMNS (x.id));
+----
+Not implemented Error: Undirected edge pattern over edge table pe, whose source key has 1 columns and destination key 2
