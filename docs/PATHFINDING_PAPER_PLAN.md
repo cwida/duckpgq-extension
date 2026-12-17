@@ -2007,3 +2007,12 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   32-connection rows, the recursive CTE and 2023 UDF baselines, Umbra, and the one-pair column of the SF100
   microbenchmarks (ablation table). The plot script reads `one_pair_<graph>` steps before the sweep's. Archive:
   bucket `rc15/rc15_followups_16dec.tar.gz` (sha256 370b4378...), with probes_9dec_foreign_key.
+- 17 Dec (author: the rest of the one-pair points; "do this indeed"). Sweep machine started for it and stopped
+  again; seven steps, all exit 0, all answers agree, the pair is row 1 of the sample at SF100 and on wiki-Talk as
+  on 16 Dec. SF100, one pair with a path of length 4, first repeat: DuckPGQ index 0.002 s, DuckDB recursive CTE
+  0.464 s, DuckPGQ 2023 UDFs 0.376 s, Umbra 2.40 s, with 32 connections Memgraph 1.30 s, FalkorDB 0.057 s, Kuzu
+  0.101 s, LadybugDB 0.155 s; wiki-Talk with 32 connections measured too. The SF100 microbenchmark's one-pair
+  column was measured for all 39 configurations (step `microbench_one_pair_sf100`): the ablation table takes the
+  whole column from that step, checking that each configuration ran with the settings of the main run; every
+  configuration takes 0.002 s (0.001 s with one thread), so one pair does not separate the mechanisms. No one-pair
+  cell is missing in the outputs any more. Bucket: `rc15/rc15_one_pair2_17dec.tar.gz` (sha256 17675aa6...).

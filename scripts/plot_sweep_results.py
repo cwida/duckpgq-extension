@@ -2180,6 +2180,21 @@ def ablation_table(filename, sf="100", system="duckpgq_index"):
                 empty.add(r["config"])
                 continue
             by[(r["config"], r["shape"], count)].append(float(r["query_s"]))
+        # The one-pair point of a block whose pair had no path, measured again by the step microbench_one_pair_sf<sf>
+        # (every configuration of the main run, the first pair of the sample that has a path). The whole column
+        # then comes from that step, so its cells are still compared within one run.
+        rerun = STEPS.get(f"microbench_one_pair_sf{sf}") if empty and step_name == f"microbench_sf{sf}" else None
+        if rerun:
+            filled = set()
+            for r in read_rows(rerun["path"]):
+                if (r["system"] == system and r["shape"] == "random_pairs" and r["pairs"] == "1" and r["status"] == "ok"
+                        and r.get("reachable_count") != "0" and settings.get(r["config"]) == {r["settings"]}):
+                    by[(r["config"], "random_pairs", "1")].append(float(r["query_s"]))
+                    filled.add(r["config"])
+            note_use(f"microbench_one_pair_sf{sf}", rerun["path"])
+            note(f"{step_name}: column \"random pairs 1\" from microbench_one_pair_sf{sf} for {len(filled)} of "
+                 f"{len(empty)} configurations (same settings per configuration)")
+            empty -= filled
         if empty:
             note_missing(f"{step_name}: the one-pair point has no path (reachable_count 0); column \"random pairs 1\" "
                          f"left empty in this block ({len(empty)} of the file's {len(settings)} configurations) until "
