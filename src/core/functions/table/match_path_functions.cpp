@@ -35,15 +35,18 @@ static unique_ptr<ParsedExpression> PGQPathFunctionExpression(const string &func
 	return path;
 }
 
+//! Builds the translation of a call of the path function named by its argument (in lower case).
+using PGQPathFunctionTranslator = std::function<unique_ptr<ParsedExpression>(const string &function_name)>;
+
 // Declared ahead of its definition below because it and PGQReplacePathFunctionsInLambda call each other.
 static bool PGQReplacePathFunctions(unique_ptr<ParsedExpression> &expression,
                                     const case_insensitive_set_t &path_variables,
-                                    const std::function<unique_ptr<ParsedExpression>()> &make_path);
+                                    const PGQPathFunctionTranslator &translate);
 
 // Replaces the path-function calls in the body of [lambda], in which its parameters shadow the path variables of the
 // same name, as in PGQRewriteLambda.
 static bool PGQReplacePathFunctionsInLambda(LambdaExpression &lambda, const case_insensitive_set_t &path_variables,
-                                            const std::function<unique_ptr<ParsedExpression>()> &make_path) {
+                                            const PGQPathFunctionTranslator &translate) {
 	string error;
 	auto parameters = lambda.ExtractColumnRefExpressions(error);
 	if (!error.empty()) {
@@ -57,27 +60,27 @@ static bool PGQReplacePathFunctionsInLambda(LambdaExpression &lambda, const case
 	if (body_variables.empty()) {
 		return false;
 	}
-	return PGQReplacePathFunctions(lambda.RightMutable(), body_variables, make_path);
+	return PGQReplacePathFunctions(lambda.RightMutable(), body_variables, translate);
 }
 
-// Replaces every call of a path function on [path_variables] in [expression], nested calls included; [make_path]
-// builds the list of the path's rowids. Returns whether a call was replaced.
+// Replaces every call of a path function on [path_variables] in [expression], nested calls included, by what
+// [translate] builds for it. Returns whether a call was replaced.
 static bool PGQReplacePathFunctions(unique_ptr<ParsedExpression> &expression,
                                     const case_insensitive_set_t &path_variables,
-                                    const std::function<unique_ptr<ParsedExpression>()> &make_path) {
+                                    const PGQPathFunctionTranslator &translate) {
 	auto call = PGQGetPathFunctionCall(*expression, path_variables);
 	if (!call.function_name.empty()) {
 		auto alias = expression->GetAlias();
-		expression = PGQPathFunctionExpression(call.function_name, make_path());
+		expression = translate(call.function_name);
 		expression->SetAlias(alias);
 		return true;
 	}
 	if (expression->GetExpressionClass() == ExpressionClass::LAMBDA) {
-		return PGQReplacePathFunctionsInLambda(expression->Cast<LambdaExpression>(), path_variables, make_path);
+		return PGQReplacePathFunctionsInLambda(expression->Cast<LambdaExpression>(), path_variables, translate);
 	}
 	bool replaced = false;
 	ParsedExpressionIterator::EnumerateChildren(*expression, [&](unique_ptr<ParsedExpression> &child) {
-		replaced = PGQReplacePathFunctions(child, path_variables, make_path) || replaced;
+		replaced = PGQReplacePathFunctions(child, path_variables, translate) || replaced;
 	});
 	return replaced;
 }
@@ -85,15 +88,16 @@ static bool PGQReplacePathFunctions(unique_ptr<ParsedExpression> &expression,
 void PGQMatchFunction::CheckNamedSubpath(SubPath &subpath, MatchExpression &original_ref,
                                          CreatePropertyGraphInfo &pg_table, unique_ptr<SelectNode> &final_select_node,
                                          vector<unique_ptr<ParsedExpression>> &conditions, PathFindingCSRs &csrs) {
-	auto make_path = [&]() {
-		return CreatePathFindingFunction(subpath.path_list, pg_table, subpath.path_variable, final_select_node,
-		                                 conditions, csrs);
+	PGQPathFunctionTranslator translate = [&](const string &function_name) {
+		return PGQPathFunctionExpression(function_name,
+		                                 CreatePathFindingFunction(subpath.path_list, pg_table, subpath.path_variable,
+		                                                           final_select_node, conditions, csrs));
 	};
 	const case_insensitive_set_t path_variables {subpath.path_variable};
 	for (auto &column : original_ref.column_list) {
 		// A column without AS keeps the name of the expression as written, path_length(p) or (path_length(p) * 2).
 		auto column_name = column->GetAlias().GetIdentifierName().empty() ? column->ToString() : string();
-		if (PGQReplacePathFunctions(column, path_variables, make_path) && !column_name.empty()) {
+		if (PGQReplacePathFunctions(column, path_variables, translate) && !column_name.empty()) {
 			column->SetAlias(Identifier(column_name));
 		}
 	}
