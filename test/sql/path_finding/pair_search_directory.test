@@ -17,7 +17,7 @@ SET duckpgq_csr_index_fold_ratio = 0;
 
 # Ten partitions of 128 vertices
 statement ok
-SET experimental_path_finding_operator_partition_vertices = 128;
+SET duckpgq_path_finding_debug = 'partition_vertices=128';
 
 # A directed ring with chords on 0..1189; 1190..1199 only have edges into the ring, 1200..1209 only from it
 statement ok
@@ -43,11 +43,11 @@ CREATE TABLE pairs AS SELECT range AS k, (range * 13) % 1210 AS src, CASE WHEN r
 
 # The per-source kernel for the other 1168 pairs whatever the counts say
 statement ok
-SET experimental_path_finding_operator_pairs_cost_ratio_percent = 100000000;
+SET duckpgq_path_finding_debug = 'partition_vertices=128,pairs_cost_ratio_percent=100000000';
 
 # ---- Without the directory: every partition is asked
 statement ok
-SET experimental_path_finding_operator_pair_search_directory = false;
+SET duckpgq_path_finding_debug = 'partition_vertices=128,pairs_cost_ratio_percent=100000000,pair_search_directory=false';
 
 statement ok
 CREATE TABLE expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs;
@@ -63,7 +63,7 @@ SELECT count(*), count(len) FROM expected;
 1200	1024
 
 statement ok
-RESET experimental_path_finding_operator_pair_search_directory;
+SET duckpgq_path_finding_debug = 'partition_vertices=128,pairs_cost_ratio_percent=100000000';
 
 # ---- With the directory of the index
 query I
@@ -111,7 +111,7 @@ statement ok
 DELETE FROM pe WHERE src < 40 AND dst = (src + 211) % 1190;
 
 statement ok
-SET experimental_path_finding_operator_pair_search_directory = false;
+SET duckpgq_path_finding_debug = 'partition_vertices=128,pairs_cost_ratio_percent=100000000,pair_search_directory=false';
 
 statement ok
 CREATE TABLE expected_changed AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs;
@@ -122,7 +122,7 @@ SELECT count(*) > 0 FROM expected_changed JOIN expected USING (k) WHERE expected
 true
 
 statement ok
-RESET experimental_path_finding_operator_pair_search_directory;
+SET duckpgq_path_finding_debug = 'partition_vertices=128,pairs_cost_ratio_percent=100000000';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected_changed USING (k) WHERE got.len IS DISTINCT FROM expected_changed.len;

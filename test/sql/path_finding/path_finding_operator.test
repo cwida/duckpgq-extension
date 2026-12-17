@@ -107,10 +107,10 @@ SELECT src, dst, bidirectionaliterativelengthoperator(src, dst, csr_id) AS len F
 
 # The benchmark CSV records one CSR build per query.
 statement ok
-set experimental_path_finding_operator_benchmark=true;
+SET duckpgq_path_finding_debug = 'benchmark=true';
 
 statement ok
-set experimental_path_finding_operator_benchmark_prefix='{TEST_DIR}/path_finding_operator_benchmark';
+SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_benchmark';
 
 statement ok
 CREATE TEMP VIEW cached_path_lengths AS
@@ -165,10 +165,10 @@ INSERT INTO single_source_pairs VALUES
 (0, 3);
 
 statement ok
-set experimental_path_finding_operator_benchmark_prefix='{TEST_DIR}/path_finding_operator_single_source';
+SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_single_source';
 
 statement ok
-set experimental_path_finding_operator_source_group_ratio=1;
+SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_single_source,source_group_ratio=1';
 
 query III
 SELECT src, dst, iterativelengthoperator(
@@ -223,7 +223,7 @@ WHERE Phase = 'source_group_scatter'
 true
 
 statement ok
-set experimental_path_finding_operator_source_group_ratio=4;
+SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_single_source,source_group_ratio=4';
 
 statement ok
 CREATE TABLE single_destination_pairs AS
@@ -251,7 +251,7 @@ FROM (
 9
 
 statement ok
-set experimental_path_finding_operator_benchmark_prefix='{TEST_DIR}/path_finding_operator_benchmark';
+SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_benchmark,source_group_ratio=4';
 
 statement error
 SELECT sum(len)
@@ -283,7 +283,7 @@ FROM (
 5	0
 
 statement ok
-set experimental_path_finding_operator_benchmark=false;
+SET duckpgq_path_finding_debug = 'benchmark=false,benchmark_prefix={TEST_DIR}/path_finding_operator_benchmark,source_group_ratio=4';
 
 query III
 with csr_cte as (
@@ -353,13 +353,13 @@ INSERT INTO directed_pairs(src, dst) VALUES
 (0, 3), (0, 3), (0, 3), (0, 3);
 
 statement ok
-set experimental_path_finding_operator_deduplicate_pairs=true;
+SET duckpgq_path_finding_debug = 'benchmark=false,benchmark_prefix={TEST_DIR}/path_finding_operator_benchmark,source_group_ratio=4,deduplicate_pairs=true';
 
 statement ok
-set experimental_path_finding_operator_benchmark=true;
+SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_benchmark,source_group_ratio=4,deduplicate_pairs=true';
 
 statement ok
-set experimental_path_finding_operator_benchmark_prefix='{TEST_DIR}/path_finding_operator_dedupe_precedence';
+SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_dedupe_precedence,source_group_ratio=4,deduplicate_pairs=true';
 
 query IIIII
 with csr_cte as (
@@ -404,7 +404,7 @@ WHERE Phase = 'dedupe_build'
 true
 
 statement ok
-set experimental_path_finding_operator_benchmark=false;
+SET duckpgq_path_finding_debug = 'benchmark=false,benchmark_prefix={TEST_DIR}/path_finding_operator_dedupe_precedence,source_group_ratio=4,deduplicate_pairs=true';
 
 query IIIII
 with csr_cte as (
@@ -507,10 +507,10 @@ ORDER BY src, dst;
 4	0	NULL
 
 statement ok
-set experimental_path_finding_operator_benchmark=true;
+SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_dedupe_precedence,source_group_ratio=4,deduplicate_pairs=true';
 
 statement ok
-set experimental_path_finding_operator_benchmark_prefix='{TEST_DIR}/path_finding_operator_benchmark';
+SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_benchmark,source_group_ratio=4,deduplicate_pairs=true';
 
 query III
 with csr_cte as (

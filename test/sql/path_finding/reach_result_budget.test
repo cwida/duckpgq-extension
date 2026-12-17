@@ -15,7 +15,7 @@ SET experimental_path_finding_operator = true;
 # The kernel choices below are those of a limit of 16 sources for every query shape (the default up to rc14; the
 # limits by shape have their own test, few_sources_limit_by_shape.test)
 statement ok
-SET experimental_path_finding_operator_few_sources_limit = 16;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16';
 
 # A ring of 210000 vertices: every source reaches every vertex, so k sources yield k x 210000 entries
 statement ok
@@ -38,7 +38,7 @@ CREATE TABLE few_sources AS SELECT range * 14000 AS s FROM range(15);
 # lane ever takes the dense byte form (reach_dense_results.test covers that form)
 # The graph shape probe would search these sources one by one (the ring is deep): off, this part is about the lanes
 statement ok
-SET experimental_path_finding_operator_deep_graph_levels = 0;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,deep_graph_levels=0';
 
 statement ok
 SET memory_limit = '64MiB';
@@ -88,7 +88,7 @@ true
 
 # An explicit working-set cap at or above half of memory_limit leaves the result half of the limit
 statement ok
-SET experimental_path_finding_operator_working_set_cap = 1073741824;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,deep_graph_levels=0,working_set_cap=1073741824';
 
 statement ok
 SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM few_sources);
@@ -99,7 +99,7 @@ SELECT s LIKE '%reach_result_cap_mb=1024%' FROM (SELECT duckpgq_path_finding_str
 true
 
 statement ok
-RESET experimental_path_finding_operator_working_set_cap;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,deep_graph_levels=0';
 
 statement ok
 RESET memory_limit;

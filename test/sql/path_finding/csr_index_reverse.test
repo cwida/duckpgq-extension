@@ -56,7 +56,7 @@ true
 
 # The forward side answers the same.
 statement ok
-SET experimental_path_finding_operator_reverse_orientation_ratio = 0;
+SET duckpgq_path_finding_debug = 'reverse_orientation_ratio=0';
 
 query II
 SELECT src, len FROM GRAPH_TABLE (g
@@ -70,7 +70,7 @@ ORDER BY src;
 4	1
 
 statement ok
-SET experimental_path_finding_operator_reverse_orientation_ratio = 4;
+SET duckpgq_path_finding_debug = 'reverse_orientation_ratio=4';
 
 # A new edge and a deleted one, committed: delta companions and suppression on the reverse side.
 statement ok

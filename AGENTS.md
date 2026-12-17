@@ -189,7 +189,12 @@ them back. A new persisted field is a column of `__duckpgq_internal` added in `C
 **A setting.** `config.AddExtensionOption` in the `Register` function of the component that reads it, the name
 `duckpgq_<what>` as a `SETTING_NAME` constant on its class, read with `context.TryGetCurrentSetting`. Existing
 settings: `duckpgq_factorized_joins`, `duckpgq_factorized_join_operator`, `duckpgq_factorized_join_directory`
-(`factorized_join_optimizer.cpp`) and `duckpgq_vertex_join_elimination` (`match.cpp`). Test both values.
+(`factorized_join_optimizer.cpp`), `duckpgq_vertex_join_elimination` (`match.cpp`), and the three of the
+path-finding operator and the CSR index in `src/core/option/duckpgq_option.cpp`: `experimental_path_finding_operator`,
+`duckpgq_csr_index_requires_foreign_key`, `duckpgq_csr_index_fold_ratio`. Test both values. The operator's internal
+thresholds are not settings: they are constants in the table of that file, which a test overrides through
+`duckpgq_path_finding_debug = 'key=value,...'` when a small graph has to reach the code a threshold keeps for a
+large one. A new threshold is an entry of that table, not a new setting.
 
 **A test.** A sqllogictest in the `test/sql/` directory of the area, starting with `require duckpgq` and the `SET`
 of section 2; slow ones as `.test_slow`; rows of `query ... rowsort` in sorted order. Test the error cases, not only

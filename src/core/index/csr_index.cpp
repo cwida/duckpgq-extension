@@ -3264,14 +3264,7 @@ void CSRIndex::LoadFromStorageLocked(IndexLock &l, const IndexStorageInfo &info)
 	csr->edge_count = epoch->edge_count;
 	csr->capabilities = PartitionedCSRCapabilities::FORWARD;
 	auto partition_count = reader.Read<uint64_t>();
-	// A session setting is not visible here (no client context at load): the global value applies
 	int32_t rows_per_bucket = LocalCSR::DEFAULT_ROWS_PER_BUCKET;
-	Value row_bucket_setting;
-	if (DBConfig::GetConfig(db.GetDatabase())
-	        .TryGetCurrentSetting(Identifier("experimental_path_finding_operator_row_bucket_rows"),
-	                              row_bucket_setting)) {
-		rows_per_bucket = row_bucket_setting.GetValue<int32_t>();
-	}
 	vector<ManagedArray<row_t>> loaded_row_ids;
 	ReadPartitions(reader, partition_count, epoch->vertex_count, thread_count, csr->forward_partitions, &loaded_row_ids,
 	               rows_per_bucket, epoch_buffers);

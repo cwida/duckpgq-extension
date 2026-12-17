@@ -10,10 +10,10 @@ SET experimental_path_finding_operator = true;
 
 # The lanes for every query with more than one source, whatever its shape and whatever the graph looks like
 statement ok
-SET experimental_path_finding_operator_few_sources_limit = 0;
+SET duckpgq_path_finding_debug = 'few_sources_limit=0';
 
 statement ok
-SET experimental_path_finding_operator_deep_graph_levels = 0;
+SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0';
 
 statement ok
 SET duckpgq_csr_index_fold_ratio = 1000;
@@ -80,7 +80,7 @@ CREATE TABLE ssources AS SELECT (range * 7) % 1190 AS s FROM range(40);
 foreach check true false
 
 statement ok
-SET experimental_path_finding_operator_sparse_check = {check};
+SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0,sparse_check={check}';
 
 # lengths, deep graph
 statement ok
@@ -145,7 +145,7 @@ true
 foreach check true false
 
 statement ok
-SET experimental_path_finding_operator_sparse_check = {check};
+SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0,sparse_check={check}';
 
 statement ok
 CREATE OR REPLACE TABLE p_len_{check} AS SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_csr') AS len FROM cpairs;
@@ -179,7 +179,7 @@ CREATE TABLE rpairs AS SELECT a.id AS src, d.dst AS dst FROM cv a, (SELECT DISTI
 foreach check true false
 
 statement ok
-SET experimental_path_finding_operator_sparse_check = {check};
+SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0,sparse_check={check}';
 
 statement ok
 CREATE OR REPLACE TABLE r_len_{check} AS SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_csr') AS len FROM rpairs;
@@ -198,7 +198,7 @@ SELECT (SELECT count(*) FROM (SELECT * FROM r_len_true EXCEPT ALL SELECT * FROM 
 0	0
 
 statement ok
-SET experimental_path_finding_operator_reverse_orientation_ratio = 0;
+SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0,sparse_check=false,reverse_orientation_ratio=0';
 
 statement ok
 CREATE OR REPLACE TABLE r_forward AS SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_csr') AS len FROM rpairs;
@@ -210,23 +210,23 @@ SELECT (SELECT count(*) FROM (SELECT * FROM r_len_true EXCEPT ALL SELECT * FROM 
 0	0
 
 statement ok
-RESET experimental_path_finding_operator_reverse_orientation_ratio;
+SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0,sparse_check=false';
 
 # ---- The sparse check ran: with the benchmark switch every lane wave writes its level counts
 statement ok
-SET experimental_path_finding_operator_sparse_check = true;
+SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0,sparse_check=true';
 
 statement ok
-SET experimental_path_finding_operator_benchmark_prefix = '{TEST_DIR}/lane_sparse_check';
+SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0,sparse_check=true,benchmark_prefix={TEST_DIR}/lane_sparse_check';
 
 statement ok
-SET experimental_path_finding_operator_benchmark = true;
+SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0,sparse_check=true,benchmark_prefix={TEST_DIR}/lane_sparse_check,benchmark=true';
 
 statement ok
 CREATE OR REPLACE TABLE b_len AS SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_csr') AS len FROM cpairs;
 
 statement ok
-SET experimental_path_finding_operator_benchmark = false;
+SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0,sparse_check=true,benchmark_prefix={TEST_DIR}/lane_sparse_check,benchmark=false';
 
 query III
 SELECT sum(Levels) > 100, sum(SparseLevels) > 100, sum(SparseChecks) = sum(SparseLevels) FROM read_csv('{TEST_DIR}/lane_sparse_check_level_counts.csv');

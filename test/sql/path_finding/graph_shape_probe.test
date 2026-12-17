@@ -11,7 +11,7 @@ SET experimental_path_finding_operator = true;
 # The kernel choices below are those of a limit of 16 sources for every query shape (the default up to rc14; the
 # limits by shape have their own test, few_sources_limit_by_shape.test)
 statement ok
-SET experimental_path_finding_operator_few_sources_limit = 16;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16';
 
 # ---- A directed ring of 600 vertices: one new vertex per level, the longest distance is 599
 statement ok
@@ -38,7 +38,7 @@ CREATE TABLE ring_pairs AS SELECT s.id AS s, (s.id * 7 + d.k * 131 + 1) % 600 AS
 
 # Lanes, the probe switched off: the reference
 statement ok
-SET experimental_path_finding_operator_deep_graph_levels = 0;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,deep_graph_levels=0';
 
 statement ok
 CREATE TABLE ring_reference AS SELECT s, d, iterativelengthoperator(s, d, struct_pack(src := src, dst := dst), 600::BIGINT, 600::BIGINT, 'graph:ring') AS len
@@ -56,7 +56,7 @@ SELECT count(len), sum(len) = sum((d - s + 600) % 600) FROM ring_reference;
 
 # Default: the probe finds the ring deep and the sources are searched one by one
 statement ok
-RESET experimental_path_finding_operator_deep_graph_levels;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16';
 
 query I
 SELECT count(*) FROM (
@@ -73,7 +73,7 @@ true
 
 # A level limit beyond a quarter of the ring: every probe reaches its vertex budget (150 of 600), which is not deep
 statement ok
-SET experimental_path_finding_operator_deep_graph_levels = 1000;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,deep_graph_levels=1000';
 
 query I
 SELECT count(*) FROM (
@@ -89,15 +89,15 @@ FROM (SELECT duckpgq_path_finding_strategy() AS s);
 true
 
 statement ok
-RESET experimental_path_finding_operator_deep_graph_levels;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16';
 
 # The rule stops at deep_graph_partitions partitions (a single-source search looks every frontier vertex up in every
 # partition): the ring cut into 6 partitions keeps the lanes when the limit is 4 and is searched per source without one
 statement ok
-SET experimental_path_finding_operator_partition_vertices = 100;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,partition_vertices=100';
 
 statement ok
-SET experimental_path_finding_operator_deep_graph_partitions = 4;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,partition_vertices=100,deep_graph_partitions=4';
 
 query I
 SELECT count(*) FROM (
@@ -112,7 +112,7 @@ SELECT s LIKE '%shape_probe=too_many_partitions%' AND s LIKE '%source_group_kern
 true
 
 statement ok
-SET experimental_path_finding_operator_deep_graph_partitions = 0;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,partition_vertices=100,deep_graph_partitions=0';
 
 query I
 SELECT count(*) FROM (
@@ -127,10 +127,10 @@ SELECT s LIKE '%shape_probe=deep%' AND s LIKE '%source_group_kernel=per_source%'
 true
 
 statement ok
-RESET experimental_path_finding_operator_deep_graph_partitions;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,partition_vertices=100';
 
 statement ok
-RESET experimental_path_finding_operator_partition_vertices;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16';
 
 # At most few_sources_limit sources: per source as before, no probe
 query I
@@ -160,7 +160,7 @@ statement ok
 INSERT INTO re VALUES (10, 400);
 
 statement ok
-SET experimental_path_finding_operator_deep_graph_levels = 0;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,deep_graph_levels=0';
 
 statement ok
 CREATE TABLE ring_index_reference AS SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|re|re_csr') AS len
@@ -178,7 +178,7 @@ SELECT count(*) - count(len) > 0, count(*) FILTER (WHERE len < (d - s + 600) % 6
 true	true
 
 statement ok
-RESET experimental_path_finding_operator_deep_graph_levels;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16';
 
 query I
 SELECT count(*) FROM (
@@ -253,7 +253,7 @@ true
 
 # ---- Reach on the ring: every source reaches all 600 vertices, by lanes and per source
 statement ok
-SET experimental_path_finding_operator_deep_graph_levels = 0;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,deep_graph_levels=0';
 
 query I
 SELECT sum(len(r)) FROM (SELECT reachoperator(s, s, struct_pack(src := src, dst := dst), 600::BIGINT, 600::BIGINT, 'graph:ringreach') AS r
@@ -262,7 +262,7 @@ SELECT sum(len(r)) FROM (SELECT reachoperator(s, s, struct_pack(src := src, dst 
 48000
 
 statement ok
-RESET experimental_path_finding_operator_deep_graph_levels;
+SET duckpgq_path_finding_debug = 'few_sources_limit=16';
 
 query I
 SELECT sum(len(r)) FROM (SELECT reachoperator(s, s, struct_pack(src := src, dst := dst), 600::BIGINT, 600::BIGINT, 'graph:ringreach') AS r

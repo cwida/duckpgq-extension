@@ -14,7 +14,7 @@ SET threads = 4;
 
 # The fixed rule for pairs above the limit: the cost rule (default since 3 Dec) is another test
 statement ok
-SET experimental_path_finding_operator_pairs_cost_rule = false;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false';
 
 # 1190 vertices on a ring with chords
 statement ok
@@ -53,11 +53,11 @@ SELECT count(*), count(len) FROM expected;
 1000	1000
 
 statement ok
-SET experimental_path_finding_operator_pairs_trial = true;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,pairs_trial=true';
 
 # ---- A budget the wave cannot exceed: the trial chooses the lanes, the other 680 groups run as three waves
 statement ok
-SET experimental_path_finding_operator_pairs_trial_margin_percent = 100000000;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,pairs_trial=true,pairs_trial_margin_percent=100000000';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -71,7 +71,7 @@ true
 
 # ---- No budget: the wave is abandoned before its first level, all 936 other groups run per source
 statement ok
-SET experimental_path_finding_operator_pairs_trial_margin_percent = 0;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,pairs_trial=true,pairs_trial_margin_percent=0';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -91,7 +91,7 @@ true
 
 # ---- The default budget (the per-source time of the wave's groups): whichever kernel the trial chooses, the same answers
 statement ok
-RESET experimental_path_finding_operator_pairs_trial_margin_percent;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,pairs_trial=true';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;

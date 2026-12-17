@@ -41,7 +41,7 @@ CREATE OR REPLACE TABLE srcs AS SELECT (range * 7) % 1200 AS s, range AS tag FRO
 
 # ---- index route, unbounded
 statement ok
-SET experimental_path_finding_operator_reach_lanes = true;
+SET duckpgq_path_finding_debug = 'reach_lanes=true';
 
 statement ok
 CREATE OR REPLACE TABLE lanes AS SELECT tag, s, r[1] AS dst, r[2] AS len FROM (SELECT tag, s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM srcs);
@@ -52,7 +52,7 @@ SELECT CASE WHEN {k} > 16 THEN s LIKE '%mode=reach%' AND s LIKE '%source_group_k
 true	true
 
 statement ok
-SET experimental_path_finding_operator_reach_lanes = false;
+SET duckpgq_path_finding_debug = 'reach_lanes=false';
 
 statement ok
 CREATE OR REPLACE TABLE per_source AS SELECT tag, s, r[1] AS dst, r[2] AS len FROM (SELECT tag, s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM srcs);
@@ -78,13 +78,13 @@ true
 
 # ---- index route, depth bound 3
 statement ok
-SET experimental_path_finding_operator_reach_lanes = true;
+SET duckpgq_path_finding_debug = 'reach_lanes=true';
 
 statement ok
 CREATE OR REPLACE TABLE lanes AS SELECT tag, s, r[1] AS dst, r[2] AS len FROM (SELECT tag, s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr', 3::BIGINT) AS r FROM srcs);
 
 statement ok
-SET experimental_path_finding_operator_reach_lanes = false;
+SET duckpgq_path_finding_debug = 'reach_lanes=false';
 
 statement ok
 CREATE OR REPLACE TABLE per_source AS SELECT tag, s, r[1] AS dst, r[2] AS len FROM (SELECT tag, s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr', 3::BIGINT) AS r FROM srcs);
@@ -100,13 +100,13 @@ true	true	0	0	true
 
 # ---- undirected index, unbounded
 statement ok
-SET experimental_path_finding_operator_reach_lanes = true;
+SET duckpgq_path_finding_debug = 'reach_lanes=true';
 
 statement ok
 CREATE OR REPLACE TABLE lanes AS SELECT tag, s, r[1] AS dst, r[2] AS len FROM (SELECT tag, s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_und') AS r FROM srcs);
 
 statement ok
-SET experimental_path_finding_operator_reach_lanes = false;
+SET duckpgq_path_finding_debug = 'reach_lanes=false';
 
 statement ok
 CREATE OR REPLACE TABLE per_source AS SELECT tag, s, r[1] AS dst, r[2] AS len FROM (SELECT tag, s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_und') AS r FROM srcs);
@@ -121,7 +121,7 @@ true	true	0	0
 
 # ---- build route, unbounded
 statement ok
-SET experimental_path_finding_operator_reach_lanes = true;
+SET duckpgq_path_finding_debug = 'reach_lanes=true';
 
 statement ok
 CREATE OR REPLACE TABLE lanes AS SELECT tag, s, r[1] AS dst, r[2] AS len FROM (SELECT tag, s, reachoperator(s, s, struct_pack(src := src, dst := dst), 1200::BIGINT, 3570::BIGINT, 'graph:reach_lanes') AS r FROM srcs, pe);
@@ -132,7 +132,7 @@ SELECT CASE WHEN {k} > 16 THEN s LIKE '%csr=built%' AND s LIKE '%source_group_ke
 true	true
 
 statement ok
-SET experimental_path_finding_operator_reach_lanes = false;
+SET duckpgq_path_finding_debug = 'reach_lanes=false';
 
 statement ok
 CREATE OR REPLACE TABLE per_source AS SELECT tag, s, r[1] AS dst, r[2] AS len FROM (SELECT tag, s, reachoperator(s, s, struct_pack(src := src, dst := dst), 1200::BIGINT, 3570::BIGINT, 'graph:reach_lanes') AS r FROM srcs, pe);
@@ -147,13 +147,13 @@ true	true	0	0
 
 # ---- build route, depth bound 3
 statement ok
-SET experimental_path_finding_operator_reach_lanes = true;
+SET duckpgq_path_finding_debug = 'reach_lanes=true';
 
 statement ok
 CREATE OR REPLACE TABLE lanes AS SELECT tag, s, r[1] AS dst, r[2] AS len FROM (SELECT tag, s, reachoperator(s, s, struct_pack(src := src, dst := dst), 1200::BIGINT, 3570::BIGINT, 'graph:reach_lanes', 3::BIGINT) AS r FROM srcs, pe);
 
 statement ok
-SET experimental_path_finding_operator_reach_lanes = false;
+SET duckpgq_path_finding_debug = 'reach_lanes=false';
 
 statement ok
 CREATE OR REPLACE TABLE per_source AS SELECT tag, s, r[1] AS dst, r[2] AS len FROM (SELECT tag, s, reachoperator(s, s, struct_pack(src := src, dst := dst), 1200::BIGINT, 3570::BIGINT, 'graph:reach_lanes', 3::BIGINT) AS r FROM srcs, pe);
@@ -173,7 +173,7 @@ endloop
 # holds it, bound 3; keys equal row ids here). A vertex without edges (1190..1199) is an in-range vertex on the build
 # route and an absent key on the index: one row at distance 0 either way
 statement ok
-SET experimental_path_finding_operator_reach_lanes = true;
+SET duckpgq_path_finding_debug = 'reach_lanes=true';
 
 statement ok
 CREATE OR REPLACE TABLE lanes AS SELECT tag, s, r[1] AS dst, r[2] AS len FROM (SELECT tag, s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr', 3::BIGINT) AS r FROM srcs);
@@ -198,7 +198,7 @@ SELECT s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_findi
 true
 
 statement ok
-SET experimental_path_finding_operator_reach_lanes = false;
+SET duckpgq_path_finding_debug = 'reach_lanes=false';
 
 statement ok
 CREATE OR REPLACE TABLE per_source AS SELECT tag, s, r[1] AS dst, r[2] AS len FROM (SELECT tag, s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM srcs);

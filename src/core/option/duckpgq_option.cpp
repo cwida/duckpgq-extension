@@ -1,5 +1,6 @@
 #include "duckpgq/core/option/duckpgq_option.hpp"
 #include "duckpgq/common.hpp"
+#include "duckdb/common/string_util.hpp"
 
 namespace duckdb {
 
@@ -337,14 +338,106 @@ const vector<DuckPGQSetting> &Settings() {
 	return settings;
 }
 
-//! The current value of a registered setting
+//! The settings a user sets. Every other entry of Settings() is an internal parameter: fixed at its default and
+//! overridden only through DEBUG_SETTING_NAME.
+bool IsPublicSetting(const string &name) {
+	return name == "experimental_path_finding_operator" || name == "duckpgq_csr_index_requires_foreign_key" ||
+	       name == "duckpgq_csr_index_fold_ratio";
+}
+
+//! For tests only: 'key=value,key=value' overrides of internal parameters, so that a small graph reaches the code
+//! a threshold reserves for a large one
+constexpr const char *DEBUG_SETTING_NAME = "duckpgq_path_finding_debug";
+
+//! The key of an internal parameter in DEBUG_SETTING_NAME: its name in Settings() without the prefix
+string InternalParameterKey(const string &name) {
+	const string operator_prefix = "experimental_path_finding_operator_";
+	const string extension_prefix = "duckpgq_";
+	if (StringUtil::StartsWith(name, operator_prefix)) {
+		return name.substr(operator_prefix.size());
+	}
+	if (StringUtil::StartsWith(name, extension_prefix)) {
+		return name.substr(extension_prefix.size());
+	}
+	return name;
+}
+
+const DuckPGQSetting *FindInternalParameter(const string &key) {
+	for (auto &setting : Settings()) {
+		if (!IsPublicSetting(setting.name) && InternalParameterKey(setting.name) == key) {
+			return &setting;
+		}
+	}
+	return nullptr;
+}
+
+//! The overrides in [text] as (key, value) pairs; throws for an entry that is not key=value
+vector<std::pair<string, string>> ParseDebugOverrides(const string &text) {
+	vector<std::pair<string, string>> overrides;
+	for (auto &entry : StringUtil::Split(text, ',')) {
+		auto separator = entry.find('=');
+		if (separator == string::npos) {
+			throw InvalidInputException("%s: '%s' is not key=value", DEBUG_SETTING_NAME, entry);
+		}
+		auto key = entry.substr(0, separator);
+		auto value = entry.substr(separator + 1);
+		StringUtil::Trim(key);
+		StringUtil::Trim(value);
+		overrides.emplace_back(std::move(key), std::move(value));
+	}
+	return overrides;
+}
+
+//! Rejects an unknown key or a value of the wrong type when the debug setting is set
+void CheckDebugOverrides(ClientContext &context, SetScope scope, Value &parameter) {
+	if (parameter.IsNull()) {
+		return;
+	}
+	for (auto &entry : ParseDebugOverrides(parameter.ToString())) {
+		auto setting = FindInternalParameter(entry.first);
+		if (!setting) {
+			throw InvalidInputException("%s: unknown parameter '%s'", DEBUG_SETTING_NAME, entry.first);
+		}
+		if (!Value(entry.second).DefaultTryCastAs(setting->type)) {
+			throw InvalidInputException("%s: '%s' is not a value for %s (%s)", DEBUG_SETTING_NAME, entry.second,
+			                            entry.first, setting->type.ToString());
+		}
+	}
+}
+
+//! The current value of a public setting, or of an internal parameter: its default unless the debug setting
+//! overrides it
 template <class T>
 T GetSetting(ClientContext &context, const char *name) {
 	Value value;
-	if (!context.TryGetCurrentSetting(name, value)) {
-		throw InternalException("DuckPGQ setting %s is not registered", name);
+	if (IsPublicSetting(name)) {
+		if (!context.TryGetCurrentSetting(name, value)) {
+			throw InternalException("DuckPGQ setting %s is not registered", name);
+		}
+		return value.GetValue<T>();
 	}
-	return value.GetValue<T>();
+	const DuckPGQSetting *setting = nullptr;
+	for (auto &candidate : Settings()) {
+		if (candidate.name == string(name)) {
+			setting = &candidate;
+			break;
+		}
+	}
+	if (!setting) {
+		throw InternalException("DuckPGQ parameter %s is not defined", name);
+	}
+	if (context.TryGetCurrentSetting(DEBUG_SETTING_NAME, value) && !value.IsNull()) {
+		auto text = value.ToString();
+		if (!text.empty()) {
+			auto key = InternalParameterKey(name);
+			for (auto &entry : ParseDebugOverrides(text)) {
+				if (entry.first == key) {
+					return Value(entry.second).DefaultCastAs(setting->type).GetValue<T>();
+				}
+			}
+		}
+	}
+	return setting->default_value.GetValue<T>();
 }
 
 } // namespace
@@ -352,8 +445,14 @@ T GetSetting(ClientContext &context, const char *name) {
 void CorePGQOptions::Register(ExtensionLoader &loader) {
 	auto &config = DBConfig::GetConfig(loader.GetDatabaseInstance());
 	for (auto &setting : Settings()) {
-		config.AddExtensionOption(setting.name, setting.description, setting.type, setting.default_value);
+		if (IsPublicSetting(setting.name)) {
+			config.AddExtensionOption(setting.name, setting.description, setting.type, setting.default_value);
+		}
 	}
+	config.AddExtensionOption(DEBUG_SETTING_NAME,
+	                          "For tests of the path-finding operator and the CSR index only: 'key=value,...' "
+	                          "overrides of internal thresholds. Not a tuning interface; keys change without notice",
+	                          LogicalType::VARCHAR, Value(""), CheckDebugOverrides, SetScope::SESSION, true);
 }
 
 bool GetPathFindingOption(ClientContext &context) {

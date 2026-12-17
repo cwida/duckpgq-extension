@@ -39,7 +39,7 @@ statement ok
 CREATE TABLE wide AS SELECT 100000 + s.range * 100 + d.range AS k, (s.range * 301 + 2) % 1190 AS src, (d.range * 19 + s.range) % 1210 AS dst FROM range(4) s, range(60) d;
 
 statement ok
-SET experimental_path_finding_operator_few_sources_limit = 1000000;
+SET duckpgq_path_finding_debug = 'few_sources_limit=1000000';
 
 statement ok
 CREATE TABLE expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists;
@@ -51,7 +51,7 @@ statement ok
 CREATE TABLE both_expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM (SELECT * FROM lists UNION ALL SELECT * FROM wide);
 
 statement ok
-RESET experimental_path_finding_operator_few_sources_limit;
+RESET duckpgq_path_finding_debug;
 
 query II
 SELECT count(*), count(len) > 600 FROM expected;
@@ -60,7 +60,7 @@ SELECT count(*), count(len) > 600 FROM expected;
 
 # ---- A lane wave counted as free: the sample stops at its first count, every group runs on the lanes
 statement ok
-SET experimental_path_finding_operator_pairs_cost_ratio_percent = 0;
+SET duckpgq_path_finding_debug = 'pairs_cost_ratio_percent=0';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -75,7 +75,7 @@ true
 # ---- A lane wave counted a million times over: the sample is not stopped and every group runs as searches from
 # both ends
 statement ok
-SET experimental_path_finding_operator_pairs_cost_ratio_percent = 100000000;
+SET duckpgq_path_finding_debug = 'pairs_cost_ratio_percent=100000000';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -107,12 +107,12 @@ SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::
 
 # ---- The default ratio, and other sample sizes: the same answers
 statement ok
-RESET experimental_path_finding_operator_pairs_cost_ratio_percent;
+RESET duckpgq_path_finding_debug;
 
 foreach sample 32 7 1 500
 
 statement ok
-SET experimental_path_finding_operator_pairs_cost_sample = {sample};
+SET duckpgq_path_finding_debug = 'pairs_cost_sample={sample}';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM (SELECT * FROM lists UNION ALL SELECT * FROM wide)) got JOIN both_expected USING (k) WHERE got.len IS DISTINCT FROM both_expected.len;
@@ -127,13 +127,13 @@ SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::
 endloop
 
 statement ok
-RESET experimental_path_finding_operator_pairs_cost_sample;
+RESET duckpgq_path_finding_debug;
 
 # ---- Few groups: two sources, both choices
 foreach ratio 0 100000000
 
 statement ok
-SET experimental_path_finding_operator_pairs_cost_ratio_percent = {ratio};
+SET duckpgq_path_finding_debug = 'pairs_cost_ratio_percent={ratio}';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists WHERE k < 20) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -148,7 +148,7 @@ true
 endloop
 
 statement ok
-RESET experimental_path_finding_operator_pairs_cost_ratio_percent;
+RESET duckpgq_path_finding_debug;
 
 # ---- A graph on which a search from both ends is cheap: 6000 clusters of 100 vertices around a hub, 600,000
 # vertices
@@ -179,13 +179,13 @@ statement ok
 CREATE TABLE cwide AS SELECT 100000 + s.range * 100 + d.range AS k, s.range * 5000 + 17 AS src, s.range * 5000 + (d.range * 19) % 100 AS dst FROM range(4) s, range(60) d;
 
 statement ok
-SET experimental_path_finding_operator_few_sources_limit = 1000000;
+SET duckpgq_path_finding_debug = 'few_sources_limit=1000000';
 
 statement ok
 CREATE TABLE cexpected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_rev') AS len FROM (SELECT * FROM clists UNION ALL SELECT * FROM cwide);
 
 statement ok
-RESET experimental_path_finding_operator_few_sources_limit;
+RESET duckpgq_path_finding_debug;
 
 query II
 SELECT count(*), count(len) FROM cexpected WHERE k < 100000;
@@ -230,7 +230,7 @@ true
 foreach ratio 1 0
 
 statement ok
-SET experimental_path_finding_operator_pairs_cost_ratio_percent = {ratio};
+SET duckpgq_path_finding_debug = 'pairs_cost_ratio_percent={ratio}';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_rev') AS len FROM cwide) got JOIN cexpected USING (k) WHERE got.len IS DISTINCT FROM cexpected.len;
@@ -245,7 +245,7 @@ SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::
 endloop
 
 statement ok
-RESET experimental_path_finding_operator_pairs_cost_ratio_percent;
+RESET duckpgq_path_finding_debug;
 
 # One source: one search from the source, no rule
 query I
@@ -274,7 +274,7 @@ true
 
 # ---- The rule switched off: the lanes
 statement ok
-SET experimental_path_finding_operator_pairs_cost_rule = false;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -287,12 +287,12 @@ SELECT s LIKE '%source_group_kernel=lane_waves%' AND s NOT LIKE '%pairs_cost%' F
 true
 
 statement ok
-RESET experimental_path_finding_operator_pairs_cost_rule;
+RESET duckpgq_path_finding_debug;
 
 # ---- The split has its own switch: without it the groups are one search from their source each (the lanes), also
 # on the graph where the rule splits them; a query that also has pairs keeps the cost rule for those
 statement ok
-SET experimental_path_finding_operator_pairs_cost_split = false;
+SET duckpgq_path_finding_debug = 'pairs_cost_split=false';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_rev') AS len FROM clists) got JOIN cexpected USING (k) WHERE got.len IS DISTINCT FROM cexpected.len;
@@ -305,7 +305,7 @@ SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_group_kernel=lan
 true
 
 statement ok
-RESET experimental_path_finding_operator_pairs_cost_split;
+RESET duckpgq_path_finding_debug;
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_rev') AS len FROM clists) got JOIN cexpected USING (k) WHERE got.len IS DISTINCT FROM cexpected.len;

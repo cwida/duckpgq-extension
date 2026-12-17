@@ -36,13 +36,13 @@ CREATE TABLE few_sources AS SELECT (range * 14011) % 60000 AS s FROM range(8);
 foreach srcs lane_sources few_sources
 
 statement ok
-SET experimental_path_finding_operator_reach_dense_divisor = 0;
+SET duckpgq_path_finding_debug = 'reach_dense_divisor=0';
 
 statement ok
 CREATE OR REPLACE TABLE as_entries AS SELECT s, r[1] AS dst, r[2] AS len FROM (SELECT s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM {srcs});
 
 statement ok
-SET experimental_path_finding_operator_reach_dense_divisor = 64;
+SET duckpgq_path_finding_debug = 'reach_dense_divisor=64';
 
 statement ok
 CREATE OR REPLACE TABLE as_bytes AS SELECT s, r[1] AS dst, r[2] AS len FROM (SELECT s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM {srcs});
@@ -62,7 +62,7 @@ statement ok
 SET memory_limit = '64MiB';
 
 statement ok
-SET experimental_path_finding_operator_reach_dense_divisor = 0;
+SET duckpgq_path_finding_debug = 'reach_dense_divisor=0';
 
 statement error
 SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM lane_sources);
@@ -70,7 +70,7 @@ SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-inde
 the reach result exceeds 48.0 MiB
 
 statement ok
-SET experimental_path_finding_operator_reach_dense_divisor = 64;
+SET duckpgq_path_finding_debug = 'reach_dense_divisor=64';
 
 query I
 SELECT count(*) > 0.9 * 64 * 60000 FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM lane_sources);
@@ -107,13 +107,13 @@ statement ok
 CREATE TABLE ring_sources AS SELECT (range * 31) % 2000 AS s FROM range(64) UNION ALL SELECT 5;
 
 statement ok
-SET experimental_path_finding_operator_reach_dense_divisor = 0;
+SET duckpgq_path_finding_debug = 'reach_dense_divisor=0';
 
 statement ok
 CREATE OR REPLACE TABLE ring_entries AS SELECT s, r[1] AS dst, r[2] AS len FROM (SELECT s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|re|re_csr') AS r FROM ring_sources);
 
 statement ok
-SET experimental_path_finding_operator_reach_dense_divisor = 64;
+SET duckpgq_path_finding_debug = 'reach_dense_divisor=64';
 
 statement ok
 CREATE OR REPLACE TABLE ring_bytes AS SELECT s, r[1] AS dst, r[2] AS len FROM (SELECT s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|re|re_csr') AS r FROM ring_sources);
@@ -153,13 +153,13 @@ statement ok
 CREATE TABLE gap_sources AS SELECT ((range * 937) % 40000) * 3 AS s FROM range(64);
 
 statement ok
-SET experimental_path_finding_operator_reach_dense_divisor = 0;
+SET duckpgq_path_finding_debug = 'reach_dense_divisor=0';
 
 statement ok
 CREATE OR REPLACE TABLE gap_entries AS SELECT s, r[1] AS dst, r[2] AS len FROM (SELECT s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ge|ge_csr') AS r FROM gap_sources);
 
 statement ok
-SET experimental_path_finding_operator_reach_dense_divisor = 64;
+SET duckpgq_path_finding_debug = 'reach_dense_divisor=64';
 
 statement ok
 CREATE OR REPLACE TABLE gap_bytes AS SELECT s, r[1] AS dst, r[2] AS len FROM (SELECT s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ge|ge_csr') AS r FROM gap_sources);
@@ -173,4 +173,4 @@ SELECT (SELECT count(*) FROM gap_bytes) > 0.9 * 64 * 40000,
 true	0	0	0
 
 statement ok
-RESET experimental_path_finding_operator_reach_dense_divisor;
+RESET duckpgq_path_finding_debug;

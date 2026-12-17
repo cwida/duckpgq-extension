@@ -15,10 +15,10 @@ statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
 
 statement ok
-SET duckpgq_csr_index_merge_fold = true;
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true';
 
 statement ok
-SET duckpgq_csr_index_merge_fold_verify = true;
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true,csr_index_merge_fold_verify=true';
 
 statement ok
 CREATE TABLE person(id BIGINT PRIMARY KEY);
@@ -93,13 +93,13 @@ true
 # ---- The cost rule. The ratio alone would never fold here (the log may grow to a thousand times the epoch);
 # every commit makes the next query build a snapshot, and when those have taken as long as a fold, a query folds
 statement ok
-SET duckpgq_csr_index_renumber_ratio = 0;
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true,csr_index_merge_fold_verify=true,csr_index_renumber_ratio=0';
 
 statement ok
 SET duckpgq_csr_index_fold_ratio = 1000;
 
 statement ok
-SET duckpgq_csr_index_fold_by_cost = true;
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true,csr_index_merge_fold_verify=true,csr_index_renumber_ratio=0,csr_index_fold_by_cost=true';
 
 loop i 0 400
 
@@ -127,7 +127,7 @@ FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 1)-[k:Knows]->
 
 # Without the cost rule the same ratio never folds
 statement ok
-SET duckpgq_csr_index_fold_by_cost = false;
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true,csr_index_merge_fold_verify=true,csr_index_renumber_ratio=0,csr_index_fold_by_cost=false';
 
 statement ok
 CREATE TABLE folds_before AS SELECT regexp_extract(duckpgq_csr_index_fold_stats('knows', 'knows_csr'), '^folds=(\d+)', 1)::BIGINT AS n;

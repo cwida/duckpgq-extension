@@ -42,16 +42,10 @@ SELECT count(*), count(len) FROM expected;
 ----
 1200	1024
 
-# The rule is on by default
-query I
-SELECT current_setting('experimental_path_finding_operator_pairs_cost_rule');
-----
-true
-
 # ---- A lane wave counted as free: the sample stops at its first count and the rule chooses the lanes; the
 # sampled groups whose search was abandoned run on the lanes with the other 1168, five waves in all
 statement ok
-SET experimental_path_finding_operator_pairs_cost_ratio_percent = 0;
+SET duckpgq_path_finding_debug = 'pairs_cost_ratio_percent=0';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -65,7 +59,7 @@ true
 
 # ---- A lane wave counted a million times over: the rule chooses the per-source kernel for the other 1168 groups
 statement ok
-SET experimental_path_finding_operator_pairs_cost_ratio_percent = 100000000;
+SET duckpgq_path_finding_debug = 'pairs_cost_ratio_percent=100000000';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -79,10 +73,10 @@ true
 
 # ---- The default ratio and another sample size: the same answers whichever kernel is chosen
 statement ok
-RESET experimental_path_finding_operator_pairs_cost_ratio_percent;
+RESET duckpgq_path_finding_debug;
 
 statement ok
-SET experimental_path_finding_operator_pairs_cost_sample = 7;
+SET duckpgq_path_finding_debug = 'pairs_cost_sample=7';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -95,7 +89,7 @@ SELECT s LIKE '%pairs_cost_sample=7;%' AND s LIKE '%pairs_cost_per_source_work=%
 true
 
 statement ok
-RESET experimental_path_finding_operator_pairs_cost_sample;
+RESET duckpgq_path_finding_debug;
 
 # ---- Fewer pairs than a sample and one batch (288): the per-source kernel, no sample, no rule
 query I
@@ -115,7 +109,7 @@ statement ok
 CREATE TABLE mixed AS SELECT k, src, dst FROM pairs UNION ALL SELECT 2000 + k, src, (dst + 17) % 1190 FROM pairs WHERE k IN (10, 500, 900);
 
 statement ok
-SET experimental_path_finding_operator_few_sources_limit = 1000000;
+SET duckpgq_path_finding_debug = 'few_sources_limit=1000000';
 
 statement ok
 CREATE TABLE mixed_expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed;
@@ -126,7 +120,7 @@ SELECT s LIKE '%few_sources_shape=explicit%' AND s LIKE '%source_group_kernel=pe
 true
 
 statement ok
-RESET experimental_path_finding_operator_few_sources_limit;
+RESET duckpgq_path_finding_debug;
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed) got JOIN mixed_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_expected.len;
@@ -140,7 +134,7 @@ true
 
 # Both choices of the rule beside the other groups
 statement ok
-SET experimental_path_finding_operator_pairs_cost_ratio_percent = 0;
+SET duckpgq_path_finding_debug = 'pairs_cost_ratio_percent=0';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed) got JOIN mixed_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_expected.len;
@@ -153,20 +147,20 @@ SELECT s LIKE '%pairs_cost_choice=lane_waves%' FROM (SELECT duckpgq_path_finding
 true
 
 statement ok
-RESET experimental_path_finding_operator_pairs_cost_ratio_percent;
+RESET duckpgq_path_finding_debug;
 
 # 300 sources with three destinations each beside 900 pairs: the 300 on the lanes, the pairs by the rule
 statement ok
 CREATE TABLE mixed_many AS SELECT k, src, dst FROM pairs UNION ALL SELECT 2000 + k, src, (dst + 17) % 1190 FROM pairs WHERE k < 300 UNION ALL SELECT 4000 + k, src, (dst + 101) % 1190 FROM pairs WHERE k < 300;
 
 statement ok
-SET experimental_path_finding_operator_few_sources_limit = 1000000;
+SET duckpgq_path_finding_debug = 'few_sources_limit=1000000';
 
 statement ok
 CREATE TABLE mixed_many_expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed_many;
 
 statement ok
-RESET experimental_path_finding_operator_few_sources_limit;
+RESET duckpgq_path_finding_debug;
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed_many) got JOIN mixed_many_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_many_expected.len;
@@ -191,7 +185,7 @@ true
 
 # The rule switched off: the 900 pairs on the lanes with the others, the same answers
 statement ok
-SET experimental_path_finding_operator_pairs_cost_rule = false;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM mixed_many) got JOIN mixed_many_expected USING (k) WHERE got.len IS DISTINCT FROM mixed_many_expected.len;

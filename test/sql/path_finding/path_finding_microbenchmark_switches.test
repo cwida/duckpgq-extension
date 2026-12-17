@@ -45,7 +45,7 @@ true
 
 # Few-sources rule off: lengths still group by source (29 Oct), now as MS-BFS waves of one lane per source
 statement ok
-SET experimental_path_finding_operator_few_sources_limit = 0;
+SET duckpgq_path_finding_debug = 'few_sources_limit=0';
 
 query II
 SELECT count(len), sum(len) FROM (
@@ -60,7 +60,7 @@ true
 
 # Source grouping off (ratio 0): the former lanes-per-pair batches, kept as the microbenchmark baseline
 statement ok
-SET experimental_path_finding_operator_source_group_ratio = 0;
+SET duckpgq_path_finding_debug = 'few_sources_limit=0,source_group_ratio=0';
 
 query II
 SELECT count(len), sum(len) FROM (
@@ -74,14 +74,14 @@ SELECT s LIKE '%scheduling=source_grouped%' FROM (SELECT duckpgq_path_finding_st
 false
 
 statement ok
-SET experimental_path_finding_operator_source_group_ratio = 4;
+SET duckpgq_path_finding_debug = 'few_sources_limit=0,source_group_ratio=4';
 
 statement ok
-RESET experimental_path_finding_operator_few_sources_limit;
+SET duckpgq_path_finding_debug = 'source_group_ratio=4';
 
 # Early termination off and both frontier expansions forced: same answer
 statement ok
-SET experimental_path_finding_operator_target_early_termination = false;
+SET duckpgq_path_finding_debug = 'source_group_ratio=4,target_early_termination=false';
 
 query II
 SELECT count(len), sum(len) FROM (
@@ -90,7 +90,7 @@ SELECT count(len), sum(len) FROM (
 4	8
 
 statement ok
-SET experimental_path_finding_operator_sparse_frontier_divisor = 0;
+SET duckpgq_path_finding_debug = 'source_group_ratio=4,target_early_termination=false,sparse_frontier_divisor=0';
 
 query II
 SELECT count(len), sum(len) FROM (
@@ -99,7 +99,7 @@ SELECT count(len), sum(len) FROM (
 4	8
 
 statement ok
-SET experimental_path_finding_operator_sparse_frontier_divisor = 1;
+SET duckpgq_path_finding_debug = 'source_group_ratio=4,target_early_termination=false,sparse_frontier_divisor=1';
 
 query II
 SELECT count(len), sum(len) FROM (
@@ -108,10 +108,10 @@ SELECT count(len), sum(len) FROM (
 4	8
 
 statement ok
-RESET experimental_path_finding_operator_target_early_termination;
+SET duckpgq_path_finding_debug = 'source_group_ratio=4,sparse_frontier_divisor=1';
 
 statement ok
-RESET experimental_path_finding_operator_sparse_frontier_divisor;
+SET duckpgq_path_finding_debug = 'source_group_ratio=4';
 
 # Snapshot cache off over a CSR index with an unfolded change log: every query packs its own overlay
 statement ok
@@ -132,7 +132,7 @@ statement ok
 DELETE FROM pe WHERE src = 4 AND dst = 3;
 
 statement ok
-SET experimental_path_finding_operator_snapshot_cache = false;
+SET duckpgq_path_finding_debug = 'source_group_ratio=4,snapshot_cache=false';
 
 query II
 SELECT src, len FROM GRAPH_TABLE (g
@@ -149,7 +149,7 @@ SELECT s LIKE '%csr=index%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
 true
 
 statement ok
-RESET experimental_path_finding_operator_snapshot_cache;
+SET duckpgq_path_finding_debug = 'source_group_ratio=4';
 
 query II
 SELECT src, len FROM GRAPH_TABLE (g

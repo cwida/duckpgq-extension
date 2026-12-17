@@ -17,14 +17,14 @@ statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
 
 statement ok
-SET duckpgq_csr_index_merge_fold = true;
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true';
 
 statement ok
-SET duckpgq_csr_index_merge_fold_verify = true;
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true,csr_index_merge_fold_verify=true';
 
 # Three new vertices on a graph of ten: keep the fold a merge (the renumbering rule would scan the table)
 statement ok
-SET duckpgq_csr_index_renumber_ratio = 0;
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true,csr_index_merge_fold_verify=true,csr_index_renumber_ratio=0';
 
 statement ok
 CREATE TABLE person(id BIGINT PRIMARY KEY);
@@ -98,14 +98,14 @@ statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
 
 statement ok
-SET duckpgq_csr_index_merge_fold = true;
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true';
 
 statement ok
-SET duckpgq_csr_index_merge_fold_verify = true;
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true,csr_index_merge_fold_verify=true';
 
 # Three new vertices on a graph of ten: keep the fold a merge (the renumbering rule would scan the table)
 statement ok
-SET duckpgq_csr_index_renumber_ratio = 0;
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true,csr_index_merge_fold_verify=true,csr_index_renumber_ratio=0';
 
 # The merged epoch and the pending entry come back from the checkpoint
 query I

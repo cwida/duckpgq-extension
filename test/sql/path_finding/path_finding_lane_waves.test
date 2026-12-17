@@ -8,7 +8,7 @@ statement ok
 SET experimental_path_finding_operator = true;
 
 statement ok
-SET experimental_path_finding_operator_reach = false;
+SET duckpgq_path_finding_debug = 'reach=false';
 
 statement ok
 CREATE TABLE pv AS SELECT range AS id FROM range(400);
@@ -33,7 +33,7 @@ true
 
 # The per-source searches give the same answer
 statement ok
-SET experimental_path_finding_operator_lane_waves = false;
+SET duckpgq_path_finding_debug = 'reach=false,lane_waves=false';
 
 query I
 SELECT (SELECT c FROM reference) = count(len) AND (SELECT s FROM reference) = sum(len) FROM (
@@ -49,10 +49,10 @@ true
 
 # And so do the lane-per-pair batches (source grouping off)
 statement ok
-SET experimental_path_finding_operator_source_group_ratio = 0;
+SET duckpgq_path_finding_debug = 'reach=false,lane_waves=false,source_group_ratio=0';
 
 statement ok
-SET experimental_path_finding_operator_few_sources_limit = 0;
+SET duckpgq_path_finding_debug = 'reach=false,lane_waves=false,source_group_ratio=0,few_sources_limit=0';
 
 query I
 SELECT (SELECT c FROM reference) = count(len) AND (SELECT s FROM reference) = sum(len) FROM (

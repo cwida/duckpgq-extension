@@ -42,7 +42,7 @@ SELECT s LIKE '%scheduling=source_grouped%' AND s LIKE '%source_group_kernel=lan
 true
 
 statement ok
-SET experimental_path_finding_operator_sort_source_groups = false;
+SET duckpgq_path_finding_debug = 'sort_source_groups=false';
 
 statement ok
 CREATE TABLE by_arrival AS SELECT tag, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS len FROM pairs;
@@ -60,7 +60,7 @@ SELECT count(*), count(*) FILTER (a.len IS NOT DISTINCT FROM b.len), count(a.len
 
 # ---- lengths, build route
 statement ok
-RESET experimental_path_finding_operator_sort_source_groups;
+RESET duckpgq_path_finding_debug;
 
 statement ok
 CREATE TABLE build_by_id AS SELECT tag, iterativelengthoperator(s, d, struct_pack(src := src, dst := dst), 1200::BIGINT, 3600::BIGINT, 'graph:group_order') AS len FROM pairs, pe;
@@ -88,7 +88,7 @@ SELECT s LIKE '%mode=reach%' AND s LIKE '%source_group_order=source_id%' FROM (S
 true
 
 statement ok
-SET experimental_path_finding_operator_sort_source_groups = false;
+SET duckpgq_path_finding_debug = 'sort_source_groups=false';
 
 statement ok
 CREATE TABLE reach_by_arrival AS SELECT tag, r[1] AS dst, r[2] AS len FROM (SELECT tag, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM srcs);

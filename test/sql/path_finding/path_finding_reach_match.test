@@ -66,7 +66,7 @@ true
 
 # ... and is applied after the reach when the filtered variant is enabled.
 statement ok
-SET experimental_path_finding_operator_reach_filtered = true;
+SET duckpgq_path_finding_debug = 'reach_filtered=true';
 
 query II
 SELECT src, dst FROM GRAPH_TABLE (g
@@ -84,7 +84,7 @@ SELECT s LIKE '%mode=reach%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
 true
 
 statement ok
-SET experimental_path_finding_operator_reach_filtered = false;
+SET duckpgq_path_finding_debug = 'reach_filtered=false';
 
 # A destination bound by its key keeps the pair mode.
 query III
@@ -198,7 +198,7 @@ true
 
 # The option returns every pattern to the pair mode.
 statement ok
-SET experimental_path_finding_operator_reach = false;
+SET duckpgq_path_finding_debug = 'reach_filtered=false,reach=false';
 
 query III
 SELECT src, dst, len FROM GRAPH_TABLE (g
@@ -215,7 +215,7 @@ SELECT s LIKE '%mode=iterativelength%' FROM (SELECT duckpgq_path_finding_strateg
 true
 
 statement ok
-SET experimental_path_finding_operator_reach = true;
+SET duckpgq_path_finding_debug = 'reach_filtered=false,reach=true';
 
 # Over a CSR index: vertices join back by key; a source without edges reaches only itself and is filtered by {1,4}.
 statement ok

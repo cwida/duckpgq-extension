@@ -13,11 +13,11 @@ SET threads = 4;
 
 # The fixed rule for pairs above the limit: the cost rule (default since 3 Dec) is another test
 statement ok
-SET experimental_path_finding_operator_pairs_cost_rule = false;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false';
 
 # The source count alone decides between the kernels of the default route
 statement ok
-SET experimental_path_finding_operator_deep_graph_levels = 0;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,deep_graph_levels=0';
 
 # A directed ring with chords on 0..1189; 1190..1199 only have edges into the ring (they reach it and nothing reaches
 # them); 1200..1209 only have edges from the ring (they are reached and reach nothing)
@@ -60,7 +60,7 @@ SELECT count(*), count(len) > 600, count(*) - count(len) > 100 FROM expected;
 
 # The per-source kernel agrees with the lanes
 statement ok
-SET experimental_path_finding_operator_few_sources_limit = 1000000;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,deep_graph_levels=0,few_sources_limit=1000000';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -68,10 +68,10 @@ SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::
 0
 
 statement ok
-RESET experimental_path_finding_operator_few_sources_limit;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,deep_graph_levels=0';
 
 statement ok
-SET experimental_path_finding_operator_both_ends_lanes = true;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,deep_graph_levels=0,both_ends_lanes=true';
 
 # ---- 1200 pairs: five waves from both ends
 query I
@@ -86,7 +86,7 @@ true
 
 # ---- Every source count on the lanes: 2 pairs, 300 pairs (two waves, the second partly filled)
 statement ok
-SET experimental_path_finding_operator_few_sources_limit_pairs = 0;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,deep_graph_levels=0,both_ends_lanes=true,few_sources_limit_pairs=0';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 300) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -105,7 +105,7 @@ SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::
 
 # ---- One pair of working sets at a time (a working-set cap below two pairs): the waves run one after another
 statement ok
-SET experimental_path_finding_operator_max_concurrent_batches = 1;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,deep_graph_levels=0,both_ends_lanes=true,few_sources_limit_pairs=0,max_concurrent_batches=1';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -113,11 +113,11 @@ SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::
 0
 
 statement ok
-RESET experimental_path_finding_operator_max_concurrent_batches;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,deep_graph_levels=0,both_ends_lanes=true,few_sources_limit_pairs=0';
 
 # ---- Every level by the pass over all vertices (no sparse levels) and every level sparse: the same lengths
 statement ok
-SET experimental_path_finding_operator_sparse_level_divisor = 0;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,deep_graph_levels=0,both_ends_lanes=true,few_sources_limit_pairs=0,sparse_level_divisor=0';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -125,7 +125,7 @@ SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::
 0
 
 statement ok
-SET experimental_path_finding_operator_sparse_level_divisor = 1;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,deep_graph_levels=0,both_ends_lanes=true,few_sources_limit_pairs=0,sparse_level_divisor=1';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -133,10 +133,10 @@ SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::
 0
 
 statement ok
-RESET experimental_path_finding_operator_sparse_level_divisor;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,deep_graph_levels=0,both_ends_lanes=true,few_sources_limit_pairs=0';
 
 statement ok
-SET experimental_path_finding_operator_sparse_check = false;
+SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,deep_graph_levels=0,both_ends_lanes=true,few_sources_limit_pairs=0,sparse_check=false';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;

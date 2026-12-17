@@ -48,7 +48,7 @@ true
 foreach variant flat_serial flat_ranges flat_atomic flat_locked
 
 statement ok
-SET experimental_path_finding_operator_explore_variant = '${variant}';
+SET duckpgq_path_finding_debug = 'explore_variant=${variant}';
 
 query I
 SELECT count(*) FROM (SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS len FROM pairs) got JOIN expected USING (src, dst) WHERE got.len IS DISTINCT FROM expected.len;
@@ -58,7 +58,7 @@ SELECT count(*) FROM (SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGI
 endloop
 
 statement ok
-RESET experimental_path_finding_operator_explore_variant;
+RESET duckpgq_path_finding_debug;
 
 # The index goes while the cached flat CSR still exists; a new index over other edges must not be answered from it
 statement ok
@@ -74,7 +74,7 @@ statement ok
 CREATE OR REPLACE TABLE expected AS SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS len FROM pairs;
 
 statement ok
-SET experimental_path_finding_operator_explore_variant = 'flat_serial';
+SET duckpgq_path_finding_debug = 'explore_variant=flat_serial';
 
 query I
 SELECT count(*) FROM (SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS len FROM pairs) got JOIN expected USING (src, dst) WHERE got.len IS DISTINCT FROM expected.len;
@@ -82,4 +82,4 @@ SELECT count(*) FROM (SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGI
 0
 
 statement ok
-RESET experimental_path_finding_operator_explore_variant;
+RESET duckpgq_path_finding_debug;

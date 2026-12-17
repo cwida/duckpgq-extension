@@ -8,13 +8,13 @@ statement ok
 SET experimental_path_finding_operator = true;
 
 statement ok
-SET experimental_path_finding_operator_reach = false;
+SET duckpgq_path_finding_debug = 'reach=false';
 
 statement ok
-SET experimental_path_finding_operator_source_group_ratio = 0;
+SET duckpgq_path_finding_debug = 'reach=false,source_group_ratio=0';
 
 statement ok
-SET experimental_path_finding_operator_few_sources_limit = 0;
+SET duckpgq_path_finding_debug = 'reach=false,source_group_ratio=0,few_sources_limit=0';
 
 statement ok
 CREATE TABLE pv AS SELECT range AS id FROM range(300);
@@ -28,7 +28,7 @@ CREATE TABLE pairs AS SELECT a.id AS s, b.id AS d FROM pv a, pv b WHERE (a.id * 
 
 # Reference: one event per batch
 statement ok
-SET experimental_path_finding_operator_grouped_batches = false;
+SET duckpgq_path_finding_debug = 'reach=false,source_group_ratio=0,few_sources_limit=0,grouped_batches=false';
 
 statement ok
 CREATE TABLE reference AS SELECT count(len) AS c, sum(len) AS s FROM (
@@ -40,7 +40,7 @@ SELECT s LIKE '%scheduling=per_batch%' FROM (SELECT duckpgq_path_finding_strateg
 true
 
 statement ok
-SET experimental_path_finding_operator_grouped_batches = true;
+SET duckpgq_path_finding_debug = 'reach=false,source_group_ratio=0,few_sources_limit=0,grouped_batches=true';
 
 # Default: one worker group per batch (10000 pairs are five batches), tasks per group by the task_edges rule
 query I
@@ -56,7 +56,7 @@ true
 
 # Smaller tasks (one per 100 edges of the 900): same answer
 statement ok
-SET experimental_path_finding_operator_task_edges = 100;
+SET duckpgq_path_finding_debug = 'reach=false,source_group_ratio=0,few_sources_limit=0,grouped_batches=true,task_edges=100';
 
 query I
 SELECT (SELECT c FROM reference) = count(len) AND (SELECT s FROM reference) = sum(len) FROM (
@@ -71,10 +71,10 @@ true
 
 # A fixed shape through the options: two groups of one task each
 statement ok
-SET experimental_path_finding_operator_max_concurrent_batches = 2;
+SET duckpgq_path_finding_debug = 'reach=false,source_group_ratio=0,few_sources_limit=0,grouped_batches=true,task_edges=100,max_concurrent_batches=2';
 
 statement ok
-SET experimental_path_finding_operator_threads_per_batch = 1;
+SET duckpgq_path_finding_debug = 'reach=false,source_group_ratio=0,few_sources_limit=0,grouped_batches=true,task_edges=100,max_concurrent_batches=2,threads_per_batch=1';
 
 query I
 SELECT (SELECT c FROM reference) = count(len) AND (SELECT s FROM reference) = sum(len) FROM (

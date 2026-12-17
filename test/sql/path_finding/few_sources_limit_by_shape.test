@@ -10,7 +10,7 @@ SET experimental_path_finding_operator = true;
 
 # The source count alone decides here
 statement ok
-SET experimental_path_finding_operator_deep_graph_levels = 0;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0';
 
 # 1190 vertices on a ring with chords
 statement ok
@@ -66,7 +66,7 @@ true
 
 # Without the rule: searched from both ends up to _few_sources_limit_pairs (512) sources, lanes above
 statement ok
-SET experimental_path_finding_operator_pairs_cost_rule = false;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,pairs_cost_rule=false';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 512) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -89,7 +89,7 @@ SELECT s LIKE '%few_sources_shape=pairs%' AND s LIKE '%source_group_kernel=lane_
 true
 
 statement ok
-RESET experimental_path_finding_operator_pairs_cost_rule;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0';
 
 # ---- The same pairs without the other direction at hand (no reverse side), or with the search from both ends
 # switched off: the limit of the other lengths queries, 1 (the lanes from two sources on)
@@ -115,7 +115,7 @@ true
 
 # The limit is a setting: 8, as up to 8 Dec
 statement ok
-SET experimental_path_finding_operator_few_sources_limit_lengths = 8;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,few_sources_limit_lengths=8';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_fwd') AS len FROM pairs WHERE k < 8) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -128,10 +128,10 @@ SELECT s LIKE '%few_sources_limit=8;%' AND s LIKE '%source_group_kernel=per_sour
 true
 
 statement ok
-RESET experimental_path_finding_operator_few_sources_limit_lengths;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0';
 
 statement ok
-SET experimental_path_finding_operator_bidirectional_pair = false;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,bidirectional_pair=false';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 9) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -144,13 +144,13 @@ SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_group_kernel=lan
 true
 
 statement ok
-RESET experimental_path_finding_operator_bidirectional_pair;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0';
 
 # ---- Several destinations per source, without the cost rule (with it the rule decides which groups run as
 # searches from both ends, pairs_cost_split.test): 9 sources x 20 destinations run on the lanes, and so do 2; one
 # source runs per source
 statement ok
-SET experimental_path_finding_operator_pairs_cost_rule = false;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,pairs_cost_rule=false';
 
 statement ok
 CREATE TABLE lists AS SELECT s.k, s.src, d.id AS dst FROM (SELECT k, src FROM pairs WHERE k < 9) s, (SELECT id FROM pv WHERE id % 60 = 3) d;
@@ -184,7 +184,7 @@ SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_groups=1;%' AND 
 true
 
 statement ok
-RESET experimental_path_finding_operator_pairs_cost_rule;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0';
 
 # ---- Reach: 9 sources on the lanes, 8 per source, the same rows
 statement ok
@@ -211,10 +211,10 @@ SELECT (SELECT count(*) FROM (SELECT * FROM reach_lanes WHERE k < 8 EXCEPT ALL S
 
 # ---- The limits are settings (the one for pairs applies without the cost rule)
 statement ok
-SET experimental_path_finding_operator_pairs_cost_rule = false;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,pairs_cost_rule=false';
 
 statement ok
-SET experimental_path_finding_operator_few_sources_limit_pairs = 100;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,pairs_cost_rule=false,few_sources_limit_pairs=100';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 101) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -227,15 +227,15 @@ SELECT s LIKE '%few_sources_shape=pairs%' AND s LIKE '%few_sources_limit=100;%' 
 true
 
 statement ok
-RESET experimental_path_finding_operator_few_sources_limit_pairs;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,pairs_cost_rule=false';
 
 statement ok
-RESET experimental_path_finding_operator_pairs_cost_rule;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0';
 
 # ---- An explicit limit overrides the three: 16 for every shape as up to rc14, 0 the lanes always, a large value
 # the per-source kernel always
 statement ok
-SET experimental_path_finding_operator_few_sources_limit = 16;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,few_sources_limit=16';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 17) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -256,7 +256,7 @@ SELECT s LIKE '%few_sources_shape=explicit%' AND s LIKE '%source_group_kernel=pe
 true
 
 statement ok
-SET experimental_path_finding_operator_few_sources_limit = 0;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,few_sources_limit=0';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 2) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
@@ -269,7 +269,7 @@ SELECT s LIKE '%few_sources_shape=explicit%' AND s LIKE '%source_group_kernel=la
 true
 
 statement ok
-SET experimental_path_finding_operator_few_sources_limit = 1000000;
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,few_sources_limit=1000000';
 
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;

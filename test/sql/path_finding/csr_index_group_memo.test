@@ -205,16 +205,16 @@ FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 1)-[k:Knows]->
 # ---- The same answers without the memo
 
 statement ok
-SET duckpgq_csr_index_group_memo = false;
+SET duckpgq_path_finding_debug = 'csr_index_group_memo=false';
 
 statement ok old
-SET duckpgq_csr_index_group_memo = false;
+SET duckpgq_path_finding_debug = 'csr_index_group_memo=false';
 
 statement ok mid
-SET duckpgq_csr_index_group_memo = false;
+SET duckpgq_path_finding_debug = 'csr_index_group_memo=false';
 
 statement ok late
-SET duckpgq_csr_index_group_memo = false;
+SET duckpgq_path_finding_debug = 'csr_index_group_memo=false';
 
 query I
 SELECT count(*)
@@ -245,16 +245,16 @@ FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 1)-[k:Knows]->
 3
 
 statement ok
-SET duckpgq_csr_index_group_memo = true;
+SET duckpgq_path_finding_debug = 'csr_index_group_memo=true';
 
 statement ok old
-SET duckpgq_csr_index_group_memo = true;
+SET duckpgq_path_finding_debug = 'csr_index_group_memo=true';
 
 statement ok mid
-SET duckpgq_csr_index_group_memo = true;
+SET duckpgq_path_finding_debug = 'csr_index_group_memo=true';
 
 statement ok late
-SET duckpgq_csr_index_group_memo = true;
+SET duckpgq_path_finding_debug = 'csr_index_group_memo=true';
 
 query I old
 SELECT count(*)

@@ -23,7 +23,7 @@ INSERT INTO person SELECT range FROM range(1, 11);
 foreach merge true false
 
 statement ok
-SET duckpgq_csr_index_merge_fold = {merge};
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold={merge}';
 
 statement ok
 CREATE TABLE knows_{merge}(eid BIGINT, src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
