@@ -57,6 +57,40 @@ bool PGQEdgeTableConnects(const PropertyGraphTable &edge_table, PGQMatchType dir
 	return PGQEdgeTableEndsAt(edge_table, direction, true, next_table, prev_table);
 }
 
+bool PGQVerticesShareTable(const PathElement &prev_vertex, const PathElement &next_vertex,
+                           const CreatePropertyGraphInfo &pg_table) {
+	auto prev_entry = pg_table.label_map.find(prev_vertex.label);
+	auto next_entry = pg_table.label_map.find(next_vertex.label);
+	if (prev_entry == pg_table.label_map.end() || next_entry == pg_table.label_map.end()) {
+		return true;
+	}
+	return prev_entry->second == next_entry->second;
+}
+
+bool PGQEdgeConnects(const PathElement &edge, const PathElement &prev_vertex, const PathElement &next_vertex,
+                     const CreatePropertyGraphInfo &pg_table) {
+	auto prev_entry = pg_table.label_map.find(prev_vertex.label);
+	auto next_entry = pg_table.label_map.find(next_vertex.label);
+	if (prev_entry == pg_table.label_map.end() || next_entry == pg_table.label_map.end()) {
+		// An unknown label is reported by the translation.
+		return true;
+	}
+	auto edge_label = edge.label.empty() && PGQVariableIsLabel(edge, pg_table) ? edge.variable_binding : edge.label;
+	if (edge_label.empty()) {
+		for (auto &edge_table : pg_table.edge_tables) {
+			if (PGQEdgeTableConnects(*edge_table, edge.match_type, prev_entry->second, next_entry->second)) {
+				return true;
+			}
+		}
+		return false;
+	}
+	auto edge_entry = pg_table.label_map.find(edge_label);
+	if (edge_entry == pg_table.label_map.end()) {
+		return true;
+	}
+	return PGQEdgeTableConnects(*edge_entry->second, edge.match_type, prev_entry->second, next_entry->second);
+}
+
 static vector<Identifier> PGQMainLabels(const vector<shared_ptr<PropertyGraphTable>> &tables) {
 	vector<Identifier> labels;
 	for (auto &table : tables) {
