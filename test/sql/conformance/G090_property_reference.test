@@ -201,12 +201,87 @@ FROM GRAPH_TABLE (things MATCH (x:Thing)-[a:likes]->{2,2}(y:Thing) COLUMNS (x, y
 ----
 {'name': p, 'x': 1}	{'name': r, 'x': 3}
 
-# An undirected edge is the edge as it is traversed, with the same fields as its table.
+# An undirected edge is bound to its stored row in both directions, with the same fields as its table (issue #355):
+# from q, the edge (p, q) is matched in reverse and still reads (p, q).
 query II
 FROM GRAPH_TABLE (things MATCH (x:Thing)-[a:likes]-(y:Thing) WHERE x.name = 'q' COLUMNS (a, y.name)) ORDER BY name;
 ----
-{'a': q, 'b': p}	p
+{'a': p, 'b': q}	p
 {'a': q, 'b': r}	r
+
+# Its properties are those of the row, in COLUMNS and in WHERE, so a filter on a property keeps the reverse matches.
+query IIII
+FROM GRAPH_TABLE (things MATCH (x:Thing)-[e:likes]-(y:Thing) WHERE e.a = 'p' COLUMNS (x.name AS x, y.name AS y, e.a, e.b))
+ORDER BY x;
+----
+p	q	p	q
+q	p	p	q
+
+query III
+FROM GRAPH_TABLE (things MATCH (x:Thing)-[e:likes WHERE e.b = 'q']-(y:Thing) COLUMNS (x.name AS x, e.a, e.b)) ORDER BY x;
+----
+p	p	q
+q	p	q
+
+# The rowid of an undirected edge is that of its row, in both directions.
+query II
+FROM GRAPH_TABLE (things MATCH (x:Thing)-[e:likes]-(y:Thing) COLUMNS (x.name AS x, e.rowid)) ORDER BY x, rowid;
+----
+p	0
+q	0
+q	1
+r	1
+
+# A star of an undirected edge gives the stored row in both directions, and none of the columns its translation adds.
+query III
+FROM GRAPH_TABLE (things MATCH (x:Thing)-[e:likes]-(y:Thing) WHERE x.name = 'q' COLUMNS (x.name AS x, e.*)) ORDER BY a;
+----
+q	p	q
+q	q	r
+
+query IIIIII
+FROM GRAPH_TABLE (things MATCH (x:Thing)-[e:likes]-(y:Thing) WHERE x.name = 'q' COLUMNS (*)) ORDER BY a;
+----
+p	1	p	q	q	2
+r	3	q	r	q	2
+
+# A user column named rowid takes precedence over the row id, also for an undirected edge.
+statement ok
+CREATE TABLE stamped(s VARCHAR, d VARCHAR, rowid INT); INSERT INTO stamped VALUES ('p', 'q', 42);
+
+statement ok
+CREATE PROPERTY GRAPH stamps
+VERTEX TABLES (Thing)
+EDGE TABLES (stamped SOURCE KEY (s) REFERENCES Thing (name) DESTINATION KEY (d) REFERENCES Thing (name));
+
+query III
+FROM GRAPH_TABLE (stamps MATCH (x:Thing)-[e:stamped]-(y:Thing) COLUMNS (x.name AS x, e.rowid, e)) ORDER BY x;
+----
+p	42	{'s': p, 'd': q, 'rowid': 42}
+q	42	{'s': p, 'd': q, 'rowid': 42}
+
+query IIII
+FROM GRAPH_TABLE (stamps MATCH (x:Thing)-[e:stamped]-(y:Thing) COLUMNS (x.name AS x, e.*)) ORDER BY x;
+----
+p	q	42	p
+q	q	42	p
+
+# A star of an element without properties selects nothing, in either direction.
+query I
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (a.person_id, k.*));
+----
+1
+
+query I
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]-(b:Person) COLUMNS (a.person_id, k.*)) ORDER BY 1;
+----
+1
+2
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]-(b:Person) COLUMNS (k.*));
+----
+Binder Error: COLUMNS selects no column: the elements its stars cover export no properties
 
 # Field names keep their case and quoting.
 statement ok

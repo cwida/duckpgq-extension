@@ -48,7 +48,7 @@ grammar, rejected by the binder with a clear error), **no**.
 | **G070** | Label disjunction `\|` | partial | Not on a quantified edge, nor on an edge quantified with `?` or the vertex after it. A variable used twice repeats the same disjunction |
 | G071, G072, G074, G075 | Label `&`, `!`, `%`, parentheses | no | |
 | **G073** | Individual label name | yes | Sublabels via `LABEL x IN column (a, b)`; a sublabel also applies on an edge pattern with a `WHERE` or a quantifier |
-| **G090** | Property reference | yes | Checked in every expression of `COLUMNS`, `WHERE` and element-local `WHERE`. A qualifier that is not an element variable is left to DuckDB, so a lateral `GRAPH_TABLE` can reference an outer table. Referencing a whole element (`COLUMNS (a)`) yields the row as a struct including unexported columns, also when an element table has a column named like the variable; an undirected edge is the edge as traversed. An element on the unmatched side of `?` is a struct of NULLs, not NULL |
+| **G090** | Property reference | yes | Checked in every expression of `COLUMNS`, `WHERE` and element-local `WHERE`. A qualifier that is not an element variable is left to DuckDB, so a lateral `GRAPH_TABLE` can reference an outer table. Referencing a whole element (`COLUMNS (a)`) yields the row as a struct including unexported columns, also when an element table has a column named like the variable; an undirected edge is its stored row in both directions, and so are its properties and `rowid`. An element on the unmatched side of `?` is a struct of NULLs, not NULL |
 | G004 | Path variables | yes | |
 | G005 | Path search prefix in a path pattern | partial | See selectors |
 | G006, G007 | `KEEP` | no | |
@@ -67,20 +67,21 @@ grammar, rejected by the binder with a clear error), **no**.
 | G038, G048 to G051 | Parenthesised path patterns, subpath variables and modes | parse | |
 | G060, G061 | Bounded / unbounded quantifiers | partial | `{0,0}` is accepted but must be rejected (10.7 SR 3). A bound that is not an unsigned integer (`{1.6}`) is a parser error |
 | G039, G080 to G082 | Simplified path pattern expression `-/ /->` | no | |
-| G100 | `ELEMENT_ID` | partial | Vertex and edge variables, in `COLUMNS`, `WHERE` and element-local `WHERE`; the variable of a quantified edge is rejected (a group variable). Not on an undirected edge `-[e]-`, which is matched without its `rowid` (issue #355). On a path variable only in `COLUMNS` |
+| G100 | `ELEMENT_ID` | yes | Vertex and edge variables, undirected edges `-[e]-` included, in `COLUMNS`, `WHERE` and element-local `WHERE`; the variable of a quantified edge is rejected (a group variable). On a path variable only in `COLUMNS` |
 | G800 to G803 | `PATH_NAME`, `ELEMENT_NUMBER`, `PATH_LENGTH`, `MATCHNUM` | partial | `PATH_LENGTH` and `MATCHNUM` (G803) only. Both may stand in any expression of `COLUMNS` and are binder errors elsewhere (6.10 SR 1 for `PATH_LENGTH`) |
 | G110 to G113 | `IS DIRECTED`, `IS LABELED`, `IS SOURCE OF`, `IS DESTINATION OF` | no | |
 | G114, G115 | `ALL_DIFFERENT`, `SAME` | no | |
 | G810, G811 | `IS BOUND` | no | |
 | G120, G840 | Within-match aggregates | no | |
 | G901 to G903, G910 | `ONE ROW PER MATCH / VERTEX / STEP` | no | |
-| G904, G905 | `v.*`, optional `COLUMNS` | yes | |
+| G904, G905 | `v.*`, optional `COLUMNS` | yes | A star over an element without properties selects nothing; a `COLUMNS` that is left empty by it is a binder error |
 | G906 to G909 | `EXPORT` clause | no | |
 
 ## Progress log
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
 
+- An undirected edge `-[e]-` matched in reverse had its source and destination key properties swapped, so `e.src` was not the stored value and a `WHERE` on it dropped the reverse matches, and `e.rowid`, `element_id(e)` and `element_id(p)` of a path over it failed: the subquery the edge is matched through wrote the oriented keys under the edge's own column names and left out `rowid`. The oriented keys now have internal names and the subquery carries `rowid`. A star over an element without properties, `COLUMNS (k.*)` of a `NO PROPERTIES` edge, fell back to every column of the translated query and now selects nothing (6.5, 6.6, G042, G090, G100, G904; issue #355). Extends `G042_edge_direction.test`, `G090_property_reference.test` and `G100_element_id.test`.
 - A full edge any direction `-[e]-` over an edge table with a composite key reversed only the first key column, so the reverse direction of each edge was lost, or with vertex join elimination returned vertex keys that exist nowhere; every key column is now reversed, paired with the destination column that references the same vertex column. A source and a destination key of different lengths raise `NotImplementedException` (10.6, G042; issue #354). Extends `G042_edge_direction.test`.
 - An edge pattern `<-[k]->` next to an element variable named `k0` returned no rows: the second copy of the edge table that `<-[k]->` joins was named `k0` as well, so both edges were read from one row. The copy now has a generated name, `__pgq_reverse_k_0`, like anonymous elements (10.6, G043; issue #357). Adds `G043_complete_edge_patterns.test`.
 - An edge quantified with `{0,1}`, `(a)-[k]->{0,1}(b)`, matched only the one-edge walks and left out the zero-length match `b = a`, unlike `{0,2}` (10.7, G035, G036; issue #349). The MATCH is now translated once with the edge taken and once with it taken zero times, unioned; the edge variable of a zero-length match, also of `{0,0}`, is the null value. Under `ANY SHORTEST` the branch that takes the edge leaves out walks from a vertex to itself. A translation whose vertex tables the edge cannot connect, taken once or zero times, is left out, also when it comes from a label disjunction. Adds `G035_quantified_edges.test`.
