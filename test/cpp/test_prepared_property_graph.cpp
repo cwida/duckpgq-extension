@@ -110,3 +110,48 @@ TEST_CASE("Prepared CREATE and DROP PROPERTY GRAPH with other statements before 
 	REQUIRE(GraphExists(con, "h"));
 	REQUIRE(Paths(con, "h", "Likes") == "c->a");
 }
+
+namespace {
+
+string ElementTables(Connection &con, const string &graph) {
+	return SingleValue(con, "SELECT string_agg(table_name, ',' ORDER BY table_name) FROM describe_property_graph('" +
+	                            graph + "')");
+}
+
+void RequireExecuteError(PreparedStatement &prepared, const string &message) {
+	INFO(prepared.GetError());
+	REQUIRE(!prepared.HasError());
+	auto result = prepared.Execute();
+	REQUIRE(result->HasError());
+	INFO(result->GetError());
+	REQUIRE(StringUtil::Contains(result->GetError(), message));
+}
+
+} // namespace
+
+TEST_CASE("Prepared ALTER PROPERTY GRAPH alters the graph as it is when it runs", "[duckpgq][prepared]") {
+	PgqDatabase pgq;
+	auto &con = pgq.con;
+	Run(con, "CREATE TABLE Company (id TEXT PRIMARY KEY)");
+	Run(con, "CREATE TABLE City (id TEXT PRIMARY KEY)");
+	Run(con, CreateGraph("g", "Knows"));
+
+	// A change made between prepare and execute is kept.
+	auto add_company = con.Prepare("ALTER PROPERTY GRAPH g ADD VERTEX TABLES (Company)");
+	auto drop_knows = con.Prepare("ALTER PROPERTY GRAPH g DROP EDGE TABLES (Knows)");
+	Run(con, "ALTER PROPERTY GRAPH g ADD VERTEX TABLES (City)");
+	ExecutePrepared(*add_company);
+	REQUIRE(ElementTables(con, "g") == "City,Company,Knows,Person");
+
+	ExecutePrepared(*drop_knows);
+	REQUIRE(ElementTables(con, "g") == "City,Company,Person");
+	// The edge table is no longer in the graph.
+	RequireExecuteError(*drop_knows, "is not part of property graph g");
+	REQUIRE(ElementTables(con, "g") == "City,Company,Person");
+
+	// A dropped graph is not brought back.
+	Run(con, "DROP PROPERTY GRAPH g");
+	RequireExecuteError(*add_company, "Property graph g does not exist");
+	REQUIRE(!GraphExists(con, "g"));
+	REQUIRE(con.Query("FROM GRAPH_TABLE (g MATCH (p:Person) COLUMNS (p.id))")->HasError());
+}

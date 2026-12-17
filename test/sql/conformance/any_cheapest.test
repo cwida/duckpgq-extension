@@ -1,0 +1,261 @@
+# name: test/sql/conformance/any_cheapest.test
+# description: ANY CHEAPEST with a COST on a quantified edge, a DuckPGQ extension (cwida/duckpgq-extension#14)
+# group: [conformance]
+
+# Not in ISO/IEC 9075-16: the search prefix ANY CHEAPEST selects, for every pair of endpoints, a walk whose edges have
+# the lowest total COST, like ANY SHORTEST (9.8) selects one with the fewest edges. path_cost(p) is that total.
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE Person(id BIGINT, name VARCHAR);
+
+statement ok
+INSERT INTO Person VALUES (0, 'Ada'), (1, 'Bo'), (2, 'Cy'), (3, 'Di'), (4, 'Ed');
+
+# 0 -> 1 costs 5 directly and 2 through 2; 1 -> 3 has no cost; 4 has no edges. Two parallel edges 2 -> 3.
+statement ok
+CREATE TABLE Knows(src BIGINT, dst BIGINT, w BIGINT, d DOUBLE, kind VARCHAR);
+
+statement ok
+INSERT INTO Knows VALUES (0, 1, 5, 0.5, 'work'), (0, 2, 1, 2.5, 'home'), (2, 1, 1, 0.25, 'club'), (1, 3, NULL, 1.0, 'work'), (2, 3, 7, 4.0, 'home'), (2, 3, 4, 8.0, 'work');
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (Person) EDGE TABLES (Knows SOURCE KEY (src) REFERENCES Person (id) DESTINATION KEY (dst) REFERENCES Person (id) PROPERTIES (w AS weight, d, kind));
+
+# The cheapest walk from every vertex: a vertex reaches itself at cost 0, the edge without a cost is not traversed, and
+# of two parallel edges the cheaper counts. An integer COST gives BIGINT costs.
+query IIIT
+FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:Person)-[k:Knows COST k.weight]->*(b:Person) COLUMNS (a.id AS a, b.id AS b, path_cost(p) AS cost, typeof(path_cost(p)) AS type)) ORDER BY a, b;
+----
+0	0	0	BIGINT
+0	1	2	BIGINT
+0	2	1	BIGINT
+0	3	5	BIGINT
+1	1	0	BIGINT
+2	1	1	BIGINT
+2	2	0	BIGINT
+2	3	4	BIGINT
+3	3	0	BIGINT
+4	4	0	BIGINT
+
+# Without a path variable the pattern keeps the pairs that some walk connects.
+query II
+FROM GRAPH_TABLE (g MATCH ANY CHEAPEST (a:Person WHERE a.id = 2)-[k:Knows COST k.weight]->*(b:Person) COLUMNS (a.id AS a, b.id AS b)) ORDER BY b;
+----
+2	1
+2	2
+2	3
+
+# A COST that is not an integer gives DOUBLE costs; 1 -> 3 has a cost here, so 3 is cheapest through 2 and 1.
+query IIR
+FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:Person WHERE a.id = 0)-[k:Knows COST k.d]->*(b:Person) COLUMNS (a.id AS a, b.id AS b, path_cost(p))) ORDER BY b;
+----
+0	0	0.0
+0	1	0.5
+0	2	2.5
+0	3	1.5
+
+# The COST may be any expression over the properties of the edge; its type decides the type of the costs.
+query IIT
+FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:Person WHERE a.id = 0)-[k:Knows COST k.weight * 0.5 + 1]->*(b:Person) COLUMNS (a.id AS a, b.id AS b, typeof(path_cost(p)))) ORDER BY b LIMIT 1;
+----
+0	0	DOUBLE
+
+query IIR
+FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:Person WHERE a.id = 0)-[k:Knows COST k.weight * 0.5 + 1]->*(b:Person) COLUMNS (a.id AS a, b.id AS b, path_cost(p))) ORDER BY b;
+----
+0	0	0.0
+0	1	3.0
+0	2	1.5
+0	3	4.5
+
+# A left-pointing edge is traversed against its direction, with the WHERE of the edge restricting the edges of the walk.
+query III
+FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:Person WHERE a.id = 1)<-[k:Knows WHERE k.kind <> 'club' COST k.weight * 2]-*(b:Person) COLUMNS (a.id AS a, b.id AS b, path_cost(p) AS cost)) ORDER BY b;
+----
+1	0	10
+1	1	0
+
+# The quantifier {0,} is the same as *. An anonymous edge refers to its property by name alone.
+query III
+FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:Person WHERE a.id = 0)-[:Knows COST weight]->{0,}(b:Person WHERE b.id = 3) COLUMNS (a.id AS a, b.id AS b, path_cost(p) AS cost));
+----
+0	3	5
+
+# path_cost(p) may stand inside an expression of COLUMNS.
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:Person WHERE a.id = 0)-[k:Knows COST k.weight]->*(b:Person WHERE b.id = 1) COLUMNS (b.name, path_cost(p) * 10 AS cost));
+----
+Bo	20
+
+# A graph whose edges all lack a cost: every vertex reaches only itself.
+statement ok
+CREATE TABLE NoCost AS SELECT src, dst, NULL::BIGINT AS w FROM Knows;
+
+statement ok
+CREATE PROPERTY GRAPH h VERTEX TABLES (Person) EDGE TABLES (NoCost SOURCE KEY (src) REFERENCES Person (id) DESTINATION KEY (dst) REFERENCES Person (id));
+
+query III
+FROM GRAPH_TABLE (h MATCH p = ANY CHEAPEST (a:Person)-[k:NoCost COST k.w]->*(b:Person) COLUMNS (a.id AS a, b.id AS b, path_cost(p))) ORDER BY a;
+----
+0	0	0
+1	1	0
+2	2	0
+3	3	0
+4	4	0
+
+# A COST belongs to ANY CHEAPEST, and ANY CHEAPEST needs one.
+statement error
+FROM GRAPH_TABLE (g MATCH (a:Person)-[k:Knows COST k.weight]->*(b:Person) COLUMNS (a.id));
+----
+Parser Error: COST on an edge pattern requires the search prefix ANY CHEAPEST
+
+statement error
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:Person)-[k:Knows COST k.weight]->*(b:Person) COLUMNS (a.id));
+----
+Parser Error: COST on an edge pattern requires the search prefix ANY CHEAPEST
+
+statement error
+FROM GRAPH_TABLE (g MATCH ANY CHEAPEST (a:Person)-[k:Knows]->*(b:Person) COLUMNS (a.id));
+----
+Parser Error: ANY CHEAPEST requires a COST on an edge pattern
+
+# The COST must be a number and may only reference the edge it is on.
+statement error
+FROM GRAPH_TABLE (g MATCH ANY CHEAPEST (a:Person)-[k:Knows COST k.kind]->*(b:Person) COLUMNS (a.id));
+----
+Binder Error: The COST of the edge k must be a number, but k.kind has type VARCHAR
+
+statement error
+FROM GRAPH_TABLE (g MATCH ANY CHEAPEST (a:Person)-[k:Knows COST a.id]->*(b:Person) COLUMNS (a.id));
+----
+Not implemented Error: The COST of the quantified edge k can only reference the properties of k, not a.
+
+statement error
+FROM GRAPH_TABLE (g MATCH ANY CHEAPEST (a:Person)-[k:Knows COST k.missing]->*(b:Person) COLUMNS (a.id));
+----
+Binder Error: Property k.missing is never registered!
+
+# A negative cost has no cheapest walk around a cycle.
+statement error
+FROM GRAPH_TABLE (g MATCH ANY CHEAPEST (a:Person)-[k:Knows COST k.weight - 2]->*(b:Person) COLUMNS (a.id));
+----
+Invalid Input Error: ANY CHEAPEST requires non-negative edge costs, found the cost -1
+
+# A cost that overflows BIGINT is an error, not a wrong cost.
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:Person WHERE a.id = 0)-[k:Knows COST k.weight + 4611686018427387904]->*(b:Person) COLUMNS (path_cost(p)));
+----
+Out of Range Error: ANY CHEAPEST: the length of a path overflows BIGINT
+
+# The COST is a value of one edge: no aggregate, window function or subquery.
+statement error
+FROM GRAPH_TABLE (g MATCH ANY CHEAPEST (a:Person)-[k:Knows COST sum(k.weight)]->*(b:Person) COLUMNS (a.id));
+----
+Binder Error: The COST of the edge k must be computed from the properties of one edge, without an aggregate, a window function or a subquery, but is sum(k.w)
+
+statement error
+FROM GRAPH_TABLE (g MATCH ANY CHEAPEST (a:Person)-[k:Knows COST row_number() OVER ()]->*(b:Person) COLUMNS (a.id));
+----
+Binder Error: The COST of the edge k must be computed from the properties of one edge
+
+statement error
+FROM GRAPH_TABLE (g MATCH ANY CHEAPEST (a:Person)-[k:Knows COST (SELECT 1)]->*(b:Person) COLUMNS (a.id));
+----
+Binder Error: The COST of the edge k must be computed from the properties of one edge
+
+# path_cost(p) needs an ANY CHEAPEST path, and is a value of the whole path, available in COLUMNS only.
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->*(b:Person) COLUMNS (path_cost(p)));
+----
+Binder Error: path_cost(p) requires an ANY CHEAPEST path pattern
+
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:Person)-[k:Knows COST k.weight]->*(b:Person) WHERE path_cost(p) > 1 COLUMNS (a.id));
+----
+Not implemented Error: path_cost(p) of the path variable p is only supported in the COLUMNS clause
+
+# Not implemented: the walk itself, other quantifiers, undirected edges, longer patterns.
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:Person)-[k:Knows COST k.weight]->*(b:Person) COLUMNS (path_length(p)));
+----
+Not implemented Error: path_length(p) of the ANY CHEAPEST path p is not supported; path_cost(p) gives its cost
+
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:Person)-[k:Knows COST k.weight]->*(b:Person) COLUMNS (vertices(p)));
+----
+Not implemented Error: vertices(p) of the ANY CHEAPEST path p is not supported
+
+statement error
+FROM GRAPH_TABLE (g MATCH ANY CHEAPEST (a:Person)-[k:Knows COST k.weight]->+(b:Person) COLUMNS (a.id));
+----
+Not implemented Error: ANY CHEAPEST supports only the quantifier * on the edge with a COST
+
+statement error
+FROM GRAPH_TABLE (g MATCH ANY CHEAPEST (a:Person)-[k:Knows COST k.weight]->{0,3}(b:Person) COLUMNS (a.id));
+----
+Not implemented Error: ANY CHEAPEST supports only the quantifier * on the edge with a COST
+
+statement error
+FROM GRAPH_TABLE (g MATCH ANY CHEAPEST (a:Person)-[k:Knows COST k.weight]->(b:Person) COLUMNS (a.id));
+----
+Not implemented Error: ANY CHEAPEST supports only the quantifier * on the edge with a COST
+
+statement error
+FROM GRAPH_TABLE (g MATCH ANY CHEAPEST (a:Person)-[k:Knows COST k.weight]-*(b:Person) COLUMNS (a.id));
+----
+Not implemented Error: ANY CHEAPEST supports only the directed edge patterns -[]-> and <-[]-, not the edge k
+
+statement error
+FROM GRAPH_TABLE (g MATCH ANY CHEAPEST (a:Person)-[k:Knows COST k.weight]->*(b:Person)-[j:Knows]->(c:Person) COLUMNS (a.id));
+----
+Not implemented Error: ANY CHEAPEST supports a single edge with a COST between two vertex patterns
+
+statement ok
+CREATE TABLE City(id BIGINT);
+
+statement ok
+CREATE TABLE LivesIn(person BIGINT, city BIGINT, w BIGINT);
+
+statement ok
+CREATE PROPERTY GRAPH bipartite VERTEX TABLES (Person, City) EDGE TABLES (LivesIn SOURCE KEY (person) REFERENCES Person (id) DESTINATION KEY (city) REFERENCES City (id));
+
+statement error
+FROM GRAPH_TABLE (bipartite MATCH ANY CHEAPEST (a:Person)-[l:LivesIn COST l.w]->*(c:City) COLUMNS (a.id));
+----
+Not implemented Error: ANY CHEAPEST is not supported over the edge table LivesIn, whose source and destination are different vertex tables
+
+# A graph of 2,000 vertices and 10,000 edges, searched from 30 sources at once: the number of connected pairs and the
+# sum of their costs agree with scipy.sparse.csgraph.dijkstra (scipy 1.18.1) on the same edges.
+statement ok
+CREATE TABLE V AS SELECT i AS id FROM range(2000) t(i);
+
+statement ok
+CREATE TABLE E AS SELECT (i * 7919 + 17) % 2000 AS src, (i * 104729 + 31) % 1999 AS dst, (i * 31) % 17 + 1 AS w, ((i * 13) % 101) / 10.0 AS d FROM range(10000) t(i);
+
+statement ok
+CREATE PROPERTY GRAPH r VERTEX TABLES (V) EDGE TABLES (E SOURCE KEY (src) REFERENCES V (id) DESTINATION KEY (dst) REFERENCES V (id));
+
+query II
+SELECT count(*), sum(c) FROM GRAPH_TABLE (r MATCH p = ANY CHEAPEST (a:V WHERE a.id < 30)-[e:E COST e.w]->*(b:V) COLUMNS (path_cost(p) AS c));
+----
+59970	1792271
+
+query II
+SELECT count(*), round(sum(c), 1) FROM GRAPH_TABLE (r MATCH p = ANY CHEAPEST (a:V WHERE a.id < 30)-[e:E COST e.d]->*(b:V) COLUMNS (path_cost(p) AS c));
+----
+59970	853881.0
+
+# From one source, the costs are those of the dijkstra table function, which also lists the unreachable vertex 1999.
+query II
+SELECT id, c FROM GRAPH_TABLE (r MATCH p = ANY CHEAPEST (a:V WHERE a.id = 7)-[e:E COST e.w]->*(b:V) COLUMNS (b.id AS id, path_cost(p) AS c)) EXCEPT SELECT id, distance FROM dijkstra('r', 'V', 'E', 'w', 7);
+----
+
+query II
+SELECT id, distance FROM dijkstra('r', 'V', 'E', 'w', 7) EXCEPT SELECT id, c FROM GRAPH_TABLE (r MATCH p = ANY CHEAPEST (a:V WHERE a.id = 7)-[e:E COST e.w]->*(b:V) COLUMNS (b.id AS id, path_cost(p) AS c));
+----
+1999	NULL

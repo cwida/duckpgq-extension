@@ -1,4 +1,5 @@
 #include "duckpgq/core/functions/table/match.hpp"
+#include "duckpgq/core/functions/table/match_cheapest_path.hpp"
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
 
 #include "duckpgq/core/index/csr_index.hpp"
@@ -275,13 +276,18 @@ static bool PGQContainsPathFunction(const ParsedExpression &expression, const ca
 }
 
 bool PGQMatchFunction::DeferPathFunctions(SubPath &subpath, const MatchExpression &ref, PathFindingOperatorPlan &plan) {
-	if (!plan.defer_path_functions) {
+	// An ANY CHEAPEST path is searched by the SQL translation, which also rejects path_cost(p) of any other path.
+	if (!plan.defer_path_functions || PGQIsCheapestPath(subpath.path_list)) {
 		return false;
 	}
 	const case_insensitive_set_t path_variables {subpath.path_variable};
 	bool has_path_function = false;
 	for (auto &column : ref.column_list) {
-		if (!PGQGetPathFunctionCall(*column, path_variables).function_name.empty()) {
+		auto function_name = PGQGetPathFunctionCall(*column, path_variables).function_name;
+		if (function_name == PGQ_PATH_COST_FUNCTION) {
+			return false;
+		}
+		if (!function_name.empty()) {
 			has_path_function = true;
 		} else if (PGQContainsPathFunction(*column, path_variables)) {
 			// The operator serves a path function that is a column of its own. Inside a larger expression it is
