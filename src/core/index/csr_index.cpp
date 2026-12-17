@@ -141,9 +141,9 @@ void CollectEdges(ClientContext &context, DataChunk &key_chunk, Vector &row_id_v
 	UnifiedVectorFormat src_format;
 	UnifiedVectorFormat dst_format;
 	UnifiedVectorFormat row_format;
-	src_cast.ToUnifiedFormat(count, src_format);
-	dst_cast.ToUnifiedFormat(count, dst_format);
-	row_id_vector.ToUnifiedFormat(count, row_format);
+	src_cast.ToUnifiedFormat(src_format);
+	dst_cast.ToUnifiedFormat(dst_format);
+	row_id_vector.ToUnifiedFormat(row_format);
 	auto src_data = UnifiedVectorFormat::GetData<int64_t>(src_format);
 	auto dst_data = UnifiedVectorFormat::GetData<int64_t>(dst_format);
 	auto row_data = UnifiedVectorFormat::GetData<row_t>(row_format);
@@ -810,7 +810,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpochFromTable(ClientContext &context, 
 				DataChunk key_chunk;
 				key_chunk.InitializeEmpty({scan_types[0], scan_types[1]});
 				key_chunk.ReferenceColumns(chunk, {0, 1});
-				key_chunk.SetCardinality(chunk.size());
+				key_chunk.CheckCardinality(chunk.size());
 				CollectEdges(context, key_chunk, chunk.data[2], chunk.size(), list);
 			}
 		}
@@ -1184,7 +1184,7 @@ void CSRIndex::ResolveTombstonePositions(CSRIndexEpoch &epoch, idx_t tombstone_c
 }
 
 shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, DuckTransaction &transaction,
-                                                     DataTable &table, shared_ptr<CSRIndexEpoch> epoch_p,
+                                                     DataTable &table, const shared_ptr<CSRIndexEpoch> &epoch_p,
                                                      idx_t delta_count, idx_t tombstone_count, bool shareable,
                                                      CSRIndexReadScope &scope) const {
 	auto &epoch = *epoch_p;
@@ -2437,7 +2437,7 @@ namespace {
 template <class T>
 void ReadIntegerKeys(Vector &input, idx_t count, vector<int64_t> &keys, vector<uint8_t> &valid) {
 	UnifiedVectorFormat format;
-	input.ToUnifiedFormat(count, format);
+	input.ToUnifiedFormat(format);
 	auto data = UnifiedVectorFormat::GetData<T>(format);
 	for (idx_t row = 0; row < count; row++) {
 		auto idx = format.sel->get_index(row);
@@ -2566,7 +2566,7 @@ ErrorData CSRIndex::Append(IndexLock &l, DataChunk &chunk, Vector &row_ids) {
 	ReadKeys(key_chunk.data[0], count, src_keys, src_valid);
 	ReadKeys(key_chunk.data[1], count, dst_keys, dst_valid);
 	UnifiedVectorFormat row_format;
-	row_ids.ToUnifiedFormat(count, row_format);
+	row_ids.ToUnifiedFormat(row_format);
 	auto row_data = UnifiedVectorFormat::GetData<row_t>(row_format);
 	// One call appends the rows of one commit chunk of one transaction: one change group
 	auto group = next_change_group++;
@@ -2652,7 +2652,7 @@ idx_t CSRIndex::TryDelete(IndexLock &l, DataChunk &entries, Vector &row_identifi
 	change_count++;
 	auto count = entries.size();
 	UnifiedVectorFormat row_format;
-	row_identifiers.ToUnifiedFormat(count, row_format);
+	row_identifiers.ToUnifiedFormat(row_format);
 	auto row_data = UnifiedVectorFormat::GetData<row_t>(row_format);
 	// The deleted rows' keys, so that a tombstone's epoch position is a lookup rather than a scan
 	DataChunk key_chunk;

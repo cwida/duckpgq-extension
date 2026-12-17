@@ -479,7 +479,7 @@ private:
 	//! `shareable` the snapshot may be served from and stored in the one-entry cache keyed by (epoch generation,
 	//! newest visible change group), which identifies the visible set for every reader without own changes.
 	shared_ptr<CSRIndexSnapshot> BuildSnapshot(ClientContext &context, DuckTransaction &transaction, DataTable &table,
-	                                           shared_ptr<CSRIndexEpoch> epoch, idx_t delta_count,
+	                                           const shared_ptr<CSRIndexEpoch> &epoch, idx_t delta_count,
 	                                           idx_t tombstone_count, bool shareable, CSRIndexReadScope &scope) const;
 	//! Rebuilds delta_row_index from delta; the index lock must be held
 	void RebuildDeltaRowIndexLocked() const;

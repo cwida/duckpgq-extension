@@ -139,11 +139,11 @@ void PathVertexKeysFunction(DataChunk &args, ExpressionState &state, Vector &res
 	auto interleaved = args.data[3].GetValue(0).GetValue<bool>();
 
 	UnifiedVectorFormat list_format;
-	args.data[0].ToUnifiedFormat(count, list_format);
+	args.data[0].ToUnifiedFormat(list_format);
 	auto entries = UnifiedVectorFormat::GetData<list_entry_t>(list_format);
 	auto &child = ListVector::GetChildMutable(args.data[0]);
 	UnifiedVectorFormat child_format;
-	child.ToUnifiedFormat(ListVector::GetListSize(args.data[0]), child_format);
+	child.ToUnifiedFormat(child_format);
 	auto child_data = UnifiedVectorFormat::GetData<int64_t>(child_format);
 
 	idx_t total = 0;

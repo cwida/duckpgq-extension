@@ -1223,7 +1223,7 @@ static PathFindingSearchOrientation ChooseSupportedSearchOrientation(const PathF
 void TranslatePairKeysInPlace(const CSRIndexSnapshot &snapshot, DataChunk &pairs) {
 	for (idx_t column_idx = 0; column_idx < 2; column_idx++) {
 		auto &column = pairs.data[column_idx];
-		column.Flatten(pairs.size());
+		column.Flatten();
 		auto values = FlatVector::GetDataMutable<int64_t>(column);
 		auto &validity = FlatVector::ValidityMutable(column);
 		for (idx_t row = 0; row < pairs.size(); row++) {
@@ -1450,7 +1450,7 @@ protected:
 	//! Must be called from FinishEvent: the batch events run after this event, the completion event after them.
 	//! `after` replaces the completion event by a further scheduler event (a stage that decides what runs next).
 	void ScheduleBatchEvents(vector<shared_ptr<Event>> batch_events, shared_ptr<Event> after = nullptr) {
-		shared_ptr<Event> complete_event = after;
+		shared_ptr<Event> complete_event = std::move(after);
 		if (!complete_event) {
 			complete_event = make_shared_ptr<PathFindingBatchesCompleteEvent>(*pipeline);
 		}
@@ -1648,7 +1648,7 @@ protected:
 			src[i] = groups[i]->source;
 			dst[i] = groups[i]->source;
 		}
-		chunk->SetCardinality(groups.size());
+		chunk->SetChildCardinality(groups.size());
 		return make_shared_ptr<PathFindingBatch>(chunk, chunk, 0);
 	}
 
@@ -1772,7 +1772,7 @@ void AppendGroupedKernelEvents(PathFindingGlobalSinkState &gstate, vector<shared
 	RecordStrategy(context, prefix + "grouped_working_sets_mb",
 	               std::to_string(static_cast<idx_t>(static_cast<double>(groups) * working_set_bytes / (1024 * 1024))));
 	RecordStrategy(context, prefix + "working_set_cap_mb",
-	               std::to_string(static_cast<idx_t>(gstate.settings.working_set_cap / (1024 * 1024))));
+	               std::to_string(static_cast<idx_t>(gstate.settings.working_set_cap / (1024ULL * 1024ULL))));
 	if (!grouped_batches->states.empty()) {
 		auto &first = *grouped_batches->states.front();
 		RecordStrategy(context, prefix + "bitmap_filter", first.bitmap_filter ? "on" : "off");
@@ -1963,7 +1963,7 @@ public:
 			// The materialized reach result is bounded by memory_limit minus the working-set cap (ReachResultBudget)
 			gstate.reach_budget = make_shared_ptr<ReachResultBudget>(gstate.settings.reach_result_cap);
 			RecordStrategy(context, "reach_result_cap_mb",
-			               std::to_string(gstate.settings.reach_result_cap / (1024 * 1024)));
+			               std::to_string(gstate.settings.reach_result_cap / (1024ULL * 1024ULL)));
 		}
 		// The per-group arrays (distances, seen, frontier stamps, parents) are sized by the vertex count; with
 		// many groups their allocation is spread over the threads
@@ -2093,8 +2093,9 @@ private:
 		vector<shared_ptr<IterativeLengthState>> waves;
 		for (idx_t begin = 0; begin < ordered_groups.size(); begin += LANE_LIMIT) {
 			auto end = std::min<idx_t>(ordered_groups.size(), begin + LANE_LIMIT);
-			vector<shared_ptr<SourceGroupedIterativeLengthState>> wave_groups(ordered_groups.begin() + begin,
-			                                                                  ordered_groups.begin() + end);
+			vector<shared_ptr<SourceGroupedIterativeLengthState>> wave_groups(
+			    ordered_groups.begin() + NumericCast<int64_t>(begin),
+			    ordered_groups.begin() + NumericCast<int64_t>(end));
 			waves.push_back(MakeLaneWave(std::move(wave_groups)));
 		}
 		RecordStrategy(context, label + "lane_waves", std::to_string(waves.size()));
@@ -2698,7 +2699,7 @@ private:
 	void RegisterTargets(DataChunk &chunk, GROUP_OF_ROW group_of_row) const {
 		auto &target_column = chunk.data[gstate.search_orientation == PathFindingSearchOrientation::REVERSE ? 0 : 1];
 		UnifiedVectorFormat target_format;
-		target_column.ToUnifiedFormat(chunk.size(), target_format);
+		target_column.ToUnifiedFormat(target_format);
 		auto target_data = UnifiedVectorFormat::GetData<int64_t>(target_format);
 		for (idx_t row = 0; row < chunk.size(); row++) {
 			auto target_idx = target_format.sel->get_index(row);
@@ -3093,7 +3094,7 @@ SinkFinalizeType FinalizeSourceGroupedPathFindingPhase(PathFindingGlobalSinkStat
 				source_to_group.emplace(source, group_idx);
 				SourceGroupBuildState group;
 				group.source = source;
-				groups.push_back(std::move(group));
+				groups.push_back(group);
 				entry = source_to_group.find(source);
 			}
 			groups[entry->second].row_count++;
@@ -3293,8 +3294,25 @@ BoundFunctionExpression &PhysicalPathFinding::PathFindingFunction(Expression &ex
 	return *result;
 }
 
+static const BoundFunctionExpression *FindPathFindingFunction(const Expression &expr) {
+	if (IsPathFindingFunction(expr)) {
+		return &expr.Cast<BoundFunctionExpression>();
+	}
+	const BoundFunctionExpression *result = nullptr;
+	ExpressionIterator::EnumerateChildren(expr, [&](const Expression &child) {
+		if (!result) {
+			result = FindPathFindingFunction(child);
+		}
+	});
+	return result;
+}
+
 const BoundFunctionExpression &PhysicalPathFinding::PathFindingFunction(const Expression &expr) {
-	return PathFindingFunction(const_cast<Expression &>(expr));
+	auto result = FindPathFindingFunction(expr);
+	if (!result) {
+		throw InternalException("Path-finding operator expression does not contain a path-finding function");
+	}
+	return *result;
 }
 
 //! Assembles an output chunk: the pair input's columns followed by the result column. A pair with equal non-NULL
@@ -3894,7 +3912,7 @@ static SourceResultType GetReachData(ExecutionContext &context, DataChunk &resul
 	auto snapshot = pf_sink.index_snapshot.get();
 	auto pass_through = result.ColumnCount() - 1;
 	auto &list_vector = result.data[pass_through];
-	ListVector::Reserve(list_vector, 2 * STANDARD_VECTOR_SIZE);
+	ListVector::Reserve(list_vector, 2ULL * STANDARD_VECTOR_SIZE);
 	auto list_entries = FlatVector::GetDataMutable<list_entry_t>(list_vector);
 	auto list_child = FlatVector::GetDataMutable<int64_t>(ListVector::GetChildMutable(list_vector));
 	idx_t out = 0;

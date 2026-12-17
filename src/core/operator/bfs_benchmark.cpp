@@ -14,7 +14,10 @@
 namespace duckdb {
 
 //! One lock for the phase timing file: the kernels, the operator and the CSR build append to the same file
-static mutex phase_timing_file_lock;
+static mutex &PhaseTimingFileLock() {
+	static mutex lock;
+	return lock;
+}
 
 string CreateBenchmarkRunId() {
 	auto now = std::chrono::system_clock::now();
@@ -59,7 +62,7 @@ void AppendPhaseTimingRow(const string &prefix, const string &phase, const strin
                           idx_t pair_count, idx_t vertex_count, idx_t edge_count, idx_t partition_count, double time_ms,
                           idx_t memory_bytes) {
 	auto file_name = prefix + "_phase_timing.csv";
-	lock_guard<mutex> lock(phase_timing_file_lock);
+	lock_guard<mutex> lock(PhaseTimingFileLock());
 	bool write_header = !std::filesystem::exists(file_name);
 	std::ofstream outfile(file_name, std::ios::app);
 	if (!outfile.is_open()) {
@@ -76,7 +79,7 @@ void AppendLevelCountRow(const string &prefix, const string &phase, const string
                          idx_t vertex_count, idx_t partition_count, idx_t levels, idx_t sparse_levels,
                          idx_t sparse_checks) {
 	auto file_name = prefix + "_level_counts.csv";
-	lock_guard<mutex> lock(phase_timing_file_lock);
+	lock_guard<mutex> lock(PhaseTimingFileLock());
 	bool write_header = !std::filesystem::exists(file_name);
 	std::ofstream outfile(file_name, std::ios::app);
 	if (!outfile.is_open()) {

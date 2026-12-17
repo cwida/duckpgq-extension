@@ -92,7 +92,8 @@ static void WritePartitionStats(const LocalCSRState &state, ClientContext &conte
 	for (const auto &local_csr : partition_csrs) {
 		auto vertex_count = local_csr->GetVertexSize();
 		auto edge_count = local_csr->GetEdgeSize();
-		double edge_per_vertex = vertex_count > 0 ? static_cast<double>(edge_count) / vertex_count : 0.0;
+		double edge_per_vertex =
+		    vertex_count > 0 ? static_cast<double>(edge_count) / static_cast<double>(vertex_count) : 0.0;
 
 		size_t vertex_mem = 0;
 		if (local_csr->v) {
@@ -138,7 +139,8 @@ static void WritePullPartitionStats(const LocalCSRState &state, ClientContext &c
 	for (const auto &pull_csr : state.pull_partition_csrs) {
 		auto vertex_count = pull_csr->GetVertexSize();
 		auto edge_count = pull_csr->GetEdgeSize();
-		double edge_per_vertex = vertex_count > 0 ? static_cast<double>(edge_count) / vertex_count : 0.0;
+		double edge_per_vertex =
+		    vertex_count > 0 ? static_cast<double>(edge_count) / static_cast<double>(vertex_count) : 0.0;
 
 		size_t vertex_mem = pull_csr->offsets_size * sizeof(std::atomic<uint32_t>);
 		size_t edge_mem = pull_csr->predecessors.capacity() * sizeof(uint32_t);

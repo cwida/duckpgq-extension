@@ -253,13 +253,16 @@ bool BidirectionalPairSearch::PrepareLevel(bool run_small_levels) {
 
 namespace {
 //! Work of the calling worker in the level it runs, added to the search's count when the level's work ends
-thread_local idx_t level_work = 0;
+static idx_t &LevelWorkCount() {
+	thread_local idx_t work = 0;
+	return work;
+}
 struct LevelWork {
 	explicit LevelWork(atomic<idx_t> &total_p) : total(total_p) {
-		level_work = 0;
+		LevelWorkCount() = 0;
 	}
 	~LevelWork() {
-		total.fetch_add(level_work, std::memory_order_relaxed);
+		total.fetch_add(LevelWorkCount(), std::memory_order_relaxed);
 	}
 	atomic<idx_t> &total;
 };
@@ -353,7 +356,7 @@ bool BidirectionalPairSearch::RelaxRow(Side &side, const Side &other, const Loca
                                        idx_t partition_idx, bool is_delta, vector<uint32_t> &next,
                                        vector<Discovery> *log) {
 	for (auto offset = start_edges; offset < end_edges; offset++) {
-		level_work++;
+		LevelWorkCount()++;
 		if (suppressed_bits && ((suppressed_bits[offset >> 6] >> (offset & 63)) & 1)) {
 			continue;
 		}
@@ -382,7 +385,7 @@ bool BidirectionalPairSearch::ExplorePartition(Side &side, const Side &other, co
 	auto in_frontier = side.in_frontier.data();
 	if (csr.HasSparseRows()) {
 		auto rows = csr.source_vertices.size();
-		level_work += rows * (sub + 1) / subs - rows * sub / subs;
+		LevelWorkCount() += rows * (sub + 1) / subs - rows * sub / subs;
 		for (idx_t row_idx = rows * sub / subs; row_idx < rows * (sub + 1) / subs; row_idx++) {
 			auto from = csr.source_vertices[row_idx];
 			if (!((in_frontier[from >> 6] >> (from & 63)) & 1)) {
@@ -396,7 +399,7 @@ bool BidirectionalPairSearch::ExplorePartition(Side &side, const Side &other, co
 		return true;
 	}
 	auto vertices = csr.GetVertexSize();
-	level_work += vertices * (sub + 1) / subs - vertices * sub / subs;
+	LevelWorkCount() += vertices * (sub + 1) / subs - vertices * sub / subs;
 	for (idx_t vertex = vertices * sub / subs; vertex < vertices * (sub + 1) / subs; vertex++) {
 		if (!((in_frontier[vertex >> 6] >> (vertex & 63)) & 1)) {
 			continue;
@@ -418,7 +421,7 @@ bool BidirectionalPairSearch::ExpandVertex(Side &side, const Side &other, uint32
 		auto &directory = *graph.directory;
 		auto begin = directory.offsets[vertex];
 		auto end = directory.offsets[vertex + 1];
-		level_work += end - begin + graph.delta_indices.size();
+		LevelWorkCount() += end - begin + graph.delta_indices.size();
 		uint32_t start_edges;
 		uint32_t end_edges;
 		for (auto entry = begin; entry < end; entry++) {
@@ -445,7 +448,7 @@ bool BidirectionalPairSearch::ExpandVertex(Side &side, const Side &other, uint32
 		}
 		return true;
 	}
-	level_work += graph.csrs.size();
+	LevelWorkCount() += graph.csrs.size();
 	for (idx_t partition_idx = 0; partition_idx < graph.csrs.size(); partition_idx++) {
 		auto &csr = *graph.csrs[partition_idx];
 		uint32_t start_edges;

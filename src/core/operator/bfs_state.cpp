@@ -113,8 +113,8 @@ void BFSState::AssignLanes() {
 		lane_to_num[lane] = -1;
 		while (started_searches < pairs->size()) {
 			auto search_num = started_searches++;
-			int64_t src_pos = vdata_src.sel->get_index(search_num);
-			int64_t dst_pos = vdata_dst.sel->get_index(search_num);
+			auto src_pos = vdata_src.sel->get_index(search_num);
+			auto dst_pos = vdata_dst.sel->get_index(search_num);
 			if (!vdata_src.validity.RowIsValid(src_pos) || !vdata_dst.validity.RowIsValid(dst_pos)) {
 				result_validity.SetInvalid(search_num);
 			} else if (!IsVertexInRange(src[src_pos]) || !IsVertexInRange(dst[dst_pos])) {
@@ -123,7 +123,7 @@ void BFSState::AssignLanes() {
 			} else if (src[src_pos] == dst[dst_pos]) {
 				pf_results->data[0].SetValue(search_num, 0);
 			} else {
-				lane_to_num[lane] = search_num; // active lane
+				lane_to_num[lane] = NumericCast<int64_t>(search_num); // active lane
 				lane_active[lane] = true;
 				active++;
 				seen_mask[lane] = false;
@@ -159,7 +159,7 @@ void BFSState::ReachDetect() {
 	for (idx_t lane = 0; lane < LANE_LIMIT; lane++) {
 		int64_t search_num = lane_to_num[lane];
 		if (search_num >= 0) {
-			int64_t dst_pos = vdata_dst.sel->get_index(search_num);
+			auto dst_pos = vdata_dst.sel->get_index(NumericCast<idx_t>(search_num));
 			if (seen[dst[dst_pos]][lane]) {
 				result_data[search_num] = iter;
 				lane_to_num[lane] = -1;

@@ -9,7 +9,10 @@
 
 namespace duckdb {
 
-static mutex bidirectional_phase_detail_timing_lock;
+static mutex &BidirectionalPhaseDetailTimingLock() {
+	static mutex lock;
+	return lock;
+}
 
 BidirectionalIterativeLengthState::BidirectionalIterativeLengthState(
     const shared_ptr<PathFindingBatch> &batch_, std::vector<shared_ptr<LocalCSR>> &local_csrs_,
@@ -65,8 +68,8 @@ void BidirectionalIterativeLengthState::InitializeBidirectionalLanes() {
 		lane_to_num[lane] = -1;
 		while (started_searches < pairs->size()) {
 			auto search_num = started_searches++;
-			int64_t src_pos = vdata_src.sel->get_index(search_num);
-			int64_t dst_pos = vdata_dst.sel->get_index(search_num);
+			auto src_pos = vdata_src.sel->get_index(search_num);
+			auto dst_pos = vdata_dst.sel->get_index(search_num);
 			if (!vdata_src.validity.RowIsValid(src_pos) || !vdata_dst.validity.RowIsValid(dst_pos)) {
 				result_validity.SetInvalid(search_num);
 			} else if (!IsVertexInRange(src[src_pos]) || !IsVertexInRange(dst[dst_pos])) {
@@ -80,7 +83,7 @@ void BidirectionalIterativeLengthState::InitializeBidirectionalLanes() {
 				dst_seen[dst[dst_pos]][lane] = true;
 				src_frontier_vertices.push_back(src[src_pos]);
 				dst_frontier_vertices.push_back(dst[dst_pos]);
-				lane_to_num[lane] = search_num;
+				lane_to_num[lane] = NumericCast<int64_t>(search_num);
 				lane_active[lane] = true;
 				active++;
 				src_frontier_size++;
@@ -263,7 +266,7 @@ void BidirectionalIterativeLengthState::Finished() {
 }
 
 void BidirectionalIterativeLengthState::WritePhaseTimingResults(const std::string &filename) {
-	std::lock_guard<std::mutex> guard(bidirectional_phase_detail_timing_lock);
+	std::lock_guard<std::mutex> guard(BidirectionalPhaseDetailTimingLock());
 	std::ofstream file(filename, std::ios::app);
 	if (file.is_open()) {
 		if (file.tellp() == 0) {

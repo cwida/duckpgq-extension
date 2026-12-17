@@ -345,7 +345,8 @@ void LocalCSRWorker::DeterminePartitions(std::vector<int64_t> &statistics_chunks
 	idx_t heavy_partition_count = local_csr_state->num_threads;
 	idx_t light_partition_count = local_csr_state->num_threads * GetLightPartitionMultiplier(local_csr_state->context);
 
-	idx_t heavy_edge_budget = static_cast<idx_t>(total_edges * GetHeavyPartitionFraction(local_csr_state->context));
+	idx_t heavy_edge_budget =
+	    static_cast<idx_t>(static_cast<double>(total_edges) * GetHeavyPartitionFraction(local_csr_state->context));
 	idx_t light_edge_budget = total_edges - heavy_edge_budget;
 
 	idx_t heavy_target_per_partition = heavy_edge_budget / heavy_partition_count;
@@ -414,7 +415,10 @@ void LocalCSRWorker::DeterminePullPartitions(std::vector<shared_ptr<PullCSR>> &p
 }
 
 //! Guards the histogram that the workers of a CSR build merge their counts into
-static mutex statistics_lock;
+static mutex &StatisticsLock() {
+	static mutex lock;
+	return lock;
+}
 
 void LocalCSRWorker::CreateStatistics(bool reverse, std::vector<int64_t> &statistics_chunks) const {
 	// References to CSR data
@@ -456,7 +460,7 @@ void LocalCSRWorker::CreateStatistics(bool reverse, std::vector<int64_t> &statis
 	}
 
 	// Merge the local histogram into the shared one, once per worker
-	lock_guard<mutex> guard(statistics_lock);
+	lock_guard<mutex> guard(StatisticsLock());
 	for (idx_t i = 0; i < BUCKET_COUNT; i++) {
 		statistics_chunks[i] += local_chunks[i];
 	}
