@@ -121,7 +121,7 @@ what the syntax decides; anything that needs the catalog or the graph is checked
 - Algorithm front ends: `pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
   `local_clustering_coefficient.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`,
   `astar.cpp`, `k_core.cpp`, and `single_source_cheapest_path.cpp` (`SingleSourceCheapestPathFunction`, one class for `dijkstra`,
-  `bellman_ford` and any other cheapest-path search from one source), each a `bind_replace` that builds SQL; and `pgq_scan.cpp`, the inspection functions `get_csr_v/e/w/ptr` and
+  `bellman_ford` and any other cheapest-path search from one source), each a `bind_replace` that builds SQL; and `pgq_scan.cpp`, the inspection functions `get_csr_v/e/w` and
   `get_pg_vtablenames/etablenames/vcolnames/ecolnames`.
 
 **Scalar functions** (`src/core/functions/scalar/`, bind data in `src/core/functions/function_data/`, headers in
