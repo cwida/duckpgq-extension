@@ -13,15 +13,10 @@
 namespace duckdb {
 
 struct WeaklyConnectedComponentFunctionData final : FunctionData {
-	ClientContext &context;
+	//! The CSR to split into components. The components are computed per query and kept in DuckPGQState with the CSR.
 	int32_t csr_id;
-	std::mutex wcc_lock;
-	std::mutex initialize_lock;
-	bool state_converged;
-	bool state_initialized;
-	vector<int64_t> forest;
 
-	WeaklyConnectedComponentFunctionData(ClientContext &context, int32_t csr_id);
+	explicit WeaklyConnectedComponentFunctionData(int32_t csr_id);
 
 	static unique_ptr<FunctionData> WeaklyConnectedComponentBind(BindScalarFunctionInput &input);
 
