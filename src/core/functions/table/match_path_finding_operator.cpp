@@ -168,6 +168,13 @@ bool PGQMatchFunction::PlanPathFindingOperator(const string &prev_binding, const
 	    (edge_type != PGQMatchType::MATCH_EDGE_RIGHT && edge_type != PGQMatchType::MATCH_EDGE_ANY)) {
 		return false;
 	}
+	// The operator numbers the vertices of one table: over an index by key, in a CSR built for the query by row id.
+	// The keys and row ids of two vertex tables overlap, so an edge table between two of them keeps the SQL
+	// translation, which numbers both tables together.
+	if (!edge_table->source_pg_table || !edge_table->destination_pg_table ||
+	    !edge_table->source_pg_table->SameTableIdentity(*edge_table->destination_pg_table)) {
+		return false;
+	}
 	auto &context = plan.context;
 	auto &operator_results = plan.results;
 	const auto &path_variable = plan.path_variable;
