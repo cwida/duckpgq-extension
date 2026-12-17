@@ -148,8 +148,13 @@ single `duckpgq` grammar extension. Built-in
 match by text, so no reserved words are added; the create-graph words are registered as unreserved keywords.
 
 The rule transforms to the existing `CreatePropertyGraphInfo`, wrapped in a native `ExtensionStatement` carrying
-`DuckPGQParseData`. The existing parser-extension plan callback invokes the create-graph table function. The parser
-extension is retained for planning only: no parser override or parse fallback is registered. DuckDB handles
+`DuckPGQParseData`. The existing parser-extension plan callback invokes the create-graph table function. Before the
+create, alter and drop functions change a graph, they call `DuckPGQState::CheckPersistable`, which rejects the
+statement with the error DuckDB gives a write to a read-only database when `DuckPGQState::InternalTableDatabase` (the
+default database of new connections, where `PersistPropertyGraphs` writes `__duckpgq_internal`) is read-only; a drop
+of a graph that does not exist changes nothing, is not rejected and behaves as `DROP TABLE` does. The plan result does
+not declare that database as modified: the rows are written on a connection of its own at commit, so the user's
+transaction may write another database. The parser extension is retained for planning only: no parser override or parse fallback is registered. DuckDB handles
 tokenization, statement boundaries, native SQL transforms, and syntax-error locations.
 
 ## Verification

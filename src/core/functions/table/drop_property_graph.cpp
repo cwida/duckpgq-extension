@@ -42,6 +42,7 @@ void DropPropertyGraphFunction::DropPropertyGraphFunc(ClientContext &context, Ta
 	}
 
 	// Other connections and __duckpgq_internal lose the graph when the transaction commits.
+	DuckPGQState::CheckPersistable(context, StatementType::DROP_STATEMENT);
 	duckpgq_state->StagePropertyGraph(pg_info->property_graph_name, nullptr);
 }
 
