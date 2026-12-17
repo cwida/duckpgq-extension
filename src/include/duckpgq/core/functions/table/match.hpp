@@ -42,12 +42,14 @@ struct VertexEdgeKeyReference {
 	shared_ptr<PropertyGraphTable> edge_table;
 	//! The vertex table this end of the edge is declared to reference; the pattern's vertex must be that table
 	shared_ptr<PropertyGraphTable> referenced_vertex_table;
-	//! Columns of edge_alias that reference the vertex key
+	//! Columns of edge_alias that reference the vertex key; for an undirected edge, the oriented key columns of its
+	//! UNION ALL subquery, which are not columns of edge_table
 	vector<Identifier> edge_keys;
 	//! The vertex key columns, aligned with edge_keys
 	vector<Identifier> vertex_keys;
-	//! The column tuples of edge_table that feed edge_keys. A directed edge has one (edge_keys itself); the UNION ALL
-	//! of an undirected edge has two, the source and the destination key, so constraints must hold for both.
+	//! The column tuples of edge_table that feed edge_keys, each aligned with it. A directed edge has one (edge_keys
+	//! itself); the UNION ALL of an undirected edge has two, its own key and the partner columns of the other key, so
+	//! constraints must hold for both.
 	vector<vector<Identifier>> backing_keys;
 };
 
