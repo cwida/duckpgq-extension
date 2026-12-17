@@ -58,6 +58,13 @@ SELECT id, color FROM graph_coloring('g', 'v', 'e') ORDER BY id;
 3	0
 
 query II
+SELECT id, core_number FROM k_core('g', 'v', 'e') ORDER BY id;
+----
+1	0
+2	0
+3	0
+
+query II
 SELECT id, community FROM label_propagation('g', 'v', 'e') ORDER BY id;
 ----
 1	0
@@ -120,6 +127,11 @@ SELECT id, local_clustering_coefficient FROM local_clustering_coefficient('g1', 
 
 query II
 SELECT id, color FROM graph_coloring('g1', 'v1', 'e1');
+----
+1	0
+
+query II
+SELECT id, core_number FROM k_core('g1', 'v1', 'e1');
 ----
 1	0
 

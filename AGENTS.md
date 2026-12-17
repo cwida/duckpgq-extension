@@ -75,7 +75,7 @@ SQL text
 
 The graph algorithms (`pagerank`, `weakly_connected_component`, `strongly_connected_component`,
 `local_clustering_coefficient`, `dijkstra`, `bellman_ford`, `graph_coloring`, `label_propagation`, `k_hop_neighborhood`,
-`astar`) take the same last
+`astar`, `k_core`) take the same last
 steps: their table function's `bind_replace` returns a query with a CSR CTE and a call to the scalar kernel.
 
 ## 4. The parts
@@ -120,7 +120,7 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   (`PGQRewriteMatchFunctions`).
 - Algorithm front ends: `pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
   `local_clustering_coefficient.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`,
-  `astar.cpp`, and `single_source_cheapest_path.cpp` (`SingleSourceCheapestPathFunction`, one class for `dijkstra`,
+  `astar.cpp`, `k_core.cpp`, and `single_source_cheapest_path.cpp` (`SingleSourceCheapestPathFunction`, one class for `dijkstra`,
   `bellman_ford` and any other cheapest-path search from one source), each a `bind_replace` that builds SQL; and `pgq_scan.cpp`, the inspection functions `get_csr_v/e/w/ptr` and
   `get_pg_vtablenames/etablenames/vcolnames/ecolnames`.
 
@@ -131,7 +131,7 @@ finding (`iterativelength.cpp`, `shortest_path.cpp` with the bounded variants, `
 `iterativelength2`, `iterativelength_bidirectional`, `reachability`, which the translation does not generate), and
 the algorithm kernels (`pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
 `local_clustering_coefficient.cpp`, `dijkstra.cpp`, `bellman_ford.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`,
-`k_hop_neighborhood.cpp`, `astar.cpp`). A cheapest-path search from one source is only its search function, registered with
+`k_hop_neighborhood.cpp`, `astar.cpp`, `k_core.cpp`). A cheapest-path search from one source is only its search function, registered with
 `CreateSingleSourceCheapestPathFunction` (`single_source_cheapest_path.cpp`), which owns the bind, the once-per-query
 state and the output. They read the CSR by the id in their first argument. No SQL generation and no graph lookups belong here.
 
@@ -254,7 +254,7 @@ Tracked:
 - The working arrays of `iterativelength`, `iterativelength2`, `iterativelength_bidirectional`, `reachability`,
   `shortestpath`, `shortestpathbounded`, `iterativelengthbounded`, `cheapest_path_length`, `dijkstra`,
   `bellman_ford`, `k_hop_neighborhood` and `astar`.
-- The working arrays and the results of `graph_coloring`, `pagerank` and `label_propagation`.
+- The working arrays and the results of `graph_coloring`, `pagerank`, `label_propagation` and `k_core`.
 - The hash table of `PhysicalFactorizedGroupJoin`, which is DuckDB's `RadixPartitionedHashTable`.
 
 Not tracked:
