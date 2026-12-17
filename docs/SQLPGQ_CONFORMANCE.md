@@ -81,6 +81,7 @@ grammar, rejected by the binder with a clear error), **no**.
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
 
+- An edge pattern `<-[k]->` next to an element variable named `k0` returned no rows: the second copy of the edge table that `<-[k]->` joins was named `k0` as well, so both edges were read from one row. The copy now has a generated name, `__pgq_reverse_k_0`, like anonymous elements (10.6, G043; issue #357). Adds `G043_complete_edge_patterns.test`.
 - `path_length(p)` inside an expression of `COLUMNS`, `path_length(p) * 2`, was a catalog error (no function `path_length`), and so were `vertices(p)` and `edges(p)`; they are now translated wherever they stand in `COLUMNS`, and `element_id(p)` no longer has to be a whole column. In the graph pattern `WHERE` or an element-local `WHERE`, `path_length(p)` is a binder error (6.10 SR 1, G802) and the three extensions are not implemented (issue #483). Adds `G802_path_length.test`.
 - `SHORTEST k` with a `k` above 2^31 - 1 was an internal error; it is now a parser error that names the limit, like `SHORTEST 0` (10.6, G019; issue #455). Adds `G019_shortest_k.test`.
 - A quantifier bound or the `k` of `SHORTEST k` written as a decimal or float literal, `{1.6}`, `{0.4,0.4}`, `{1e0,2e0}`, was rounded to an integer; it is now a parser error, since these are unsigned integers (10.6, 10.7, G060, G061; issue #459). Adds `G060_quantifier_bounds.test`.

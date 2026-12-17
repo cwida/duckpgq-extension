@@ -1,0 +1,73 @@
+# name: test/sql/conformance/G043_complete_edge_patterns.test
+# description: 10.6 full edge patterns, the edge in both directions <-[]-> (G043)
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# Edges 1 -> 2, 2 -> 1 and 2 -> 3: only 1 and 2 are joined in both directions.
+statement ok
+CREATE TABLE v(id INT PRIMARY KEY); INSERT INTO v VALUES (1), (2), (3);
+
+statement ok
+CREATE TABLE e(s INT, d INT); INSERT INTO e VALUES (1, 2), (2, 1), (2, 3);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (v)
+EDGE TABLES (e SOURCE KEY (s) REFERENCES v (id) DESTINATION KEY (d) REFERENCES v (id));
+
+# <-[]-> matches a pair of vertices with an edge each way.
+query II
+FROM GRAPH_TABLE (g MATCH (x:v)<-[k:e]->(y:v) COLUMNS (x.id AS a, y.id AS b)) ORDER BY ALL;
+----
+1	2
+2	1
+
+query III
+FROM GRAPH_TABLE (g MATCH (x:v)<-[k:e]->(y:v)-[m:e]->(z:v) COLUMNS (x.id AS a, y.id AS b, z.id AS c)) ORDER BY ALL;
+----
+1	2	1
+1	2	3
+2	1	2
+
+# The name of an element variable does not change what the pattern matches: a variable k0 next to <-[k]-> is a
+# variable of its own (issue #357).
+query III
+FROM GRAPH_TABLE (g MATCH (x:v)<-[k:e]->(y:v)-[k0:e]->(z:v) COLUMNS (x.id AS a, y.id AS b, z.id AS c)) ORDER BY ALL;
+----
+1	2	1
+1	2	3
+2	1	2
+
+query III
+FROM GRAPH_TABLE (g MATCH (x:v)-[k0:e]->(y:v)<-[k:e]->(z:v) COLUMNS (x.id AS a, y.id AS b, z.id AS c)) ORDER BY ALL;
+----
+1	2	1
+2	1	2
+
+# Two <-[]-> edges with names that differ only by a digit.
+query III
+FROM GRAPH_TABLE (g MATCH (x:v)<-[k:e]->(y:v)<-[k0:e]->(z:v) COLUMNS (x.id AS a, y.id AS b, z.id AS c)) ORDER BY ALL;
+----
+1	2	1
+2	1	2
+
+statement ok
+SET duckpgq_vertex_join_elimination = false;
+
+query III
+FROM GRAPH_TABLE (g MATCH (x:v)<-[k:e]->(y:v)-[k0:e]->(z:v) COLUMNS (x.id AS a, y.id AS b, z.id AS c)) ORDER BY ALL;
+----
+1	2	1
+1	2	3
+2	1	2
+
+# COLUMNS (*) lists the element variables only, not the second copy of the edge table.
+query IIIIIII
+FROM GRAPH_TABLE (g MATCH (x:v)<-[k:e]->(y:v)-[k0:e]->(z:v) COLUMNS (*)) ORDER BY ALL;
+----
+1	1	2	2	1	2	1
+2	2	1	1	2	1	2
+3	3	2	2	1	2	1

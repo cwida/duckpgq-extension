@@ -444,6 +444,7 @@ void CreatePropertyGraphFunction::CreatePropertyGraphFunc(ClientContext &context
 	auto pg_info = bind_data.create_pg_info;
 	auto duckpgq_state = GetDuckPGQState(context);
 
+	DuckPGQState::CheckPersistable(context, StatementType::CREATE_STATEMENT);
 	duckpgq_state->InitializeInternalTable(context);
 	auto new_conn = make_shared_ptr<Connection>(*context.db);
 	// The registry of this connection includes the graphs created and dropped earlier in its transaction.

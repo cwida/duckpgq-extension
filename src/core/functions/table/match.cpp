@@ -878,7 +878,8 @@ void PGQMatchFunction::EdgeTypeLeftRight(const shared_ptr<PropertyGraphTable> &e
 	RecordVertexJoin(vertex_joins, prev_binding, edge_table->destination_pk, edge_binding, edge_table->destination_fk,
 	                 edge_table, edge_table->destination_pg_table);
 
-	const auto additional_edge_alias = edge_binding + std::to_string(extra_alias_counter);
+	// The generated prefix keeps the second copy apart from the element variables, which the user names freely.
+	const auto additional_edge_alias = "__pgq_reverse_" + edge_binding + "_" + std::to_string(extra_alias_counter);
 	extra_alias_counter++;
 
 	alias_map[additional_edge_alias] = edge_table;

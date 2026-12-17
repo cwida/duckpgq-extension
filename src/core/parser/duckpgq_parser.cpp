@@ -12,33 +12,21 @@
 
 namespace duckdb {
 
-//! Plans the graph-management statements that the grammar extension wraps in an ExtensionStatement. Queries
-//! containing GRAPH_TABLE are native SELECT statements and never reach this callback.
-static ParserExtensionPlanResult duckpgq_plan_statement(SQLStatement &statement) {
+//! The table function that executes a graph-management statement the grammar extension wraps in an
+//! ExtensionStatement. Queries containing GRAPH_TABLE are native SELECT statements and never reach this callback.
+static TableFunction duckpgq_statement_function(SQLStatement &statement) {
 	if (statement.type == StatementType::CREATE_STATEMENT) {
 		auto &create_statement = statement.Cast<CreateStatement>();
 		// ALTER PROPERTY GRAPH travels as a CreateStatement whose info derives from CreatePropertyGraphInfo.
 		if (dynamic_cast<AlterPropertyGraphInfo *>(create_statement.info.get())) {
-			ParserExtensionPlanResult result;
-			result.function = AlterPropertyGraphFunction();
-			result.requires_valid_transaction = true;
-			result.return_type = StatementReturnType::QUERY_RESULT;
-			return result;
+			return AlterPropertyGraphFunction();
 		}
 		if (dynamic_cast<CreatePropertyGraphInfo *>(create_statement.info.get())) {
-			ParserExtensionPlanResult result;
-			result.function = CreatePropertyGraphFunction();
-			result.requires_valid_transaction = true;
-			result.return_type = StatementReturnType::QUERY_RESULT;
-			return result;
+			return CreatePropertyGraphFunction();
 		}
 	}
 	if (statement.type == StatementType::DROP_STATEMENT) {
-		ParserExtensionPlanResult result;
-		result.function = DropPropertyGraphFunction();
-		result.requires_valid_transaction = true;
-		result.return_type = StatementReturnType::QUERY_RESULT;
-		return result;
+		return DropPropertyGraphFunction();
 	}
 	throw NotImplementedException("%s has not been implemented yet for DuckPGQ statements",
 	                              StatementTypeToString(statement.type));
@@ -52,7 +40,11 @@ ParserExtensionPlanResult duckpgq_plan(ParserExtensionInfo *, ClientContext &con
 	if (!duckpgq_parse_data) {
 		throw BinderException("No DuckPGQ parse data found");
 	}
-	return duckpgq_plan_statement(*duckpgq_parse_data->statement);
+	ParserExtensionPlanResult result;
+	result.function = duckpgq_statement_function(*duckpgq_parse_data->statement);
+	result.requires_valid_transaction = true;
+	result.return_type = StatementReturnType::QUERY_RESULT;
+	return result;
 }
 
 //------------------------------------------------------------------------------

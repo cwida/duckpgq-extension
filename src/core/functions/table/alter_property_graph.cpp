@@ -371,6 +371,8 @@ void AlterPropertyGraphFunction::AlterPropertyGraphFunc(ClientContext &context, 
                                                         DataChunk &) {
 	auto &bind_data = data_p.bind_data->Cast<AlterPropertyGraphBindData>();
 	auto &graph = *bind_data.altered_graph;
+	// ALTER PROPERTY GRAPH is a CreateStatement.
+	DuckPGQState::CheckPersistable(context, StatementType::CREATE_STATEMENT);
 	DuckPGQState::InitializeInternalTable(context);
 	Connection connection(*context.db);
 	// Added edge tables are checked like in CREATE; an incomplete edge fails the statement.

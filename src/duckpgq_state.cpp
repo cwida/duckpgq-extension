@@ -2,6 +2,7 @@
 
 #include "duckdb/catalog/catalog.hpp"
 #include "duckdb/catalog/catalog_entry/table_catalog_entry.hpp"
+#include "duckdb/main/attached_database.hpp"
 #include "duckdb/main/connection_manager.hpp"
 #include "duckdb/main/database_manager.hpp"
 #include "duckpgq/core/functions/table/create_property_graph.hpp"
@@ -43,6 +44,23 @@ bool DuckPGQState::InternalTableExists(ClientContext &context) {
 void DuckPGQState::InitializeInternalTable(ClientContext &context) {
 	Connection connection(*context.db);
 	CreateInternalTable(connection);
+}
+
+Identifier DuckPGQState::InternalTableDatabase(ClientContext &context) {
+	return DatabaseManager::Get(context).GetDefaultDatabase();
+}
+
+void DuckPGQState::CheckPersistable(ClientContext &context, StatementType type) {
+	auto database_name = InternalTableDatabase(context);
+	if (database_name.empty()) {
+		return;
+	}
+	auto database = DatabaseManager::Get(context).GetDatabase(context, database_name);
+	if (database && database->IsReadOnly()) {
+		throw InvalidInputException(
+		    "Cannot execute statement of type \"%s\" on database \"%s\" which is attached in read-only mode!",
+		    StatementTypeToString(type), database_name.GetIdentifierName());
+	}
 }
 
 void DuckPGQState::CreateInternalTable(Connection &connection) {
@@ -320,8 +338,7 @@ void DuckPGQState::PersistPropertyGraphs(ClientContext &context,
 	// The user's transaction has already committed and its context is still busy, so a separate connection writes the
 	// rows. A failure here cannot undo that commit; it is reported as the error of the committing statement.
 	Connection connection(*context.db);
-	// The rows go to the default database of the new connection, which is where __duckpgq_internal lives.
-	auto holding_catalog = DatabaseManager::GetDefaultDatabase(*connection.context);
+	auto holding_catalog = InternalTableDatabase(context);
 	connection.BeginTransaction();
 	auto run = [&](const string &query) {
 		auto result = connection.Query(query);

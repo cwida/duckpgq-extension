@@ -19,6 +19,9 @@ CREATE TABLE Know(src BIGINT, dst BIGINT);
 INSERT INTO Know VALUES (0, 1), (0, 2), (0, 3), (3, 0), (1, 2), (1, 3), (2, 3), (4, 3);
 
 statement ok
+CREATE TABLE City(id BIGINT);
+
+statement ok
 CREATE PROPERTY GRAPH pg
 VERTEX TABLES (Student LABEL Person)
 EDGE TABLES (Know SOURCE KEY (src) REFERENCES Student (id)
@@ -58,3 +61,137 @@ query I
 SELECT count(*) FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (a.id)) tmp;
 ----
 8
+
+# Dropping a graph would delete its rows from the internal table, so it is rejected like DROP TABLE.
+statement error
+DROP PROPERTY GRAPH pg;
+----
+Invalid Input Error: Cannot execute statement of type "DROP" on database "duckpgq_read_only" which is attached in read-only mode!
+
+statement error
+DROP PROPERTY GRAPH IF EXISTS pg;
+----
+read-only mode
+
+# Replacing a graph would rewrite its rows, so it is rejected too.
+statement error
+CREATE OR REPLACE PROPERTY GRAPH pg VERTEX TABLES (Student LABEL Person);
+----
+read-only mode
+
+# Altering a graph would rewrite its rows; ALTER PROPERTY GRAPH is a CREATE statement, as in DuckDB.
+statement error
+ALTER PROPERTY GRAPH pg ADD VERTEX TABLES (City);
+----
+Invalid Input Error: Cannot execute statement of type "CREATE" on database "duckpgq_read_only" which is attached in read-only mode!
+
+statement error
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (c:City) COLUMNS (c.id)) tmp;
+----
+City
+
+# The graph is unchanged in the session.
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (a.id)) tmp;
+----
+8
+
+# Like DROP TABLE IF EXISTS, a drop of nothing changes nothing and succeeds.
+statement ok
+DROP TABLE IF EXISTS no_such_table;
+
+statement ok
+DROP PROPERTY GRAPH IF EXISTS no_such_graph;
+
+# Without IF EXISTS, the missing object is reported, like DROP TABLE does.
+statement error
+DROP TABLE no_such_table;
+----
+does not exist
+
+statement error
+DROP PROPERTY GRAPH no_such_graph;
+----
+Property graph no_such_graph does not exist
+
+# The graph is still there after reopening.
+load {TEST_DIR}/duckpgq_read_only.db readonly
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (a.id)) tmp;
+----
+8
+
+# What decides is the database that holds __duckpgq_internal, the default one, not the database of the graph or of its
+# tables: with a writable default database, a graph in a read-only attached database over its tables is created.
+load {TEST_DIR}/duckpgq_read_only_writable_default.db
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+ATTACH '{TEST_DIR}/duckpgq_read_only_attached.db' AS ro;
+
+statement ok
+CREATE TABLE ro.main.Student(id BIGINT, name VARCHAR);
+INSERT INTO ro.main.Student VALUES (0, 'Daniel'), (1, 'Tavneet'), (2, 'Gabor');
+
+statement ok
+CREATE TABLE ro.main.Know(src BIGINT, dst BIGINT);
+INSERT INTO ro.main.Know VALUES (0, 1), (1, 2);
+
+statement ok
+DETACH ro;
+
+statement ok
+ATTACH '{TEST_DIR}/duckpgq_read_only_attached.db' AS ro (READ_ONLY);
+
+statement ok
+CREATE PROPERTY GRAPH ro.main.rog
+VERTEX TABLES (ro.main.Student AS s LABEL Person)
+EDGE TABLES (ro.main.Know SOURCE KEY (src) REFERENCES s (id) DESTINATION KEY (dst) REFERENCES s (id) LABEL Knows);
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (ro.main.rog MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (a.id)) tmp;
+----
+2
+
+statement ok
+DROP PROPERTY GRAPH ro.main.rog;
+
+# The rows of a graph are written on a connection of their own, so a transaction that wrote another attached database
+# can still create one.
+statement ok
+ATTACH '{TEST_DIR}/duckpgq_read_only_other.db' AS other;
+
+statement ok
+CREATE TABLE other.main.log(entry VARCHAR);
+
+statement ok
+CREATE TABLE Person(id BIGINT);
+INSERT INTO Person VALUES (0), (1);
+
+statement ok
+BEGIN;
+
+statement ok
+INSERT INTO other.main.log VALUES ('graph created');
+
+statement ok
+CREATE PROPERTY GRAPH tg VERTEX TABLES (Person);
+
+statement ok
+COMMIT;
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (tg MATCH (p:Person) COLUMNS (p.id)) tmp;
+----
+2
+
+query I
+SELECT count(*) FROM other.main.log;
+----
+1

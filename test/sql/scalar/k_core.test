@@ -1,0 +1,217 @@
+# name: test/sql/scalar/k_core.test
+# description: k_core returns the core number of each vertex, with the edges read without direction
+# group: [scalar]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# The graph of cwida/duckpgq-extension#422. Person 6 hangs off person 5; persons 1 to 5 form a 2-core with no 3-core.
+statement ok
+CREATE TABLE person(id INT PRIMARY KEY, name VARCHAR);
+
+statement ok
+INSERT INTO person VALUES (1,'Ann'),(2,'Bob'),(3,'Cy'),(4,'Di'),(5,'Ed'),(6,'Flo');
+
+statement ok
+CREATE TABLE knows(src INT, dst INT);
+
+statement ok
+INSERT INTO knows VALUES (1,2),(1,3),(2,4),(3,4),(4,5),(5,1),(5,6);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (person LABEL Person)
+  EDGE TABLES (knows SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id) LABEL Knows);
+
+query II
+SELECT id, core_number FROM k_core('g', 'Person', 'Knows') ORDER BY id;
+----
+1	2
+2	2
+3	2
+4	2
+5	2
+6	1
+
+# The function is usable in a larger query: keep the 2-core only.
+query I
+SELECT p.name FROM k_core('g', 'Person', 'Knows') k JOIN person p USING (id) WHERE k.core_number >= 2 ORDER BY p.id;
+----
+Ann
+Bob
+Cy
+Di
+Ed
+
+# The same edges stored in the opposite direction give the same core numbers.
+statement ok
+CREATE TABLE knows_rev AS SELECT dst AS src, src AS dst FROM knows;
+
+statement ok
+CREATE PROPERTY GRAPH g_rev VERTEX TABLES (person LABEL Person)
+  EDGE TABLES (knows_rev SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id) LABEL Knows);
+
+query II
+SELECT id, core_number FROM k_core('g_rev', 'Person', 'Knows') ORDER BY id;
+----
+1	2
+2	2
+3	2
+4	2
+5	2
+6	1
+
+# Each k_core of a query builds its own CSR, also next to another algorithm.
+query IIII
+SELECT id, a.core_number, b.core_number, w.componentId IS NOT NULL
+FROM k_core('g', 'Person', 'Knows') a JOIN k_core('g_rev', 'Person', 'Knows') b USING (id)
+JOIN weakly_connected_component('g', 'Person', 'Knows') w USING (id) ORDER BY id;
+----
+1	2	2	true
+2	2	2	true
+3	2	2	true
+4	2	2	true
+5	2	2	true
+6	1	1	true
+
+# A clique of four vertices has core number 3; a path attached to it, and a separate path, have core number 1;
+# a vertex without edges has core number 0.
+statement ok
+CREATE TABLE v(id BIGINT);
+
+statement ok
+INSERT INTO v SELECT range FROM range(10);
+
+statement ok
+CREATE TABLE e(src BIGINT, dst BIGINT);
+
+# Clique 0-1-2-3, path 3-4-5, separate path 6-7-8, vertex 9 alone.
+statement ok
+INSERT INTO e VALUES (0,1),(0,2),(0,3),(1,2),(1,3),(2,3),(3,4),(4,5),(6,7),(7,8);
+
+statement ok
+CREATE PROPERTY GRAPH g2 VERTEX TABLES (v) EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+query II
+SELECT id, core_number FROM k_core('g2', 'v', 'e') ORDER BY id;
+----
+0	3
+1	3
+2	3
+3	3
+4	1
+5	1
+6	1
+7	1
+8	1
+9	0
+
+# Parallel edges and both directions of a pair count as one neighbour, a self-loop counts as none. Without that,
+# vertex 5 (only a self-loop and duplicates to 4) or the pair 6-7 would get a higher core number.
+statement ok
+INSERT INTO e VALUES (1,0),(3,0),(0,3),(4,5),(5,4),(5,5),(5,5),(9,9),(6,7),(7,6),(7,6);
+
+query II
+SELECT id, core_number FROM k_core('g2', 'v', 'e') ORDER BY id;
+----
+0	3
+1	3
+2	3
+3	3
+4	1
+5	1
+6	1
+7	1
+8	1
+9	0
+
+# A graph whose only edges are self-loops: every vertex has core number 0.
+statement ok
+CREATE TABLE loops(src BIGINT, dst BIGINT);
+
+statement ok
+INSERT INTO loops VALUES (0,0),(1,1);
+
+statement ok
+CREATE PROPERTY GRAPH g_loops VERTEX TABLES (v) EDGE TABLES (loops SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+query II
+SELECT id, core_number FROM k_core('g_loops', 'v', 'loops') WHERE id < 3 ORDER BY id;
+----
+0	0
+1	0
+2	0
+
+# An edge table without rows: every vertex has core number 0.
+statement ok
+CREATE TABLE no_edges(src BIGINT, dst BIGINT);
+
+statement ok
+CREATE PROPERTY GRAPH g_empty VERTEX TABLES (v) EDGE TABLES (no_edges SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+query II
+SELECT count(*) = (SELECT count(*) FROM v), max(core_number) FROM k_core('g_empty', 'v', 'no_edges');
+----
+true	0
+
+# The working arrays of the decomposition are counted against memory_limit and released at the end of the query.
+# With two million vertices they need about 30 MiB on top of the CSR, which weakly_connected_component builds alike.
+statement ok
+CREATE TABLE big_v AS SELECT range AS id FROM range(2000000);
+
+statement ok
+CREATE TABLE big_e AS SELECT range AS s, range + 1 AS d FROM range(10);
+
+statement ok
+CREATE PROPERTY GRAPH big VERTEX TABLES (big_v) EDGE TABLES (big_e SOURCE KEY (s) REFERENCES big_v (id) DESTINATION KEY (d) REFERENCES big_v (id));
+
+query II
+SELECT max(core_number), sum(core_number) FROM k_core('big', 'big_v', 'big_e');
+----
+1	11
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+SET memory_limit = '50MB';
+
+query I
+SELECT count(componentid) FROM weakly_connected_component('big', 'big_v', 'big_e');
+----
+2000000
+
+statement error
+SELECT max(core_number) FROM k_core('big', 'big_v', 'big_e');
+----
+Out of Memory Error: failed to reserve memory
+
+statement ok
+RESET memory_limit;
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+DROP PROPERTY GRAPH big;
+
+# Errors
+statement error
+FROM k_core('doesnotexist', 'Person', 'Knows');
+----
+Binder Error: Property graph doesnotexist does not exist
+
+statement error
+FROM k_core('g', 'Knows', 'Knows');
+----
+Binder Error: Exact label 'knows' found, but it is not a vertex table.
+
+statement error
+FROM k_core('g', 'Person', 'Person');
+----
+Binder Error: Exact label 'person' found, but it is not a edge table.
