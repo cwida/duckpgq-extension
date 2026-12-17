@@ -1,4 +1,5 @@
 #include "duckpgq/core/operator/iterative_length/bidirectional_iterative_length_task.hpp"
+#include "duckdb/common/bit_utils.hpp"
 
 #include <duckpgq/core/operator/physical_path_finding_operator.hpp>
 
@@ -290,7 +291,7 @@ idx_t BidirectionalIterativeLengthWorker::CheckCandidateChange(std::vector<std::
 		}
 
 		while (candidate_word != 0) {
-			auto bit = static_cast<idx_t>(__builtin_ctzll(candidate_word));
+			auto bit = CountZeros<uint64_t>::Trailing(candidate_word);
 			auto vertex = word_idx * CANDIDATE_WORD_BITS + bit;
 			candidate_word &= candidate_word - 1;
 			checked_vertices++;

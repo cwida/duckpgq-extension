@@ -1,4 +1,5 @@
 #include "duckpgq/core/operator/local_csr/local_csr_task.hpp"
+#include "duckdb/common/bit_utils.hpp"
 #include <duckdb/parallel/event.hpp>
 #include <duckpgq/core/operator/local_csr/local_csr_state.hpp>
 #include <duckpgq/core/operator/physical_path_finding_operator.hpp>
@@ -412,6 +413,9 @@ void LocalCSRWorker::DeterminePullPartitions(std::vector<shared_ptr<PullCSR>> &p
 	}
 }
 
+//! Guards the histogram that the workers of a CSR build merge their counts into
+static mutex statistics_lock;
+
 void LocalCSRWorker::CreateStatistics(bool reverse, std::vector<int64_t> &statistics_chunks) const {
 	// References to CSR data
 	auto &v = local_csr_state->global_csr->v;
@@ -428,7 +432,7 @@ void LocalCSRWorker::CreateStatistics(bool reverse, std::vector<int64_t> &statis
 	std::vector<int64_t> local_chunks(BUCKET_COUNT, 0);
 
 	// Compute shift so that max_col fits in BUCKET_COUNT buckets
-	idx_t bucket_bits = __builtin_ctz(BUCKET_COUNT); // log2(BUCKET_COUNT)
+	idx_t bucket_bits = CountZeros<uint64_t>::Trailing(BUCKET_COUNT); // log2(BUCKET_COUNT)
 	idx_t bucket_shift = 0;
 	while ((1ULL << (bucket_shift + bucket_bits)) < max_col) {
 		bucket_shift++;
@@ -451,9 +455,10 @@ void LocalCSRWorker::CreateStatistics(bool reverse, std::vector<int64_t> &statis
 		}
 	}
 
-	// Merge local result into global histogram (atomic add)
+	// Merge the local histogram into the shared one, once per worker
+	lock_guard<mutex> guard(statistics_lock);
 	for (idx_t i = 0; i < BUCKET_COUNT; i++) {
-		__atomic_fetch_add(&statistics_chunks[i], local_chunks[i], __ATOMIC_RELAXED);
+		statistics_chunks[i] += local_chunks[i];
 	}
 }
 

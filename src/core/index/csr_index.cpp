@@ -1,4 +1,5 @@
 #include "duckdb/parser/constraints/foreign_key_constraint.hpp"
+#include "duckdb/common/bit_utils.hpp"
 #include "duckpgq/core/utils/parallel_for.hpp"
 #include "duckpgq/core/index/csr_index.hpp"
 #include "duckdb/main/attached_database.hpp"
@@ -527,7 +528,7 @@ int64_t CSRIndexDictionary::KeyCursor::KeyOf(idx_t id) {
 			word = dictionary.bitmap[word_idx];
 		}
 	}
-	return dictionary.min_key + NumericCast<int64_t>(word_idx * 64 + static_cast<idx_t>(__builtin_ctzll(word)));
+	return dictionary.min_key + NumericCast<int64_t>(word_idx * 64 + CountZeros<uint64_t>::Trailing(word));
 }
 
 //----------------------------------------------------------------------------------------------------------------------

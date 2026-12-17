@@ -1,4 +1,5 @@
 #include "duckpgq/core/operator/iterative_length/iterative_length_state.hpp"
+#include "duckdb/common/bit_utils.hpp"
 
 #include <duckpgq/core/operator/physical_path_finding_operator.hpp>
 #include <duckpgq/core/option/duckpgq_option.hpp>
@@ -286,7 +287,7 @@ void IterativeLengthState::PrepareLevel(idx_t active_total) {
 	for (idx_t word_idx = 0; word_idx < words; word_idx++) {
 		auto word = active_bitmap[word_idx];
 		while (word) {
-			auto bit = static_cast<idx_t>(__builtin_ctzll(word));
+			auto bit = CountZeros<uint64_t>::Trailing(word);
 			auto vertex = (word_idx << 6) + bit;
 			if (vertex < static_cast<idx_t>(v_size)) {
 				frontier_list.push_back(NumericCast<uint32_t>(vertex));

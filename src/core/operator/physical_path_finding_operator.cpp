@@ -1,4 +1,5 @@
 #include "duckpgq/core/operator/physical_path_finding_operator.hpp"
+#include "duckdb/common/bit_utils.hpp"
 
 #include <functional>
 #include "duckpgq/core/operator/iterative_length/iterative_length_state.hpp"
@@ -236,7 +237,7 @@ public:
 			for (idx_t word_idx = 0; word_idx < bits.size(); word_idx++) {
 				auto word = bits[word_idx];
 				while (word) {
-					auto bit = static_cast<idx_t>(__builtin_ctzll(word));
+					auto bit = CountZeros<uint64_t>::Trailing(word);
 					fn(NumericCast<uint32_t>(word_idx * 64 + bit));
 					word &= word - 1;
 				}

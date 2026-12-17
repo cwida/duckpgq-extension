@@ -1,4 +1,5 @@
 #include "duckpgq/core/operator/iterative_length/iterative_length_state.hpp"
+#include "duckdb/common/bit_utils.hpp"
 
 #include <duckpgq/core/operator/physical_path_finding_operator.hpp>
 
@@ -109,7 +110,7 @@ void LaneReachRecorder::Record(idx_t worker, idx_t vertex, int32_t level, const 
 	for (idx_t word_idx = 0; word_idx < WORDS; word_idx++) {
 		auto word = words[word_idx];
 		while (word) {
-			auto lane = (word_idx << 6) + static_cast<idx_t>(__builtin_ctzll(word));
+			auto lane = (word_idx << 6) + CountZeros<uint64_t>::Trailing(word);
 			auto dense_lane = dense[lane].data;
 			if (dense_lane) {
 				dense_lane[vertex] = byte;
