@@ -10,17 +10,12 @@ namespace duckdb {
 unique_ptr<TableRef>
 WeaklyConnectedComponentFunction::WeaklyConnectedComponentBindReplace(ClientContext &context,
                                                                       TableFunctionBindInput &input) {
-	auto pg_name = StringUtil::Lower(StringValue::Get(input.inputs[0]));
-	auto node_table = StringUtil::Lower(StringValue::Get(input.inputs[1]));
-	auto edge_table = StringUtil::Lower(StringValue::Get(input.inputs[2]));
+	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, input, "weakly_connected_component");
 
-	auto duckpgq_state = GetDuckPGQState(context);
-	auto pg_info = GetPropertyGraphInfo(duckpgq_state, pg_name);
-	auto edge_pg_entry = ValidateSourceNodeAndEdgeTable(pg_info, node_table, edge_table);
+	auto csr_id = GetDuckPGQState(context)->NextCSRId();
+	auto select_node = CreateSelectNode(edge_pg_entry, "weakly_connected_component", "componentId", csr_id);
 
-	auto select_node = CreateSelectNode(edge_pg_entry, "weakly_connected_component", "componentId");
-
-	auto cte = CreateUndirectedCSRCTE(edge_pg_entry, select_node);
+	auto cte = CreateUndirectedCSRCTE(edge_pg_entry, select_node, csr_id);
 	return CreateTableFunctionSubquery(std::move(select_node), std::move(cte), "csr_cte", "wcc");
 }
 

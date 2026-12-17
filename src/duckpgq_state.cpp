@@ -1,38 +1,100 @@
 #include "duckpgq_state.hpp"
 
 #include "duckdb/catalog/catalog.hpp"
+#include "duckdb/catalog/catalog_entry/table_catalog_entry.hpp"
+#include "duckdb/main/attached_database.hpp"
+#include "duckdb/main/connection_manager.hpp"
 #include "duckdb/main/database_manager.hpp"
+#include "duckpgq/core/functions/table/create_property_graph.hpp"
+#include "duckpgq/core/utils/duckpgq_sql.hpp"
 #include "duckdb/planner/binder.hpp"
 
 namespace duckdb {
 
-void DuckPGQState::InitializeInternalTable(ClientContext &context) {
+void DuckPGQState::EnsureInitialized(ClientContext &context) {
+	if (initialized.load(std::memory_order_acquire)) {
+		return;
+	}
+	// The state is created lazily by the first statement that needs it, possibly from several threads of one
+	// connection at once. Only one of them initializes; the others wait here until it is done.
+	std::lock_guard<std::mutex> guard(initialization_lock);
+	if (initialized.load(std::memory_order_relaxed)) {
+		return;
+	}
+	// An earlier attempt may have failed halfway through loading the persisted property graphs.
+	registered_property_graphs.clear();
+	// Run on a fresh connection: the calling context is in the middle of its own query.
 	auto connection = make_shared_ptr<Connection>(*context.db);
-	auto query = connection->Query("CREATE TABLE IF NOT EXISTS __duckpgq_internal ("
-	                               "property_graph varchar, "
-	                               "table_name varchar, "
-	                               "label varchar, "
-	                               "is_vertex_table boolean, "
-	                               "source_table varchar, "
-	                               "source_pk varchar[], "
-	                               "source_fk varchar[], "
-	                               "destination_table varchar, "
-	                               "destination_pk varchar[], "
-	                               "destination_fk varchar[], "
-	                               "discriminator varchar, "
-	                               "sub_labels varchar[], "
-	                               "catalog varchar, "
-	                               "schema varchar,"
-	                               "source_catalog varchar, "
-	                               "source_schema varchar, "
-	                               "destination_catalog varchar, "
-	                               "destination_schema varchar, "
-	                               "properties varchar[], "
-	                               "column_aliases varchar[], "
-	                               "graph_catalog varchar, "
-	                               "graph_schema varchar, "
-	                               "verified boolean"
-	                               ")");
+	// Only reads: the internal table is created by the first statement that defines a graph, so that a query leaves a
+	// database without property graphs unchanged.
+	bool has_internal_table = false;
+	connection->context->RunFunctionInTransaction(
+	    [&]() { has_internal_table = InternalTableExists(*connection->context); });
+	if (has_internal_table) {
+		RetrievePropertyGraphs(connection);
+	}
+	initialized.store(true, std::memory_order_release);
+}
+
+bool DuckPGQState::InternalTableExists(ClientContext &context) {
+	QualifiedName name(Identifier(), Identifier(), Identifier("__duckpgq_internal"));
+	return Catalog::GetEntry<TableCatalogEntry>(context, name, OnEntryNotFound::RETURN_NULL) != nullptr;
+}
+
+void DuckPGQState::InitializeInternalTable(ClientContext &context) {
+	Connection connection(*context.db);
+	CreateInternalTable(connection);
+}
+
+Identifier DuckPGQState::InternalTableDatabase(ClientContext &context) {
+	return DatabaseManager::Get(context).GetDefaultDatabase();
+}
+
+void DuckPGQState::CheckPersistable(ClientContext &context, StatementType type) {
+	auto database_name = InternalTableDatabase(context);
+	if (database_name.empty()) {
+		return;
+	}
+	auto database = DatabaseManager::Get(context).GetDatabase(context, database_name);
+	if (database && database->IsReadOnly()) {
+		throw InvalidInputException(
+		    "Cannot execute statement of type \"%s\" on database \"%s\" which is attached in read-only mode!",
+		    StatementTypeToString(type), database_name.GetIdentifierName());
+	}
+}
+
+void DuckPGQState::CreateInternalTable(Connection &connection) {
+	// Connections initialize their state independently, so several of them can reach this statement at the same
+	// time; without serialization all but one fail with a catalog write-write conflict on the table. The lock is
+	// process-wide because the catalog conflict is per database and a per-database lock has no stable home in the
+	// DuckDB API; it covers a few autocommitted statements per connection, so the contention is negligible.
+	static std::mutex create_internal_table_lock;
+	std::lock_guard<std::mutex> guard(create_internal_table_lock);
+	auto query = connection.Query("CREATE TABLE IF NOT EXISTS __duckpgq_internal ("
+	                              "property_graph varchar, "
+	                              "table_name varchar, "
+	                              "label varchar, "
+	                              "is_vertex_table boolean, "
+	                              "source_table varchar, "
+	                              "source_pk varchar[], "
+	                              "source_fk varchar[], "
+	                              "destination_table varchar, "
+	                              "destination_pk varchar[], "
+	                              "destination_fk varchar[], "
+	                              "discriminator varchar, "
+	                              "sub_labels varchar[], "
+	                              "catalog varchar, "
+	                              "schema varchar,"
+	                              "source_catalog varchar, "
+	                              "source_schema varchar, "
+	                              "destination_catalog varchar, "
+	                              "destination_schema varchar, "
+	                              "properties varchar[], "
+	                              "column_aliases varchar[], "
+	                              "graph_catalog varchar, "
+	                              "graph_schema varchar, "
+	                              "verified boolean"
+	                              ")");
 	if (query->HasError()) {
 		throw TransactionException(query->GetError());
 	}
@@ -40,7 +102,7 @@ void DuckPGQState::InitializeInternalTable(ClientContext &context) {
 	// written before the incomplete-edge check have no verified column (NULL: not verified).
 	for (auto column : {"graph_catalog VARCHAR", "graph_schema VARCHAR", "verified BOOLEAN"}) {
 		auto alter =
-		    connection->Query(StringUtil::Format("ALTER TABLE __duckpgq_internal ADD COLUMN IF NOT EXISTS %s", column));
+		    connection.Query(StringUtil::Format("ALTER TABLE __duckpgq_internal ADD COLUMN IF NOT EXISTS %s", column));
 		if (alter->HasError()) {
 			throw TransactionException(alter->GetError());
 		}
@@ -120,16 +182,17 @@ void DuckPGQState::ProcessPropertyGraphs(ClientContext &context, unique_ptr<Quer
 				PopulateEdgeSpecificFields(chunk, i, *table);
 			}
 
-			// Rows written before graphs recorded their qualification resolve to the defaults.
-			Identifier graph_catalog;
-			Identifier graph_schema;
+			// An empty catalog is the database that holds the row, under the name it has now; rows written before
+			// graphs recorded their qualification have neither and resolve to the defaults.
+			auto graph_catalog = DatabaseManager::GetDefaultDatabase(context);
+			auto graph_schema = Identifier::DefaultSchema();
 			if (chunk->ColumnCount() > 21) {
 				auto catalog_value = chunk->GetValue(20, i);
 				auto schema_value = chunk->GetValue(21, i);
-				if (!catalog_value.IsNull()) {
+				if (!catalog_value.IsNull() && !catalog_value.GetValue<string>().empty()) {
 					graph_catalog = Identifier(catalog_value.GetValue<string>());
 				}
-				if (!schema_value.IsNull()) {
+				if (!schema_value.IsNull() && !schema_value.GetValue<string>().empty()) {
 					graph_schema = Identifier(schema_value.GetValue<string>());
 				}
 			}
@@ -139,7 +202,7 @@ void DuckPGQState::ProcessPropertyGraphs(ClientContext &context, unique_ptr<Quer
 				verified = !verified_value.IsNull() && verified_value.GetValue<bool>();
 			}
 			QualifiedName graph_name(graph_catalog, graph_schema, Identifier(chunk->GetValue(0, i).GetValue<string>()));
-			RegisterPropertyGraph(table, ResolvePropertyGraphName(context, graph_name), is_vertex, verified);
+			RegisterPropertyGraph(table, graph_name, is_vertex, verified);
 		}
 	}
 }
@@ -198,12 +261,109 @@ void DuckPGQState::RegisterPropertyGraph(const shared_ptr<PropertyGraphTable> &t
 	}
 }
 
+unique_ptr<ParserExtensionParseData> DuckPGQState::TakeParseData(const string &function_name, const string &statement) {
+	if (!parse_data) {
+		throw BinderException("%s cannot be called directly, use the %s statement", function_name, statement);
+	}
+	return std::move(parse_data);
+}
+
 void DuckPGQState::QueryEnd() {
 	parse_data.reset();
 	for (const auto &csr_id : csr_to_delete) {
 		csr_list.erase(csr_id);
+		csr_vertex_values.erase(csr_id);
 	}
 	csr_to_delete.clear();
+	next_csr_id = 0;
+}
+
+void DuckPGQState::StagePropertyGraph(const string &name, unique_ptr<CreateInfo> info) {
+	auto entry = registered_property_graphs.find(name);
+	// Only the first change of a graph in a transaction records its pre-image.
+	if (undo_log.find(name) == undo_log.end()) {
+		undo_log[name] = entry == registered_property_graphs.end() ? nullptr : entry->second->Copy();
+	}
+	if (info) {
+		registered_property_graphs[name] = std::move(info);
+	} else if (entry != registered_property_graphs.end()) {
+		registered_property_graphs.erase(entry);
+	}
+}
+
+void DuckPGQState::TransactionBegin(MetaTransaction &, ClientContext &) {
+	undo_log.clear();
+}
+
+void DuckPGQState::TransactionCommit(MetaTransaction &, ClientContext &context) {
+	if (undo_log.empty()) {
+		return;
+	}
+	auto changed = std::move(undo_log);
+	undo_log.clear();
+	// Persist before publishing: a connection that initializes its state meanwhile loads the graphs from the table.
+	PersistPropertyGraphs(context, changed);
+	for (auto &other_context : ConnectionManager::Get(*context.db).GetConnectionList()) {
+		if (other_context.get() == &context) {
+			continue;
+		}
+		auto other_state = other_context->registered_state->Get<DuckPGQState>("duckpgq");
+		if (!other_state) {
+			continue;
+		}
+		for (auto &change : changed) {
+			auto entry = registered_property_graphs.find(change.first);
+			if (entry == registered_property_graphs.end()) {
+				other_state->registered_property_graphs.erase(change.first);
+			} else {
+				other_state->registered_property_graphs[change.first] = entry->second->Copy();
+			}
+		}
+	}
+}
+
+void DuckPGQState::TransactionRollback(MetaTransaction &, ClientContext &) {
+	for (auto &change : undo_log) {
+		if (change.second) {
+			registered_property_graphs[change.first] = std::move(change.second);
+		} else {
+			registered_property_graphs.erase(change.first);
+		}
+	}
+	undo_log.clear();
+}
+
+void DuckPGQState::PersistPropertyGraphs(ClientContext &context,
+                                         const case_insensitive_map_t<unique_ptr<CreateInfo>> &changed) {
+	// The user's transaction has already committed and its context is still busy, so a separate connection writes the
+	// rows. A failure here cannot undo that commit; it is reported as the error of the committing statement.
+	Connection connection(*context.db);
+	auto holding_catalog = InternalTableDatabase(context);
+	connection.BeginTransaction();
+	auto run = [&](const string &query) {
+		auto result = connection.Query(query);
+		if (result->HasError()) {
+			connection.Rollback();
+			throw TransactionException("Could not persist the property graphs of the committed transaction: %s",
+			                           result->GetError());
+		}
+	};
+	for (auto &change : changed) {
+		// Graph names are case-insensitive, like the keys of the registry.
+		run("DELETE FROM __duckpgq_internal WHERE lower(property_graph) = lower(" +
+		    DuckPGQSQL::StringLiteral(change.first) + ")");
+		auto entry = registered_property_graphs.find(change.first);
+		if (entry == registered_property_graphs.end()) {
+			continue;
+		}
+		auto rows = CreatePropertyGraphFunction::PropertyGraphRows(entry->second->Cast<CreatePropertyGraphInfo>(),
+		                                                           holding_catalog);
+		if (rows.empty()) {
+			continue;
+		}
+		run("INSERT INTO __duckpgq_internal VALUES " + StringUtil::Join(rows, ", "));
+	}
+	connection.Commit();
 }
 
 QualifiedName DuckPGQState::ResolvePropertyGraphName(ClientContext &context, const QualifiedName &pg_name) {
@@ -289,6 +449,42 @@ string DuckPGQState::GetPathFindingStrategy() {
 		result += entry.first + "=" + entry.second;
 	}
 	return result;
+}
+
+CSRVertexValuesBase &DuckPGQState::GetCSRVertexValues(int32_t id, const string &function_name,
+                                                      const std::function<unique_ptr<CSRVertexValuesBase>()> &make) {
+	lock_guard<mutex> guard(csr_lock);
+	csr_to_delete.insert(id);
+	auto &slot = csr_vertex_values[id][function_name];
+	if (!slot) {
+		slot = make();
+	}
+	return *slot;
+}
+
+optional_ptr<CSR> DuckPGQState::TryGetCSR(int32_t id) {
+	lock_guard<mutex> guard(csr_lock);
+	auto csr_entry = csr_list.find(id);
+	if (csr_entry == csr_list.end()) {
+		return nullptr;
+	}
+	return csr_entry->second.get();
+}
+
+CSR &DuckPGQState::GetCompleteCSR(int32_t id, const string &function_name) {
+	lock_guard<mutex> guard(csr_lock);
+	auto csr_entry = csr_list.find(id);
+	if (csr_entry == csr_list.end()) {
+		throw InvalidInputException("CSR not found. Is the graph populated?");
+	}
+	auto &csr = *csr_entry->second;
+	if (!csr.initialized_v) {
+		throw InvalidInputException("Need to initialize CSR before running %s.", function_name);
+	}
+	if (!csr.initialized_e) {
+		csr.InitializeWithoutEdges();
+	}
+	return csr;
 }
 
 } // namespace duckdb

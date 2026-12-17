@@ -22,10 +22,10 @@ unique_ptr<FunctionData> CheapestPathLengthFunctionData::CheapestPathLengthBind(
 		throw ConstraintException("Need to initialize CSR before doing cheapest path");
 	}
 
-	if (csr->w.empty()) {
-		bound_function.SetReturnType(LogicalType::DOUBLE);
-	} else {
+	if (csr->WeightType() == CSRWeightType::INT64) {
 		bound_function.SetReturnType(LogicalType::BIGINT);
+	} else {
+		bound_function.SetReturnType(LogicalType::DOUBLE);
 	}
 
 	return make_uniq<CheapestPathLengthFunctionData>(context, csr_id);

@@ -9,3 +9,8 @@ or
 ```bash
 make test_debug
 ```
+
+The `cpp` directory holds tests written against DuckDB's C++ API, for paths that a SQLLogicTest cannot reach, such as a PGQ statement run through `Connection::Prepare` (what `duckdb_prepare` and clients that prepare every statement do). They are not part of the default build; after `make release`, build and run them with:
+```bash
+make test_cpp
+```

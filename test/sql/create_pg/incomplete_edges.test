@@ -124,10 +124,8 @@ EDGE TABLES (books SOURCE KEY (personId) REFERENCES Person (id)
 ----
 Incomplete edge
 
-# The previous definition survives a failed CREATE OR REPLACE. Its MATCH keeps the join with Flight on this branch
-# (no vertex-join elimination), which drops the incomplete edge (1, 'XX', 9) inserted after creation: one row.
-# On main the verified graph drops that join and the count is 2.
+# The previous definition survives a failed CREATE OR REPLACE
 query I
 SELECT count(*) FROM GRAPH_TABLE (flights MATCH (p:Person)-[b:books]->(f:Flight) COLUMNS (p.id));
 ----
-1
+2

@@ -1,0 +1,89 @@
+# name: test/sql/internal_table_migration.test
+# description: A __duckpgq_internal written before graph_catalog, graph_schema and verified existed is read as it is and gets those columns on the next CREATE PROPERTY GRAPH
+# group: [sql]
+
+require duckpgq
+
+load {TEST_DIR}/duckpgq_internal_table_migration.db
+
+statement ok
+CREATE TABLE t (id INT);
+
+statement ok
+INSERT INTO t VALUES (1), (2), (3);
+
+statement ok
+CREATE TABLE e (src INT, dst INT);
+
+statement ok
+INSERT INTO e VALUES (1, 2), (2, 3);
+
+# The first 20 columns of CreateInternalTable, as older versions wrote them.
+statement ok
+CREATE TABLE __duckpgq_internal (property_graph varchar, table_name varchar, label varchar, is_vertex_table boolean, source_table varchar, source_pk varchar[], source_fk varchar[], destination_table varchar, destination_pk varchar[], destination_fk varchar[], discriminator varchar, sub_labels varchar[], catalog varchar, schema varchar, source_catalog varchar, source_schema varchar, destination_catalog varchar, destination_schema varchar, properties varchar[], column_aliases varchar[]);
+
+statement ok
+INSERT INTO __duckpgq_internal VALUES ('g', 't', 't', true, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, current_database(), 'main', NULL, NULL, NULL, NULL, ['id'], ['id']), ('g', 'e', 'e', false, 't', ['id'], ['src'], 't', ['id'], ['dst'], NULL, NULL, current_database(), 'main', current_database(), 'main', current_database(), 'main', ['src', 'dst'], ['src', 'dst']);
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+query II
+FROM GRAPH_TABLE (g MATCH (a:t)-[x:e]->(b:t) COLUMNS (a.id AS a_id, b.id AS b_id)) ORDER BY ALL;
+----
+1	2
+2	3
+
+query T
+PRAGMA show_property_graphs;
+----
+g
+
+# Reading leaves the old table as it is.
+query I
+SELECT count(*) FROM duckdb_columns() WHERE table_name = '__duckpgq_internal';
+----
+20
+
+# The next CREATE PROPERTY GRAPH adds the missing columns; the old rows keep NULL in them.
+statement ok
+CREATE PROPERTY GRAPH h VERTEX TABLES (t);
+
+query I
+SELECT count(*) FROM duckdb_columns() WHERE table_name = '__duckpgq_internal';
+----
+23
+
+query TTTT
+SELECT property_graph, table_name, graph_catalog IS NULL, verified IS NULL FROM __duckpgq_internal ORDER BY ALL;
+----
+g	e	true	true
+g	t	true	true
+h	t	false	false
+
+# Both graphs load from the migrated table after a restart.
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+query T
+PRAGMA show_property_graphs;
+----
+g
+h
+
+query II
+FROM GRAPH_TABLE (g MATCH (a:t)-[x:e]->(b:t) COLUMNS (a.id AS a_id, b.id AS b_id)) ORDER BY ALL;
+----
+1	2
+2	3
+
+query I
+FROM GRAPH_TABLE (h MATCH (a:t) COLUMNS (a.id)) ORDER BY ALL;
+----
+1
+2
+3

@@ -1,0 +1,156 @@
+# name: test/sql/conformance/G042_edge_direction.test
+# description: 4.7.2 edge orientation and 10.6 full edge patterns, with and without quantifiers (G042, G035)
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# A directed chain 1 -> 2 -> 3.
+statement ok
+CREATE TABLE v(id INT); INSERT INTO v VALUES (1), (2), (3);
+
+statement ok
+CREATE TABLE e(src INT, dst INT); INSERT INTO e VALUES (1, 2), (2, 3);
+
+statement ok
+CREATE PROPERTY GRAPH g
+VERTEX TABLES (v LABEL V)
+EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id) LABEL E);
+
+# <full edge pointing right>: a is the source, b the destination.
+query II
+FROM GRAPH_TABLE (g MATCH (a:V)-[x:E]->(b:V) COLUMNS (a.id AS a, b.id AS b)) ORDER BY a, b;
+----
+1	2
+2	3
+
+# <full edge pointing left>: b is the source, a the destination.
+query II
+FROM GRAPH_TABLE (g MATCH (a:V)<-[x:E]-(b:V) COLUMNS (a.id AS a, b.id AS b)) ORDER BY a, b;
+----
+2	1
+3	2
+
+# <full edge any direction>: each edge matches in both orientations.
+query II
+FROM GRAPH_TABLE (g MATCH (a:V)-[x:E]-(b:V) COLUMNS (a.id AS a, b.id AS b)) ORDER BY a, b;
+----
+1	2
+2	1
+2	3
+3	2
+
+# The orientation is kept under a quantifier (issue #284).
+query II
+FROM GRAPH_TABLE (g MATCH (a:V)-[x:E]->{1,2}(b:V) COLUMNS (a.id AS a, b.id AS b)) ORDER BY a, b;
+----
+1	2
+1	3
+2	3
+
+query II
+FROM GRAPH_TABLE (g MATCH (a:V)-[x:E]->{1,2}(b:V) WHERE a.id = 3 COLUMNS (a.id AS a, b.id AS b));
+----
+
+query II
+FROM GRAPH_TABLE (g MATCH (a:V)<-[x:E]-{1,2}(b:V) COLUMNS (a.id AS a, b.id AS b)) ORDER BY a, b;
+----
+2	1
+3	1
+3	2
+
+# In either direction an edge can be walked there and back, so every vertex also reaches itself in two steps.
+query II
+FROM GRAPH_TABLE (g MATCH (a:V)-[x:E]-{1,2}(b:V) COLUMNS (a.id AS a, b.id AS b)) ORDER BY a, b;
+----
+1	1
+1	2
+1	3
+2	1
+2	2
+2	3
+3	1
+3	2
+3	3
+
+# A left-pointing selective path still reads from a to b: element_id(p) lists a's rowid first.
+query IIII
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:V)<-[x:E]-*(b:V) WHERE a.id = 3
+    COLUMNS (a.id AS a, b.id AS b, element_id(p) AS elements, path_length(p) AS len)) ORDER BY b;
+----
+3	1	[2, 1, 1, 0, 0]	2
+3	2	[2, 1, 1]	1
+3	3	[2]	0
+
+query IIII
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:V)-[x:E]->*(b:V) WHERE a.id = 1
+    COLUMNS (a.id AS a, b.id AS b, element_id(p) AS elements, path_length(p) AS len)) ORDER BY b;
+----
+1	1	[0]	0
+1	2	[0, 0, 1]	1
+1	3	[0, 0, 1, 1, 2]	2
+
+# A full edge any direction over a composite key reverses every key column (issue #354). The edge (1, 1, 10) to
+# (3, 30) shares only its first column with its source, the edge (3, 30) to (3, 30) is a self-loop and matches once.
+statement ok
+CREATE TABLE cv(a INT, b INT, PRIMARY KEY (a, b)); INSERT INTO cv VALUES (1, 10), (2, 20), (3, 30), (1, 20);
+
+statement ok
+CREATE TABLE ce(sa INT, sb INT, da INT, db INT);
+INSERT INTO ce VALUES (1, 10, 2, 20), (1, 10, 1, 20), (3, 30, 3, 30);
+
+statement ok
+CREATE PROPERTY GRAPH cg VERTEX TABLES (cv)
+EDGE TABLES (ce SOURCE KEY (sa, sb) REFERENCES cv (a, b) DESTINATION KEY (da, db) REFERENCES cv (a, b));
+
+# The destination key lists the vertex key columns in another order: columns are paired by the vertex column.
+statement ok
+CREATE PROPERTY GRAPH cg_swapped VERTEX TABLES (cv)
+EDGE TABLES (ce SOURCE KEY (sa, sb) REFERENCES cv (a, b) DESTINATION KEY (db, da) REFERENCES cv (b, a));
+
+foreach elimination true false
+
+statement ok
+SET duckpgq_vertex_join_elimination = {elimination};
+
+query IIII
+FROM GRAPH_TABLE (cg MATCH (x:cv)-[r:ce]-(y:cv) COLUMNS (x.a AS xa, x.b AS xb, y.a AS ya, y.b AS yb)) ORDER BY ALL;
+----
+1	10	1	20
+1	10	2	20
+1	20	1	10
+2	20	1	10
+3	30	3	30
+
+query IIII
+FROM GRAPH_TABLE (cg_swapped MATCH (x:cv)-[r:ce]-(y:cv) COLUMNS (x.a AS xa, x.b AS xb, y.a AS ya, y.b AS yb))
+ORDER BY ALL;
+----
+1	10	1	20
+1	10	2	20
+1	20	1	10
+2	20	1	10
+3	30	3	30
+
+# The edge as traversed: its key columns follow the direction of the match.
+query IIII
+FROM GRAPH_TABLE (cg MATCH (x:cv)-[r:ce]-(y:cv) WHERE x.a = 2 COLUMNS (r.sa, r.sb, r.da, r.db));
+----
+2	20	1	10
+
+endloop
+
+# A source and a destination key of different lengths cannot be swapped: not implemented, no rows.
+statement ok
+CREATE TABLE p(id INT PRIMARY KEY); CREATE TABLE pe(pid INT, ca INT, cb INT);
+
+statement ok
+CREATE PROPERTY GRAPH pg VERTEX TABLES (p, cv)
+EDGE TABLES (pe SOURCE KEY (pid) REFERENCES p (id) DESTINATION KEY (ca, cb) REFERENCES cv (a, b));
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (x:p)-[r:pe]-(y:cv) COLUMNS (x.id));
+----
+Not implemented Error: Undirected edge pattern over edge table pe, whose source key has 1 columns and destination key 2

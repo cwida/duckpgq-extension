@@ -4,7 +4,6 @@
 #include <duckpgq/core/functions/table.hpp>
 #include <duckpgq/core/parser/duckpgq_parser.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
-#include "duckdb/main/connection_manager.hpp"
 
 namespace duckdb {
 
@@ -16,14 +15,12 @@ unique_ptr<FunctionData> DropPropertyGraphFunction::DropPropertyGraphBind(Client
 	return_types.emplace_back(LogicalType::VARCHAR);
 	auto duckpgq_state = GetDuckPGQState(context);
 
-	auto duckpgq_parse_data = dynamic_cast<DuckPGQParseData *>(duckpgq_state->parse_data.get());
-
-	if (!duckpgq_parse_data) {
-		return {};
-	}
-	auto statement = dynamic_cast<DropStatement *>(duckpgq_parse_data->statement.get());
-	auto info = dynamic_cast<DropPropertyGraphInfo *>(statement->info.get());
-	return make_uniq<DropPropertyGraphBindData>(info);
+	// The bind data takes the statement: the connection's parse data is replaced by the next statement it plans.
+	auto parse_data = duckpgq_state->TakeParseData("drop_property_graph", "DROP PROPERTY GRAPH");
+	auto &duckpgq_parse_data = parse_data->Cast<DuckPGQParseData>();
+	auto &statement = duckpgq_parse_data.statement->Cast<DropStatement>();
+	auto &info = statement.info->Cast<DropPropertyGraphInfo>();
+	return make_uniq<DropPropertyGraphBindData>(std::move(parse_data), info);
 }
 
 unique_ptr<GlobalTableFunctionState> DropPropertyGraphFunction::DropPropertyGraphInit(ClientContext &,
@@ -45,16 +42,9 @@ void DropPropertyGraphFunction::DropPropertyGraphFunc(ClientContext &context, Ta
 		throw BinderException("Property graph %s does not exist.", pg_info->GetQualifiedName().ToString());
 	}
 
-	for (auto &connection : ConnectionManager::Get(*context.db).GetConnectionList()) {
-		auto local_state = connection->registered_state->Get<DuckPGQState>("duckpgq");
-		if (!local_state) {
-			continue;
-		}
-		local_state->registered_property_graphs.erase(pg_info->property_graph_name);
-	}
-
-	auto new_conn = make_shared_ptr<Connection>(*context.db);
-	new_conn->Query("DELETE FROM __duckpgq_internal where property_graph = '" + pg_info->property_graph_name + "'");
+	// Other connections and __duckpgq_internal lose the graph when the transaction commits.
+	DuckPGQState::CheckPersistable(context, StatementType::DROP_STATEMENT);
+	duckpgq_state->StagePropertyGraph(pg_info->property_graph_name, nullptr);
 }
 
 //------------------------------------------------------------------------------

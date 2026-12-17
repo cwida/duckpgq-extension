@@ -78,6 +78,12 @@ public:
 	bool Equals(const PropertyGraphTable *other_p) const;
 	bool SameTableIdentity(const PropertyGraphTable &other) const;
 
+	//! The name of the i-th property: the name given with AS in PROPERTIES, which defaults to the column name
+	//! column_names[i] (SQL/PGQ 11.26).
+	const Identifier &PropertyName(idx_t i) const;
+	//! The column that exposes the property [property], or nullptr when the table has no property of that name.
+	const Identifier *FindPropertyColumn(const Identifier &property) const;
+
 	shared_ptr<PropertyGraphTable> Copy() const;
 
 	void Serialize(Serializer &serializer) const;
@@ -101,7 +107,5 @@ public:
 		base_table_ref->alias = Identifier(alias.empty() ? "" : alias);
 		return base_table_ref;
 	}
-
-	bool IsSourceTable(const Identifier &table_name);
 };
 } // namespace duckdb

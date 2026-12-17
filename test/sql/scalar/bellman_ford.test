@@ -1,0 +1,347 @@
+# name: test/sql/scalar/bellman_ford.test
+# description: bellman_ford table function: cheapest path lengths from one source vertex, also over negative weights
+# group: [scalar]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE Student(id BIGINT, name VARCHAR);
+
+statement ok
+INSERT INTO Student VALUES (0, 'Daniel'), (1, 'Tavneet'), (2, 'Gabor'), (3, 'Peter'), (4, 'David'), (5, 'Ana');
+
+statement ok
+CREATE TABLE know(src BIGINT, dst BIGINT, w INTEGER, wd DOUBLE, name VARCHAR);
+
+# Negative edges 2->1 and 3->4, no cycle of negative length: the cycle 0->2->1->3->4->0 costs 3.
+statement ok
+INSERT INTO know VALUES (0, 1, 4, 2.0, 'a'), (0, 2, 2, 1.0, 'b'), (2, 1, -3, -1.5, 'c'), (1, 3, 2, 1.0, 'd'),
+    (3, 4, -1, -0.5, 'e'), (2, 4, 5, 2.5, 'f'), (4, 0, 3, 1.5, 'g'), (5, 0, 1, NULL, 'h');
+
+statement ok
+CREATE PROPERTY GRAPH pg
+VERTEX TABLES (Student)
+EDGE TABLES (know SOURCE KEY (src) REFERENCES Student (id)
+                  DESTINATION KEY (dst) REFERENCES Student (id));
+
+# 0->1 costs 4 directly but -1 through 2; 4 is cheapest through the negative edge 3->4; nothing reaches 5.
+query II
+SELECT id, distance FROM bellman_ford('pg', 'student', 'know', 'w', 0) ORDER BY id;
+----
+0	0
+1	-1
+2	2
+3	1
+4	0
+5	NULL
+
+query T
+SELECT typeof(distance) FROM bellman_ford('pg', 'student', 'know', 'w', 0) LIMIT 1;
+----
+BIGINT
+
+# Another source; the source keeps distance 0, as the cycle back to it costs more.
+query II
+SELECT id, distance FROM bellman_ford('pg', 'student', 'know', 'w', 4) ORDER BY id;
+----
+0	3
+1	2
+2	5
+3	4
+4	0
+5	NULL
+
+# Floating-point weights give DOUBLE distances. The edge 5->0 has no weight in wd, so it is left out.
+query II
+SELECT id, distance FROM bellman_ford('pg', 'student', 'know', 'wd', 0) ORDER BY id;
+----
+0	0.0
+1	-0.5
+2	1.0
+3	0.5
+4	0.0
+5	NULL
+
+query II
+SELECT id, distance FROM bellman_ford('pg', 'student', 'know', 'wd', 5) ORDER BY id;
+----
+0	NULL
+1	NULL
+2	NULL
+3	NULL
+4	NULL
+5	0.0
+
+query II
+SELECT id, distance FROM bellman_ford('pg', 'student', 'know', 'w', 5) ORDER BY id;
+----
+0	1
+1	0
+2	3
+3	2
+4	1
+5	0
+
+# dijkstra refuses the same input.
+statement error
+SELECT * FROM dijkstra('pg', 'student', 'know', 'w', 0);
+----
+dijkstra requires non-negative edge weights, found the weight -3
+
+# A cycle of negative length that the source reaches is an error; one that it does not reach is not.
+statement ok
+CREATE TABLE cyc(src BIGINT, dst BIGINT, w BIGINT, wd DOUBLE);
+
+statement ok
+INSERT INTO cyc VALUES (0, 1, 1, 1.0), (1, 2, -2, -2.0), (2, 1, 1, 1.0), (3, 0, 1, 1.0), (4, 5, -7, -7.0);
+
+statement ok
+CREATE PROPERTY GRAPH cg
+VERTEX TABLES (Student)
+EDGE TABLES (cyc SOURCE KEY (src) REFERENCES Student (id)
+                 DESTINATION KEY (dst) REFERENCES Student (id));
+
+statement error
+SELECT * FROM bellman_ford('cg', 'student', 'cyc', 'w', 0);
+----
+Invalid Input Error: bellman_ford: the source vertex reaches a cycle whose edge weights add up to less than zero
+
+statement error
+SELECT * FROM bellman_ford('cg', 'student', 'cyc', 'wd', 3);
+----
+Invalid Input Error: bellman_ford: the source vertex reaches a cycle whose edge weights add up to less than zero
+
+query II
+SELECT id, distance FROM bellman_ford('cg', 'student', 'cyc', 'w', 4) ORDER BY id;
+----
+0	NULL
+1	NULL
+2	NULL
+3	NULL
+4	0
+5	-7
+
+# A source vertex that the edge table never mentions reaches only itself.
+statement ok
+INSERT INTO Student VALUES (6, 'Eve');
+
+query II
+SELECT id, distance FROM bellman_ford('cg', 'student', 'cyc', 'w', 6) WHERE distance IS NOT NULL;
+----
+6	0
+
+# A source key that is no vertex is an error.
+statement error
+SELECT count(distance) FROM bellman_ford('pg', 'student', 'know', 'w', 42);
+----
+Invalid Input Error: bellman_ford: the source vertex does not exist
+
+# NaN and infinity are not weights.
+statement ok
+CREATE TABLE nan_know AS SELECT src, dst, 'NaN'::DOUBLE AS w FROM know;
+
+statement ok
+CREATE PROPERTY GRAPH nan_pg
+VERTEX TABLES (Student)
+EDGE TABLES (nan_know SOURCE KEY (src) REFERENCES Student (id)
+                      DESTINATION KEY (dst) REFERENCES Student (id));
+
+statement error
+SELECT * FROM bellman_ford('nan_pg', 'student', 'nan_know', 'w', 0);
+----
+Invalid Input Error: bellman_ford requires finite edge weights, found the weight nan
+
+# The path 0->1->2 of weights inf and -inf would add up to NaN.
+statement ok
+CREATE TABLE inf_know(src BIGINT, dst BIGINT, w DOUBLE);
+
+statement ok
+INSERT INTO inf_know VALUES (0, 1, 'inf'::DOUBLE), (1, 2, 1);
+
+statement ok
+CREATE PROPERTY GRAPH inf_pg
+VERTEX TABLES (Student)
+EDGE TABLES (inf_know SOURCE KEY (src) REFERENCES Student (id)
+                      DESTINATION KEY (dst) REFERENCES Student (id));
+
+statement error
+SELECT * FROM bellman_ford('inf_pg', 'student', 'inf_know', 'w', 0);
+----
+Invalid Input Error: bellman_ford requires finite edge weights, found the weight inf
+
+statement ok
+UPDATE inf_know SET w = '-inf'::DOUBLE WHERE src = 1;
+
+statement ok
+UPDATE inf_know SET w = 1 WHERE src = 0;
+
+statement error
+SELECT * FROM bellman_ford('inf_pg', 'student', 'inf_know', 'w', 0);
+----
+Invalid Input Error: bellman_ford requires finite edge weights, found the weight -inf
+
+# An integer path length that leaves BIGINT is an error.
+statement ok
+CREATE TABLE big_know(src BIGINT, dst BIGINT, w BIGINT);
+
+statement ok
+INSERT INTO big_know VALUES (0, 1, -9223372036854775807), (1, 2, -9223372036854775807);
+
+statement ok
+CREATE PROPERTY GRAPH big_pg
+VERTEX TABLES (Student)
+EDGE TABLES (big_know SOURCE KEY (src) REFERENCES Student (id)
+                      DESTINATION KEY (dst) REFERENCES Student (id));
+
+statement error
+SELECT * FROM bellman_ford('big_pg', 'student', 'big_know', 'w', 0);
+----
+Out of Range Error: bellman_ford: the length of a path overflows BIGINT
+
+# Arguments that do not name a numeric property of the graph.
+statement error
+SELECT * FROM bellman_ford('pg', 'student', 'know', 'name', 0);
+----
+Invalid Input Error: bellman_ford: the weight property name has type VARCHAR; it must be a number
+
+statement error
+SELECT * FROM bellman_ford('pg', 'student', 'know', 'nope', 0);
+----
+Invalid Input Error: bellman_ford: nope is not a property of edge table know
+
+statement error
+SELECT * FROM bellman_ford('pg', 'student', 'know', 'w', NULL);
+----
+Invalid Input Error: bellman_ford: the source vertex must not be NULL
+
+statement error
+SELECT * FROM bellman_ford('pg', NULL, 'know', 'w', 0);
+----
+Invalid Input Error: bellman_ford: the vertex label must not be NULL
+
+statement error
+SELECT * FROM bellman_ford('nopg', 'student', 'know', 'w', 0);
+----
+Binder Error: Property graph nopg does not exist
+
+# A random graph of 2000 vertices and 10000 edges with non-negative weights: the same distances as dijkstra.
+statement ok
+CREATE TABLE rv AS SELECT range AS id FROM range(2000);
+
+statement ok
+CREATE TABLE re AS SELECT hash(2 * range) % 2000 AS s, hash(2 * range + 1) % 2000 AS d,
+    (hash(7 * range) % 100)::BIGINT AS w, (hash(7 * range) % 100)::DOUBLE / 8 AS wd FROM range(10000);
+
+# The same edges reweighted with a potential p: w + p(s) - p(d) has negative edges but no cycle of negative length,
+# and its cheapest path from a to v costs the cheapest path over w plus p(a) - p(v).
+statement ok
+CREATE MACRO p(x) AS (hash(3 * x) % 200)::BIGINT;
+
+statement ok
+ALTER TABLE re ADD COLUMN w_neg BIGINT;
+
+statement ok
+UPDATE re SET w_neg = w + p(s) - p(d);
+
+query I
+SELECT count(*) > 1000 FROM re WHERE w_neg < 0;
+----
+true
+
+statement ok
+CREATE PROPERTY GRAPH rg
+VERTEX TABLES (rv)
+EDGE TABLES (re SOURCE KEY (s) REFERENCES rv (id)
+                DESTINATION KEY (d) REFERENCES rv (id));
+
+query III
+SELECT count(*), count(b.distance), count(*) FILTER (WHERE d.distance IS DISTINCT FROM b.distance)
+FROM bellman_ford('rg', 'rv', 're', 'w', 17) b JOIN dijkstra('rg', 'rv', 're', 'w', 17) d USING (id);
+----
+2000	1984	0
+
+query III
+SELECT count(*), count(b.distance), count(*) FILTER (WHERE d.distance IS DISTINCT FROM b.distance)
+FROM bellman_ford('rg', 'rv', 're', 'wd', 17) b JOIN dijkstra('rg', 'rv', 're', 'wd', 17) d USING (id);
+----
+2000	1984	0
+
+query III
+SELECT count(*), count(b.distance),
+    count(*) FILTER (WHERE d.distance + p(17) - p(id) IS DISTINCT FROM b.distance)
+FROM bellman_ford('rg', 'rv', 're', 'w_neg', 17) b JOIN dijkstra('rg', 'rv', 're', 'w', 17) d USING (id);
+----
+2000	1984	0
+
+# A ring of 100000 vertices whose edges cost -1, except one of weight 99998: the ring costs -1 in total, so every
+# source reaches a cycle of negative length, which takes 100000 passes to tell.
+statement ok
+CREATE TABLE ring_v AS SELECT range AS id FROM range(100000);
+
+statement ok
+CREATE TABLE ring_e AS SELECT range AS s, (range + 1) % 100000 AS d, CASE WHEN range = 0 THEN 99998 ELSE -1 END AS w
+    FROM range(100000);
+
+statement ok
+CREATE PROPERTY GRAPH ring
+VERTEX TABLES (ring_v)
+EDGE TABLES (ring_e SOURCE KEY (s) REFERENCES ring_v (id)
+                    DESTINATION KEY (d) REFERENCES ring_v (id));
+
+statement error
+SELECT count(distance) FROM bellman_ford('ring', 'ring_v', 'ring_e', 'w', 500);
+----
+Invalid Input Error: bellman_ford: the source vertex reaches a cycle whose edge weights add up to less than zero
+
+# Without the cycle (the edge 99999->0 removed), the path from 1 ends at 99999, at -99998, and does not reach 0.
+statement ok
+DELETE FROM ring_e WHERE s = 99999;
+
+query III
+SELECT count(distance), min(distance), max(distance) FROM bellman_ford('ring', 'ring_v', 'ring_e', 'w', 1);
+----
+99999	-99998	0
+
+# The worklists are counted against memory_limit and released at the end of the query. On 2000000 vertices with 18
+# edges, dijkstra (the same CSR and distance state, no worklists) fits under 48 MB; bellman_ford also reserves its two
+# worklists, 2 * 2000000 * 8 bytes (30.5 MiB), which do not.
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+CREATE TABLE star_v AS SELECT range AS id FROM range(2000000);
+
+statement ok
+CREATE TABLE star_e AS SELECT 0 AS s, range AS d, 1 AS w FROM range(1, 10) UNION ALL SELECT range, 0, 1 FROM range(1, 10);
+
+statement ok
+CREATE PROPERTY GRAPH star
+VERTEX TABLES (star_v)
+EDGE TABLES (star_e SOURCE KEY (s) REFERENCES star_v (id)
+                    DESTINATION KEY (d) REFERENCES star_v (id));
+
+statement ok
+SET memory_limit = '48MB';
+
+query I
+SELECT count(distance) FROM dijkstra('star', 'star_v', 'star_e', 'w', 1);
+----
+10
+
+statement error
+SELECT count(distance) FROM bellman_ford('star', 'star_v', 'star_e', 'w', 1);
+----
+Out of Memory Error: failed to reserve memory data of size 30.5 MiB
+
+statement ok
+RESET memory_limit;
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0

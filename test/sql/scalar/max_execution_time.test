@@ -1,0 +1,255 @@
+# name: test/sql/scalar/max_execution_time.test
+# description: the path-finding and algorithm kernels can be interrupted, so max_execution_time ends a long search
+# group: [scalar]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# An undirected path 0 - 1 - ... - 99999: a search from one end to the other takes 99999 passes over all vertices
+statement ok
+CREATE TABLE v AS SELECT range AS id FROM range(100000);
+
+statement ok
+CREATE TABLE e AS
+SELECT id AS src, id + 1 AS dst, 1::BIGINT AS w FROM v WHERE id < 99999
+UNION ALL
+SELECT id + 1, id, 1::BIGINT FROM v WHERE id < 99999;
+
+statement ok
+CREATE PROPERTY GRAPH path_graph VERTEX TABLES (v) EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+# The CSR is built in a statement of its own, so the time limit only applies to the search that follows
+statement ok
+CREATE MACRO build_csr() AS TABLE
+SELECT CREATE_CSR_EDGE(0, (SELECT count(*) FROM v),
+    CAST((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(*) FROM v), sub.dense_id, sub.cnt))
+          FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt
+                FROM v a LEFT JOIN e k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count(*) FROM e), a.rowid, c.rowid, k.rowid, k.w) AS temp
+FROM e k JOIN v a ON a.id = k.src JOIN v c ON c.id = k.dst;
+
+statement ok
+FROM build_csr();
+
+statement ok
+SET max_execution_time = 500;
+
+statement error
+SELECT iterativelength(0, (SELECT count(*) FROM v), 0, 99999);
+----
+Query exceeded maximum execution time
+
+statement ok
+RESET max_execution_time;
+
+# The interrupted query still drops the CSR it read, so the next build starts from an empty one
+statement ok
+FROM build_csr();
+
+query I
+SELECT iterativelength(0, (SELECT count(*) FROM v), 0, 99);
+----
+99
+
+statement ok
+FROM build_csr();
+
+statement ok
+SET max_execution_time = 500;
+
+statement error
+SELECT iterativelength2(0, (SELECT count(*) FROM v), 0, 99999);
+----
+Query exceeded maximum execution time
+
+statement ok
+RESET max_execution_time;
+
+statement ok
+FROM build_csr();
+
+statement ok
+SET max_execution_time = 500;
+
+statement error
+SELECT iterativelengthbidirectional(0, (SELECT count(*) FROM v), 0, 99999);
+----
+Query exceeded maximum execution time
+
+statement ok
+RESET max_execution_time;
+
+statement ok
+FROM build_csr();
+
+statement ok
+SET max_execution_time = 500;
+
+statement error
+SELECT reachability(0, false, (SELECT count(*) FROM v), 0, 99999);
+----
+Query exceeded maximum execution time
+
+statement ok
+RESET max_execution_time;
+
+statement ok
+FROM build_csr();
+
+# Several sources, so that the search runs one lane per source over all vertices in every step
+statement ok
+SET max_execution_time = 500;
+
+statement error
+SELECT count(iterativelengthbounded(0, (SELECT count(*) FROM v), id, 99999, 0, 99999)) FROM v WHERE id < 64;
+----
+Query exceeded maximum execution time
+
+statement ok
+RESET max_execution_time;
+
+# Many short single-source searches: each row visits fewer vertices than one check interval, together they take seconds
+statement ok
+FROM build_csr();
+
+statement ok
+SET max_execution_time = 500;
+
+statement error
+SELECT count(shortestpathbounded(0, (SELECT count(*) FROM v), id, 99999, 0, 30000)) FROM v WHERE id < 4000;
+----
+Query exceeded maximum execution time
+
+statement ok
+RESET max_execution_time;
+
+# The same for iterativelengthbounded: a different upper bound per row gives one source per search
+statement ok
+FROM build_csr();
+
+statement ok
+SET max_execution_time = 500;
+
+statement error
+SELECT count(iterativelengthbounded(0, (SELECT count(*) FROM v), id, 99999, 0, 30000 + id)) FROM v WHERE id < 4000;
+----
+Query exceeded maximum execution time
+
+statement ok
+RESET max_execution_time;
+
+# Many k_hop_neighborhood searches, each smaller than one check interval
+statement ok
+FROM build_csr();
+
+statement ok
+SET max_execution_time = 500;
+
+statement error
+SELECT sum(len(k_hop_neighborhood(0, id, 2000))) FROM v;
+----
+Query exceeded maximum execution time
+
+statement ok
+RESET max_execution_time;
+
+# shortestpath keeps a parent per vertex and lane, so it runs on the first 20000 vertices of the path
+statement ok
+FROM build_csr();
+
+statement ok
+SET max_execution_time = 500;
+
+statement error
+SELECT shortestpath(0, (SELECT count(*) FROM v), 0, 19999) FROM v WHERE id = 0;
+----
+Query exceeded maximum execution time
+
+statement ok
+RESET max_execution_time;
+
+# cheapest_path_length never ends on a negative cycle (cwida/duckpgq-extension#362): edge 0 - 1 weighs -1 both ways
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(*) FROM v),
+    CAST((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(*) FROM v), sub.dense_id, sub.cnt))
+          FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt
+                FROM v a LEFT JOIN e k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count(*) FROM e), a.rowid, c.rowid, k.rowid, CASE WHEN k.src + k.dst = 1 THEN -1 ELSE k.w END) AS temp
+FROM e k JOIN v a ON a.id = k.src JOIN v c ON c.id = k.dst;
+
+statement ok
+SET max_execution_time = 500;
+
+statement error
+SELECT cheapest_path_length(0, (SELECT count(*) FROM v), 0, 99999);
+----
+Query exceeded maximum execution time
+
+statement ok
+RESET max_execution_time;
+
+# The same search written as a GRAPH_TABLE query
+statement ok
+SET max_execution_time = 500;
+
+statement error
+FROM GRAPH_TABLE (path_graph MATCH p = ANY SHORTEST (a:v WHERE a.id = 0)-[r:e]->*(b:v WHERE b.id = 99999) COLUMNS (path_length(p) AS len));
+----
+Query exceeded maximum execution time
+
+statement ok
+RESET max_execution_time;
+
+# The next query numbers its CSRs from 0 again: it builds its own CSR, not the one the interrupted query left behind
+statement ok
+CREATE TABLE sv AS SELECT range AS id FROM range(5);
+
+statement ok
+CREATE TABLE se AS SELECT id AS src, id + 1 AS dst FROM sv WHERE id < 4;
+
+statement ok
+CREATE PROPERTY GRAPH small VERTEX TABLES (sv) EDGE TABLES (se SOURCE KEY (src) REFERENCES sv (id) DESTINATION KEY (dst) REFERENCES sv (id));
+
+query II
+FROM GRAPH_TABLE (small MATCH p = ANY SHORTEST (a:sv WHERE a.id = 0)-[r:se]->*(b:sv) COLUMNS (b.id, path_length(p) AS len)) ORDER BY id;
+----
+0	0
+1	1
+2	2
+3	3
+4	4
+
+# local_clustering_coefficient on a clique of 1500 vertices: every vertex reads the edges of its 1499 neighbours
+statement ok
+CREATE TABLE cv AS SELECT range AS id FROM range(1500);
+
+statement ok
+CREATE TABLE ce AS SELECT a.id AS src, b.id AS dst FROM cv a, cv b WHERE a.id <> b.id;
+
+statement ok
+CREATE PROPERTY GRAPH clique VERTEX TABLES (cv) EDGE TABLES (ce SOURCE KEY (src) REFERENCES cv (id) DESTINATION KEY (dst) REFERENCES cv (id));
+
+statement ok
+SET max_execution_time = 1000;
+
+statement error
+SELECT sum(local_clustering_coefficient) FROM local_clustering_coefficient('clique', 'cv', 'ce');
+----
+Query exceeded maximum execution time
+
+statement ok
+RESET max_execution_time;
+
+# Under a limit that is not reached the search returns its result
+statement ok
+FROM build_csr();
+
+statement ok
+SET max_execution_time = 60000;
+
+query I
+SELECT iterativelength(0, (SELECT count(*) FROM v), 0, 99);
+----
+99

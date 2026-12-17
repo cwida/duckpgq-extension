@@ -1,5 +1,7 @@
 #include "duckdb/function/pragma_function.hpp"
+#include "duckdb/parser/qualified_name.hpp"
 #include <duckpgq/core/pragma/duckpgq_pragma.hpp>
+#include "duckpgq/core/utils/duckpgq_sql.hpp"
 
 namespace duckdb {
 
@@ -9,15 +11,15 @@ static string PragmaCreateVertexTable(ClientContext &context, const FunctionPara
 		                            "source_column, destination_column, vertex_table_name, id_column_name");
 	}
 
-	string edge_table = parameters.values[0].GetValue<string>();
-	string source_column = parameters.values[1].GetValue<string>();
-	string destination_column = parameters.values[2].GetValue<string>();
-	string vertex_table_name = parameters.values[3].GetValue<string>();
-	string id_column_name = parameters.values[4].GetValue<string>();
+	auto edge_table = DuckPGQSQL::QualifiedTableName(QualifiedName::Parse(parameters.values[0].GetValue<string>()));
+	auto source_column = DuckPGQSQL::Identifier(parameters.values[1].GetValue<string>());
+	auto destination_column = DuckPGQSQL::Identifier(parameters.values[2].GetValue<string>());
+	auto vertex_table = DuckPGQSQL::QualifiedTableName(QualifiedName::Parse(parameters.values[3].GetValue<string>()));
+	auto id_column = DuckPGQSQL::Identifier(parameters.values[4].GetValue<string>());
 
-	auto result_query = "CREATE TABLE " + vertex_table_name + " AS " + "SELECT DISTINCT " + id_column_name + " FROM " +
-	                    "(SELECT " + source_column + " AS " + id_column_name + " FROM " + edge_table + " UNION ALL " +
-	                    "SELECT " + destination_column + " AS " + id_column_name + " FROM " + edge_table + ")";
+	auto result_query = "CREATE TABLE " + vertex_table + " AS SELECT DISTINCT " + id_column + " FROM (SELECT " +
+	                    source_column + " AS " + id_column + " FROM " + edge_table + " UNION ALL SELECT " +
+	                    destination_column + " AS " + id_column + " FROM " + edge_table + ")";
 	return result_query;
 }
 

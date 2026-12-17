@@ -1,0 +1,159 @@
+# name: test/sql/conformance/G802_path_length.test
+# description: 6.10: PATH_LENGTH(p) is the number of edges of the path bound to p, a value that may stand in any expression of the COLUMNS clause (G802); vertices(p), edges(p) and element_id(p) are DuckPGQ extensions that follow the same rules
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE person(id BIGINT PRIMARY KEY); INSERT INTO person VALUES (1), (2), (3), (4);
+
+statement ok
+CREATE TABLE knows(src BIGINT, dst BIGINT); INSERT INTO knows VALUES (1, 2), (2, 3), (3, 4);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (person)
+EDGE TABLES (knows SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id));
+
+# The path from 1 to b is the chain 1 -> 2 -> ... -> b, so its length is b - 1 edges.
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person)
+    COLUMNS (b.id, path_length(p) AS hops)) ORDER BY id;
+----
+2	1
+3	2
+4	3
+
+# 6.10: PATH_LENGTH is a numeric value, an operand of an arithmetic expression.
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person)
+    COLUMNS (b.id, path_length(p) * 2 AS doubled)) ORDER BY id;
+----
+2	2
+3	4
+4	6
+
+# The same path function as a whole column and inside an expression of another column.
+query III
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person)
+    COLUMNS (b.id, path_length(p) AS hops, path_length(p) * 2 AS doubled)) ORDER BY id;
+----
+2	1	2
+3	2	4
+4	3	6
+
+# In a cast, in a CASE and written in upper case.
+query IIT
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person)
+    COLUMNS (b.id, PATH_LENGTH(p)::DOUBLE / 2 AS half,
+             CASE WHEN path_length(p) > 1 THEN 'far' ELSE 'near' END AS distance)) ORDER BY id;
+----
+2	0.5	near
+3	1.0	far
+4	1.5	far
+
+# The path variable is matched case-insensitively, as every variable.
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person)
+    COLUMNS (b.id, path_length(P) AS hops)) ORDER BY id;
+----
+2	1
+3	2
+4	3
+
+# Inside the body of a lambda.
+query IT
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person)
+    COLUMNS (b.id, list_transform([1, 2], lambda x: x + path_length(p)) AS shifted)) ORDER BY id;
+----
+2	[2, 3]
+3	[3, 4]
+4	[4, 5]
+
+# A lambda parameter shadows the path variable of the same name: in the body, path_length(p) is a call of the macro on
+# the list element, in the COLUMNS clause and in the graph pattern WHERE alike.
+statement ok
+CREATE MACRO path_length(l) AS len(l) * 100;
+
+query IIT
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person)
+    WHERE len(list_filter([[1, 2]], lambda p: path_length(p) > 100)) = 1
+    COLUMNS (b.id, path_length(p) AS hops, list_transform([[1, 2]], lambda p: path_length(p)) AS shadowed)) ORDER BY id;
+----
+2	1	[200]
+3	2	[200]
+4	3	[200]
+
+statement ok
+DROP MACRO path_length;
+
+# Without AS, the column is named after the expression as written.
+query II
+SELECT id, "(path_length(p) * 2)" FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person)
+    COLUMNS (b.id, path_length(p) * 2)) ORDER BY id;
+----
+2	2
+3	4
+4	6
+
+# vertices(p) lists the vertex rowids of the path, edges(p) the edge rowids and element_id(p) both, alternating; each
+# also inside an expression. Every path starts with the edge (1, 2), rowid 0.
+query IIII
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person)
+    COLUMNS (b.id, len(vertices(p)) AS n_vertices, edges(p)[1] AS first_edge, len(element_id(p)) AS n_elements))
+    ORDER BY id;
+----
+2	2	0	3
+3	3	0	5
+4	4	0	7
+
+# A path of fixed length, without a selector or a quantifier.
+query II
+FROM GRAPH_TABLE (g MATCH p = (a:person)-[k:knows]->(b:person)-[l:knows]->(c:person)
+    COLUMNS (a.id, path_length(p) * 10 + len(vertices(p)) AS v)) ORDER BY id;
+----
+1	23
+2	23
+
+# A graph pattern WHERE on a vertex property, with path functions in the COLUMNS clause.
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person) WHERE b.id > 2
+    COLUMNS (b.id, path_length(p) + len(edges(p)) AS twice)) ORDER BY id;
+----
+3	4
+4	6
+
+# 6.10 SR 1: PATH_LENGTH may not stand inside the graph pattern, neither in its WHERE nor in an element WHERE.
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person) WHERE path_length(p) < 3
+    COLUMNS (b.id));
+----
+Binder Error: path_length(p) can only be used in the COLUMNS clause of GRAPH_TABLE
+
+# The error names the variable as written.
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person) WHERE path_length(P) < 3
+    COLUMNS (b.id));
+----
+Binder Error: path_length(P) can only be used in the COLUMNS clause of GRAPH_TABLE
+
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person WHERE path_length(p) < 3)
+    COLUMNS (b.id));
+----
+Binder Error: path_length(p) can only be used in the COLUMNS clause of GRAPH_TABLE
+
+# The extensions are not translated there either.
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person) WHERE len(vertices(p)) > 2
+    COLUMNS (b.id));
+----
+Not implemented Error: vertices(p) of the path variable p is only supported in the COLUMNS clause
+
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person) WHERE edges(p)[1] = 0
+    COLUMNS (b.id));
+----
+Not implemented Error: edges(p) of the path variable p is only supported in the COLUMNS clause

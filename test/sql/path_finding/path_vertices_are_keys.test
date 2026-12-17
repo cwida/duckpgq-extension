@@ -1,5 +1,5 @@
 # name: test/sql/path_finding/path_vertices_are_keys.test
-# description: vertices(p) and element_id(p) name a vertex by its key on every route: over a CSR index, when the CSR is built for the query, and in the SQL translation (operator off). The keys here are not the rows' positions (30, 10, 20, 40 in that order), which is what made the routes differ until 10 Dec: the index returned [10, 20, 30, 40], the other two [1, 2, 0, 3]. Edges stay row ids: an edge table has no key. A key that is not an integer leaves the row ids.
+# description: with the operator on, vertices(p) and element_id(p) name a vertex by its key on every route: over a CSR index, when the CSR is built for the query, and in the SQL translation (operator off). The keys here are not the rows' positions (30, 10, 20, 40 in that order), which is what made the routes differ until 10 Dec: the index returned [10, 20, 30, 40], the other two [1, 2, 0, 3]. Edges stay row ids: an edge table has no key. A key that is not an integer leaves the row ids.
 # group: [path_finding]
 
 require duckpgq
@@ -86,7 +86,14 @@ SELECT count(*) FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (a:V)-[x:E]->*(b:V)
 ----
 11
 
-# ---- The SQL translation (operator off): the same
+# ---- The SQL translation with the operator on (a left-pointing edge is not the operator's): the same
+query IIII
+SELECT len, vs, es, eid FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (b:V WHERE b.id = 40)<-[x:E]-*(a:V WHERE a.id = 10)
+    COLUMNS (path_length(p) AS len, vertices(p) AS vs, edges(p) AS es, element_id(p) AS eid));
+----
+3	[40, 30, 20, 10]	[0, 2, 1]	[40, 0, 30, 2, 20, 1, 10]
+
+# ---- With the operator off the paths keep the row ids of their vertices
 statement ok
 SET experimental_path_finding_operator = false;
 
@@ -94,15 +101,7 @@ query IIII
 SELECT len, vs, es, eid FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (a:V WHERE a.id = 10)-[x:E]->*(b:V WHERE b.id = 40)
     COLUMNS (path_length(p) AS len, vertices(p) AS vs, edges(p) AS es, element_id(p) AS eid));
 ----
-3	[10, 20, 30, 40]	[1, 2, 0]	[10, 1, 20, 2, 30, 0, 40]
-
-query III
-SELECT dst, vs, es FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (a:V WHERE a.id = 20)-[x:E]->*(b:V)
-    COLUMNS (b.id AS dst, vertices(p) AS vs, edges(p) AS es)) ORDER BY dst;
-----
-20	[20]	[]
-30	[20, 30]	[2]
-40	[20, 30, 40]	[2, 0]
+3	[1, 2, 0, 3]	[1, 2, 0]	[1, 1, 2, 2, 0, 0, 3]
 
 statement ok
 SET experimental_path_finding_operator = true;

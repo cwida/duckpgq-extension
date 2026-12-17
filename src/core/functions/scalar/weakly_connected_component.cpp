@@ -1,115 +1,81 @@
 #include "duckdb/planner/expression/bound_function_expression.hpp"
 #include "duckpgq/common.hpp"
-#include "duckpgq/core/functions/function_data/local_clustering_coefficient_function_data.hpp"
 #include <duckpgq/core/functions/function_data/weakly_connected_component_function_data.hpp>
 #include <duckpgq/core/functions/scalar.hpp>
-#include <duckpgq/core/functions/table/weakly_connected_component.hpp>
-#include <duckpgq/core/utils/duckpgq_bitmap.hpp>
+#include <duckpgq/core/utils/csr_vertex_values.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
-#include <atomic>
-#include <vector>
+#include <duckpgq/core/utils/interrupt_checker.hpp>
 
 namespace duckdb {
 
-// Helper function to find the root of a node with path compression
-const static int64_t FindTreeRoot(std::vector<int64_t> &forest, int64_t node) {
+//! The root of the tree of [node] in the union-find [forest], halving the path to it on the way
+static int64_t FindTreeRoot(vector<int64_t> &forest, int64_t node) {
 	while (true) {
-		int64_t parent = forest[node];
+		auto parent = forest[NumericCast<idx_t>(node)];
 		if (parent == node) {
-			return node; // Found the root
+			return node;
 		}
-		forest[node] = forest[parent];
+		forest[NumericCast<idx_t>(node)] = forest[NumericCast<idx_t>(parent)];
 		node = parent;
 	}
 }
 
-// Helper function to link two nodes in the same connected component
-const static void Link(std::vector<int64_t> &forest, int64_t nodeA, int64_t nodeB) {
-	int64_t rootA = FindTreeRoot(forest, nodeA);
-	int64_t rootB = FindTreeRoot(forest, nodeB);
+//! Joins the trees of [node_a] and [node_b] in [forest]
+static void Link(vector<int64_t> &forest, int64_t node_a, int64_t node_b) {
+	auto root_a = FindTreeRoot(forest, node_a);
+	auto root_b = FindTreeRoot(forest, node_b);
+	if (root_a != root_b) {
+		forest[NumericCast<idx_t>(root_a)] = root_b;
+	}
+}
 
-	if (rootA != rootB) {
-		forest[rootA] = rootB;
+//! Writes to component, which has vertex_count elements, the rowid of a vertex of the component of every vertex: the
+//! root of its tree after the edges were linked in the order of the CSR. The edges count in both directions.
+static void ComputeWeaklyConnectedComponents(ClientContext &context, const int64_t *v, const vector<int64_t> &e,
+                                             idx_t vertex_count, vector<int64_t> &component) {
+	D_ASSERT(component.size() == vertex_count);
+	for (idx_t i = 0; i < vertex_count; i++) {
+		component[i] = NumericCast<int64_t>(i);
+	}
+	InterruptChecker interrupt(context);
+	for (idx_t i = 0; i < vertex_count; i++) {
+		interrupt.Step(1 + NumericCast<idx_t>(v[i + 1] - v[i]));
+		for (auto edge_idx = v[i]; edge_idx < v[i + 1]; edge_idx++) {
+			Link(component, NumericCast<int64_t>(i), e[NumericCast<idx_t>(edge_idx)]);
+		}
+	}
+	// Point every vertex at its root, so that the lookups only read
+	for (idx_t i = 0; i < vertex_count; i++) {
+		interrupt.Step();
+		component[i] = FindTreeRoot(component, NumericCast<int64_t>(i));
 	}
 }
 
 static void WeaklyConnectedComponentFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
 	auto &info = func_expr.BindInfo()->Cast<WeaklyConnectedComponentFunctionData>();
-	auto duckpgq_state = GetDuckPGQState(info.context);
+	auto &context = state.GetContext();
 
-	auto csr_entry = duckpgq_state->csr_list.find(info.csr_id);
-	if (csr_entry == duckpgq_state->csr_list.end()) {
-		throw ConstraintException("CSR not found. Is the graph populated?");
-	}
-
-	if (!(csr_entry->second->initialized_v && csr_entry->second->initialized_e)) {
-		throw ConstraintException("Need to initialize CSR before doing weakly connected components.");
-	}
-
-	// Retrieve CSR data
-	int64_t *v = reinterpret_cast<int64_t *>(duckpgq_state->csr_list[info.csr_id]->v);
-	vector<int64_t> &e = duckpgq_state->csr_list[info.csr_id]->e;
-	size_t v_size = duckpgq_state->csr_list[info.csr_id]->vsize;
-
-	// Get source vector for searches
-	auto &src = args.data[1];
-	UnifiedVectorFormat vdata_src;
-	src.ToUnifiedFormat(vdata_src);
-	auto src_data = reinterpret_cast<const int64_t *>(vdata_src.data);
-	ValidityMask &result_validity = FlatVector::ValidityMutable(result);
-
-	// Create result vector
-	result.SetVectorType(VectorType::FLAT_VECTOR);
-	auto result_data = FlatVector::GetDataMutable<int64_t>(result);
-
-	if (!info.state_initialized) {
-		std::lock_guard<std::mutex> guard(info.initialize_lock); // Thread safety
-		if (!info.state_converged) {
-			info.forest.resize(v_size);
-			info.state_initialized = true; // Initialize state
-		}
-	}
-
-	// Check if already converged
-	if (!info.state_converged) {
-		std::lock_guard<std::mutex> guard(info.wcc_lock); // Thread safety
-		if (!info.state_converged) {
-			// Initialize the forest for connected components
-			for (int64_t i = 0; i < v_size - 1; ++i) {
-				info.forest[i] = i; // Each node points to itself
-			}
-			// Process edges to link nodes
-			for (int64_t i = 0; i < v_size - 1; i++) {
-				for (int64_t edge_idx = v[i]; edge_idx < v[i + 1]; edge_idx++) {
-					int64_t neighbor = e[edge_idx];
-					Link(info.forest, i, neighbor);
-				}
-			}
-			info.state_converged = true;
-		}
-	}
-	// Assign component IDs for the source nodes
-	for (size_t i = 0; i < args.size(); i++) {
-		int64_t src_node = src_data[i];
-		if (src_node >= 0 && src_node < v_size) {
-			result_data[i] = FindTreeRoot(info.forest, src_node); // Assign component ID to the result
-		} else {
-			result_validity.SetInvalid(i);
-		}
-	}
-
-	// Mark CSR for deletion
-	duckpgq_state->csr_to_delete.insert(info.csr_id);
+	// Computed once per query, under the lock of its slot, so every thread reads the same components
+	auto &component = ComputeCSRVertexValues<int64_t>(
+	    context, info.csr_id, "weakly connected components",
+	    [&](const int64_t *v, const vector<int64_t> &e, idx_t vertex_count, vector<int64_t> &values) {
+		    ComputeWeaklyConnectedComponents(context, v, e, vertex_count, values);
+	    });
+	// An id outside the graph has no component
+	LookUpVertexValues(args.data[1], args.size(), component, result);
 }
 
 //------------------------------------------------------------------------------
 // Register functions
 //------------------------------------------------------------------------------
 void CoreScalarFunctions::RegisterWeaklyConnectedComponentScalarFunction(ExtensionLoader &loader) {
-	loader.RegisterFunction(ScalarFunction("weakly_connected_component", {LogicalType::INTEGER, LogicalType::BIGINT},
-	                                       LogicalType::BIGINT, WeaklyConnectedComponentFunction,
-	                                       WeaklyConnectedComponentFunctionData::WeaklyConnectedComponentBind));
+	ScalarFunction function("weakly_connected_component", {LogicalType::INTEGER, LogicalType::BIGINT},
+	                        LogicalType::BIGINT, WeaklyConnectedComponentFunction,
+	                        WeaklyConnectedComponentFunctionData::WeaklyConnectedComponentBind);
+	// A CSR id that is not a CSR of the query is reported as an error.
+	function.SetFallible();
+	loader.RegisterFunction(function);
 }
 
 } // namespace duckdb

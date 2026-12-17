@@ -1,0 +1,222 @@
+# name: test/sql/conformance/G035_quantified_edges.test
+# description: 10.7 <graph pattern quantifier>: {0,1} matches the edge once or not at all (G035, G036; issue #349)
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# 40 -> 20 -> 10 -> 30 -> 10, and a self-loop 10 -> 10. Student 10 studies at school 1.
+statement ok
+CREATE TABLE student(id INT); INSERT INTO student VALUES (10), (20), (30), (40);
+
+statement ok
+CREATE TABLE know(src INT, dst INT); INSERT INTO know VALUES (40, 20), (10, 30), (10, 10), (20, 10), (30, 10);
+
+statement ok
+CREATE TABLE school(id INT); INSERT INTO school VALUES (1);
+
+statement ok
+CREATE TABLE studyAt(sid INT, cid INT); INSERT INTO studyAt VALUES (10, 1);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (student, school)
+EDGE TABLES (know SOURCE KEY (src) REFERENCES student (id) DESTINATION KEY (dst) REFERENCES student (id),
+             studyAt SOURCE KEY (sid) REFERENCES student (id) DESTINATION KEY (cid) REFERENCES school (id));
+
+# Zero iterations bind both endpoints to the same vertex, one iteration to the ends of an edge.
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:student WHERE a.id = 40)-[k:know]->{0,1}(b:student) COLUMNS (a.id AS a_id, b.id AS b_id));
+----
+40	20
+40	40
+
+# Every vertex matches itself once, and every edge once; the self-loop of 10 gives a second row 10 10.
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:student)-[k:know]->{0,1}(b:student) COLUMNS (a.id AS a_id, b.id AS b_id));
+----
+10	10
+10	10
+10	30
+20	10
+20	20
+30	10
+30	30
+40	20
+40	40
+
+# The matches are {0,0} and {1,1} together.
+query I
+SELECT count(*) FROM (
+    FROM GRAPH_TABLE (g MATCH (a:student)-[k:know]->{0,0}(b:student) COLUMNS (a.id AS a_id, b.id AS b_id))
+    UNION ALL
+    FROM GRAPH_TABLE (g MATCH (a:student)-[k:know]->{1,1}(b:student) COLUMNS (a.id AS a_id, b.id AS b_id)));
+----
+9
+
+# A left-pointing edge: the edges into 10, and 10 itself.
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:student WHERE a.id = 10)<-[k:know]-{0,1}(b:student) COLUMNS (a.id AS a_id, b.id AS b_id));
+----
+10	10
+10	10
+10	20
+10	30
+
+# An undirected edge.
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:student WHERE a.id = 40)-[k:know]-{0,1}(b:student) COLUMNS (a.id AS a_id, b.id AS b_id));
+----
+40	20
+40	40
+
+# <-> needs an edge in each direction: 10 <-> 10 and 10 <-> 30.
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:student WHERE a.id = 10)<-[k:know]->{0,1}(b:student) COLUMNS (a.id AS a_id, b.id AS b_id));
+----
+10	10
+10	10
+10	30
+
+# The rest of the pattern continues from either endpoint.
+query III rowsort
+FROM GRAPH_TABLE (g MATCH (a:student WHERE a.id = 40)-[k:know]->{0,1}(b:student)-[k2:know]->(c:student)
+    COLUMNS (a.id AS a_id, b.id AS b_id, c.id AS c_id));
+----
+40	20	10
+40	40	20
+
+# Two {0,1} edges: each is taken or not.
+query III rowsort
+FROM GRAPH_TABLE (g MATCH (a:student WHERE a.id = 40)-[k:know]->{0,1}(b:student)-[k2:know]->{0,1}(c:student)
+    COLUMNS (a.id AS a_id, b.id AS b_id, c.id AS c_id));
+----
+40	20	10
+40	20	20
+40	40	20
+40	40	40
+
+# A property of the edge is the null value when the edge is not taken.
+query III rowsort
+FROM GRAPH_TABLE (g MATCH (a:student WHERE a.id = 40)-[k:know]->{0,1}(b:student)
+    COLUMNS (a.id AS a_id, b.id AS b_id, k.src AS k_src));
+----
+40	20	40
+40	40	NULL
+
+# The same for {0,0}, which takes no edge.
+query III
+FROM GRAPH_TABLE (g MATCH (a:student WHERE a.id = 40)-[k:know]->{0,0}(b:student)
+    COLUMNS (a.id AS a_id, b.id AS b_id, k.src AS k_src));
+----
+40	40	NULL
+
+# So are the columns k.* expands to.
+query III rowsort
+SELECT a_id, src, dst
+FROM GRAPH_TABLE (g MATCH (a:student WHERE a.id = 40)-[k:know]->{0,1}(b:student) COLUMNS (a.id AS a_id, k.*));
+----
+40	40	20
+40	NULL	NULL
+
+# The WHERE of the edge pattern applies to the edge only; zero iterations do not evaluate it.
+query II
+FROM GRAPH_TABLE (g MATCH (a:student WHERE a.id = 40)-[k:know WHERE k.dst = 99]->{0,1}(b:student)
+    COLUMNS (a.id AS a_id, b.id AS b_id));
+----
+40	40
+
+# A vertex of one table is never a vertex of another, so between a student and a school only the edge matches.
+query II
+FROM GRAPH_TABLE (g MATCH (a:student)-[s:studyAt]->{0,1}(c:school) COLUMNS (a.id AS a_id, c.id AS c_id));
+----
+10	1
+
+# A label disjunction on the vertex after the edge: the edge reaches the school, the zero-length walk the student
+# itself, and the columns of both translations are aligned by name.
+query IIII rowsort
+FROM GRAPH_TABLE (g MATCH (a:student WHERE a.id = 10)-[s:studyAt]->{0,1}(c:school|student)
+    COLUMNS (a.id AS a_id, c.id AS c_id, s.sid, s.cid));
+----
+10	1	10	1
+10	10	NULL	NULL
+
+# An edge table that does not connect the two vertex tables leaves the zero-length walk.
+query II
+FROM GRAPH_TABLE (g MATCH (a:school)-[s:studyAt]->{0,1}(c:school) COLUMNS (a.id AS a_id, c.id AS c_id));
+----
+1	1
+
+# A vertex disjunction on both ends.
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:student|school)-[s:studyAt]->{0,1}(c:school|student) COLUMNS (a.id AS a_id, c.id AS c_id));
+----
+1	1
+10	1
+10	10
+20	20
+30	30
+40	40
+
+# ANY SHORTEST: one walk per pair of endpoints, the one of length 0 for a vertex and itself.
+query III rowsort
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:student WHERE a.id = 10)-[k:know]->{0,1}(b:student)
+    COLUMNS (a.id AS a_id, b.id AS b_id, path_length(p) AS len));
+----
+10	10	0
+10	30	1
+
+query II rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:student WHERE a.id = 10)-[k:know]->{0,1}(b:student)
+    COLUMNS (a.id AS a_id, b.id AS b_id));
+----
+10	10
+10	30
+
+# A path variable lists the elements of the walk.
+query IIII rowsort
+FROM GRAPH_TABLE (g MATCH p = (a:student WHERE a.id = 40)-[k:know]->{0,1}(b:student)
+    COLUMNS (b.id AS b_id, vertices(p) AS v, edges(p) AS e, path_length(p) AS len));
+----
+20	[3, 1]	[0]	1
+40	[3]	[]	0
+
+# MATCHNUM() is unique over the matches of both iteration counts.
+query II
+SELECT count(*), count(DISTINCT m) FROM GRAPH_TABLE (g MATCH (a:student)-[k:know]->{0,1}(b:student)
+    COLUMNS (MATCHNUM() AS m));
+----
+9	9
+
+# Parallel edges give one match each.
+statement ok
+INSERT INTO know VALUES (40, 20);
+
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:student WHERE a.id = 40)-[k:know]->{0,1}(b:student) COLUMNS (a.id AS a_id, b.id AS b_id));
+----
+40	20
+40	20
+40	40
+
+# Each {0,1} edge doubles the number of translations of the MATCH, which is limited.
+statement error
+FROM GRAPH_TABLE (g MATCH (v0:student)-[e1:know]->{0,1}(v1:student)-[e2:know]->{0,1}(v2:student)
+    -[e3:know]->{0,1}(v3:student)-[e4:know]->{0,1}(v4:student)-[e5:know]->{0,1}(v5:student)
+    -[e6:know]->{0,1}(v6:student)-[e7:know]->{0,1}(v7:student)-[e8:know]->{0,1}(v8:student)
+    -[e9:know]->{0,1}(v9:student)-[e10:know]->{0,1}(v10:student)-[e11:know]->{0,1}(v11:student)
+    COLUMNS (v0.id));
+----
+Not implemented Error: The edges quantified with {0,1} and the label disjunctions of the pattern need more than 1024 translations
+
+# The limit counts the translations of both expansions together: ten {0,1} edges give 1024 and a label disjunction of
+# two tables doubles them.
+statement error
+FROM GRAPH_TABLE (g MATCH (v0:student)-[e1:know]->{0,1}(v1:student)-[e2:know]->{0,1}(v2:student)
+    -[e3:know]->{0,1}(v3:student)-[e4:know]->{0,1}(v4:student)-[e5:know]->{0,1}(v5:student)
+    -[e6:know]->{0,1}(v6:student)-[e7:know]->{0,1}(v7:student)-[e8:know]->{0,1}(v8:student)
+    -[e9:know]->{0,1}(v9:student)-[e10:know]->{0,1}(v10:student), (x:student|school)
+    COLUMNS (v0.id));
+----
+Not implemented Error: The edges quantified with {0,1} and the label disjunctions of the pattern need more than 1024 translations

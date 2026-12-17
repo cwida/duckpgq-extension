@@ -19,6 +19,21 @@ string DuckPGQSQL::StringLiteral(const string &value) {
 	return SQLString::ToString(value);
 }
 
+string DuckPGQSQL::StringLiteral(const duckdb::Identifier &value) {
+	return StringLiteral(value.GetIdentifierName());
+}
+
+string DuckPGQSQL::StringListLiteral(const vector<duckdb::Identifier> &values) {
+	string result = "[";
+	for (idx_t i = 0; i < values.size(); i++) {
+		if (i > 0) {
+			result += ", ";
+		}
+		result += StringLiteral(values[i]);
+	}
+	return result + "]";
+}
+
 string DuckPGQSQL::QualifiedTableName(const string &catalog, const string &schema, const string &table) {
 	string result;
 	if (!catalog.empty()) {
@@ -38,6 +53,17 @@ string DuckPGQSQL::QualifiedTableName(const duckdb::Identifier &catalog, const d
 
 string DuckPGQSQL::QualifiedTableName(const PropertyGraphTable &table) {
 	return QualifiedTableName(table.catalog_name, table.schema_name, table.table_name);
+}
+
+string DuckPGQSQL::QualifiedTableName(const QualifiedName &name) {
+	string result;
+	for (auto &component : name.Path()) {
+		if (!result.empty()) {
+			result += ".";
+		}
+		result += Identifier(component);
+	}
+	return result;
 }
 
 string DuckPGQSQL::TableRef(const string &catalog, const string &schema, const string &table, const string &alias) {
@@ -82,6 +108,18 @@ string DuckPGQSQL::Column(const string &column_name, const duckdb::Identifier &t
 
 string DuckPGQSQL::Column(const duckdb::Identifier &column_name, const duckdb::Identifier &table_name) {
 	return Column(column_name.GetIdentifierName(), table_name.GetIdentifierName());
+}
+
+string DuckPGQSQL::CountTable(const PropertyGraphTable &table, const string &alias, const duckdb::Identifier &key) {
+	return "SELECT count(" + Column(key, alias) + ") FROM " + TableRef(table, alias);
+}
+
+string DuckPGQSQL::CSRCountQuery(const string &cte_name) {
+	return "SELECT multiply(0, count(" + Column(string("temp"), cte_name) + ")) AS temp FROM " + Identifier(cte_name);
+}
+
+string DuckPGQSQL::CSRCountTableRef(const string &cte_name, const string &alias) {
+	return "(" + CSRCountQuery(cte_name) + ") AS " + Identifier(alias);
 }
 
 unique_ptr<SelectStatement> DuckPGQSQL::ParseSelect(const string &query, const string &context) {

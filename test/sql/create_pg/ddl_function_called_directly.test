@@ -1,0 +1,64 @@
+# name: test/sql/create_pg/ddl_function_called_directly.test
+# description: The table functions that run CREATE and DROP PROPERTY GRAPH raise a binder error when called from SQL
+# group: [create_pg]
+
+require duckpgq
+
+# Without the grammar: the functions are in the catalog all the same.
+statement error
+FROM create_property_graph();
+----
+Binder Error: create_property_graph cannot be called directly, use the CREATE PROPERTY GRAPH statement
+
+statement error
+FROM drop_property_graph();
+----
+Binder Error: drop_property_graph cannot be called directly, use the DROP PROPERTY GRAPH statement
+
+# The database stays usable.
+query I
+SELECT 42;
+----
+42
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE person(id BIGINT PRIMARY KEY, name VARCHAR);
+
+statement ok
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
+
+statement ok
+CREATE TABLE city(id BIGINT PRIMARY KEY);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (person) EDGE TABLES (knows SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id));
+
+# A statement that ran before does not leave its parse data for a direct call.
+statement error
+SELECT * FROM create_property_graph();
+----
+Binder Error: create_property_graph cannot be called directly, use the CREATE PROPERTY GRAPH statement
+
+statement ok
+ALTER PROPERTY GRAPH g ADD VERTEX TABLES (city);
+
+statement error
+FROM drop_property_graph();
+----
+Binder Error: drop_property_graph cannot be called directly, use the DROP PROPERTY GRAPH statement
+
+# The graph is unchanged by the failed call and has the table ALTER added.
+query I
+FROM GRAPH_TABLE (g MATCH (c:city) COLUMNS (c.id));
+----
+
+statement ok
+DROP PROPERTY GRAPH g;
+
+statement error
+DROP PROPERTY GRAPH g;
+----
+does not exist

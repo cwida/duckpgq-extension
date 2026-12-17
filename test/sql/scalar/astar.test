@@ -1,0 +1,336 @@
+# name: test/sql/scalar/astar.test
+# description: astar table function: the cheapest path between two vertices, guided by the straight-line distance
+# group: [scalar]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# Five places in the plane; every road is at least as long as the straight line between its ends.
+statement ok
+CREATE TABLE place(name VARCHAR, x DOUBLE, y INTEGER, label VARCHAR);
+
+statement ok
+INSERT INTO place VALUES ('A', 0, 0, 'a'), ('B', 3, 4, 'b'), ('C', 6, 0, 'c'), ('D', 3, 0, 'd'), ('E', 10, 10, 'e');
+
+statement ok
+CREATE TABLE road(a VARCHAR, b VARCHAR, km DOUBLE, w INTEGER);
+
+statement ok
+INSERT INTO road VALUES ('A', 'B', 5, 5), ('B', 'C', 5, 5), ('A', 'D', 4, 4), ('D', 'C', 4, 4), ('A', 'C', 20, 20),
+    ('E', 'A', 20, 20);
+
+statement ok
+CREATE PROPERTY GRAPH pg
+VERTEX TABLES (place)
+EDGE TABLES (road SOURCE KEY (a) REFERENCES place (name)
+                  DESTINATION KEY (b) REFERENCES place (name));
+
+# A to C: 20 directly, 10 through B, 8 through D.
+query RT
+SELECT distance, path FROM astar('pg', 'place', 'road', 'km', 'x', 'y', 'A', 'C');
+----
+8.0	[A, D, C]
+
+# Integer weights give a BIGINT distance; the path is a list of vertex keys.
+query ITTT
+SELECT distance, path, typeof(distance), typeof(path) FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'A', 'C');
+----
+8	[A, D, C]	BIGINT	VARCHAR[]
+
+# From a vertex to itself the path has one vertex and costs nothing.
+query IT
+SELECT distance, path FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'B', 'B');
+----
+0	[B]
+
+# Edges are directed: C reaches nothing, and nothing reaches E. Without a path both columns are NULL.
+query IT
+SELECT distance, path FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'C', 'A');
+----
+NULL	NULL
+
+query IT
+SELECT distance, path FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'A', 'E');
+----
+NULL	NULL
+
+query IT
+SELECT distance, path FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'E', 'C');
+----
+28	[E, A, D, C]
+
+# Bare identifiers are accepted like in the other graph algorithm table functions, and the path can be unnested.
+query T
+SELECT unnest(path) FROM astar(pg, place, road, w, x, y, 'E', 'B');
+----
+E
+A
+B
+
+# Errors: an unknown or NULL source or target, a coordinate or weight that is not a property or not a number, an edge
+# label in place of the vertex label, an unknown graph, NULL names.
+statement error
+SELECT * FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'Z', 'C');
+----
+astar: the source vertex does not exist
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'A', 'Z');
+----
+astar: the target vertex does not exist
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'A', NULL);
+----
+Invalid Input Error: astar: the target vertex must not be NULL
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', 'w', 'x', 'y', NULL, 'C');
+----
+Invalid Input Error: astar: the source vertex must not be NULL
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', 'w', 'x', 'z', 'A', 'C');
+----
+astar: z is not a property of vertex table place
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', 'w', 'label', 'y', 'A', 'C');
+----
+astar: the coordinate property label has type VARCHAR; it must be a number
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', 'nope', 'x', 'y', 'A', 'C');
+----
+astar: nope is not a property of edge table road
+
+statement error
+SELECT * FROM astar('pg', 'road', 'road', 'w', 'x', 'y', 'A', 'C');
+----
+Exact label 'road' found, but it is not a vertex table
+
+statement error
+SELECT * FROM astar('nopg', 'place', 'road', 'w', 'x', 'y', 'A', 'C');
+----
+Binder Error: Property graph nopg does not exist
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', 'w', NULL, 'y', 'A', 'C');
+----
+Invalid Input Error: astar: the x coordinate property must not be NULL
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', 'w', 'x', NULL, 'A', 'C');
+----
+Invalid Input Error: astar: the y coordinate property must not be NULL
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', NULL, 'x', 'y', 'A', 'C');
+----
+Invalid Input Error: astar: the weight property must not be NULL
+
+statement error
+SELECT * FROM astar(NULL, 'place', 'road', 'w', 'x', 'y', 'A', 'C');
+----
+Invalid Input Error: astar: the property graph name must not be NULL
+
+statement error
+SELECT * FROM astar('pg', NULL, 'road', 'w', 'x', 'y', 'A', 'C');
+----
+Invalid Input Error: astar: the vertex label must not be NULL
+
+statement error
+SELECT * FROM astar('pg', 'place', NULL, 'w', 'x', 'y', 'A', 'C');
+----
+Invalid Input Error: astar: the edge label must not be NULL
+
+# A road shorter than the straight line between its ends would let the search settle on a path that is not the
+# cheapest, so it is rejected: A to D is 3 apart and brings a path 3 closer to C.
+statement ok
+UPDATE road SET w = 1 WHERE a = 'A' AND b = 'D';
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'A', 'C');
+----
+astar: an edge of weight 1 brings a path 3.0 closer to the target in straight-line distance
+
+# Only the distance to the target counts: the road E to A is shorter than the line between them, but brings no path
+# closer to A's target C than its weight.
+statement ok
+UPDATE road SET w = 4 WHERE a = 'A' AND b = 'D';
+
+statement ok
+UPDATE road SET w = 5 WHERE a = 'E';
+
+query IT
+SELECT distance, path FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'E', 'C');
+----
+13	[E, A, D, C]
+
+statement ok
+UPDATE road SET w = -1 WHERE a = 'A' AND b = 'C';
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'A', 'C');
+----
+astar requires non-negative edge weights, found the weight -1
+
+statement ok
+UPDATE road SET w = 20 WHERE a = 'A' AND b = 'C';
+
+# Every vertex needs both coordinates.
+statement ok
+UPDATE place SET y = NULL WHERE name = 'E';
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'A', 'C');
+----
+astar: every vertex needs both coordinates
+
+statement ok
+UPDATE place SET y = 10, x = 'inf'::DOUBLE WHERE name = 'E';
+
+statement error
+SELECT * FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'A', 'C');
+----
+astar: the vertex coordinates must be finite numbers
+
+statement ok
+UPDATE place SET x = 10 WHERE name = 'E';
+
+# An edge with a NULL weight is left out of the graph: without D to C, A reaches C through B.
+statement ok
+UPDATE road SET w = NULL WHERE a = 'D' AND b = 'C';
+
+query IT
+SELECT distance, path FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'A', 'C');
+----
+10	[A, B, C]
+
+# When no edge has a weight, a vertex reaches only itself.
+statement ok
+UPDATE road SET w = NULL;
+
+query IT
+SELECT distance, path FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'A', 'C');
+----
+NULL	NULL
+
+query IT
+SELECT distance, path FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'A', 'A');
+----
+0	[A]
+
+# Property aliases name the coordinates and the weight, and an integer vertex key gives a BIGINT path.
+statement ok
+CREATE TABLE junction(id BIGINT, lon DECIMAL(5, 1), lat DECIMAL(5, 1));
+
+statement ok
+INSERT INTO junction VALUES (10, 0, 0), (11, 1, 0), (12, 1, 1), (13, 0, 1);
+
+statement ok
+CREATE TABLE street(f BIGINT, t BIGINT, len FLOAT);
+
+statement ok
+INSERT INTO street VALUES (10, 11, 1), (11, 12, 1), (10, 13, 1), (13, 12, 1.5), (10, 12, 1.5);
+
+statement ok
+CREATE PROPERTY GRAPH streets
+VERTEX TABLES (junction PROPERTIES (id, lon AS px, lat AS py))
+EDGE TABLES (street SOURCE KEY (f) REFERENCES junction (id)
+                    DESTINATION KEY (t) REFERENCES junction (id)
+                    PROPERTIES (len AS length));
+
+query RTT
+SELECT distance, path, typeof(path) FROM astar('streets', 'junction', 'street', 'length', 'px', 'py', 10, 12);
+----
+1.5	[10, 12]	BIGINT[]
+
+statement error
+SELECT * FROM astar('streets', 'junction', 'street', 'length', 'lon', 'py', 10, 12);
+----
+astar: lon is not a property of vertex table junction
+
+# A 60 x 60 grid with edges in both directions between neighbours, weighing 1 to 5, and diagonal edges weighing 2.
+# Every weight is at least the straight-line distance, so A* finds the distances that dijkstra finds.
+statement ok
+CREATE TABLE gv AS SELECT range AS id, range // 60 AS x, range % 60 AS y FROM range(3600);
+
+statement ok
+CREATE TABLE ge AS
+    SELECT a.id AS s, b.id AS d, (1 + hash(a.id * 7919 + b.id) % 5)::BIGINT AS w
+    FROM gv a JOIN gv b ON abs(a.x - b.x) + abs(a.y - b.y) = 1
+    UNION ALL
+    SELECT a.id, b.id, 2 FROM gv a JOIN gv b ON b.x = a.x + 1 AND b.y = a.y + 1 WHERE hash(a.id) % 3 = 0;
+
+statement ok
+CREATE PROPERTY GRAPH grid
+VERTEX TABLES (gv)
+EDGE TABLES (ge SOURCE KEY (s) REFERENCES gv (id)
+                DESTINATION KEY (d) REFERENCES gv (id));
+
+statement ok
+CREATE TABLE grid_dijkstra AS SELECT id, distance FROM dijkstra('grid', 'gv', 'ge', 'w', 61);
+
+foreach target 0 61 62 119 1234 1859 2400 3540 3599
+
+query I
+SELECT a.distance = d.distance FROM astar('grid', 'gv', 'ge', 'w', 'x', 'y', 61, ${target}) a, grid_dijkstra d
+WHERE d.id = ${target};
+----
+true
+
+# The path starts at the source, ends at the target, each step is an edge, and the edges add up to the distance.
+query IIII
+WITH steps AS (SELECT unnest(path) AS v, generate_subscripts(path, 1) AS i, distance
+               FROM astar('grid', 'gv', 'ge', 'w', 'x', 'y', 61, ${target})),
+     costs AS (SELECT s1.i, min(e.w) AS w FROM steps s1 JOIN steps s2 ON s2.i = s1.i + 1
+               JOIN ge e ON e.s = s1.v AND e.d = s2.v GROUP BY s1.i)
+SELECT (SELECT v FROM steps WHERE i = 1), (SELECT v FROM steps ORDER BY i DESC LIMIT 1) = ${target},
+       (SELECT coalesce(sum(w), 0) FROM costs) = (SELECT any_value(distance) FROM steps),
+       (SELECT count(*) FROM costs) = (SELECT count(*) - 1 FROM steps);
+----
+61	true	true	true
+
+endloop
+
+# The CSR and the search state are counted against memory_limit and released at the end of the query.
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+CREATE TABLE chain_v AS SELECT range AS id, range AS x, 0 AS y FROM range(200000);
+
+statement ok
+CREATE TABLE chain_e AS SELECT range AS s, range + 1 AS d, 2 AS w FROM range(199999);
+
+statement ok
+CREATE PROPERTY GRAPH chain
+VERTEX TABLES (chain_v)
+EDGE TABLES (chain_e SOURCE KEY (s) REFERENCES chain_v (id)
+                     DESTINATION KEY (d) REFERENCES chain_v (id));
+
+statement ok
+SET memory_limit = '8MB';
+
+statement error
+SELECT distance FROM astar('chain', 'chain_v', 'chain_e', 'w', 'x', 'y', 0, 199999);
+----
+Out of Memory Error
+
+statement ok
+RESET memory_limit;
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+query II
+SELECT distance, len(path) FROM astar('chain', 'chain_v', 'chain_e', 'w', 'x', 'y', 0, 199999);
+----
+399998	200000

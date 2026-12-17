@@ -53,9 +53,16 @@ string DuckPGQLiteralText(ParseResult &parse_result) {
 
 namespace {
 
-int64_t TransformNumber(PEGTransformer &transformer, ParseResult &parse_result) {
+// NumberLiteral that must be an unsigned integer; NumberLiteral also matches decimals and floats, which are rejected
+// here instead of being rounded. `what` names the construct in the error.
+int64_t TransformUnsignedInteger(PEGTransformer &transformer, ParseResult &parse_result, const string &what) {
 	auto expression = transformer.Transform<unique_ptr<ParsedExpression>>(parse_result);
-	return expression->Cast<ConstantExpression>().GetLiteral().ToValue().GetValue<int64_t>();
+	auto value = expression->Cast<ConstantExpression>().GetLiteral().ToValue();
+	if (!value.type().IsIntegral()) {
+		throw ParserException("%s must be an unsigned integer, got %s", what,
+		                      parse_result.Cast<NumberParseResult>().number);
+	}
+	return value.GetValue<int64_t>();
 }
 
 PGQPathMode PathModeFromText(const string &text) {
@@ -86,19 +93,34 @@ PathElement &GetSinglePathElement(PathReference &path_reference) {
 	return static_cast<PathElement &>(*subpath.path_list[0]);
 }
 
-// '(' Identifier DuckPGQElementLabel? WhereClause? ')' or '[' Identifier DuckPGQElementLabel? WhereClause? ']'
+// '(' Identifier? DuckPGQElementLabel? WhereClause? ')' or '[' Identifier? DuckPGQElementLabel? WhereClause? ']'
+// An element without a variable is anonymous and gets a generated name; the binder infers a missing label.
 unique_ptr<PathReference> TransformElement(PEGTransformer &transformer, ParseResult &parse_result,
-                                           PGQMatchType match_type) {
+                                           PGQMatchType match_type, idx_t &anonymous_counter) {
 	auto &list = parse_result.Cast<ListParseResult>();
 	auto element = make_uniq<PathElement>(PGQPathReferenceType::PATH_ELEMENT);
 	element->match_type = match_type;
-	element->variable_binding = transformer.Transform<Identifier>(list.GetChild(1)).GetIdentifierName();
+	auto &variable = list.Child<OptionalParseResult>(1);
+	if (variable.HasResult()) {
+		element->variable_binding = transformer.Transform<Identifier>(variable.GetResult()).GetIdentifierName();
+	} else {
+		element->anonymous = true;
+		element->variable_binding = "__pgq_anonymous_" + std::to_string(anonymous_counter++);
+	}
 	auto &label = list.Child<OptionalParseResult>(2);
 	if (label.HasResult()) {
+		// (':' / 'IS') ColId DuckPGQLabelAlternative*
 		auto &label_list = label.GetResult().Cast<ListParseResult>();
 		element->label = transformer.Transform<Identifier>(label_list.GetChild(1)).GetIdentifierName();
-	} else {
-		element->label = element->variable_binding;
+		auto &alternatives = label_list.Child<OptionalParseResult>(2);
+		if (alternatives.HasResult()) {
+			element->label_disjunction.push_back(element->label);
+			for (auto &alternative : alternatives.GetResult().Cast<RepeatParseResult>().GetChildren()) {
+				auto &alternative_list = alternative.get().Cast<ListParseResult>();
+				element->label_disjunction.push_back(
+				    transformer.Transform<Identifier>(alternative_list.GetChild(1)).GetIdentifierName());
+			}
+		}
 	}
 	auto &where_clause = list.Child<OptionalParseResult>(3);
 	if (!where_clause.HasResult()) {
@@ -128,12 +150,14 @@ PGQMatchType EdgeDirection(const string &left, const string &right) {
 
 void ApplyQuantifier(PEGTransformer &transformer, optional_ptr<ParseResult> quantifier, const string &fused_quantifier,
                      SubPath &subpath) {
+	static constexpr const char *QUANTIFIER_BOUND = "Quantifier bound";
 	auto unbounded = NumericLimits<int64_t>::Maximum();
 	string text = fused_quantifier;
 	if (quantifier) {
 		auto &choice = DuckPGQGetChoice(*quantifier);
 		if (choice.Name() == "DuckPGQFixedQuantifier") {
-			auto fixed = TransformNumber(transformer, choice.Cast<ListParseResult>().GetChild(1));
+			auto fixed =
+			    TransformUnsignedInteger(transformer, choice.Cast<ListParseResult>().GetChild(1), QUANTIFIER_BOUND);
 			subpath.lower = fixed;
 			subpath.upper = fixed;
 			return;
@@ -142,8 +166,11 @@ void ApplyQuantifier(PEGTransformer &transformer, optional_ptr<ParseResult> quan
 			auto &range = choice.Cast<ListParseResult>();
 			auto &lower = range.Child<OptionalParseResult>(1);
 			auto &upper = range.Child<OptionalParseResult>(3);
-			subpath.lower = lower.HasResult() ? TransformNumber(transformer, lower.GetResult()) : 0;
-			subpath.upper = upper.HasResult() ? TransformNumber(transformer, upper.GetResult()) : unbounded;
+			subpath.lower =
+			    lower.HasResult() ? TransformUnsignedInteger(transformer, lower.GetResult(), QUANTIFIER_BOUND) : 0;
+			subpath.upper = upper.HasResult()
+			                    ? TransformUnsignedInteger(transformer, upper.GetResult(), QUANTIFIER_BOUND)
+			                    : unbounded;
 			if (subpath.lower > subpath.upper) {
 				throw ConstraintException("Lower bound greater than upper bound");
 			}
@@ -153,12 +180,65 @@ void ApplyQuantifier(PEGTransformer &transformer, optional_ptr<ParseResult> quan
 	}
 	subpath.lower = text == "+" ? 1 : 0;
 	subpath.upper = text == "?" ? 1 : unbounded;
+	subpath.optional = text == "?";
 }
 
-// DuckPGQEdgeLeft DuckPGQEdgeBody DuckPGQEdgeTail
-unique_ptr<PathReference> TransformQuantifiedEdge(PEGTransformer &transformer, ParseResult &parse_result) {
-	auto &list = parse_result.Cast<ListParseResult>();
-	auto edge = TransformElement(transformer, list.GetChild(1), PGQMatchType::MATCH_EDGE_ANY);
+PGQMatchType AbbreviatedEdgeDirection(const string &arrow) {
+	if (arrow == "<->") {
+		return PGQMatchType::MATCH_EDGE_LEFT_RIGHT;
+	}
+	if (arrow == "<-") {
+		return PGQMatchType::MATCH_EDGE_LEFT;
+	}
+	if (arrow == "->") {
+		return PGQMatchType::MATCH_EDGE_RIGHT;
+	}
+	return PGQMatchType::MATCH_EDGE_ANY;
+}
+
+// DuckPGQAbbreviatedFused / (DuckPGQAbbreviatedArrow DuckPGQQuantifier?): an anonymous edge without a body.
+unique_ptr<PathReference> TransformAbbreviatedEdge(PEGTransformer &transformer, ParseResult &parse_result,
+                                                   idx_t &anonymous_counter) {
+	auto edge = make_uniq<PathElement>(PGQPathReferenceType::PATH_ELEMENT);
+	edge->anonymous = true;
+	edge->variable_binding = "__pgq_anonymous_" + std::to_string(anonymous_counter++);
+
+	auto &choice = DuckPGQGetChoice(parse_result);
+	string fused_quantifier;
+	optional_ptr<ParseResult> quantifier;
+	bool has_quantifier;
+	if (choice.Name() == "DuckPGQAbbreviatedFused") {
+		auto fused = DuckPGQLiteralText(choice);
+		edge->match_type = AbbreviatedEdgeDirection(fused.substr(0, fused.size() - 1));
+		fused_quantifier = fused.substr(fused.size() - 1);
+		has_quantifier = true;
+	} else {
+		auto &list = choice.Cast<ListParseResult>();
+		edge->match_type = AbbreviatedEdgeDirection(DuckPGQLiteralText(list.GetChild(0)));
+		auto &optional_quantifier = list.Child<OptionalParseResult>(1);
+		has_quantifier = optional_quantifier.HasResult();
+		if (has_quantifier) {
+			quantifier = &optional_quantifier.GetResult();
+		}
+	}
+	if (!has_quantifier) {
+		return std::move(edge);
+	}
+	auto result = make_uniq<SubPath>(PGQPathReferenceType::SUBPATH);
+	result->path_list.push_back(std::move(edge));
+	ApplyQuantifier(transformer, quantifier, fused_quantifier, *result);
+	return std::move(result);
+}
+
+// (DuckPGQEdgeLeft DuckPGQEdgeBody DuckPGQEdgeTail) / DuckPGQAbbreviatedEdge
+unique_ptr<PathReference> TransformQuantifiedEdge(PEGTransformer &transformer, ParseResult &parse_result,
+                                                  idx_t &anonymous_counter) {
+	auto &choice = DuckPGQGetChoice(parse_result);
+	if (choice.Name() == "DuckPGQAbbreviatedEdge") {
+		return TransformAbbreviatedEdge(transformer, choice, anonymous_counter);
+	}
+	auto &list = choice.Cast<ListParseResult>();
+	auto edge = TransformElement(transformer, list.GetChild(1), PGQMatchType::MATCH_EDGE_ANY, anonymous_counter);
 	auto left = DuckPGQLiteralText(list.GetChild(0));
 
 	// DuckPGQFusedTail / (DuckPGQEdgeRight DuckPGQQuantifier?)
@@ -199,35 +279,43 @@ unique_ptr<PathReference> TransformQuantifiedEdge(PEGTransformer &transformer, P
 }
 
 // DuckPGQVertex DuckPGQEdgeVertex*
-unique_ptr<PathPattern> TransformPathSequence(PEGTransformer &transformer, ParseResult &parse_result) {
+unique_ptr<PathPattern> TransformPathSequence(PEGTransformer &transformer, ParseResult &parse_result,
+                                              idx_t &anonymous_counter) {
 	auto &list = parse_result.Cast<ListParseResult>();
 	auto pattern = make_uniq<PathPattern>();
-	pattern->path_elements.push_back(TransformElement(transformer, list.GetChild(0), PGQMatchType::MATCH_VERTEX));
+	pattern->path_elements.push_back(
+	    TransformElement(transformer, list.GetChild(0), PGQMatchType::MATCH_VERTEX, anonymous_counter));
 	auto &repeat = list.Child<OptionalParseResult>(1);
 	if (!repeat.HasResult()) {
 		return pattern;
 	}
 	for (auto &edge_vertex : repeat.GetResult().Cast<RepeatParseResult>().GetChildren()) {
 		auto &pair = edge_vertex.get().Cast<ListParseResult>();
-		pattern->path_elements.push_back(TransformQuantifiedEdge(transformer, pair.GetChild(0)));
-		pattern->path_elements.push_back(TransformElement(transformer, pair.GetChild(1), PGQMatchType::MATCH_VERTEX));
+		pattern->path_elements.push_back(TransformQuantifiedEdge(transformer, pair.GetChild(0), anonymous_counter));
+		pattern->path_elements.push_back(
+		    TransformElement(transformer, pair.GetChild(1), PGQMatchType::MATCH_VERTEX, anonymous_counter));
 	}
 	return pattern;
 }
 
 // DuckPGQPathVariable? DuckPGQSearchPrefix? DuckPGQPathMode? DuckPGQPathSequence
-unique_ptr<PathPattern> TransformPathPattern(PEGTransformer &transformer, ParseResult &parse_result) {
+unique_ptr<PathPattern> TransformPathPattern(PEGTransformer &transformer, ParseResult &parse_result,
+                                             idx_t &anonymous_counter) {
 	auto &list = parse_result.Cast<ListParseResult>();
-	auto pattern = TransformPathSequence(transformer, list.GetChild(3));
+	auto pattern = TransformPathSequence(transformer, list.GetChild(3), anonymous_counter);
 	auto &prefix = list.Child<OptionalParseResult>(1);
 	if (prefix.HasResult()) {
 		auto &choice = DuckPGQGetChoice(prefix.GetResult());
 		pattern->shortest = true;
 		pattern->all = choice.Name() == "DuckPGQAllShortest";
 		if (choice.Name() == "DuckPGQTopKShortest") {
-			auto k = TransformNumber(transformer, choice.Cast<ListParseResult>().GetChild(1));
+			auto k = TransformUnsignedInteger(transformer, choice.Cast<ListParseResult>().GetChild(1), "SHORTEST k");
 			if (k <= 0) {
 				throw ParserException("SHORTEST k requires a positive k");
+			}
+			auto max_k = NumericLimits<int32_t>::Maximum();
+			if (k > max_k) {
+				throw ParserException("SHORTEST k supports a k of at most %d, got %d", max_k, k);
 			}
 			pattern->topk = NumericCast<int32_t>(k);
 		}
@@ -260,7 +348,7 @@ void CollectVertexStars(PathReference &path_reference, vector<unique_ptr<ParsedE
 		return;
 	}
 	auto &element = static_cast<PathElement &>(path_reference);
-	if (element.match_type == PGQMatchType::MATCH_VERTEX) {
+	if (element.match_type == PGQMatchType::MATCH_VERTEX && !element.anonymous) {
 		columns.push_back(make_uniq<StarExpression>(Identifier(element.variable_binding)));
 	}
 }
@@ -274,8 +362,9 @@ arena_ptr<TransformResultValue> TransformGraphTable(PEGTransformer &transformer,
 	match->pg_name = graph_name.Name().GetIdentifierName();
 	match->pg_catalog = graph_name.Catalog().GetIdentifierName();
 	match->pg_schema = graph_name.Schema().GetIdentifierName();
+	idx_t anonymous_counter = 0;
 	for (auto &item : PEGTransformerFactory::ExtractParseResultsFromList(list.GetChild(4))) {
-		match->path_patterns.push_back(TransformPathPattern(transformer, item.get()));
+		match->path_patterns.push_back(TransformPathPattern(transformer, item.get(), anonymous_counter));
 	}
 	auto &where_clause = list.Child<OptionalParseResult>(5);
 	if (where_clause.HasResult()) {

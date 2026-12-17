@@ -180,7 +180,7 @@ select count(distinct componentId) as c from weakly_connected_component(pg_large
 statement error
 select id, componentId from weakly_connected_component(non_existent_graph, student, know);
 ----
-Invalid Error: Property graph non_existent_graph not found
+Binder Error: Property graph non_existent_graph does not exist
 
 statement error
 CREATE PROPERTY GRAPH pg_no_vertex_table
@@ -194,7 +194,7 @@ Parser Error: syntax error at or near "EDGE"
 statement error
 select id, componentId from weakly_connected_component(pg_no_vertex_table, non_existent_vertex, know);
 ----
-Invalid Error: Property graph pg_no_vertex_table not found
+Binder Error: Property graph pg_no_vertex_table does not exist
 
 statement ok
 CREATE OR REPLACE TABLE Student(id BIGINT, name VARCHAR);
@@ -209,7 +209,7 @@ VERTEX TABLES (
 statement error
 select id, componentId from weakly_connected_component(pg_no_edge_table, student, non_existent_edge);
 ----
-Invalid Error: Label 'non_existent_edge' not found in the property graph for a edge table.
+Binder Error: Label 'non_existent_edge' not found in the property graph for a edge table.
 
 statement ok
 import database 'data/SNB0.003';
@@ -267,32 +267,189 @@ CREATE OR REPLACE PROPERTY GRAPH my_graph
 statement error
 SELECT * FROM weakly_connected_component(my_graph, nodes, edges);
 ----
-Invalid Error: Table 'edges' found in the property graph, but does not have the correct label. Did you mean the label 'knows' instead?
+Binder Error: Table 'edges' found in the property graph, but does not have the correct label. Did you mean the label 'knows' instead?
 
 statement error
 SELECT * FROM weakly_connected_component(my_graph, nodes, kows);
 ----
-Invalid Error: Label 'kows' not found. Did you mean the edge label 'knows'?
+Binder Error: Label 'kows' not found. Did you mean the edge label 'knows'?
 
 statement error
 SELECT * FROM weakly_connected_component(my_graph, knows, knows);
 ----
-Invalid Error: Exact label 'knows' found, but it is not a vertex table.
+Binder Error: Exact label 'knows' found, but it is not a vertex table.
 
 statement error
 SELECT * FROM weakly_connected_component(my_graph, no, knows);
 ----
-Invalid Error: Label 'no' not found. Did you mean the vertex label 'nodes'?
+Binder Error: Label 'no' not found. Did you mean the vertex label 'nodes'?
 
 statement error
 SELECT * FROM weakly_connected_component(my_graph, qaaaaaa, knows);
 ----
-Invalid Error: Label 'qaaaaaa' not found. Did you mean the vertex label 'nodes'?
+Binder Error: Label 'qaaaaaa' not found. Did you mean the vertex label 'nodes'?
 
 statement error
 SELECT * FROM weakly_connected_component(my_graph, thisisadifferent, knows);
 ----
-Invalid Error: Label 'thisisadifferent' not found. Did you mean the vertex label 'thisisadifferenttablelabel'?
+Binder Error: Label 'thisisadifferent' not found. Did you mean the vertex label 'thisisadifferenttablelabel'?
+
+# An edge table whose destination is another vertex table is refused at bind time, given with either label
+# (cwida/duckpgq-extension#425). First with fewer destination rows than source rows, then with more.
+statement ok
+CREATE TABLE het_person(id INT PRIMARY KEY, name VARCHAR);
+
+statement ok
+INSERT INTO het_person VALUES (1,'Ann'),(2,'Bob'),(3,'Cy'),(4,'Di'),(5,'Ed');
+
+statement ok
+CREATE TABLE het_city(id INT PRIMARY KEY, name VARCHAR);
+
+statement ok
+INSERT INTO het_city VALUES (100,'Ams'),(101,'Utr');
+
+statement ok
+CREATE TABLE het_lives(pid INT, cid INT);
+
+statement ok
+INSERT INTO het_lives VALUES (1,100),(2,100),(3,101),(4,101),(5,100);
+
+statement ok
+CREATE PROPERTY GRAPH het_pg VERTEX TABLES (het_person LABEL Person, het_city LABEL City)
+EDGE TABLES (het_lives SOURCE KEY (pid) REFERENCES het_person (id)
+                       DESTINATION KEY (cid) REFERENCES het_city (id) LABEL LivesIn);
+
+statement error
+FROM weakly_connected_component('het_pg', 'Person', 'LivesIn');
+----
+Binder Error: Edge table het_lives has destination table het_city, expected het_person
+
+statement error
+FROM weakly_connected_component('het_pg', 'City', 'LivesIn');
+----
+Binder Error: Edge table het_lives has source table het_person, expected het_city
+
+statement ok
+INSERT INTO het_city SELECT 102 + i, 'c' || i FROM range(5) t(i);
+
+statement ok
+INSERT INTO het_lives VALUES (1,106),(2,105);
+
+statement error
+FROM weakly_connected_component('het_pg', 'Person', 'LivesIn');
+----
+Binder Error: Edge table het_lives has destination table het_city, expected het_person
+
+statement error
+FROM weakly_connected_component('het_pg', 'City', 'LivesIn');
+----
+Binder Error: Edge table het_lives has source table het_person, expected het_city
+
+# The scalar function behind the table function needs the id of a built CSR of the query
+statement error
+SELECT weakly_connected_component(99, 0);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+statement error
+SELECT weakly_connected_component(id::INTEGER, id) FROM Student;
+----
+Invalid Input Error: Id must be constant.
+
+# A CSR with vertices and no edges is a graph without edges; an id outside it has no component
+query II
+SELECT c.t + weakly_connected_component(42, 0), weakly_connected_component(42, 1) IS NULL
+FROM (SELECT create_csr_vertex(42, 1, 0, 0) AS t) c;
+----
+0	true
+
+# The components do not depend on the number of threads, also when the vertex table is scanned in parallel
+statement ok
+CREATE TABLE par_v AS SELECT range AS id FROM range(250000);
+
+statement ok
+CREATE TABLE par_e AS SELECT range AS src, (range * 7 + 1) % 250000 AS dst FROM range(0, 250000, 5)
+UNION ALL SELECT range, range // 3 FROM range(0, 250000, 11);
+
+statement ok
+CREATE PROPERTY GRAPH par VERTEX TABLES (par_v)
+EDGE TABLES (par_e SOURCE KEY (src) REFERENCES par_v (id) DESTINATION KEY (dst) REFERENCES par_v (id));
+
+statement ok
+SET threads = 1;
+
+statement ok
+CREATE TABLE par_wcc1 AS SELECT * FROM weakly_connected_component('par', 'par_v', 'par_e');
+
+statement ok
+SET threads = 4;
+
+loop i 0 3
+
+statement ok
+CREATE OR REPLACE TABLE par_wcc4 AS SELECT * FROM weakly_connected_component('par', 'par_v', 'par_e');
+
+# Two vertices share a component with one thread exactly when they share it with four
+query II
+SELECT count(*), count(DISTINCT (a.componentId, b.componentId)) - count(DISTINCT a.componentId)
+FROM par_wcc1 a JOIN par_wcc4 b USING (id);
+----
+250000	0
+
+query I
+SELECT count(DISTINCT componentId) = (SELECT count(DISTINCT componentId) FROM par_wcc1) FROM par_wcc4;
+----
+true
+
+endloop
+
+statement ok
+RESET threads;
+
+# The union-find forest counts against memory_limit, next to the CSR: on 4M vertices each takes 32 MB
+statement ok
+CREATE TABLE big_v AS SELECT range AS id FROM range(4000000);
+
+statement ok
+CREATE TABLE big_e AS SELECT 2 * range AS src, 2 * range + 1 AS dst FROM range(1000);
+
+statement ok
+CREATE PROPERTY GRAPH big VERTEX TABLES (big_v)
+EDGE TABLES (big_e SOURCE KEY (src) REFERENCES big_v (id) DESTINATION KEY (dst) REFERENCES big_v (id));
+
+# One thread, so that the memory of the query does not depend on the machine
+statement ok
+SET threads = 1;
+
+statement ok
+SET memory_limit = '48MB';
+
+statement error
+SELECT max(componentId) FROM weakly_connected_component('big', 'big_v', 'big_e');
+----
+Out of Memory Error: failed to reserve memory
+
+# The reservations are released when the query fails
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+RESET memory_limit;
+
+query II
+SELECT count(*), count(DISTINCT componentId) FROM weakly_connected_component('big', 'big_v', 'big_e');
+----
+4000000	3999000
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+RESET threads;
 
 # statement ok
 # create or replace table nodes as select unnest(generate_series(0, 5_000)) as id;

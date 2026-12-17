@@ -1,6 +1,6 @@
 # SQL/PGQ grammar extension
 
-DuckPGQ adds its SQL/PGQ syntax through the `GrammarExtension` API of DuckDB v2.0-cyanoptera: `CREATE`, `DROP`,
+DuckPGQ adds its SQL/PGQ syntax through the `GrammarExtension` API of DuckDB v2.0-cyanoptera: `CREATE`, `ALTER`, `DROP`,
 `DESCRIBE`/`SHOW`, and `SUMMARIZE PROPERTY GRAPH`, and `GRAPH_TABLE`. DuckDB itself is not patched, no parser code is
 vendored, and the submodule points at upstream `duckdb/duckdb`.
 
@@ -41,11 +41,58 @@ its `SET` statement. SQL `PREPARE` is currently unavailable for extension statem
 Graph names are unique per database, and every graph records the catalog and schema it was created in (the
 current catalog and `main` when unqualified; the schema must exist). A qualified reference anywhere, in
 `GRAPH_TABLE`, `DROP`, `DESCRIBE`, or `SUMMARIZE`, must match that catalog and schema, so `DROP PROPERTY GRAPH
-other.g` can never remove `main.g`. Table/reference qualification is preserved. Temporary property graphs,
+other.g` can never remove `main.g`. A graph of the database that holds `__duckpgq_internal` is stored there with an
+empty `graph_catalog`, so it belongs to that database under whatever name it is opened (a copied or renamed file,
+`IMPORT DATABASE` into a database of another name); a graph of another attached database is stored with that
+database's name. Table/reference qualification is preserved. Temporary property graphs,
 vertex-key declarations, and arbitrary property expressions are not supported.
 
 Edge metadata stores resolved physical vertex names and qualification rather than statement-local aliases, so
 new connections can reconstruct graphs created with aliased references.
+
+### ALTER PROPERTY GRAPH
+
+The actions of SQL/PGQ 11.20 that fit DuckPGQ's model of one main label (plus discriminator sublabels) per element
+table:
+
+```sql
+ALTER PROPERTY GRAPH g ADD VERTEX TABLES (...) [ADD EDGE TABLES (...)];
+ALTER PROPERTY GRAPH g ADD EDGE TABLES (...);
+ALTER PROPERTY GRAPH g DROP {VERTEX | EDGE} TABLES (t, ...) [CASCADE | RESTRICT];
+ALTER PROPERTY GRAPH g ALTER {VERTEX | EDGE} TABLE t ALTER LABEL l ADD PROPERTIES (column [AS name], ...);
+ALTER PROPERTY GRAPH g ALTER {VERTEX | EDGE} TABLE t ALTER LABEL l DROP PROPERTIES (name, ...) [CASCADE | RESTRICT];
+```
+
+- Added element tables take the same definitions as in CREATE and are validated the same way. Edge tables may
+  reference vertex tables already in the graph. Labels stay unique.
+- Element tables are named by their table name `[[catalog.]schema.]t`, in `DROP ... TABLES`, `ALTER ... TABLE` and in
+  edge references to vertex tables already in the graph. An unqualified name matches the element tables with that
+  table name (11.21 SR 4b), whatever the catalog would resolve it to; when tables of several schemas or catalogs share
+  the name, it is ambiguous and must be qualified. A qualified name matches the element table over the table it resolves to, so
+  `main.t` and `memory.main.t` name the same one. Aliases are not persisted, so they do not name element tables (an
+  edge added in the same statement may still reference a vertex table added there by its alias). A table can be a
+  vertex (or edge) table of a graph only once; a graph created with the same table twice can be extended, but the
+  repeated table cannot be named, so it cannot be dropped or altered.
+- `DROP VERTEX TABLES` is `RESTRICT` by default: it fails while an edge table references the vertex table. `CASCADE`
+  also drops those edge tables. The last vertex table cannot be dropped; use `DROP PROPERTY GRAPH`.
+- Properties belong to the element table, so `l` may be the table's main label or one of its sublabels and the change
+  applies to all of them. Property names must be unique per element table; one column may be exposed under several
+  names. MATCH, however, still resolves properties by column name, as for CREATE (cwida/duckpgq-extension#364).
+- `CASCADE` and `RESTRICT` on `DROP PROPERTIES` behave the same: dependencies of views on a property (or on an element
+  table) are not tracked, so `RESTRICT` does not fail for a view that uses it, and the view fails when it is next
+  queried. `DROP PROPERTY GRAPH` does not track views either.
+- Edge tables added by ALTER are checked for incomplete edges like in CREATE. A graph that is not verified (an edge
+  table could not be checked) has all its edge tables checked again on every ALTER, so it becomes verified once those
+  tables are readable or dropped; an incomplete edge in an existing edge table then keeps it unverified rather than
+  failing the ALTER.
+- ALTER takes part in the transaction, like CREATE and DROP PROPERTY GRAPH: the new definition is visible at once in
+  the connection that ran it, and is published to the other connections and written to `__duckpgq_internal` (on a
+  separate connection) when the transaction commits; a `ROLLBACK` restores the previous definition
+  (`DuckPGQState::StagePropertyGraph` and its transaction hooks). Concurrent changes of one graph in different
+  transactions are not detected as a conflict; the last one to commit wins.
+- `ADD LABEL` and `DROP LABEL` are not supported. The statement is transformed into an `AlterPropertyGraphInfo`
+  (derived from `CreatePropertyGraphInfo`) and planned onto `AlterPropertyGraphFunction`, which builds the altered
+  definition from the registered graph and stores it the way `CREATE OR REPLACE` does.
 
 ### GRAPH_TABLE
 
@@ -55,9 +102,18 @@ new connections can reconstruct graphs created with aliased references.
   `bind_info` and rejects the `CREATE VIEW` at commit. The view's reader also needs the grammar active.
 - Path patterns with vertex and edge elements, `:label` or `IS label`, element-local and pattern-level `WHERE`, and
   an optional `COLUMNS (...)`. Without `COLUMNS`, every vertex binding's columns are exposed.
+- Label disjunctions `:A|B|...` on vertices and edges. `PathElement::label_disjunction` keeps the labels; the match
+  rewrite (`PGQExpandLabelDisjunctions`) checks labels of one table together and translates the MATCH once per
+  combination of the tables of several, as a `UNION ALL BY NAME`.
 - Edge directions `-[e]->`, `<-[e]-`, `-[e]-`, and the spaced spellings the old parser accepted.
 - Quantifiers `*`, `+`, `?`, `{n}`, `{m,n}`, `{m,}`, `{,n}`, including the forms the tokenizer fuses with the arrow
   (`->*`, `->?`, `-*`, `-?`).
+- `?` is an optional match, not the quantifier `{0,1}`: the edge and the vertex after it are `LEFT JOIN`ed onto the
+  rest of the match, so rows without such an edge are kept with NULL for both variables. Element-local `WHERE`s in
+  the optional part go into the join condition; the pattern-level `WHERE` filters the result. The optional edge must
+  be the last edge of its path pattern, its edge and vertex variables cannot occur elsewhere in the MATCH, and it
+  cannot be under a path variable. Several optional edges from one vertex are written as separate path patterns:
+  `(a:Student)-[s:studyAt]->?(u:University), (a:Student)-[w:workAt]->?(c:Company)`.
 - Path variables, `ANY SHORTEST`, `ALL SHORTEST`, `SHORTEST k`, and the `WALK`/`TRAIL`/`SIMPLE`/`ACYCLIC` modes.
   Which of these the match rewrite can execute is decided in the rewrite, not the grammar.
 
@@ -92,8 +148,13 @@ single `duckpgq` grammar extension. Built-in
 match by text, so no reserved words are added; the create-graph words are registered as unreserved keywords.
 
 The rule transforms to the existing `CreatePropertyGraphInfo`, wrapped in a native `ExtensionStatement` carrying
-`DuckPGQParseData`. The existing parser-extension plan callback invokes the create-graph table function. The parser
-extension is retained for planning only: no parser override or parse fallback is registered. DuckDB handles
+`DuckPGQParseData`. The existing parser-extension plan callback invokes the create-graph table function. Before the
+create, alter and drop functions change a graph, they call `DuckPGQState::CheckPersistable`, which rejects the
+statement with the error DuckDB gives a write to a read-only database when `DuckPGQState::InternalTableDatabase` (the
+default database of new connections, where `PersistPropertyGraphs` writes `__duckpgq_internal`) is read-only; a drop
+of a graph that does not exist changes nothing, is not rejected and behaves as `DROP TABLE` does. The plan result does
+not declare that database as modified: the rows are written on a connection of its own at commit, so the user's
+transaction may write another database. The parser extension is retained for planning only: no parser override or parse fallback is registered. DuckDB handles
 tokenization, statement boundaries, native SQL transforms, and syntax-error locations.
 
 ## Verification

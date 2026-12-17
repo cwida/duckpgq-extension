@@ -1,0 +1,207 @@
+# name: test/sql/scalar/k_hop_neighborhood.test
+# description: k_hop_neighborhood table function: the vertices within k hops of a source vertex (its ego network)
+# group: [scalar]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# The keys are inserted out of order, so that a vertex's key differs from its rowid.
+statement ok
+CREATE TABLE Student(id BIGINT, name VARCHAR);
+
+statement ok
+INSERT INTO Student VALUES (13, 'Peter'), (10, 'Daniel'), (14, 'David'), (12, 'Gabor'), (11, 'Tavneet');
+
+statement ok
+CREATE TABLE know(src BIGINT, dst BIGINT);
+
+statement ok
+INSERT INTO know VALUES (10, 11), (10, 12), (10, 13), (13, 10), (11, 12), (11, 13), (12, 13), (14, 13);
+
+statement ok
+CREATE PROPERTY GRAPH pg
+VERTEX TABLES (Student)
+EDGE TABLES (know SOURCE KEY (src) REFERENCES Student (id)
+                  DESTINATION KEY (dst) REFERENCES Student (id));
+
+# k = 0 is the source alone.
+query II
+SELECT id, hops FROM k_hop_neighborhood('pg', 'student', 'know', 10, 0) ORDER BY id;
+----
+10	0
+
+# One hop: the out-neighbours of 10.
+query II
+SELECT id, hops FROM k_hop_neighborhood('pg', 'student', 'know', 10, 1) ORDER BY id;
+----
+10	0
+11	1
+12	1
+13	1
+
+query T
+SELECT typeof(hops) FROM k_hop_neighborhood('pg', 'student', 'know', 10, 1) LIMIT 1;
+----
+BIGINT
+
+# The edges are directed: from 14 the search goes 14 -> 13 -> 10 -> {11, 12}, and nothing reaches 14 back.
+query II
+SELECT id, hops FROM k_hop_neighborhood('pg', 'student', 'know', 14, 1) ORDER BY id;
+----
+13	1
+14	0
+
+query II
+SELECT id, hops FROM k_hop_neighborhood('pg', 'student', 'know', 14, 2) ORDER BY id;
+----
+10	2
+13	1
+14	0
+
+query II
+SELECT id, hops FROM k_hop_neighborhood('pg', 'student', 'know', 14, 3) ORDER BY id;
+----
+10	2
+11	3
+12	3
+13	1
+14	0
+
+# hops is the length of a shortest path: 12 reaches 13 directly although 12 -> 13 -> 10 -> 13 is also a path.
+query II
+SELECT id, hops FROM k_hop_neighborhood('pg', 'student', 'know', 12, 2) ORDER BY id;
+----
+10	2
+12	0
+13	1
+
+# A k beyond the diameter returns what the source reaches at all.
+query II
+SELECT id, hops FROM k_hop_neighborhood('pg', 'student', 'know', 12, 9223372036854775807) ORDER BY id;
+----
+10	2
+11	3
+12	0
+13	1
+
+# Bare identifiers are accepted like in the other graph algorithm table functions.
+query II
+SELECT id, hops FROM k_hop_neighborhood(pg, student, know, 11, 1) ORDER BY id;
+----
+11	0
+12	1
+13	1
+
+# The result can be joined and filtered like any table.
+query T
+SELECT s.name FROM k_hop_neighborhood('pg', 'student', 'know', 10, 2) n JOIN Student s USING (id)
+WHERE n.hops > 0 ORDER BY s.name;
+----
+Gabor
+Peter
+Tavneet
+
+# Two neighbourhoods of the same graph in one query build a CSR each.
+query III
+SELECT a.id, a.hops, b.hops FROM k_hop_neighborhood('pg', 'student', 'know', 10, 1) a
+JOIN k_hop_neighborhood('pg', 'student', 'know', 14, 3) b USING (id) ORDER BY a.id;
+----
+10	0	2
+11	1	3
+12	1	3
+13	1	1
+
+# Errors: an unknown, NULL source; a NULL or negative k; NULL arguments; an edge label in place of the vertex label;
+# an unknown graph.
+statement error
+SELECT * FROM k_hop_neighborhood('pg', 'student', 'know', 42, 1);
+----
+k_hop_neighborhood: the source vertex does not exist
+
+statement error
+SELECT * FROM k_hop_neighborhood('pg', 'student', 'know', NULL, 1);
+----
+k_hop_neighborhood: the source vertex must not be NULL
+
+statement error
+SELECT * FROM k_hop_neighborhood('pg', 'student', 'know', 10, NULL);
+----
+k_hop_neighborhood: k must be a non-negative number of hops
+
+statement error
+SELECT * FROM k_hop_neighborhood('pg', 'student', 'know', 10, -1);
+----
+k_hop_neighborhood: k must be a non-negative number of hops
+
+statement error
+SELECT * FROM k_hop_neighborhood(NULL, 'student', 'know', 10, 1);
+----
+k_hop_neighborhood: the property graph name must not be NULL
+
+statement error
+SELECT * FROM k_hop_neighborhood('pg', 'know', 'know', 10, 1);
+----
+Exact label 'know' found, but it is not a vertex table
+
+statement error
+SELECT * FROM k_hop_neighborhood('nopg', 'student', 'know', 10, 1);
+----
+Binder Error: Property graph nopg does not exist
+
+# An edge table between two different vertex tables is rejected.
+statement ok
+CREATE TABLE School(id BIGINT);
+
+statement ok
+INSERT INTO School VALUES (1);
+
+statement ok
+CREATE TABLE studies(student BIGINT, school BIGINT);
+
+statement ok
+INSERT INTO studies VALUES (10, 1);
+
+statement ok
+CREATE PROPERTY GRAPH pg2
+VERTEX TABLES (Student, School)
+EDGE TABLES (studies SOURCE KEY (student) REFERENCES Student (id)
+                     DESTINATION KEY (school) REFERENCES School (id));
+
+statement error
+SELECT * FROM k_hop_neighborhood('pg2', 'student', 'studies', 10, 1);
+----
+Binder Error: Edge table studies has destination table School, expected Student
+
+# Without edges every source reaches only itself.
+statement ok
+CREATE TABLE nobody_knows(src BIGINT, dst BIGINT);
+
+statement ok
+CREATE PROPERTY GRAPH pg3
+VERTEX TABLES (Student)
+EDGE TABLES (nobody_knows SOURCE KEY (src) REFERENCES Student (id)
+                          DESTINATION KEY (dst) REFERENCES Student (id));
+
+query II
+SELECT id, hops FROM k_hop_neighborhood('pg3', 'student', 'nobody_knows', 12, 3);
+----
+12	0
+
+# The scalar kernel checks its own arguments, since SQL can call it directly.
+statement error
+SELECT k_hop_neighborhood(0, NULL, 1);
+----
+k_hop_neighborhood: the source vertex does not exist
+
+statement error
+SELECT k_hop_neighborhood(0, 0, -1);
+----
+k_hop_neighborhood: k must be a non-negative number of hops
+
+# A CSR id that no CSR of the query has is an error, not a neighbourhood of the given rowid.
+statement error
+SELECT k_hop_neighborhood(999, 0, 1);
+----
+Invalid Input Error: k_hop_neighborhood: CSR 999 does not exist

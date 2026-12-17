@@ -1,0 +1,87 @@
+# name: test/sql/factorized_join_volatile.test
+# description: A volatile expression above an n:m join keeps the join from being factorized (cwida/duckpgq-extension#474)
+# group: [sql]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# The join has 100,000 rows: 10 keys with 100 x 100 matches each
+statement ok
+CREATE TABLE t AS SELECT i % 10 AS k FROM range(1000) r(i);
+
+# Without a volatile expression the join is factorized
+query II
+EXPLAIN SELECT count(*) FROM t t1 JOIN t t2 ON t1.k = t2.k WHERE t1.k < 5;
+----
+physical_plan	<REGEX>:.*Factorized Group Join.*
+
+statement ok
+SET duckpgq_factorized_join_operator = false;
+
+query II
+EXPLAIN SELECT count(*) FROM t t1 JOIN t t2 ON t1.k = t2.k WHERE t1.k < 5;
+----
+physical_plan	<REGEX>:.*Hash Join.*Hash Group By.*
+
+# Both forms of the rewrite, the operator and two aggregates under a hash join, leave these queries alone
+foreach operator true false
+
+statement ok
+SET duckpgq_factorized_join_operator = ${operator};
+
+statement ok
+CREATE OR REPLACE SEQUENCE seq;
+
+# nextval in a projection is called once per joined row
+query II
+SELECT max(n), count(*) FROM (SELECT nextval('seq') AS n FROM t t1 JOIN t t2 ON t1.k = t2.k);
+----
+100000	100000
+
+statement ok
+CREATE OR REPLACE SEQUENCE seq;
+
+# nextval in an aggregate input is called once per joined row
+query I
+SELECT max(nextval('seq')) FROM t t1 JOIN t t2 ON t1.k = t2.k;
+----
+100000
+
+statement ok
+CREATE OR REPLACE SEQUENCE seq;
+
+query I
+SELECT sum(nextval('seq')) FROM t t1 JOIN t t2 ON t1.k = t2.k;
+----
+5000050000
+
+statement ok
+CREATE OR REPLACE SEQUENCE seq;
+
+# nextval as a group is called once per joined row
+query I
+SELECT count(*) FROM (SELECT nextval('seq') AS g, count(*) FROM t t1 JOIN t t2 ON t1.k = t2.k GROUP BY g);
+----
+100000
+
+# A volatile filter is applied to the joined rows, not to the keys
+query II
+EXPLAIN SELECT count(*) FROM t t1 JOIN t t2 ON t1.k = t2.k WHERE random() < 0.5;
+----
+physical_plan	<!REGEX>:.*(Factorized Group Join|Group By).*
+
+# The count is close to 50,000, with a standard deviation of about 160
+query I
+SELECT count(*) BETWEEN 45000 AND 55000 FROM t t1 JOIN t t2 ON t1.k = t2.k WHERE random() < 0.5;
+----
+true
+
+# A volatile aggregate input sees every joined row
+query II
+EXPLAIN SELECT max(random()) FROM t t1 JOIN t t2 ON t1.k = t2.k;
+----
+physical_plan	<!REGEX>:.*(Factorized Group Join|Group By).*
+
+endloop

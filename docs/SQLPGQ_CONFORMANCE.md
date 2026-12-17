@@ -1,0 +1,101 @@
+# SQL/PGQ conformance status
+
+This document records how far `GRAPH_TABLE` in DuckPGQ conforms to the pattern-matching semantics of
+ISO/IEC 9075-16:2023 (SQL/PGQ). Feature IDs are the optional-feature identifiers of Annex D; clause
+numbers refer to the same part. Features marked **mandatory** are required by clause 18.1 for any
+conformance claim.
+
+The conformance tests live in `test/sql/conformance/`, one file per feature group, named after the
+feature IDs they exercise. Each test file states the clause it is derived from.
+
+## Implementation-defined choices
+
+| Item | Choice |
+|---|---|
+| Default match mode (ID022) | `REPEATABLE ELEMENTS`. Vertices and edges may repeat within a match. |
+| Element identity | A graph element is a row of one vertex or edge table; `rowid` is its identity. Every element pattern therefore binds to exactly one table. |
+| Element pattern without a label | Standard: matches any element. DuckPGQ: an occurrence of a variable that is labelled elsewhere in the `MATCH` takes that label (4.7.4); otherwise a named element whose variable is a registered label uses that label (historical reading, `(a)` is `(a:a)`); otherwise the table is inferred. A vertex next to a labelled edge binds to the only vertex table that every such edge table can end at on that side in the pattern's direction (with the labelled vertex at the edge's other end taken into account, and the edges next to all occurrences of a variable together); a vertex with no labelled edge next to it binds to the only vertex table of the graph; an edge binds to the only edge table connecting its endpoint tables in the pattern's direction (for `<-[]->`, which is matched as an edge in each direction, in both). With a label disjunction, each combination of tables infers its own, and a combination in which no table fits a vertex is left out like one that no edge table connects. Anything else is a binder error. |
+| `ELEMENT_ID` of an element variable (6.6) | `STRUCT(label VARCHAR, rowid BIGINT)`: the main label of the element table and the element's `rowid`. NULL for an unmatched element on the optional side of `?`. |
+| `MATCHNUM()` (6.7) | `row_number() OVER ()` of the translated `SELECT`, a `BIGINT`. With a label disjunction over several tables, branch `b` of `n` numbers its matches `(r - 1) * n + b`. |
+| Tie-breaking in `ANY SHORTEST` | Whichever path the breadth-first search reaches first; not stable across runs. |
+| Edge tables with a `source` equal to the `destination` table | Undirected patterns `-[e]-` match each edge in both directions. |
+
+## Deviations and extensions
+
+| Item | Status |
+|---|---|
+| `vertices(p)`, `edges(p)`, `element_id(p)` on a path variable | DuckPGQ extensions returning lists of `rowid`s. Part 16 only has `PATH_LENGTH`. Like it, they may stand in any expression of `COLUMNS` and are rejected in the graph pattern `WHERE` and in element-local `WHERE` (`NotImplementedException`). |
+| `OPTIONAL MATCH`, `CHEAPEST` | Not in Part 16. Not implemented. |
+
+## Feature inventory
+
+Status values: **yes** (implemented and tested), **partial** (see notes), **parse** (accepted by the
+grammar, rejected by the binder with a clear error), **no**.
+
+| Feature ID | Feature | Status | Notes |
+|---|---|---|---|
+| **G900** | `GRAPH_TABLE` | yes | |
+| **G920, G924, G925** | Property graph DDL with key, label and properties clauses | yes | |
+| **G000, G008** | Graph pattern with `WHERE` | yes | |
+| **G001** | `REPEATABLE ELEMENTS` match mode | yes | Default; not spelled out in the grammar yet |
+| G002, G003 | `DIFFERENT EDGES`, explicit `REPEATABLE ELEMENTS` | no | |
+| **G034** | Path concatenation | yes | |
+| **G040** | Vertex pattern | yes | A vertex without a label binds to the only vertex table a labelled edge next to it can end at, or else to the only vertex table of the graph; otherwise a label is required |
+| **G042** | Basic full edge patterns `-[]->`, `<-[]-`, `-[]-` | yes | Anonymous `-[]->` binds to the only edge table that connects its endpoints in that direction. `-[]-` over keys of different lengths is not implemented |
+| G043 | Complete full edge patterns `<-[]->`, `~[]~`, `<~[]~`, `~[]~>` | partial | `<-[]->` only, and not with a quantifier |
+| G044, G045 | Abbreviated edge patterns `->`, `<-`, `-`, `<->` | yes | Anonymous edges; `~` undirected spellings are not accepted (no undirected edge tables) |
+| G046, G047 | Relaxed topological consistency | no | |
+| **G070** | Label disjunction `\|` | partial | Not on a quantified edge, nor on an edge quantified with `?` or the vertex after it. A variable used twice repeats the same disjunction |
+| G071, G072, G074, G075 | Label `&`, `!`, `%`, parentheses | no | |
+| **G073** | Individual label name | yes | Sublabels via `LABEL x IN column (a, b)`; a sublabel also applies on an edge pattern with a `WHERE` or a quantifier |
+| **G090** | Property reference | yes | Checked in every expression of `COLUMNS`, `WHERE` and element-local `WHERE`. A qualifier that is not an element variable is left to DuckDB, so a lateral `GRAPH_TABLE` can reference an outer table. Referencing a whole element (`COLUMNS (a)`) yields the row as a struct including unexported columns, also when an element table has a column named like the variable; an undirected edge is the edge as traversed. An element on the unmatched side of `?` is a struct of NULLs, not NULL |
+| G004 | Path variables | yes | |
+| G005 | Path search prefix in a path pattern | partial | See selectors |
+| G006, G007 | `KEEP` | no | |
+| G010 | `WALK` | yes | |
+| G011 to G013 | `TRAIL`, `SIMPLE`, `ACYCLIC` | parse | Need path enumeration |
+| G014 | `PATH` / `PATHS` keywords | no | |
+| G015 | `ALL` path search | partial | Single-edge patterns are correct. With a quantifier the result is one row per endpoint pair that some walk within the bounds connects |
+| G016 | `ANY [k]` | no | |
+| G017 | `ALL SHORTEST` | parse | |
+| G018 | `ANY SHORTEST` | partial | With bounds, the shortest walk whose length lies within them (9.8), found by `shortestpathbounded()`; a vertex can reach itself through a cycle. Two cases still return more than one row per endpoint pair: a pattern with two quantified edges (one row per intermediate vertex), and a single edge without a quantifier over parallel edges (one row per edge) |
+| G019 | `SHORTEST k` | parse | `k` must lie between 1 and 2^31 - 1; the search raises `NotImplementedException` |
+| G020 | `SHORTEST k GROUP` | no | |
+| G030 to G033 | Path alternation `\|`, `\|+\|` | no | |
+| G035, G036 | Quantified paths and edges | partial | Edges only; a lower bound is met by the shortest walk at least that long, not by the shortest path. `{0,1}` matches each edge once and each vertex once with itself; the edge variable is null for the zero-length match. With a label disjunction on a vertex next to the edge, the one-edge match binds that vertex to the tables the edge reaches and the zero-length match to the table of the vertex on the other side. Every `{0,1}` edge doubles the translations of the MATCH, and with label disjunctions at most 1024 are made |
+| G037 | Questioned path primary `?` | partial | Treated as `{0,1}`; variables are not exposed as conditional singletons |
+| G038, G048 to G051 | Parenthesised path patterns, subpath variables and modes | parse | |
+| G060, G061 | Bounded / unbounded quantifiers | partial | `{0,0}` is accepted but must be rejected (10.7 SR 3). A bound that is not an unsigned integer (`{1.6}`) is a parser error |
+| G039, G080 to G082 | Simplified path pattern expression `-/ /->` | no | |
+| G100 | `ELEMENT_ID` | partial | Vertex and edge variables, in `COLUMNS`, `WHERE` and element-local `WHERE`; the variable of a quantified edge is rejected (a group variable). Not on an undirected edge `-[e]-`, which is matched without its `rowid` (issue #355). On a path variable only in `COLUMNS` |
+| G800 to G803 | `PATH_NAME`, `ELEMENT_NUMBER`, `PATH_LENGTH`, `MATCHNUM` | partial | `PATH_LENGTH` and `MATCHNUM` (G803) only. Both may stand in any expression of `COLUMNS` and are binder errors elsewhere (6.10 SR 1 for `PATH_LENGTH`) |
+| G110 to G113 | `IS DIRECTED`, `IS LABELED`, `IS SOURCE OF`, `IS DESTINATION OF` | no | |
+| G114, G115 | `ALL_DIFFERENT`, `SAME` | no | |
+| G810, G811 | `IS BOUND` | no | |
+| G120, G840 | Within-match aggregates | no | |
+| G901 to G903, G910 | `ONE ROW PER MATCH / VERTEX / STEP` | no | |
+| G904, G905 | `v.*`, optional `COLUMNS` | yes | |
+| G906 to G909 | `EXPORT` clause | no | |
+
+## Progress log
+
+Most recent first. Each entry names the commit's scope and the feature IDs it touched.
+
+- A full edge any direction `-[e]-` over an edge table with a composite key reversed only the first key column, so the reverse direction of each edge was lost, or with vertex join elimination returned vertex keys that exist nowhere; every key column is now reversed, paired with the destination column that references the same vertex column. A source and a destination key of different lengths raise `NotImplementedException` (10.6, G042; issue #354). Extends `G042_edge_direction.test`.
+- An edge pattern `<-[k]->` next to an element variable named `k0` returned no rows: the second copy of the edge table that `<-[k]->` joins was named `k0` as well, so both edges were read from one row. The copy now has a generated name, `__pgq_reverse_k_0`, like anonymous elements (10.6, G043; issue #357). Adds `G043_complete_edge_patterns.test`.
+- An edge quantified with `{0,1}`, `(a)-[k]->{0,1}(b)`, matched only the one-edge walks and left out the zero-length match `b = a`, unlike `{0,2}` (10.7, G035, G036; issue #349). The MATCH is now translated once with the edge taken and once with it taken zero times, unioned; the edge variable of a zero-length match, also of `{0,0}`, is the null value. Under `ANY SHORTEST` the branch that takes the edge leaves out walks from a vertex to itself. A translation whose vertex tables the edge cannot connect, taken once or zero times, is left out, also when it comes from a label disjunction. Adds `G035_quantified_edges.test`.
+- `path_length(p)` inside an expression of `COLUMNS`, `path_length(p) * 2`, was a catalog error (no function `path_length`), and so were `vertices(p)` and `edges(p)`; they are now translated wherever they stand in `COLUMNS`, and `element_id(p)` no longer has to be a whole column. In the graph pattern `WHERE` or an element-local `WHERE`, `path_length(p)` is a binder error (6.10 SR 1, G802) and the three extensions are not implemented (issue #483). Adds `G802_path_length.test`.
+- `SHORTEST k` with a `k` above 2^31 - 1 was an internal error; it is now a parser error that names the limit, like `SHORTEST 0` (10.6, G019; issue #455). Adds `G019_shortest_k.test`.
+- A quantifier bound or the `k` of `SHORTEST k` written as a decimal or float literal, `{1.6}`, `{0.4,0.4}`, `{1e0,2e0}`, was rounded to an integer; it is now a parser error, since these are unsigned integers (10.6, 10.7, G060, G061; issue #459). Adds `G060_quantifier_bounds.test`.
+- A bare element variable named like a column of an element table, `(x:Thing) ... COLUMNS (x)` with a column `x`, was an ambiguous column or silently that column; it is now always the whole element, a struct of its row, in `COLUMNS`, `WHERE` and element-local `WHERE` (6.5, G090; issue #410). Extends `G090_property_reference.test`.
+- A vertex pattern without a label, `(a:Person)-[w:WorksAt]->(c)`, binds to the vertex table that the labelled edges next to it can end at, in a graph with several vertex tables (10.6, G040; issue #441). No fitting table, or more than one, is a binder error naming the edges; in a label disjunction, a combination without a fitting table is left out. Extends `G040_anonymous_elements.test`.
+
+- `ELEMENT_ID(x)` of a vertex or edge variable (6.6, G100) and `MATCHNUM()` (6.7, G803; issue #384). An element id is the element table's main label with the `rowid`, so equal for the same element and different across tables; a vertex whose id is used is kept by vertex-join elimination. `element_id` of a name that is no variable of the MATCH now says so. Adds `G100_element_id.test` and `G803_matchnum.test`.
+- A variable declared more than once denotes the same element (4.7.4): an occurrence without a label takes the label declared elsewhere in the `MATCH`, and labels of different tables for one variable are a binder error instead of an empty result. Adds `G000_repeated_variables.test`.
+- A sublabel on an edge pattern with a `WHERE` or a quantifier, `-[w:intern WHERE ...]->` and `-[k:colleague]->{1,2}`, was ignored and matched every edge of the table. It is now part of the element-local `WHERE`, so under a quantifier it restricts the edges of the walk (G073). Adds `G073_label_name.test`.
+- Property references are checked wherever they occur, not only as a bare column in `COLUMNS`: inside functions and aggregates, in `WHERE` and in element-local `WHERE`. The error names the properties the element exports (6.5, G090; issue #198). Adds `G090_property_reference.test`.
+- Left-pointing edges under a quantifier in a path with a path variable, `p = ANY SHORTEST (a)<-[e]-*(b)`: searched along the edge direction, with the element list reversed so it reads from `a` to `b` (4.7.2). Adds `G042_edge_direction.test`.
+- Abbreviated edge patterns `->`, `<-`, `-` and `<->`, with quantifiers (10.6, G044, G045). Adds `G044_abbreviated_edges.test`.
+- Label disjunction `(a:A|B)`, `-[e:A|B]->` (10.8, G070; issue #168). Labels of one table become an `OR` of discriminator checks; labels of several tables translate the MATCH once per combination of tables, unioned `BY NAME`, leaving out combinations no edge table connects. A property of only some tables is NULL for the others. Adds `G070_label_disjunction.test`.
+- Anonymous vertex and edge patterns `()`, `(:L)`, `-[]->`, `-[:L]->` (10.6, G040, G042; issue #195). The label of an anonymous element is inferred when exactly one table fits; otherwise the binder names the candidates. Adds `G040_anonymous_elements.test`.
+- Added this document and the `test/sql/conformance/` layout.

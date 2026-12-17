@@ -4,8 +4,14 @@
 #include "duckdb/parser/common_table_expression_info.hpp"
 #include "duckdb/parser/query_node/select_node.hpp"
 #include "duckdb/parser/tableref.hpp"
+#include "duckdb/common/optional.hpp"
+#include "duckdb/common/vector_operations/unary_executor.hpp"
 
 namespace duckdb {
+
+class TableCatalogEntry;
+class BindScalarFunctionInput;
+struct TableFunctionBindInput;
 
 // MS-BFS lanes per wave: 256 (3 Nov; 96 B per vertex per working set, one 256-bit or per edge on an AVX2 build).
 // Measured on one commit at SF100 and SF300 against 128 and 512: 256 is fastest on random pairs (11-21% ahead of 512 at
@@ -21,17 +27,64 @@ namespace duckdb {
 
 // Function to get DuckPGQState from ClientContext
 shared_ptr<DuckPGQState> GetDuckPGQState(ClientContext &context, bool throw_error_not_found = false);
-CreatePropertyGraphInfo *GetPropertyGraphInfo(const shared_ptr<DuckPGQState> &duckpgq_state, const string &pg_name);
-shared_ptr<PropertyGraphTable> ValidateSourceNodeAndEdgeTable(CreatePropertyGraphInfo *pg_info,
-                                                              const std::string &node_table,
-                                                              const std::string &edge_table);
+//! The CSR id in the first argument of a CSR scalar function, which must be a constant that is not NULL. The CSR is
+//! registered to be dropped at the end of the query.
+int32_t BindCSRId(BindScalarFunctionInput &input);
+//! The value of argument [index] of the scalar function [function_name] in its bind. Throws an InvalidInputException
+//! naming the function and [argument_name] when the argument is not a constant.
+Value BindConstantArgument(BindScalarFunctionInput &input, idx_t index, const string &function_name,
+                           const string &argument_name);
+//! The catalog entry of the table an element table refers to, or null when nothing has its name. Throws a
+//! CatalogException when the name is not a table (e.g. a view), a BinderException when its catalog does not exist.
+optional_ptr<TableCatalogEntry> GetPropertyGraphTableEntry(ClientContext &context, const PropertyGraphTable &table);
+//! The table [name] resolves to, or null when there is none: also when it is a view or its catalog does not exist
+optional_ptr<TableCatalogEntry> TryGetTableEntry(ClientContext &context, const QualifiedName &name);
+//! TryGetTableEntry for the table an element table refers to
+optional_ptr<TableCatalogEntry> TryGetPropertyGraphTableEntry(ClientContext &context, const PropertyGraphTable &table);
+//! The VARCHAR argument [index] of the table function [function_name]. Throws an InvalidInputException naming the
+//! function and [argument_name] when it is NULL.
+string GetStringArgument(const TableFunctionBindInput &input, idx_t index, const string &function_name,
+                         const string &argument_name);
+//! The named parameter [name] of a table function, cast to the type of [default_value], or [default_value] when it is
+//! not given
+Value GetNamedParameter(const TableFunctionBindInput &input, const string &name, const Value &default_value);
+//! The input of the graph algorithm [function_name]: the edge table labelled by its third argument in the property
+//! graph named by its first (qualified or not), checked to have the vertex table labelled by its second argument as
+//! both its source and its destination. Throws an InvalidInputException when one of the three arguments is NULL, a
+//! BinderException when any of them does not exist or the edge table has an endpoint in another vertex table.
+shared_ptr<PropertyGraphTable> ValidateVertexAndEdgeTable(ClientContext &context, const TableFunctionBindInput &input,
+                                                          const string &function_name);
+//! ValidateVertexAndEdgeTable for a single-source algorithm whose source vertex key is argument [source_index]. Throws
+//! an InvalidInputException when the source is NULL, after the checks of the three other arguments.
+shared_ptr<PropertyGraphTable> ValidateSingleSourceEdgeTable(ClientContext &context,
+                                                             const TableFunctionBindInput &input,
+                                                             const string &function_name, idx_t source_index);
+//! Scalar subquery of the rowid of the vertex of [vertex_table] whose [key] equals [source]; NULL when there is none
+string SourceVertexRowidSQL(const PropertyGraphTable &vertex_table, const Identifier &key, const Value &source);
+//! SELECT of every source vertex's key and [function_name](csr_id, rowid[, extra_arguments]) AS [function_alias], made
+//! to depend on the CSR CTE csr_cte
 unique_ptr<SelectNode> CreateSelectNode(const shared_ptr<PropertyGraphTable> &edge_pg_entry,
-                                        const string &function_name, const string &function_alias);
+                                        const string &function_name, const string &function_alias, int32_t csr_id,
+                                        const string &extra_arguments = "");
 unique_ptr<TableRef> CreateTableFunctionSubquery(unique_ptr<SelectNode> select_node,
                                                  unique_ptr<CommonTableExpressionInfo> cte, const string &cte_name,
                                                  const string &alias);
 unique_ptr<BaseTableRef> CreateBaseTableRef(const string &table_name, const string &alias = "");
 unique_ptr<ColumnRefExpression> CreateColumnRefExpression(const string &column_name, const string &table_name = "",
                                                           const string &alias = "");
+unique_ptr<ColumnRefExpression> CreateColumnRefExpression(const Identifier &column_name, const string &table_name = "",
+                                                          const string &alias = "");
+
+//! Writes to result the value of the vertex of each rowid in rowids, NULL for a NULL rowid or one that is not a vertex
+template <class T>
+void LookUpVertexValues(const Vector &rowids, idx_t count, const vector<T> &values, Vector &result) {
+	auto vertex_count = NumericCast<int64_t>(values.size());
+	UnaryExecutor::Execute<int64_t, T>(rowids, result, count, [&](int64_t rowid) -> optional<T> {
+		if (rowid < 0 || rowid >= vertex_count) {
+			return nullopt;
+		}
+		return values[NumericCast<idx_t>(rowid)];
+	});
+}
 
 } // namespace duckdb

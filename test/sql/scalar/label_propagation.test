@@ -1,0 +1,301 @@
+# name: test/sql/scalar/label_propagation.test
+# description: Label propagation community detection (asynchronous passes in a seeded random order)
+# group: [scalar]
+
+require duckpgq
+
+# The SQL/PGQ grammar is connection-local and must be activated explicitly.
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# Two triangles 10-11-12 and 13-14-15 joined by the edge 12-13, and the isolated vertex 16. The edges are stored in
+# one direction only and are treated as undirected.
+statement ok
+CREATE TABLE v(id BIGINT); INSERT INTO v VALUES (10), (11), (12), (13), (14), (15), (16);
+
+statement ok
+CREATE TABLE e(src BIGINT, dst BIGINT); INSERT INTO e VALUES (10, 11), (11, 12), (12, 10), (13, 14), (14, 15), (15, 13), (12, 13);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (v) EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+# Communities are numbered 0, 1, ... in rowid order of their first vertex; the isolated vertex keeps its own label
+query II
+SELECT id, community FROM label_propagation('g', 'v', 'e') ORDER BY id;
+----
+10	0
+11	0
+12	0
+13	1
+14	1
+15	1
+16	2
+
+query II
+SELECT id, community FROM label_propagation('g', 'v', 'e', max_iterations := 20) ORDER BY id;
+----
+10	0
+11	0
+12	0
+13	1
+14	1
+15	1
+16	2
+
+# The same communities for other seeds
+query I
+SELECT list(community ORDER BY id) FROM label_propagation('g', 'v', 'e', seed := 1)
+UNION ALL
+SELECT list(community ORDER BY id) FROM label_propagation('g', 'v', 'e', seed := 2);
+----
+[0, 0, 0, 1, 1, 1, 2]
+[0, 0, 0, 1, 1, 1, 2]
+
+query II
+SELECT id, community FROM label_propagation('g', 'v', 'e', seed := 12345) ORDER BY id;
+----
+10	0
+11	0
+12	0
+13	1
+14	1
+15	1
+16	2
+
+# Edges in both directions and duplicate edges do not change the result
+statement ok
+INSERT INTO e VALUES (11, 10), (10, 11), (13, 12);
+
+query II
+SELECT id, community FROM label_propagation('g', 'v', 'e') ORDER BY id;
+----
+10	0
+11	0
+12	0
+13	1
+14	1
+15	1
+16	2
+
+statement error
+SELECT * FROM label_propagation('g', 'v', 'e', max_iterations := 0);
+----
+Invalid Input Error: The max_iterations of label_propagation must be a positive integer, got 0.
+
+statement error
+SELECT * FROM label_propagation('g', 'v', 'e', max_iterations := -1);
+----
+Invalid Input Error: The max_iterations of label_propagation must be a positive integer, got -1.
+
+statement error
+SELECT * FROM label_propagation('g', 'v', 'e', max_iterations := NULL);
+----
+Invalid Input Error: The max_iterations of label_propagation must be a positive integer, got NULL.
+
+statement error
+SELECT * FROM label_propagation('g', 'v', 'e', seed := -1);
+----
+Invalid Input Error: The seed of label_propagation must be a non-negative integer, got -1.
+
+statement error
+SELECT * FROM label_propagation('g', 'v', 'e', seed := NULL);
+----
+Invalid Input Error: The seed of label_propagation must be a non-negative integer, got NULL.
+
+# The scalar function behind the table function needs a constant number of iterations and seed
+statement error
+SELECT label_propagation(0, rowid, (random() * 10)::BIGINT, 0) FROM v;
+----
+Invalid Input Error: The max_iterations of label_propagation must be constant.
+
+statement error
+SELECT label_propagation(0, rowid, 10, (random() * 10)::BIGINT) FROM v;
+----
+Invalid Input Error: The seed of label_propagation must be constant.
+
+statement error
+SELECT label_propagation(0, rowid, 0, 0) FROM v;
+----
+Invalid Input Error: The max_iterations of label_propagation must be a positive integer, got 0.
+
+statement error
+SELECT * FROM label_propagation('g', 'v', 'e', resolution := 1);
+----
+
+statement error
+SELECT * FROM label_propagation('nonexisting', 'v', 'e');
+----
+Binder Error: Property graph nonexisting does not exist
+
+# An edge table whose destination is another vertex table is refused at bind time
+statement ok
+CREATE TABLE het_person(id INT PRIMARY KEY); INSERT INTO het_person VALUES (1), (2);
+
+statement ok
+CREATE TABLE het_city(id INT PRIMARY KEY); INSERT INTO het_city VALUES (100);
+
+statement ok
+CREATE TABLE het_lives(pid INT, cid INT); INSERT INTO het_lives VALUES (1, 100), (2, 100);
+
+statement ok
+CREATE PROPERTY GRAPH het_pg VERTEX TABLES (het_person LABEL Person, het_city LABEL City)
+EDGE TABLES (het_lives SOURCE KEY (pid) REFERENCES het_person (id)
+                       DESTINATION KEY (cid) REFERENCES het_city (id) LABEL LivesIn);
+
+statement error
+FROM label_propagation('het_pg', 'Person', 'LivesIn');
+----
+Binder Error: Edge table het_lives has destination table het_city, expected het_person
+
+# An empty vertex table gives no rows
+statement ok
+CREATE TABLE empty_v(id BIGINT);
+
+statement ok
+CREATE TABLE empty_e(src BIGINT, dst BIGINT);
+
+statement ok
+CREATE PROPERTY GRAPH g_empty VERTEX TABLES (empty_v) EDGE TABLES (empty_e SOURCE KEY (src) REFERENCES empty_v (id) DESTINATION KEY (dst) REFERENCES empty_v (id));
+
+query II
+SELECT id, community FROM label_propagation('g_empty', 'empty_v', 'empty_e');
+----
+
+# Vertices without edges and with only self loops: every vertex is a community of its own
+statement ok
+CREATE TABLE lonely(id BIGINT); INSERT INTO lonely VALUES (1), (2), (3);
+
+statement ok
+CREATE TABLE self_loops(src BIGINT, dst BIGINT); INSERT INTO self_loops VALUES (1, 1), (2, 2);
+
+statement ok
+CREATE PROPERTY GRAPH g_loops VERTEX TABLES (lonely) EDGE TABLES (self_loops SOURCE KEY (src) REFERENCES lonely (id) DESTINATION KEY (dst) REFERENCES lonely (id));
+
+query II
+SELECT id, community FROM label_propagation('g_loops', 'lonely', 'self_loops') ORDER BY id;
+----
+1	0
+2	1
+3	2
+
+# The complete bipartite graph K(50, 50), on which updating all vertices at once from the labels of the previous pass
+# swaps the labels of the two sides forever. The asynchronous passes end in one community.
+statement ok
+CREATE TABLE bi_v AS SELECT range AS id FROM range(100);
+
+statement ok
+CREATE TABLE bi_e AS SELECT a.id AS src, b.id AS dst FROM bi_v a, bi_v b WHERE a.id < 50 AND b.id >= 50;
+
+statement ok
+CREATE PROPERTY GRAPH bipartite VERTEX TABLES (bi_v) EDGE TABLES (bi_e SOURCE KEY (src) REFERENCES bi_v (id) DESTINATION KEY (dst) REFERENCES bi_v (id));
+
+query II
+SELECT count(*), count(DISTINCT community) FROM label_propagation('bipartite', 'bi_v', 'bi_e', max_iterations := 1000000);
+----
+100	1
+
+# A ring of 200 cliques of 10 vertices, each joined to the next by one edge: every clique is one community
+statement ok
+CREATE TABLE ring_v AS SELECT range AS id FROM range(2000);
+
+statement ok
+CREATE TABLE ring_e AS
+SELECT a.id AS src, b.id AS dst FROM ring_v a JOIN ring_v b ON a.id // 10 = b.id // 10 AND a.id < b.id
+UNION ALL
+SELECT id, (id + 1) % 2000 FROM ring_v WHERE id % 10 = 9;
+
+statement ok
+CREATE PROPERTY GRAPH ring VERTEX TABLES (ring_v) EDGE TABLES (ring_e SOURCE KEY (src) REFERENCES ring_v (id) DESTINATION KEY (dst) REFERENCES ring_v (id));
+
+query I
+SELECT count(*) FROM label_propagation('ring', 'ring_v', 'ring_e') WHERE community <> id // 10;
+----
+0
+
+# 3000 vertices in 30 dense groups of 100, plus sparse random noise
+statement ok
+CREATE TABLE big_v AS SELECT range AS id FROM range(3000);
+
+statement ok
+CREATE TABLE big_e AS
+SELECT a.id AS src, b.id AS dst FROM big_v a JOIN big_v b ON a.id // 100 = b.id // 100 AND a.id < b.id
+WHERE hash(a.id * 3000 + b.id) % 10 < 2
+UNION ALL
+SELECT id, (id * 7919 + 13) % 3000 FROM big_v;
+
+statement ok
+CREATE PROPERTY GRAPH big VERTEX TABLES (big_v) EDGE TABLES (big_e SOURCE KEY (src) REFERENCES big_v (id) DESTINATION KEY (dst) REFERENCES big_v (id));
+
+statement ok
+CREATE TABLE big_result AS SELECT id, community FROM label_propagation('big', 'big_v', 'big_e', max_iterations := 1000);
+
+# Each dense group ends up as one community
+query III
+SELECT count(*), count(DISTINCT community), count(DISTINCT id // 100 || '-' || community) FROM big_result;
+----
+3000	30	30
+
+# After the last pass every vertex has a label that is among the most frequent ones of its neighbours
+query I
+WITH ends AS (
+    SELECT src AS a, dst AS b FROM big_e WHERE src <> dst UNION SELECT dst, src FROM big_e WHERE src <> dst),
+counts AS (
+    SELECT ends.a AS id, rb.community, count(*) AS c FROM ends JOIN big_result rb ON rb.id = ends.b
+    GROUP BY ends.a, rb.community)
+SELECT count(*) FROM big_result r
+WHERE coalesce((SELECT c FROM counts WHERE counts.id = r.id AND counts.community = r.community), 0)
+    < (SELECT max(c) FROM counts WHERE counts.id = r.id);
+----
+0
+
+# The result does not depend on the number of threads
+statement ok
+SET threads = 1;
+
+query I
+SELECT count(*) FROM label_propagation('big', 'big_v', 'big_e', max_iterations := 1000) l JOIN big_result r USING (id)
+WHERE l.community <> r.community;
+----
+0
+
+statement ok
+RESET threads;
+
+# max_execution_time holds inside label_propagation. The CSR is built in a statement of its own, so that the limit
+# applies to the passes alone: about 20 passes until one community is left, 0.6 s in all, 12 times the limit. The
+# passes end by convergence, so the time cannot be raised with max_iterations. DuckDB also raises this error after a
+# kernel without checks returns, so the statement shows that the limit reaches the user; the checks make it stop at
+# the limit instead of after the last pass.
+statement ok
+CREATE TABLE timeout_v AS SELECT range AS id FROM range(200000);
+
+statement ok
+CREATE TABLE timeout_e AS SELECT range % 200000 AS src, hash(range) % 200000 AS dst FROM range(2000000);
+
+statement ok
+CREATE MACRO build_csr() AS TABLE
+SELECT CREATE_CSR_EDGE(0, (SELECT count(*) FROM timeout_v),
+    CAST((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(*) FROM timeout_v), sub.dense_id, sub.cnt))
+          FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt
+                FROM timeout_v a LEFT JOIN timeout_e k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count(*) FROM timeout_e), a.rowid, c.rowid, k.rowid) AS temp
+FROM timeout_e k JOIN timeout_v a ON a.id = k.src JOIN timeout_v c ON c.id = k.dst;
+
+statement ok
+SELECT sum(temp) FROM build_csr();
+
+statement ok
+SET max_execution_time = 50;
+
+statement error
+SELECT count(DISTINCT label_propagation(0, rowid, 1000000, 0)) FROM timeout_v;
+----
+Query exceeded maximum execution time
+
+statement ok
+RESET max_execution_time;
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0

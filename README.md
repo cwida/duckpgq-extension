@@ -8,11 +8,12 @@ For user documentation, examples, and background, see [duckpgq.org](https://duck
 
 ## Status
 
-DuckPGQ is a research project and a work in progress. Feedback, bug reports, and contributions are welcome.
+DuckPGQ is a work in progress. Feedback, bug reports, and contributions are welcome.
 
 The SQL/PGQ syntax (`CREATE`, `DROP`, `DESCRIBE` and `SUMMARIZE PROPERTY GRAPH`, and `GRAPH_TABLE` queries) is
 provided through DuckDB's composable `GrammarExtension` API, so DuckPGQ needs no patched or vendored parser.
-See [the grammar notes](docs/GRAMMAR_EXTENSION.md) for activation, supported syntax, and how the grammar is wired in.
+See [the grammar notes](docs/GRAMMAR_EXTENSION.md) for activation, supported syntax, and how the grammar is wired in,
+and [the conformance status](docs/SQLPGQ_CONFORMANCE.md) for how far `GRAPH_TABLE` follows SQL/PGQ.
 
 ## Installation
 
@@ -130,4 +131,15 @@ make tidy-check
 - Grammar integration lives under `src/core/parser` and extends DuckDB's native grammar without a vendored parser.
 - Maintenance notes for updating DuckDB or parser dependencies are in [docs/UPDATING.md](docs/UPDATING.md).
 - Aggregates over n:m joins are rewritten into factorized form by an optimizer extension, see
-  [docs/FACTORIZED_JOINS.md](docs/FACTORIZED_JOINS.md). Disable it with `SET duckpgq_factorized_joins = false;`.
+  [docs/FACTORIZED_JOINS.md](docs/FACTORIZED_JOINS.md). Disable it with `SET duckpgq_factorized_joins = false;`,
+  or only its `FACTORIZED_GROUP_JOIN` operator with `SET duckpgq_factorized_join_operator = false;`, or
+  the operator's dense-array counting with `SET duckpgq_factorized_join_directory = false;`.
+- `CREATE PROPERTY GRAPH` verifies that every edge key references an existing vertex row and fails with an
+  "Incomplete edge" error otherwise (rows modified afterwards are not re-checked). This lets the `MATCH`
+  translation leave out vertex tables that a query only uses for their unique key, joining the incident edge
+  tables to each other instead (`VertexEliminationPlanner` in `src/core/functions/table/match.cpp`). Disable the
+  rewrite with `SET duckpgq_vertex_join_elimination = false;`.
+- Vertex-join elimination only applies when the referenced vertex key has a declared `PRIMARY KEY` or `UNIQUE`
+  constraint; uniqueness in the data alone is not enough, since nothing would stop later writes from breaking it.
+  Tables created with `CREATE TABLE ... AS` have no constraints and keep every vertex join. Declare the key, also
+  after the graph exists, with for example `ALTER TABLE person ADD PRIMARY KEY (id);`.

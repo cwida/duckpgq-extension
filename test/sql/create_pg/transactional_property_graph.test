@@ -1,0 +1,250 @@
+# name: test/sql/create_pg/transactional_property_graph.test
+# description: CREATE, DROP and ALTER PROPERTY GRAPH take part in the transaction of the connection (issue 376)
+# group: [create_pg]
+
+require duckpgq
+
+load {TEST_DIR}/transactional_property_graph.db
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok con2
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE p (id INT);
+
+statement ok
+INSERT INTO p VALUES (1);
+
+# A graph created in a rolled-back transaction does not exist afterwards, neither in memory nor persisted.
+statement ok
+BEGIN;
+
+statement ok
+CREATE PROPERTY GRAPH g1 VERTEX TABLES (p);
+
+# The transaction sees its own graph.
+query I
+SELECT * FROM GRAPH_TABLE (g1 MATCH (x:p) COLUMNS (x.id));
+----
+1
+
+# Another connection does not see it before the commit.
+statement error con2
+SELECT * FROM GRAPH_TABLE (g1 MATCH (x:p) COLUMNS (x.id));
+----
+Property graph g1 does not exist
+
+statement ok
+ROLLBACK;
+
+statement error
+SELECT * FROM GRAPH_TABLE (g1 MATCH (x:p) COLUMNS (x.id));
+----
+Property graph g1 does not exist
+
+# The name is free again.
+statement ok
+CREATE PROPERTY GRAPH g1 VERTEX TABLES (p);
+
+statement ok
+DROP PROPERTY GRAPH g1;
+
+# A graph dropped in a rolled-back transaction still exists.
+statement ok
+CREATE PROPERTY GRAPH g2 VERTEX TABLES (p);
+
+statement ok
+BEGIN;
+
+statement ok
+DROP PROPERTY GRAPH g2;
+
+statement error
+SELECT * FROM GRAPH_TABLE (g2 MATCH (x:p) COLUMNS (x.id));
+----
+Property graph g2 does not exist
+
+# The drop is not visible to another connection before the commit.
+query I con2
+SELECT * FROM GRAPH_TABLE (g2 MATCH (x:p) COLUMNS (x.id));
+----
+1
+
+statement ok
+ROLLBACK;
+
+query I
+SELECT * FROM GRAPH_TABLE (g2 MATCH (x:p) COLUMNS (x.id));
+----
+1
+
+# A graph over a table created in the same transaction disappears with the table.
+statement ok
+BEGIN;
+
+statement ok
+CREATE TABLE q (id INT);
+
+statement ok
+CREATE PROPERTY GRAPH g3 VERTEX TABLES (q);
+
+statement ok
+ROLLBACK;
+
+statement error
+SELECT * FROM GRAPH_TABLE (g3 MATCH (x:q) COLUMNS (x.id));
+----
+Property graph g3 does not exist
+
+query II
+SELECT property_graph, table_name FROM __duckpgq_internal ORDER BY ALL;
+----
+g2	p
+
+# CREATE OR REPLACE and ALTER in a rolled-back transaction keep the previous definition.
+statement ok
+CREATE TABLE r (id INT PRIMARY KEY);
+
+statement ok
+INSERT INTO r VALUES (7);
+
+statement ok
+CREATE TABLE r_r (a INT, b INT);
+
+statement ok
+BEGIN;
+
+statement ok
+CREATE OR REPLACE PROPERTY GRAPH g2 VERTEX TABLES (r);
+
+query I
+SELECT * FROM GRAPH_TABLE (g2 MATCH (x:r) COLUMNS (x.id));
+----
+7
+
+statement ok
+ROLLBACK;
+
+query I
+SELECT * FROM GRAPH_TABLE (g2 MATCH (x:p) COLUMNS (x.id));
+----
+1
+
+statement ok
+CREATE PROPERTY GRAPH g4 VERTEX TABLES (r);
+
+statement ok
+BEGIN;
+
+statement ok
+ALTER PROPERTY GRAPH g4 ADD EDGE TABLES (r_r SOURCE KEY (a) REFERENCES r (id) DESTINATION KEY (b) REFERENCES r (id) LABEL knows);
+
+statement ok
+ROLLBACK;
+
+statement error
+SELECT * FROM GRAPH_TABLE (g4 MATCH (x:r)-[k:knows]->(y:r) COLUMNS (x.id));
+----
+knows
+
+query II
+SELECT property_graph, table_name FROM __duckpgq_internal ORDER BY ALL;
+----
+g2	p
+g4	r
+
+# Several changes in one committed transaction: the last one counts, and other connections see it after the commit.
+statement ok
+BEGIN;
+
+statement ok
+CREATE PROPERTY GRAPH g5 VERTEX TABLES (p);
+
+statement ok
+DROP PROPERTY GRAPH g5;
+
+statement ok
+CREATE PROPERTY GRAPH g5 VERTEX TABLES (r);
+
+statement ok
+DROP PROPERTY GRAPH g2;
+
+statement ok
+COMMIT;
+
+query I con2
+SELECT * FROM GRAPH_TABLE (g5 MATCH (x:r) COLUMNS (x.id));
+----
+7
+
+statement error con2
+SELECT * FROM GRAPH_TABLE (g2 MATCH (x:p) COLUMNS (x.id));
+----
+Property graph g2 does not exist
+
+query II
+SELECT property_graph, table_name FROM __duckpgq_internal ORDER BY ALL;
+----
+g4	r
+g5	r
+
+# A graph over a table created in the same committed transaction is persisted.
+statement ok
+BEGIN;
+
+statement ok
+CREATE TABLE s (id INT);
+
+statement ok
+INSERT INTO s VALUES (3);
+
+statement ok
+CREATE PROPERTY GRAPH g6 VERTEX TABLES (s);
+
+statement ok
+COMMIT;
+
+# A failed statement in a transaction rolls back the graphs created before it.
+statement ok
+BEGIN;
+
+statement ok
+CREATE PROPERTY GRAPH g7 VERTEX TABLES (p);
+
+statement error
+SELECT * FROM does_not_exist;
+----
+does_not_exist
+
+statement ok
+ROLLBACK;
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+query I
+SELECT * FROM GRAPH_TABLE (g6 MATCH (x:s) COLUMNS (x.id));
+----
+3
+
+query I
+SELECT * FROM GRAPH_TABLE (g5 MATCH (x:r) COLUMNS (x.id));
+----
+7
+
+statement error
+SELECT * FROM GRAPH_TABLE (g7 MATCH (x:p) COLUMNS (x.id));
+----
+Property graph g7 does not exist
+
+query II
+SELECT property_graph, table_name FROM __duckpgq_internal ORDER BY ALL;
+----
+g4	r
+g5	r
+g6	s

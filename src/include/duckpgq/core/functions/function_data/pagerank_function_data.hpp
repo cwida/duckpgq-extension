@@ -13,19 +13,10 @@
 namespace duckdb {
 
 struct PageRankFunctionData final : FunctionData {
-	ClientContext &context;
+	//! The CSR to rank. The ranks are computed per query and kept in DuckPGQState with the CSR.
 	int32_t csr_id;
-	vector<double_t> rank;
-	vector<double_t> temp_rank;
-	double_t damping_factor;
-	double_t convergence_threshold;
-	int64_t iteration_count;
-	std::mutex state_lock; // Lock for state
-	bool state_initialized;
-	bool converged;
 
-	PageRankFunctionData(ClientContext &context, int32_t csr_id);
-	PageRankFunctionData(ClientContext &context, int32_t csr_id, const vector<int64_t> &componentId);
+	explicit PageRankFunctionData(int32_t csr_id);
 	static unique_ptr<FunctionData> PageRankBind(BindScalarFunctionInput &input);
 
 	unique_ptr<FunctionData> Copy() const override;

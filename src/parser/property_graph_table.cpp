@@ -241,6 +241,19 @@ bool PropertyGraphTable::SameTableIdentity(const PropertyGraphTable &other) cons
 	return catalog_name == other.catalog_name && schema_name == other.schema_name && table_name == other.table_name;
 }
 
+const Identifier &PropertyGraphTable::PropertyName(idx_t i) const {
+	return i < column_aliases.size() ? column_aliases[i] : column_names[i];
+}
+
+const Identifier *PropertyGraphTable::FindPropertyColumn(const Identifier &property) const {
+	for (idx_t i = 0; i < column_names.size(); i++) {
+		if (PropertyName(i) == property) {
+			return &column_names[i];
+		}
+	}
+	return nullptr;
+}
+
 void PropertyGraphTable::Serialize(Serializer &serializer) const {
 	serializer.WriteProperty(100, "catalog_name", catalog_name);
 
@@ -310,10 +323,6 @@ shared_ptr<PropertyGraphTable> PropertyGraphTable::Deserialize(Deserializer &des
 		deserializer.ReadProperty(123, "destination_pg_table", pg_table->destination_pg_table);
 	}
 	return pg_table;
-}
-
-bool PropertyGraphTable::IsSourceTable(const Identifier &table_name) {
-	return source_reference == table_name;
 }
 
 shared_ptr<PropertyGraphTable> PropertyGraphTable::Copy() const {
