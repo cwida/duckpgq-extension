@@ -1,0 +1,64 @@
+point                                                        sweep s       release s        merged s |   rel/sweep  rel/merged   mer/sweep
+SF300 IC13, index                                        0.002/0.002     0.002/0.002     0.002/0.002 |   1.00/1.00   1.00/1.00   1.00/1.00
+SF300 BI19, index                                       0.4838/0.479   0.4726/0.4756   0.4754/0.4816 |   0.98/0.99   0.99/0.99   0.98/1.01
+SF300 BI20, index                                       0.061/0.0618   0.0632/0.0628   0.0618/0.0614 |   1.04/1.02   1.02/1.02   1.01/0.99
+SF100 1 sources x all, index                             0.018/0.017     0.019/0.019     0.018/0.019 |   1.06/1.12   1.06/1.00   1.00/1.12
+SF100 16 sources x all, index                            0.065/0.064     0.063/0.061     0.061/0.061 |   0.97/0.95   1.03/1.00   0.94/0.95
+SF100 128 sources x all, index                           0.128/0.122     0.122/0.119     0.128/0.125 |   0.95/0.98   0.95/0.95   1.00/1.02
+SF100 1,024 sources x all, index                          0.36/0.379     0.393/0.385     0.394/0.389 |   1.09/1.02   1.00/0.99   1.09/1.03
+SF100 1 random pairs, index                              0.002/0.002     0.002/0.002     0.002/0.002 |   1.00/1.00   1.00/1.00   1.00/1.00
+SF100 16 random pairs, index                              0.021/0.02       0.02/0.02      0.02/0.021 |   0.95/1.00   1.00/0.95   0.95/1.05
+SF100 128 random pairs, index                             0.053/0.06      0.056/0.05     0.054/0.052 |   1.06/0.83   1.04/0.96   1.02/0.87
+SF100 1,024 random pairs, index                          0.097/0.097     0.097/0.098     0.097/0.099 |   1.00/1.01   1.00/0.99   1.00/1.02
+SF100 2,048 random pairs, index                          0.101/0.101     0.103/0.103     0.104/0.106 |   1.02/1.02   0.99/0.97   1.03/1.05
+SF100 16,384 random pairs, index                         0.573/0.582     0.588/0.566       0.58/0.58 |   1.03/0.97   1.01/0.98   1.01/1.00
+SF100 65,536 random pairs, index                         2.045/2.052     2.056/2.042     2.076/2.114 |   1.01/1.00   0.99/0.97   1.02/1.03
+SF100 1 sources x all, build                              0.16/0.147     0.156/0.172     0.152/0.159 |   0.97/1.17   1.03/1.08   0.95/1.08
+SF100 16 sources x all, build                            0.193/0.196     0.206/0.204     0.194/0.203 |   1.07/1.04   1.06/1.00   1.01/1.04
+SF100 128 sources x all, build                           0.288/0.286     0.291/0.286     0.293/0.297 |   1.01/1.00   0.99/0.96   1.02/1.04
+SF100 1,024 sources x all, build                         0.495/0.505     0.504/0.506     0.527/0.507 |   1.02/1.00   0.96/1.00   1.06/1.00
+SF100 1 random pairs, build                              0.156/0.145     0.156/0.157     0.152/0.151 |   1.00/1.08   1.03/1.04   0.97/1.04
+SF100 16 random pairs, build                             0.175/0.173     0.186/0.176     0.178/0.176 |   1.06/1.02   1.04/1.00   1.02/1.02
+SF100 128 random pairs, build                            0.198/0.199     0.213/0.205     0.197/0.197 |   1.08/1.03   1.08/1.04   0.99/0.99
+SF100 1,024 random pairs, build                          0.235/0.231     0.232/0.231     0.228/0.233 |   0.99/1.00   1.02/0.99   0.97/1.01
+SF100 2,048 random pairs, build                          0.273/0.277     0.275/0.277     0.273/0.279 |   1.01/1.00   1.01/0.99   1.00/1.01
+SF100 16,384 random pairs, build                         1.211/1.218      1.233/1.24     1.221/1.233 |   1.02/1.02   1.01/1.01   1.01/1.01
+SF100 65,536 random pairs, build                         4.158/4.185     4.215/4.204     4.215/4.265 |   1.01/1.00   1.00/0.99   1.01/1.02
+SF100 update stream, mean commit                     0.03467/0.03473 0.03425/0.03448 0.03559/0.03593 |   0.99/0.99   0.96/0.96   1.03/1.03
+SF100 update stream, mean query                       0.0935/0.09591 0.09659/0.09686 0.09618/0.09617 |   1.03/1.01   1.00/1.01   1.03/1.00
+SF10 update stream with keys, mean commit            0.01715/0.01712 0.01764/0.01769 0.01756/0.01779 |   1.03/1.03   1.00/0.99   1.02/1.04
+SF10 update stream with keys, mean query             0.03039/0.03002 0.02995/0.02994 0.03006/0.02998 |   0.99/1.00   1.00/1.00   0.99/1.00
+SF100 16 readers, commit median                        0.0462/0.0516   0.0518/0.0434    0.0507/0.054 |   1.12/0.84   1.02/0.80   1.10/1.05
+SF100 16 readers, commit p99                           0.1238/0.1285     0.1001/0.09   0.1038/0.1054 |   0.81/0.70   0.96/0.85   0.84/0.82
+SF100 fixed costs, index_build_repeat1                   1.619/1.621     1.578/1.575     1.581/1.599 |   0.97/0.97   1.00/0.98   0.98/0.99
+SF100 fixed costs, index_build_repeat2                    1.619/1.62     1.565/1.594     1.615/1.586 |   0.97/0.98   0.97/1.01   1.00/0.98
+SF100 fixed costs, index_build_repeat3                   1.564/1.556     1.582/1.558     1.592/1.628 |   1.01/1.00   0.99/0.96   1.02/1.05
+SF100 load without keys (INSERT ... SELECT)              0.101/0.101     0.102/0.103     0.101/0.101 |   1.01/1.02   1.01/1.02   1.00/1.00
+SF100 CREATE INDEX, table without keys                   1.475/1.457     1.445/1.448     1.468/1.472 |   0.98/0.99   0.98/0.98   1.00/1.01
+SF100 65,536 pairs after load, without keys               2.078/2.09     2.083/2.087     2.126/2.124 |   1.00/1.00   0.98/0.98   1.02/1.02
+SF100 load with keys (INSERT ... SELECT)                     34.7/35     34.49/34.35     35.11/34.93 |   0.99/0.98   0.98/0.98   1.01/1.00
+SF100 CREATE INDEX, table with keys                      1.426/1.456     1.444/1.458     1.449/1.397 |   1.01/1.00   1.00/1.04   1.02/0.96
+SF100 65,536 pairs after load, with keys                 2.088/2.116     2.093/2.092     2.105/2.152 |   1.00/0.99   0.99/0.97   1.01/1.02
+SF10 2,048 pairs, recursive CTE                          125.7/126.1     125.7/125.5     125.4/125.8 |   1.00/0.99   1.00/1.00   1.00/1.00
+SF10 2,048 pairs, index                                  0.026/0.027     0.026/0.027     0.027/0.029 |   1.00/1.00   0.96/0.93   1.04/1.07
+
+outside 0.90 to 1.10 (release against sweep or merged):
+  SF100 1 sources x all, index: release/sweep 1.06/1.12
+  SF100 128 random pairs, index: release/sweep 1.06/0.83
+  SF100 1 sources x all, build: release/sweep 0.97/1.17
+  SF100 16 readers, commit median: release/sweep 1.12/0.84
+  SF100 16 readers, commit median: release/merged 1.02/0.80
+  SF100 16 readers, commit p99: release/sweep 0.81/0.70
+  SF100 16 readers, commit p99: release/merged 0.96/0.85
+
+answers:
+  SF300 LDBC queries: the same on all sides and rounds
+  SF100 pair sweep, index: the same on all sides and rounds
+  SF100 pair sweep, build: the same on all sides and rounds
+  SF100 update stream: the same on all sides and rounds
+  SF10 update stream with keys: the same on all sides and rounds
+  SF100 16 readers, mismatches and errors: the same on all sides and rounds
+  SF100 index, edges and bytes: the same on all sides and rounds
+  SF100 load probe, without keys: the same on all sides and rounds
+  SF100 load probe, with keys: the same on all sides and rounds
+  SF10 2,048 pairs, recursive CTE and index: the same on all sides and rounds
