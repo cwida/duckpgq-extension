@@ -1,6 +1,5 @@
 # name: test/sql/path_finding/path_finding_pair_columns.test
-# description: The operator reads source and destination from the function arguments, not from the first two pair
-#              columns, keeps the pair input's columns intact, and answers self pairs with 0 on both routes
+# description: The operator reads source and destination from the function arguments, not from the first two pair columns, keeps the pair input's columns intact, and answers self pairs with 0 on both routes
 # group: [path_finding]
 
 require duckpgq

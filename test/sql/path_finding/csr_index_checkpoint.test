@@ -1,6 +1,5 @@
 # name: test/sql/path_finding/csr_index_checkpoint.test
-# description: A checkpoint rewrites a CSR index only when its state changed; unchanged blocks stay in place and are
-#              released on a rewrite or a drop
+# description: A checkpoint rewrites a CSR index only when its state changed; unchanged blocks stay in place and are released on a rewrite or a drop
 # group: [path_finding]
 
 require duckpgq
