@@ -86,49 +86,6 @@ static bool PGQReferencesBinding(const ParsedExpression &expression, const strin
 	return found;
 }
 
-static bool PGQIsBindingKey(const ParsedExpression &expression, const string &binding, const string &key_column) {
-	if (expression.GetExpressionClass() != ExpressionClass::COLUMN_REF) {
-		return false;
-	}
-	auto &names = expression.Cast<ColumnRefExpression>().ColumnNames();
-	return names.size() >= 2 && StringUtil::CIEquals(names[0].GetIdentifierName(), binding) &&
-	       StringUtil::CIEquals(names[1].GetIdentifierName(), key_column);
-}
-
-//! Whether a condition pins the element down by its key: `b.key = ...` (a constant, a parameter, or another element's
-//! column, which is how a further edge joins it) or `b.key IN (...)`. Such a destination keeps the pair mode; a
-//! destination with no condition or with a predicate on other columns is served by the reach mode.
-static bool PGQBoundByKey(const ParsedExpression &expression, const string &binding, const string &key_column) {
-	switch (expression.GetExpressionClass()) {
-	case ExpressionClass::COMPARISON: {
-		auto &comparison = expression.Cast<ComparisonExpression>();
-		if (comparison.GetExpressionType() == ExpressionType::COMPARE_EQUAL &&
-		    (PGQIsBindingKey(comparison.Left(), binding, key_column) ||
-		     PGQIsBindingKey(comparison.Right(), binding, key_column))) {
-			return true;
-		}
-		break;
-	}
-	case ExpressionClass::OPERATOR: {
-		auto &op = expression.Cast<OperatorExpression>();
-		if (op.GetExpressionType() == ExpressionType::COMPARE_IN && !op.GetChildren().empty() &&
-		    PGQIsBindingKey(*op.GetChildren()[0], binding, key_column)) {
-			return true;
-		}
-		break;
-	}
-	default:
-		break;
-	}
-	bool found = false;
-	ParsedExpressionIterator::EnumerateChildren(expression, [&](const ParsedExpression &child) {
-		if (!found) {
-			found = PGQBoundByKey(child, binding, key_column);
-		}
-	});
-	return found;
-}
-
 //! vertices(p) and element_id(p) name a vertex by its key on every route. The index route's paths hold keys; the
 //! build route and the SQL translation number vertices by their row in the vertex table, so their paths go through
 //! duckpgq_path_vertex_keys. Returns its arguments after the path (the two vertex tables), or an
@@ -242,7 +199,6 @@ bool PGQMatchFunction::PlanPathFindingOperator(const string &prev_binding, const
 		                            std::move(result_alias), path_variable, vector<std::pair<string, string>>(),
 		                            CSRIndex::CacheKey(*edge_table, index_name), 0, 0, subpath->lower, subpath->upper,
 		                            return_path, next_binding, edge_table->destination_pg_table,
-		                            edge_table->destination_pk[0].GetIdentifierName(),
 		                            edge_table->destination_pk[0].GetIdentifierName()});
 		return true;
 	}
@@ -262,11 +218,11 @@ bool PGQMatchFunction::PlanPathFindingOperator(const string &prev_binding, const
 		auto destination_expression = DuckPGQSQL::ParseExpression(
 		    "CAST(" + DuckPGQSQL::Column(string("rowid"), next_binding) + " AS BIGINT)",
 		    "__duckpgq_pair_dst_" + std::to_string(result_index), "DuckPGQ path-finding destination row ID");
-		operator_results.push_back(
-		    {std::move(source_expression), std::move(destination_expression), std::move(endpoints),
-		     std::move(endpoint_alias), std::move(result_alias), path_variable, vector<std::pair<string, string>>(),
-		     std::move(cache_key), vertex_count, edge_count, subpath->lower, subpath->upper, return_path, next_binding,
-		     edge_table->destination_pg_table, edge_table->destination_pk[0].GetIdentifierName(), string("rowid")});
+		operator_results.push_back({std::move(source_expression), std::move(destination_expression),
+		                            std::move(endpoints), std::move(endpoint_alias), std::move(result_alias),
+		                            path_variable, vector<std::pair<string, string>>(), std::move(cache_key),
+		                            vertex_count, edge_count, subpath->lower, subpath->upper, return_path, next_binding,
+		                            edge_table->destination_pg_table, string("rowid")});
 		operator_results.back().vertex_key_arguments = PathVertexKeyArguments(*edge_table);
 		return true;
 	}
@@ -367,17 +323,11 @@ void PGQMatchFunction::PlanPathFindingReach(PathFindingOperatorPlan &plan,
 		return;
 	}
 	auto &result = operator_results[0];
-	// A key lookup pins the destination; any other predicate on it also keeps the pair mode unless the
-	// filtered variant is enabled: with few selected destinations each search stops early in pair mode,
-	// while a reach runs to exhaustion and filters afterwards
+	// A predicate on the destination (a key lookup or any other) keeps the pair mode: with few selected
+	// destinations each search stops early in pair mode, while a reach runs to exhaustion and filters afterwards
 	bool pinned = false;
-	bool allow_filtered = GetPathFindingReachFilteredOption(context);
 	for (auto &condition : conditions) {
-		if (!condition || !PGQReferencesBinding(*condition, result.destination_binding)) {
-			continue;
-		}
-		if (!allow_filtered || PGQBoundByKey(*condition, result.destination_binding, result.destination_key_column) ||
-		    PGQBoundByKey(*condition, result.destination_binding, "rowid")) {
+		if (condition && PGQReferencesBinding(*condition, result.destination_binding)) {
 			pinned = true;
 		}
 	}

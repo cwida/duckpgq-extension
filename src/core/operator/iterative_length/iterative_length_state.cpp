@@ -14,11 +14,7 @@ IterativeLengthState::IterativeLengthState(const shared_ptr<PathFindingBatch> &b
                settings) {
 	worker_changed.resize(num_threads_, 0);
 	worker_count = std::max<idx_t>(1, num_threads_);
-	use_frontier_bitmap = settings.frontier_bitmap;
 	SetBitmapFilter(settings);
-	visit_prefetch = settings.visit_prefetch;
-	sub_range_tasks = settings.sub_range_tasks;
-	explore_variant = settings.explore_variant;
 	sparse_level_divisor = settings.sparse_level_divisor;
 	sparse_check_enabled = settings.sparse_check;
 	reach_dense_divisor = settings.reach_dense_divisor;
@@ -235,11 +231,6 @@ ReachResult LaneReachRecorder::Take(idx_t lane, idx_t source, bool source_in_ran
 	}
 	result.count = result.entries.size();
 	return result;
-}
-
-shared_ptr<Event> IterativeLengthState::CreateBFSEvent(Pipeline &pipeline, const PhysicalPathFinding *op) {
-	auto self = shared_ptr_cast<BFSState, IterativeLengthState>(shared_from_this());
-	return make_shared_ptr<PhasedKernelEvent>(shared_ptr<PhasedKernel>(self), pipeline, *op);
 }
 
 } // namespace duckdb

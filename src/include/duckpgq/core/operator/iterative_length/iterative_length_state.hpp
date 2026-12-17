@@ -141,7 +141,6 @@ public:
 	                     idx_t num_threads_, ClientContext &context_, int64_t vsize_,
 	                     const PathFindingSettings &settings);
 
-	shared_ptr<Event> CreateBFSEvent(Pipeline &pipeline, const PhysicalPathFinding *op) override;
 	void Clear() override;
 
 	//! ---- PhasedKernel
@@ -162,46 +161,6 @@ public:
 	//! After a wave ends: lanes still active found nothing (within the bound)
 	virtual void MarkUnreachable();
 
-	//! A trial wave (pairs trial of the source-grouped scheduler): the wave gives up once the deadline has passed,
-	//! checked before every explore task, between the pieces of the preparation and between the phases. An
-	//! abandoned wave leaves its lanes as they were after the last completed level and reports nothing for the
-	//! level in progress. The deadline is wall time. Thread time was tried on 2 Dec (the time inside RunPhase summed
-	//! over the workers, against the thread time of the sample's searches) and misjudged SF10 and SF100: a wave
-	//! alone on 32 threads spends five times the thread time of a wave among 32 (SF10: 170 ms against 32 ms). The
-	//! thread time is still counted and reported (BusyThreadSeconds).
-	void SetAbandonDeadline(std::chrono::steady_clock::time_point deadline) {
-		abandon_deadline = deadline;
-		has_abandon_deadline = true;
-	}
-	bool Abandoned() const {
-		return abandoned.load(std::memory_order_relaxed);
-	}
-	double BusyThreadSeconds() const {
-		return static_cast<double>(busy_ns.load(std::memory_order_relaxed)) / 1e9;
-	}
-	bool PastAbandonDeadline() {
-		if (!has_abandon_deadline) {
-			return false;
-		}
-		if (abandoned.load(std::memory_order_relaxed)) {
-			return true;
-		}
-		if (std::chrono::steady_clock::now() < abandon_deadline) {
-			return false;
-		}
-		abandoned.store(true, std::memory_order_relaxed);
-		return true;
-	}
-	//! The calling thread starts running for this wave / adds what it ran since StartBusy or the last FlushBusy
-	void StartBusy();
-	void FlushBusy();
-	void RunPhaseBody(idx_t worker_id);
-	bool AdvancePhaseBody();
-	std::chrono::steady_clock::time_point abandon_deadline;
-	bool has_abandon_deadline = false;
-	std::atomic<bool> abandoned {false};
-	std::atomic<int64_t> busy_ns {0};
-
 	//! Whether pairs are left for another wave of this batch; false lets the finished batch skip the clear
 	virtual bool HasNextWave();
 	//! Label of the batch timing row ("bfs_batch" or "bfs_batch_grouped")
@@ -217,10 +176,8 @@ public:
 
 public:
 	vector<uint8_t> worker_changed;
-	//! experimental_path_finding_operator_frontier_bitmap: skip inactive sources through the summary bitmap
-	bool use_frontier_bitmap = true;
-	//! Test the bitmap per source on dense levels too: on when one working set no longer stays cache resident
-	//! (SF100 1.2-1.6x faster), off when it does (SF10: 10% overhead) unless the option fixes it
+	//! Test the frontier summary bitmap per source on dense levels: on when one working set no longer stays cache
+	//! resident (SF100 1.2-1.6x faster), off when it does (SF10: 10% overhead) unless the option fixes it
 	bool bitmap_filter = false;
 	//! Applies the option: -1 decides from the size of one working set (on when it exceeds
 	//! bitmap_filter_working_set, 32 MiB by default: SF10's 14 MB stays off, SF100's 41 MB goes on; measured 27 Oct:
@@ -232,8 +189,6 @@ public:
 		}
 		bitmap_filter = BFSWorkingSet::BytesFor(static_cast<idx_t>(v_size)) > settings.bitmap_filter_working_set;
 	}
-	//! experimental_path_finding_operator_visit_prefetch: visit lines prefetched this many sources ahead (0 off)
-	idx_t visit_prefetch = 8;
 	//! Sparse levels (W31 step 3): when few vertices have any lane active (count x divisor < V), the explore phase
 	//! expands the active vertices by row lookup in each partition instead of sweeping the partition's source list;
 	//! the tail of a wave, kept alive by a few long-distance lanes, runs ten or more such levels on LDBC knows
@@ -271,18 +226,8 @@ public:
 	vector<idx_t> worker_active_counts;
 	//! Destination sub-ranges per partition in the parallel phases (1 = one task per partition); chosen in Start()
 	idx_t sub_ranges = 1;
-	//! experimental_path_finding_operator_sub_range_tasks
-	bool sub_range_tasks = true;
 	//! Sub-ranges the scheduler asks for (from the query's batch count); 0 derives from this batch's workers alone
 	idx_t sub_range_hint = 0;
-	//! experimental_path_finding_operator_explore_variant: PARTITIONED is the operator; the FLAT_* variants run the
-	//! explore phase on `flat_csr` (the ablation of the partitioned CSR, see flat_csr.hpp). CHECK is the same for all.
-	ExploreVariant explore_variant = ExploreVariant::PARTITIONED;
-	shared_ptr<FlatCSR> flat_csr;
-	//! FLAT_LOCKED: the lock of destination d is stripe_locks[(d >> STRIPE_SHIFT) & (STRIPE_COUNT - 1)]
-	static constexpr idx_t STRIPE_SHIFT = 4;
-	static constexpr idx_t STRIPE_COUNT = 4096;
-	unique_ptr<LaneStripeLock[]> stripe_locks;
 	//! Reach lanes: set by the reach wave state before Start; the check phase records every newly reached vertex of
 	//! every lane into it (null for the destination checks of lengths)
 	unique_ptr<LaneReachRecorder> reach_recorder;
@@ -296,10 +241,6 @@ private:
 	//! The check phase of a sparse level on one worker (sparse_check)
 	void RunSparseCheck(idx_t worker_id, std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next);
 	void SubRange(const LocalCSR &local_csr, idx_t sub_idx, idx_t &begin, idx_t &end) const;
-	//! The explore phase of the FLAT_* variants on one worker
-	void RunFlatExplore(const std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next);
-	//! Start(): fetches the flat CSR (built on first use) and checks that no index overlay is pending
-	void PrepareFlatExplore();
 
 	Phase phase = Phase::PREPARE;
 	idx_t worker_count = 1;

@@ -1197,11 +1197,8 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	vector<idx_t> tombstone_positions;
 	vector<idx_t> reverse_tombstone_positions;
 	vector<idx_t> mirror_tombstone_positions;
-	// A shared epoch is one of the index's retained epochs; a private one was built for this transaction alone
-	bool shared_epoch = shareable;
-	// The cache switch is a microbenchmark switch: off, every query packs its own overlay
-	shareable = shareable && GetPathFindingSnapshotCache(context);
-	if (shareable && GetCSRIndexSnapshotFastPath(context)) {
+	// A shareable epoch is one of the index's retained epochs; a private one was built for this transaction alone
+	if (shareable) {
 		IndexLock l(*this);
 		if (cached_snapshot && cached_snapshot_complete && cached_snapshot->epoch == epoch_p &&
 		    cached_snapshot_change_count == change_count &&
@@ -1229,7 +1226,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	// commit timestamp: the bounds order such readers, and the reader has no changes of its own in the log (a
 	// transaction with changes gets a private epoch and an empty log).
 	auto reader_bound = transaction.view.visibility_bound;
-	bool use_memo = GetCSRIndexGroupMemo(context) && !(MAX_COMMIT_ID < reader_bound);
+	bool use_memo = !(MAX_COMMIT_ID < reader_bound);
 	vector<GroupBounds> known_bounds;
 	uint32_t known_bounds_base = 0;
 	uint64_t resolve_us = 0;
@@ -1241,7 +1238,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 		}
 		resolve_us += phase_us();
 		IndexLock l(*this);
-		if (shared_epoch && std::find(epochs.begin(), epochs.end(), epoch_p) == epochs.end()) {
+		if (shareable && std::find(epochs.begin(), epochs.end(), epoch_p) == epochs.end()) {
 			// Two folds since the epoch was chosen: the log no longer has what this epoch lacks. The caller chooses
 			// an epoch again.
 			return nullptr;
@@ -1291,12 +1288,10 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	uint32_t newest_visible_group = 0;
 	//! Groups this reader had to ask the table about, with the answer
 	vector<std::pair<uint32_t, bool>> learned_groups;
-	// Microbenchmark switch: decide every logged row by its own row version instead of once per change group
-	bool per_row = !GetCSRIndexChangeGroups(context);
 	// For the fast path: stays true while every change in the log is one this reader sees as committed. A commit it
 	// does not see, or a row whose state it cannot tell apart (below), makes the snapshot one that a later reader
 	// may not share without looking.
-	bool every_change_seen = whole_log && !per_row;
+	bool every_change_seen = whole_log;
 	auto group_commit_visible = [&](uint32_t group, bool visible_if_fetchable, row_t representative) {
 		auto known = commit_visible.find(group);
 		if (known == commit_visible.end()) {
@@ -1329,7 +1324,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	};
 	// Insert groups are decided on an undeleted row (a deleted row is unfetchable for two possible reasons)
 	for (auto &entry : delta_edges) {
-		if (!per_row && entry.group != 0 && entry.group != CSRIndexDeltaEdge::DEAD_GROUP && entry.deleted_group == 0) {
+		if (entry.group != 0 && entry.group != CSRIndexDeltaEdge::DEAD_GROUP && entry.deleted_group == 0) {
 			group_commit_visible(entry.group, true, entry.row);
 		}
 	}
@@ -1339,16 +1334,6 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 		bool insert_visible;
 		if (entry.group == CSRIndexDeltaEdge::DEAD_GROUP) {
 			delta_visible[i] = false;
-			continue;
-		}
-		if (per_row) {
-			// Insert visible when the row fetches; a deleted delta row is unfetchable for either reason, so the
-			// deleting commit is checked through its group's visibility like the storage-loaded entries
-			if (entry.deleted_group == 0) {
-				delta_visible[i] = table.CanFetch(transaction, entry.row);
-				continue;
-			}
-			delta_visible[i] = !group_commit_visible(entry.deleted_group, false, entry.row);
 			continue;
 		}
 		if (entry.group == 0) {
@@ -1390,7 +1375,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 		}
 		// An epoch row is visible to every reader of the epoch, so it is not fetchable exactly when the reader sees
 		// the deleting commit
-		tombstone_applied[i] = (per_row || tombstone_groups[i] == 0)
+		tombstone_applied[i] = tombstone_groups[i] == 0
 		                           ? !table.CanFetch(transaction, tombstone_rows[i])
 		                           : group_commit_visible(tombstone_groups[i], false, tombstone_rows[i]);
 		every_change_seen = every_change_seen && tombstone_applied[i];
@@ -1728,7 +1713,6 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	snapshot_last_us = static_cast<uint64_t>(
 	    std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - snapshot_start)
 	        .count());
-	snapshot_us_since_fold += snapshot_last_us.load();
 	snapshot_last_delta = delta_edges.size();
 	snapshot_last_tombstones = tombstone_rows.size();
 	if (shareable) {
@@ -1744,7 +1728,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	return snapshot;
 }
 
-bool CSRIndex::FoldDue(DuckTransaction &transaction, double ratio, uint64_t cost_guess_ns_per_edge) const {
+bool CSRIndex::FoldDue(DuckTransaction &transaction, double ratio) const {
 	IndexLock l(*this);
 	EnsureLoadedLocked(l);
 	if (epochs.empty()) {
@@ -1767,18 +1751,7 @@ bool CSRIndex::FoldDue(DuckTransaction &transaction, double ratio, uint64_t cost
 	auto pending = PendingLogLocked();
 	bool over_ratio =
 	    static_cast<double>(pending) > ratio * static_cast<double>(std::max<idx_t>(1, epochs.back()->edge_count));
-	// The cost rule: every snapshot a reader builds costs it time that a fold would have saved the readers after
-	// it. Folding when that time adds up to a fold's own never spends more than twice the best possible schedule
-	// (rent or buy), and needs no fraction that fits one graph size and one commit size.
-	bool over_cost = false;
-	if (cost_guess_ns_per_edge > 0 && pending > 0) {
-		uint64_t fold_us = fold_cost_us.load();
-		if (fold_us == 0) {
-			fold_us = epochs.back()->edge_count * cost_guess_ns_per_edge / 1000;
-		}
-		over_cost = snapshot_us_since_fold.load() >= fold_us;
-	}
-	if (!over_ratio && !over_cost) {
+	if (!over_ratio) {
 		return false;
 	}
 	// After an automatic fold that did not fit memory_limit, the next one waits for the log to double
@@ -1816,8 +1789,6 @@ void CSRIndex::InstallFoldedEpoch(DuckTransaction &transaction, DataTable &table
 	fold_total_us += fold_us;
 	fold_last_us = fold_us;
 	fold_last_scan_us = scan_us;
-	fold_cost_us = fold_us;
-	snapshot_us_since_fold = 0;
 }
 
 shared_ptr<CSRIndexSnapshot> CSRIndex::FoldSnapshot(ClientContext &context, DuckTransaction &transaction,
@@ -2095,10 +2066,6 @@ bool CSRIndex::RunFold(ClientContext &context, const shared_ptr<IndexEntry> &ent
 	// released, so a fold under the handle stalled the writer and every other reader for its whole duration (2 Nov).
 	// The fold mutex is shared so that it outlives a dropped index; the index object itself is only touched under
 	// a handle, and the install is skipped when the entry was rebound meanwhile.
-	// The cost rule's guess of a fold's time before the first fold has been timed: a merge copies the epoch (a few
-	// ns per edge), a scan reads the table, looks every key up and sorts (a few tens)
-	bool merge_setting = GetCSRIndexMergeFold(context);
-	uint64_t cost_guess = (ratio > 0 && GetCSRIndexFoldByCost(context)) ? (merge_setting ? 3 : 25) : 0;
 	shared_ptr<mutex> fold_mutex;
 	unique_lock<mutex> fold_guard;
 	vector<column_t> columns;
@@ -2108,7 +2075,7 @@ bool CSRIndex::RunFold(ClientContext &context, const shared_ptr<IndexEntry> &ent
 	{
 		auto handle = entry->GetReadHandle<CSRIndex>();
 		auto &index = *handle.operator->();
-		if (!index.FoldDue(transaction, ratio, cost_guess)) {
+		if (!index.FoldDue(transaction, ratio)) {
 			return false;
 		}
 		fold_mutex = index.fold_lock;
@@ -2133,7 +2100,7 @@ bool CSRIndex::RunFold(ClientContext &context, const shared_ptr<IndexEntry> &ent
 		if (&index != identity) {
 			return false;
 		}
-		if (!index.FoldDue(transaction, ratio, cost_guess)) {
+		if (!index.FoldDue(transaction, ratio)) {
 			return false; // the fold that just finished did the work
 		}
 		columns = index.column_ids;

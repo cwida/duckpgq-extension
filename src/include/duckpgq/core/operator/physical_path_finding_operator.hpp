@@ -147,7 +147,6 @@ public:
 	mutex global_pairs_lock;
 	mutex global_endpoints_lock;
 	mutex endpoint_init_lock;
-	ColumnDataScanState global_scan_state;
 	//! Next output chunk to scatter; the source threads claim chunks with fetch_add (29 Oct: the pair modes read their
 	//! results on one thread, 406 ms of the 1.3 s of BI19 at SF300 were the 2.56M map lookups of the scatter)
 	atomic<idx_t> result_scan_idx {0};
@@ -180,12 +179,9 @@ public:
 	vector<std::pair<DataChunk *, idx_t>> reach_ungrouped_rows;
 	std::atomic<idx_t> reach_next_ungrouped {0};
 	vector<shared_ptr<DataChunk>> global_output_batches;
-	vector<vector<idx_t>> global_output_to_search;
-	bool use_global_deduplication = false;
 	bool use_source_grouping = false;
 	bool source_group_zero_copy = false;
 	bool source_group_preserve_output_order = false;
-	bool global_dedupe_results_initialized = false;
 	//! The settings the kernels read, looked up once per query
 	PathFindingSettings settings;
 	//! Scatter time of the source-grouped output summed over the threads (benchmark only), under scatter_lock

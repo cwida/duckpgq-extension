@@ -13,8 +13,8 @@ struct DuckPGQSetting {
 	Value default_value;
 };
 
-//! Every setting of the extension: name, description, type and default. The defaults are the behaviour the paper
-//! measures; the microbenchmark switches (snapshot cache onwards) each turn one mechanism off or move a threshold.
+//! Every setting and internal parameter of the extension: name, description, type and default. The defaults are the
+//! behaviour the paper measures; a switch forces a choice the defaults make for some inputs, a number is a threshold.
 const vector<DuckPGQSetting> &Settings() {
 	static const vector<DuckPGQSetting> settings = {
 	    {"experimental_path_finding_operator", "Enables the experimental path finding operator to be triggered",
@@ -26,34 +26,16 @@ const vector<DuckPGQSetting> &Settings() {
 	     Value(0.75)},
 	    {"experimental_path_finding_operator_benchmark", "Write experimental path-finding operator benchmark CSV files",
 	     LogicalType::BOOLEAN, Value(false)},
-	    {"experimental_path_finding_operator_benchmark_lane_activity",
-	     "Include per-iteration lane activity CSV output for the experimental path-finding operator",
-	     LogicalType::BOOLEAN, Value(false)},
 	    {"experimental_path_finding_operator_benchmark_prefix",
 	     "Prefix for experimental path-finding operator benchmark CSV files", LogicalType::VARCHAR,
 	     Value("path_finding_operator")},
-	    {"experimental_path_finding_operator_build_reverse_csr",
-	     "Build reverse local CSR partitions for path-finding operator experiments", LogicalType::BOOLEAN,
-	     Value(false)},
 	    {"experimental_path_finding_operator_push_pull_frontier_gate",
 	     "Use pull in push/pull MS-BFS when frontier_vertices * gate is at least the vertex count",
 	     LogicalType::INTEGER, Value(2)},
-	    {"experimental_path_finding_operator_deduplicate_pairs",
-	     "Deduplicate exact source/destination pairs inside each experimental path-finding operator batch",
-	     LogicalType::BOOLEAN, Value(false)},
-	    {"experimental_path_finding_operator_grouped_batches",
-	     "Run MS-BFS batches on min(batches, threads) worker groups that reuse their working sets instead of "
-	     "one event per batch (the microbenchmark baseline)",
-	     LogicalType::BOOLEAN, Value(true)},
 	    {"experimental_path_finding_operator_reach",
 	     "Plan a path pattern whose destination is unbound or only filtered as a reach query: "
 	     "the operator emits every vertex each source reaches instead of matching a pair list",
 	     LogicalType::BOOLEAN, Value(true)},
-	    {"experimental_path_finding_operator_reach_filtered",
-	     "Also plan a destination with a non-key predicate as a reach query (the predicate is "
-	     "applied after the reach); off, because a selective predicate lets the pair mode stop "
-	     "each search early (LDBC BI19 at SF100: 5.9 s pair mode vs 7.1 s reach)",
-	     LogicalType::BOOLEAN, Value(false)},
 	    {"experimental_path_finding_operator_threads_per_batch",
 	     "Tasks per phase of one MS-BFS worker group (a microbenchmark switch); values <= 0 derive them: the "
 	     "group's share of the threads (threads / groups), each split into one task per task_edges edges of the "
@@ -78,11 +60,6 @@ const vector<DuckPGQSetting> &Settings() {
 	     "merge fold a fold costs a copy of the epoch, and under 16 readers the readers' throughput at a thousandth "
 	     "was 1.4x to 5x that at a tenth (repro/results/probes_18nov_fold_policies)",
 	     LogicalType::DOUBLE, Value(0.001)},
-	    {"duckpgq_csr_index_snapshot_fast_path",
-	     "A reader takes the cached snapshot of a CSR index without copying the change log and checking row "
-	     "versions when the log has not changed since a reader that started no later saw every change in it as "
-	     "committed",
-	     LogicalType::BOOLEAN, Value(true)},
 	    {"duckpgq_csr_index_merge_fold",
 	     "A CSR index folds by merging its newest epoch with the folding transaction's overlay, sharing "
 	     "the partitions that did not change, instead of scanning the table; vertex ids are not renumbered. Indexes "
@@ -92,10 +69,6 @@ const vector<DuckPGQSetting> &Settings() {
 	     "With duckpgq_csr_index_merge_fold, a fold scans the table instead of merging once the vertices that are "
 	     "numbered out of key order exceed this fraction of the vertices in key order; 0 never scans for that",
 	     LogicalType::DOUBLE, Value(0.1)},
-	    {"duckpgq_csr_index_fold_by_cost",
-	     "A CSR index also folds when its readers have spent as long building snapshots of the change log since "
-	     "the last fold as a fold takes; duckpgq_csr_index_fold_ratio stays the upper bound on the log",
-	     LogicalType::BOOLEAN, Value(false)},
 	    {"duckpgq_csr_index_requires_foreign_key",
 	     "CREATE INDEX ... USING CSR fails unless each key column of the edge table has a FOREIGN KEY, and a path "
 	     "query uses a CSR index only when FOREIGN KEY constraints hold both ends of the edge table (source keys "
@@ -109,14 +82,6 @@ const vector<DuckPGQSetting> &Settings() {
 	     "Test switch: after a merge fold, also build the epoch from the table and fail unless both hold the same "
 	     "edges",
 	     LogicalType::BOOLEAN, Value(false)},
-	    {"experimental_path_finding_operator_snapshot_cache",
-	     "Reuse a CSR index snapshot across queries while the epoch, its change log and the "
-	     "visible change groups are unchanged; false rebuilds the overlay for every query",
-	     LogicalType::BOOLEAN, Value(true)},
-	    {"experimental_path_finding_operator_target_early_termination",
-	     "Stop a source-grouped search once every destination of the group is reached; false "
-	     "searches to the depth bound or exhaustion",
-	     LogicalType::BOOLEAN, Value(true)},
 	    {"experimental_path_finding_operator_bidirectional_pair",
 	     "A source group with one destination is searched from both ends (meet in the middle) when "
 	     "the graph has a reverse side: an undirected CSR index or one WITH (reverse = true); false "
@@ -141,14 +106,6 @@ const vector<DuckPGQSetting> &Settings() {
 	     "far more sources than for the other shapes (measurement A of 1 Dec: lanes faster from 256 "
 	     "to 1024 pairs on LDBC, at no count on the dense graphs). Applies when _few_sources_limit is -1",
 	     LogicalType::INTEGER, Value(512)},
-	    {"experimental_path_finding_operator_both_ends_lanes",
-	     "Experiment (3 Dec): a lengths query whose source groups are all searched from both ends and "
-	     "that runs on the lanes (more groups than _few_sources_limit_pairs) runs waves of two lane "
-	     "sets, one from the sources over the forward side and one from the destinations over the "
-	     "other side, a level at a time on the side with the smaller frontier; a pair is answered when "
-	     "its two sides first touch. Two working sets per running wave. The deep-graph probe and the "
-	     "pairs trial are not run for such a query",
-	     LogicalType::BOOLEAN, Value(false)},
 	    {"experimental_path_finding_operator_pairs_cost_rule",
 	     "The source groups of a lengths query that have one destination and can be searched from both "
 	     "ends (its pairs), when there are enough of them for a sample and one batch of lanes "
@@ -170,34 +127,11 @@ const vector<DuckPGQSetting> &Settings() {
 	     "built with every epoch of the index, in memory). false: every partition is asked for the "
 	     "vertex's row, as up to 8 Dec (the directory is still built)",
 	     LogicalType::BOOLEAN, Value(true)},
-	    {"experimental_path_finding_operator_pairs_cost_split",
-	     "With _pairs_cost_rule: a source group with several destinations runs as one search from both "
-	     "ends per destination when the rule's sample (taken over the destinations of the query) says "
-	     "that the groups of a batch of lanes would together read less than half of what the graph "
-	     "holds (edges + vertices); otherwise it stays one search from its source, a lane from two "
-	     "sources on. false: such groups are always one search from their source, as up to 8 Dec",
-	     LogicalType::BOOLEAN, Value(true)},
 	    {"experimental_path_finding_operator_pairs_cost_sample", "Source groups of the sample of _pairs_cost_rule",
 	     LogicalType::INTEGER, Value(32)},
 	    {"experimental_path_finding_operator_pairs_cost_ratio_percent",
 	     "The cost of one unit of a lane wave's work (an edge or vertex of the graph, once per level) "
 	     "against one unit of a per-source search's work, in percent (_pairs_cost_rule)",
-	     LogicalType::INTEGER, Value(100)},
-	    {"experimental_path_finding_operator_pairs_trial",
-	     "Experiment (2 Dec): a lengths query of more pairs than _few_sources_limit_pairs, every source "
-	     "group searched from both ends, chooses its kernel from what its own searches cost. A sample of groups "
-	     "spread over the sources run with the per-source kernel and are timed; one wave of lanes then "
-	     "runs with that time, scaled to its group count and multiplied by _pairs_trial_margin_percent, "
-	     "as its budget. A wave that ends within the budget sends the remaining groups to the lanes; a "
-	     "wave that exceeds it is abandoned and every unfinished group is searched per source. Replaces "
-	     "the deep-graph probe for this shape",
-	     LogicalType::BOOLEAN, Value(false)},
-	    {"experimental_path_finding_operator_pairs_trial_sample",
-	     "Source groups of the sample of _pairs_trial, spread over the sources in the order of the waves",
-	     LogicalType::INTEGER, Value(64)},
-	    {"experimental_path_finding_operator_pairs_trial_margin_percent",
-	     "The budget of the trial wave of _pairs_trial as a percentage of the per-source estimate for "
-	     "the wave's groups",
 	     LogicalType::INTEGER, Value(100)},
 	    {"experimental_path_finding_operator_few_sources_limit_lengths",
 	     "The few-sources limit of the other lengths queries (several destinations per source, or no "
@@ -240,11 +174,6 @@ const vector<DuckPGQSetting> &Settings() {
 	     "visit line no longer stays cache resident, so frontier_bitmap_filter = -1 turns the "
 	     "per-source bitmap test on (SF10's 14 MB stays off, SF100's 41 MB goes on)",
 	     LogicalType::BIGINT, Value::BIGINT(32LL * 1024 * 1024)},
-	    {"experimental_path_finding_operator_frontier_bitmap",
-	     "MS-BFS keeps a one-bit-per-vertex summary of the frontier; a level with few active "
-	     "vertices (count x sparse_frontier_divisor < V) expands them by row lookup from that "
-	     "list instead of sweeping every partition row; false sweeps every level",
-	     LogicalType::BOOLEAN, Value(true)},
 	    {"experimental_path_finding_operator_frontier_bitmap_filter",
 	     "On dense MS-BFS levels test the frontier bitmap per source before reading its visit "
 	     "line: 1 on, 0 off, -1 (default) on when one working set exceeds bitmap_filter_working_set "
@@ -278,31 +207,6 @@ const vector<DuckPGQSetting> &Settings() {
 	     "looks rows up by binary search. Read when a CSR is built (per-query build, CREATE INDEX, "
 	     "fold); a persisted index loads with the global value (microbenchmark row_buckets)",
 	     LogicalType::INTEGER, Value(2)},
-	    {"experimental_path_finding_operator_sub_range_tasks",
-	     "When an MS-BFS batch has more workers than partitions, split each partition's "
-	     "destination range into sub-range tasks so the batch keeps its parallelism on coarse "
-	     "partitions (W32); false gives one task per partition",
-	     LogicalType::BOOLEAN, Value(true)},
-	    {"experimental_path_finding_operator_explore_variant",
-	     "How the MS-BFS explore phase writes the lane words of the destinations. partitioned (default): "
-	     "every destination-range partition has one owner, no synchronisation. The others are the "
-	     "ablation of the partitioned CSR and traverse one unpartitioned CSR with 32-bit destinations, "
-	     "derived from the partitions on first use and cached for the process: flat_serial (one "
-	     "partition: one worker expands a level), flat_ranges (each worker owns a destination range "
-	     "and reads every active row for its slice), flat_atomic (workers take source morsels and "
-	     "update shared lane words with fetch_or), flat_locked (source morsels, striped spinlocks). "
-	     "The flat variants need a CSR without pending index changes",
-	     LogicalType::VARCHAR, Value("partitioned")},
-	    {"duckpgq_csr_index_change_groups",
-	     "A CSR index snapshot decides the visibility of a change group (one commit chunk of one "
-	     "transaction) with one row-version check and applies it to every row of the group; false "
-	     "checks every logged row individually (the microbenchmark of the per-row cost)",
-	     LogicalType::BOOLEAN, Value(true)},
-	    {"duckpgq_csr_index_group_memo",
-	     "A CSR index remembers, per change group, the visibility bounds of the readers that did and did not see "
-	     "its commit, and a later reader decides the group from those bounds where they suffice instead of "
-	     "with a row-version check; false makes every reader check every group (the cost before the memo)",
-	     LogicalType::BOOLEAN, Value(true)},
 	    {"experimental_path_finding_operator_lane_waves",
 	     "Source groups beyond the few-sources limit run as MS-BFS waves of one lane per source "
 	     "with a destination set per lane (Then et al.) instead of one single-source search per "
@@ -324,16 +228,6 @@ const vector<DuckPGQSetting> &Settings() {
 	     "source as a list. The switch happens between BFS rounds; a lower divisor keeps more entries "
 	     "in the lists first (at 64 the lists of a lane stay under an eighth of the array's bytes)",
 	     LogicalType::INTEGER, Value::INTEGER(64)},
-	    {"experimental_path_finding_operator_source_search_rounds",
-	     "Per-source searches (paths, reach, few sources) run in rounds whose per-vertex arrays "
-	     "fit the grouped-batches budget, at most one per thread, each search allocating its "
-	     "arrays when it starts and freeing them when it ends; false starts every search at "
-	     "once (the former behaviour, for the microbenchmark)",
-	     LogicalType::BOOLEAN, Value(true)},
-	    {"experimental_path_finding_operator_visit_prefetch",
-	     "MS-BFS explore prefetches the visit line of the source this many rows ahead in the "
-	     "partition's source list; 0 (default) disables",
-	     LogicalType::INTEGER, Value(0)},
 	};
 	return settings;
 }
@@ -471,36 +365,16 @@ bool GetPathFindingBenchmarkOption(ClientContext &context) {
 	return GetSetting<bool>(context, "experimental_path_finding_operator_benchmark");
 }
 
-bool GetPathFindingBenchmarkLaneActivityOption(ClientContext &context) {
-	return GetSetting<bool>(context, "experimental_path_finding_operator_benchmark_lane_activity");
-}
-
 string GetPathFindingBenchmarkPrefix(ClientContext &context) {
 	return GetSetting<string>(context, "experimental_path_finding_operator_benchmark_prefix");
-}
-
-bool GetPathFindingBuildReverseCSR(ClientContext &context) {
-	return GetSetting<bool>(context, "experimental_path_finding_operator_build_reverse_csr");
 }
 
 int32_t GetPathFindingPushPullFrontierGate(ClientContext &context) {
 	return GetSetting<int32_t>(context, "experimental_path_finding_operator_push_pull_frontier_gate");
 }
 
-bool GetPathFindingDeduplicatePairs(ClientContext &context) {
-	return GetSetting<bool>(context, "experimental_path_finding_operator_deduplicate_pairs");
-}
-
-bool GetPathFindingGroupedBatches(ClientContext &context) {
-	return GetSetting<bool>(context, "experimental_path_finding_operator_grouped_batches");
-}
-
 bool GetPathFindingReachOption(ClientContext &context) {
 	return GetSetting<bool>(context, "experimental_path_finding_operator_reach");
-}
-
-bool GetPathFindingReachFilteredOption(ClientContext &context) {
-	return GetSetting<bool>(context, "experimental_path_finding_operator_reach_filtered");
 }
 
 int32_t GetPathFindingThreadsPerBatch(ClientContext &context) {
@@ -523,10 +397,6 @@ double_t GetCSRIndexFoldRatio(ClientContext &context) {
 	return GetSetting<double_t>(context, "duckpgq_csr_index_fold_ratio");
 }
 
-bool GetCSRIndexSnapshotFastPath(ClientContext &context) {
-	return GetSetting<bool>(context, "duckpgq_csr_index_snapshot_fast_path");
-}
-
 bool GetCSRIndexMergeFold(ClientContext &context) {
 	return GetSetting<bool>(context, "duckpgq_csr_index_merge_fold");
 }
@@ -535,24 +405,12 @@ double_t GetCSRIndexRenumberRatio(ClientContext &context) {
 	return GetSetting<double_t>(context, "duckpgq_csr_index_renumber_ratio");
 }
 
-bool GetCSRIndexFoldByCost(ClientContext &context) {
-	return GetSetting<bool>(context, "duckpgq_csr_index_fold_by_cost");
-}
-
 bool GetCSRIndexRequiresForeignKey(ClientContext &context) {
 	return GetSetting<bool>(context, "duckpgq_csr_index_requires_foreign_key");
 }
 
 bool GetCSRIndexMergeFoldVerify(ClientContext &context) {
 	return GetSetting<bool>(context, "duckpgq_csr_index_merge_fold_verify");
-}
-
-bool GetPathFindingSnapshotCache(ClientContext &context) {
-	return GetSetting<bool>(context, "experimental_path_finding_operator_snapshot_cache");
-}
-
-bool GetPathFindingTargetEarlyTermination(ClientContext &context) {
-	return GetSetting<bool>(context, "experimental_path_finding_operator_target_early_termination");
 }
 
 bool GetPathFindingBidirectionalPair(ClientContext &context) {
@@ -571,10 +429,6 @@ int32_t GetPathFindingFewSourcesLimitPairs(ClientContext &context) {
 	return GetSetting<int32_t>(context, "experimental_path_finding_operator_few_sources_limit_pairs");
 }
 
-bool GetPathFindingBothEndsLanes(ClientContext &context) {
-	return GetSetting<bool>(context, "experimental_path_finding_operator_both_ends_lanes");
-}
-
 bool GetPathFindingPairSearchDirectory(ClientContext &context) {
 	return GetSetting<bool>(context, "experimental_path_finding_operator_pair_search_directory");
 }
@@ -583,29 +437,12 @@ bool GetPathFindingPairsCostRule(ClientContext &context) {
 	return GetSetting<bool>(context, "experimental_path_finding_operator_pairs_cost_rule");
 }
 
-bool GetPathFindingPairsCostSplit(ClientContext &context) {
-	return GetSetting<bool>(context, "experimental_path_finding_operator_pairs_cost_rule") &&
-	       GetSetting<bool>(context, "experimental_path_finding_operator_pairs_cost_split");
-}
-
 int32_t GetPathFindingPairsCostSample(ClientContext &context) {
 	return GetSetting<int32_t>(context, "experimental_path_finding_operator_pairs_cost_sample");
 }
 
 int32_t GetPathFindingPairsCostRatioPercent(ClientContext &context) {
 	return GetSetting<int32_t>(context, "experimental_path_finding_operator_pairs_cost_ratio_percent");
-}
-
-bool GetPathFindingPairsTrial(ClientContext &context) {
-	return GetSetting<bool>(context, "experimental_path_finding_operator_pairs_trial");
-}
-
-int32_t GetPathFindingPairsTrialSample(ClientContext &context) {
-	return GetSetting<int32_t>(context, "experimental_path_finding_operator_pairs_trial_sample");
-}
-
-int32_t GetPathFindingPairsTrialMarginPercent(ClientContext &context) {
-	return GetSetting<int32_t>(context, "experimental_path_finding_operator_pairs_trial_margin_percent");
 }
 
 int32_t GetPathFindingFewSourcesLimitLengths(ClientContext &context) {
@@ -636,10 +473,6 @@ int64_t GetPathFindingBitmapFilterWorkingSet(ClientContext &context) {
 	return GetSetting<int64_t>(context, "experimental_path_finding_operator_bitmap_filter_working_set");
 }
 
-bool GetPathFindingFrontierBitmap(ClientContext &context) {
-	return GetSetting<bool>(context, "experimental_path_finding_operator_frontier_bitmap");
-}
-
 int32_t GetPathFindingFrontierBitmapFilter(ClientContext &context) {
 	return GetSetting<int32_t>(context, "experimental_path_finding_operator_frontier_bitmap_filter");
 }
@@ -660,22 +493,6 @@ int32_t GetPathFindingRowBucketRows(ClientContext &context) {
 	return GetSetting<int32_t>(context, "experimental_path_finding_operator_row_bucket_rows");
 }
 
-bool GetPathFindingSubRangeTasks(ClientContext &context) {
-	return GetSetting<bool>(context, "experimental_path_finding_operator_sub_range_tasks");
-}
-
-string GetPathFindingExploreVariant(ClientContext &context) {
-	return GetSetting<string>(context, "experimental_path_finding_operator_explore_variant");
-}
-
-bool GetCSRIndexChangeGroups(ClientContext &context) {
-	return GetSetting<bool>(context, "duckpgq_csr_index_change_groups");
-}
-
-bool GetCSRIndexGroupMemo(ClientContext &context) {
-	return GetSetting<bool>(context, "duckpgq_csr_index_group_memo");
-}
-
 bool GetPathFindingLaneWaves(ClientContext &context) {
 	return GetSetting<bool>(context, "experimental_path_finding_operator_lane_waves");
 }
@@ -690,14 +507,6 @@ bool GetPathFindingReachLanes(ClientContext &context) {
 
 int32_t GetPathFindingReachDenseDivisor(ClientContext &context) {
 	return GetSetting<int32_t>(context, "experimental_path_finding_operator_reach_dense_divisor");
-}
-
-bool GetPathFindingSourceSearchRounds(ClientContext &context) {
-	return GetSetting<bool>(context, "experimental_path_finding_operator_source_search_rounds");
-}
-
-int32_t GetPathFindingVisitPrefetch(ClientContext &context) {
-	return GetSetting<int32_t>(context, "experimental_path_finding_operator_visit_prefetch");
 }
 
 } // namespace duckdb

@@ -289,24 +289,7 @@ true
 statement ok
 RESET duckpgq_path_finding_debug;
 
-# ---- The split has its own switch: without it the groups are one search from their source each (the lanes), also
-# on the graph where the rule splits them; a query that also has pairs keeps the cost rule for those
-statement ok
-SET duckpgq_path_finding_debug = 'pairs_cost_split=false';
-
-query I
-SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_rev') AS len FROM clists) got JOIN cexpected USING (k) WHERE got.len IS DISTINCT FROM cexpected.len;
-----
-0
-
-query I
-SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_group_kernel=lane_waves%' AND s NOT LIKE '%pairs_cost%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
-----
-true
-
-statement ok
-RESET duckpgq_path_finding_debug;
-
+# ---- On the graph where the rule splits the groups
 query I
 SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_rev') AS len FROM clists) got JOIN cexpected USING (k) WHERE got.len IS DISTINCT FROM cexpected.len;
 ----

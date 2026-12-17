@@ -1,5 +1,5 @@
 # name: test/sql/path_finding/csr_index_snapshot_fast_path.test
-# description: With duckpgq_csr_index_snapshot_fast_path a reader takes the cached snapshot without reading the log when the log is unchanged since a reader that started no later saw all of it as committed; a transaction that started earlier, and every reader after a change, still decide for themselves
+# description: A reader takes the cached snapshot without reading the log when the log is unchanged since a reader that started no later saw all of it as committed; a transaction that started earlier, and every reader after a change, still decide for themselves
 # group: [path_finding]
 
 require duckpgq
@@ -21,7 +21,7 @@ statement ok
 SET GLOBAL duckpgq_csr_index_fold_ratio = 0;
 
 statement ok
-SET GLOBAL duckpgq_path_finding_debug = 'csr_index_snapshot_fast_path=true';
+RESET GLOBAL duckpgq_path_finding_debug;
 
 statement ok
 CREATE TABLE person(id BIGINT PRIMARY KEY);

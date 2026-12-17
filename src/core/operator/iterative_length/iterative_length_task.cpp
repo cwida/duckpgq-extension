@@ -4,8 +4,6 @@
 #include <duckpgq/core/option/duckpgq_option.hpp>
 
 #include <algorithm>
-#include <cstring>
-#include <fstream>
 #include <mutex>
 
 namespace duckdb {
@@ -94,23 +92,16 @@ inline bool IsSuppressed(const uint64_t *suppressed, idx_t position) {
 
 //! The explore phase of one partition: for every source with edges into the partition whose lanes are active, OR
 //! its visit line into the lines of its targets. `active` (may be null) skips inactive sources without reading their
-//! 64-byte visit line; `prefetch` sources ahead the visit line of the next active source is requested early, the
-//! source list being sequential while the visit lines are scattered (W31 step 3).
+//! 64-byte visit line (W31 step 3).
 //! FILTER: only edges whose destination lies in [dst_begin, dst_end) are applied, so several tasks can share one
 //! partition with disjoint writes (W32: coarse partitions keep the parallelism of a single batch)
 template <bool FILTER>
 void Explore(const std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next, const LocalCSR &local_csr,
-             const uint64_t *suppressed, const uint64_t *active, idx_t prefetch, idx_t dst_begin, idx_t dst_end) {
+             const uint64_t *suppressed, const uint64_t *active, idx_t dst_begin, idx_t dst_end) {
 	for (const auto &segment : local_csr.segments) {
 		auto rows = segment.source_vertices.size();
 		for (idx_t row_idx = 0; row_idx < rows; row_idx++) {
 			auto source_vertex = segment.source_vertices[row_idx];
-			if (prefetch && row_idx + prefetch < rows) {
-				auto ahead = segment.source_vertices[row_idx + prefetch];
-				if (IsActive(active, ahead)) {
-					__builtin_prefetch(visit + ahead);
-				}
-			}
 			if (!IsActive(active, source_vertex) || !visit[source_vertex].any()) {
 				continue;
 			}
@@ -130,12 +121,6 @@ void Explore(const std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next
 		auto rows = local_csr.source_vertices.size();
 		for (idx_t row_idx = 0; row_idx < rows; row_idx++) {
 			auto source_vertex = local_csr.source_vertices[row_idx];
-			if (prefetch && row_idx + prefetch < rows) {
-				auto ahead = local_csr.source_vertices[row_idx + prefetch];
-				if (IsActive(active, ahead)) {
-					__builtin_prefetch(visit + ahead);
-				}
-			}
 			if (IsActive(active, source_vertex) && visit[source_vertex].any()) {
 				auto start_edges = local_csr.row_offsets[row_idx];
 				auto end_edges = local_csr.row_offsets[row_idx + 1];
@@ -208,7 +193,7 @@ void RunExplore(IterativeLengthState &state, const std::bitset<LANE_LIMIT> *visi
 	// Dense levels sweep the partition's rows without consulting the bitmap: when most vertices have an active lane
 	// the per-source bit test only costs (SF10, 65536 pairs: 10% slower with it); the bitmap's job is the frontier
 	// list of a sparse level
-	const uint64_t *active = state.use_frontier_bitmap && state.bitmap_filter ? state.active_bitmap : nullptr;
+	const uint64_t *active = state.bitmap_filter ? state.active_bitmap : nullptr;
 	if (state.sparse_level) {
 		if (whole_partition) {
 			ExploreSparse<false>(visit, next, local_csr, suppressed, state.frontier_list, dst_begin, dst_end, touched);
@@ -219,9 +204,9 @@ void RunExplore(IterativeLengthState &state, const std::bitset<LANE_LIMIT> *visi
 	}
 	auto explore = [&]() {
 		if (whole_partition) {
-			Explore<false>(visit, next, local_csr, suppressed, active, state.visit_prefetch, dst_begin, dst_end);
+			Explore<false>(visit, next, local_csr, suppressed, active, dst_begin, dst_end);
 		} else {
-			Explore<true>(visit, next, local_csr, suppressed, active, state.visit_prefetch, dst_begin, dst_end);
+			Explore<true>(visit, next, local_csr, suppressed, active, dst_begin, dst_end);
 		}
 	};
 	PhaseTimer timer(state.benchmark_enabled);
@@ -232,127 +217,6 @@ void RunExplore(IterativeLengthState &state, const std::bitset<LANE_LIMIT> *visi
 	std::lock_guard<std::mutex> guard(state.log_mutex);
 	RecordExploreTiming(state.timing_data, timer.ElapsedMs(), state.num_threads, local_csr.GetVertexSize(),
 	                    local_csr.GetEdgeSize(), state.local_csrs.size(), state.iter);
-}
-
-//===--------------------------------------------------------------------===//
-// Flat-CSR explore variants: the ablation of the partitioned CSR (ExploreVariant)
-//===--------------------------------------------------------------------===//
-static constexpr idx_t LANE_WORDS = LANE_LIMIT / 64;
-
-//! The owner of the destination writes it: no synchronisation (FLAT_SERIAL, FLAT_RANGES)
-struct OwnedWrite {
-	inline void operator()(std::bitset<LANE_LIMIT> *next, uint32_t target, const std::bitset<LANE_LIMIT> &lanes) const {
-		next[target] |= lanes;
-	}
-};
-
-//! Any worker may write any destination: each 64-lane word is updated with fetch_or. The word is read first, since
-//! most relaxations of a dense level add no lane and an unconditional fetch_or would take the line exclusive each time
-struct AtomicWrite {
-	inline void operator()(std::bitset<LANE_LIMIT> *next, uint32_t target, const std::bitset<LANE_LIMIT> &lanes) const {
-		static_assert(sizeof(std::bitset<LANE_LIMIT>) == LANE_LIMIT / 8, "lane bitsets are updated as 64-bit words");
-		uint64_t add[LANE_WORDS];
-		memcpy(add, &lanes, sizeof(add));
-		auto words = reinterpret_cast<std::atomic<uint64_t> *>(next + target);
-		for (idx_t word_idx = 0; word_idx < LANE_WORDS; word_idx++) {
-			if (add[word_idx] & ~words[word_idx].load(std::memory_order_relaxed)) {
-				words[word_idx].fetch_or(add[word_idx], std::memory_order_relaxed);
-			}
-		}
-	}
-};
-
-//! Any worker may write any destination under the spinlock of the destination's stripe
-struct LockedWrite {
-	LaneStripeLock *locks;
-	inline void operator()(std::bitset<LANE_LIMIT> *next, uint32_t target, const std::bitset<LANE_LIMIT> &lanes) const {
-		auto &lock = locks[(target >> IterativeLengthState::STRIPE_SHIFT) & (IterativeLengthState::STRIPE_COUNT - 1)];
-		lock.Lock();
-		next[target] |= lanes;
-		lock.Unlock();
-	}
-};
-
-//! Relaxes the edges of `source`, or those whose destination lies in [dst_begin, dst_end) (rows are sorted by
-//! destination)
-template <class WRITE>
-inline void RelaxFlatRow(const FlatCSR &csr, idx_t source, const std::bitset<LANE_LIMIT> *visit,
-                         std::bitset<LANE_LIMIT> *next, bool whole_row, uint32_t dst_begin, uint32_t dst_end,
-                         const WRITE &write) {
-	auto first = csr.destinations.data() + csr.offsets[source];
-	auto last = csr.destinations.data() + csr.offsets[source + 1];
-	if (!whole_row) {
-		first = std::lower_bound(first, last, dst_begin);
-		last = std::lower_bound(first, last, dst_end);
-	}
-	const auto &lanes = visit[source];
-	for (auto edge = first; edge != last; edge++) {
-		write(next, *edge, lanes);
-	}
-}
-
-//! Sources [begin, end) of the level: positions of the frontier list on a sparse level, vertices on a dense one
-//! (skipping those without edges or without an active lane, the bitmap test first when `active` is given)
-template <class WRITE>
-void ExploreFlat(const FlatCSR &csr, const std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next,
-                 const vector<uint32_t> *frontier, const uint64_t *active, idx_t begin, idx_t end, bool whole_row,
-                 uint32_t dst_begin, uint32_t dst_end, const WRITE &write) {
-	if (frontier) {
-		for (idx_t i = begin; i < end; i++) {
-			RelaxFlatRow(csr, (*frontier)[i], visit, next, whole_row, dst_begin, dst_end, write);
-		}
-		return;
-	}
-	for (idx_t source = begin; source < end; source++) {
-		if (csr.offsets[source] == csr.offsets[source + 1] || !IsActive(active, source) || !visit[source].any()) {
-			continue;
-		}
-		RelaxFlatRow(csr, source, visit, next, whole_row, dst_begin, dst_end, write);
-	}
-}
-
-uint64_t GetWord(const std::bitset<LANE_LIMIT> &bitset, idx_t word_idx) {
-	uint64_t word = 0;
-	for (idx_t i = 0; i < 64; ++i) {
-		auto bit_idx = word_idx * 64 + i;
-		if (bit_idx < LANE_LIMIT && bitset.test(bit_idx)) {
-			word |= (1ULL << i);
-		}
-	}
-	return word;
-}
-
-void WriteLaneActivity(IterativeLengthState &state, const std::bitset<LANE_LIMIT> *visit) {
-	auto file_name = state.benchmark_output_prefix + "_lane_activity_" + state.benchmark_run_id + ".csv";
-	std::ofstream outfile(file_name, std::ios_base::app);
-	if (!outfile.is_open()) {
-		throw IOException("Could not open path-finding lane activity benchmark file \"%s\"", file_name);
-	}
-	if (outfile.tellp() == 0) {
-		outfile << "Iter,Lane,ActiveVertices\n";
-	}
-	std::vector<int64_t> lane_activity(LANE_LIMIT, 0);
-	static constexpr idx_t WORD_COUNT = (LANE_LIMIT + 63) / 64;
-	for (idx_t v = 0; v < state.v_size; ++v) {
-		for (idx_t word_idx = 0; word_idx < WORD_COUNT; word_idx++) {
-			auto word = GetWord(visit[v], word_idx);
-			for (idx_t bit = 0; bit < 64; ++bit) {
-				auto lane = word_idx * 64 + bit;
-				if (lane < LANE_LIMIT) {
-					lane_activity[lane] += (word >> bit) & 1;
-				}
-			}
-		}
-	}
-	for (idx_t lane = 0; lane < LANE_LIMIT; ++lane) {
-		outfile << state.iter << "," << lane << "," << lane_activity[lane] << "\n";
-	}
-	// Lane -1: vertices with any lane active, the sources the explore phase has to read
-	int64_t any_active = 0;
-	for (idx_t v = 0; v < state.v_size; ++v) {
-		any_active += visit[v].any();
-	}
-	outfile << state.iter << ",-1," << any_active << "\n";
 }
 
 } // namespace
@@ -390,14 +254,13 @@ void IterativeLengthState::PrepareLevel(idx_t active_total) {
 	bool from_lists = frontier_lists_valid;
 	frontier_lists_valid = false;
 	level_count++;
-	sparse_level = row_lookup_available && use_frontier_bitmap && active_bitmap && sparse_level_divisor > 0 &&
+	sparse_level = row_lookup_available && active_bitmap && sparse_level_divisor > 0 &&
 	               active_total * sparse_level_divisor < static_cast<idx_t>(v_size);
 	if (!sparse_level) {
 		return;
 	}
 	sparse_level_count++;
-	// The flat explore variants (the ablation of the partitioned CSR) do not list what they write
-	sparse_check = sparse_check_enabled && explore_variant == ExploreVariant::PARTITIONED;
+	sparse_check = sparse_check_enabled;
 	if (sparse_check) {
 		auto tasks = local_csrs.size() * sub_ranges;
 		if (task_touched.size() != tasks) {
@@ -447,7 +310,7 @@ bool IterativeLengthState::Start() {
 	// (W32: coarse partitions cost a single batch its parallelism otherwise)
 	auto partitions = std::max<idx_t>(1, local_csrs.size());
 	sub_ranges = 1;
-	if (sub_range_tasks && worker_count > partitions) {
+	if (worker_count > partitions) {
 		// A sub-range task re-reads the partition's rows, so split only as far as the query's batches leave
 		// threads idle (the scheduler's hint), not up to this batch's own worker count
 		auto wanted = sub_range_hint > 0 ? sub_range_hint : (worker_count + partitions - 1) / partitions;
@@ -458,7 +321,6 @@ bool IterativeLengthState::Start() {
 	if (reach_recorder) {
 		reach_recorder->Resize(worker_count, NumericCast<idx_t>(v_size), reach_dense_divisor);
 	}
-	PrepareFlatExplore();
 	// The lane bitsets are only allocated once the batch actually runs, and handed back when it is done
 	EnsureWorkingSet();
 	if (started_searches >= pairs->size()) {
@@ -473,56 +335,9 @@ void IterativeLengthState::BeginWave() {
 	phase = Phase::PREPARE;
 }
 
-namespace {
-thread_local std::chrono::steady_clock::time_point busy_start;
-} // namespace
-
-void IterativeLengthState::StartBusy() {
-	busy_start = std::chrono::steady_clock::now();
-}
-
-void IterativeLengthState::FlushBusy() {
-	auto now = std::chrono::steady_clock::now();
-	busy_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(now - busy_start).count(),
-	                  std::memory_order_relaxed);
-	busy_start = now;
-}
-
 void IterativeLengthState::RunPhase(idx_t worker_id) {
-	if (!has_abandon_deadline) {
-		RunPhaseBody(worker_id);
-		return;
-	}
-	StartBusy();
-	RunPhaseBody(worker_id);
-	FlushBusy();
-}
-
-bool IterativeLengthState::AdvancePhase() {
-	if (!has_abandon_deadline) {
-		return AdvancePhaseBody();
-	}
-	StartBusy();
-	auto continues = AdvancePhaseBody();
-	FlushBusy();
-	return continues;
-}
-
-void IterativeLengthState::RunPhaseBody(idx_t worker_id) {
 	if (phase == Phase::PREPARE) {
-		if (!has_abandon_deadline) {
-			PrepareWorkingSetSlice(worker_id, worker_count);
-			return;
-		}
-		// A trial wave: the slice in pieces of 64K vertices (6 MB of lane words), the budget checked between them.
-		// On graph500-24 the preparation alone (1.7 GB) outlasted a budget of 11 to 29 ms five times over
-		static constexpr idx_t PIECE = idx_t(1) << 16;
-		idx_t begin;
-		idx_t end;
-		working_set->Slice(worker_id, worker_count, begin, end);
-		for (idx_t piece = begin; piece < end && !PastAbandonDeadline(); piece += PIECE) {
-			working_set->Prepare(piece, std::min<idx_t>(end, piece + PIECE), seen_mask);
-		}
+		PrepareWorkingSetSlice(worker_id, worker_count);
 		return;
 	}
 	if (phase == Phase::COLLECT) {
@@ -531,15 +346,11 @@ void IterativeLengthState::RunPhaseBody(idx_t worker_id) {
 	}
 	auto &visit = iter & 1 ? visit1 : visit2;
 	auto &next = iter & 1 ? visit2 : visit1;
-	if (phase == Phase::EXPLORE && explore_variant != ExploreVariant::PARTITIONED) {
-		RunFlatExplore(visit, next);
-		return;
-	}
 	if (phase == Phase::EXPLORE) {
 		auto task_count = static_cast<int64_t>(local_csrs.size() * sub_ranges);
 		while (true) {
 			auto task_idx = local_csr_counter.fetch_add(1);
-			if (task_idx >= task_count || PastAbandonDeadline()) {
+			if (task_idx >= task_count) {
 				break;
 			}
 			auto partition_idx = task_idx / static_cast<int64_t>(sub_ranges);
@@ -656,85 +467,8 @@ void IterativeLengthState::RunSparseCheck(idx_t worker_id, std::bitset<LANE_LIMI
 	worker_active_counts[worker_id] = active_count;
 }
 
-void IterativeLengthState::PrepareFlatExplore() {
-	if (explore_variant == ExploreVariant::PARTITIONED) {
-		return;
-	}
-	// The flat CSR holds the epoch's edges only: a reader with delta edges or tombstones needs the partitioned explore
-	for (auto &delta : delta_csrs) {
-		if (delta && delta->GetEdgeSize() > 0) {
-			throw NotImplementedException("experimental_path_finding_operator_explore_variant: the flat variants do "
-			                              "not read edges committed after the index epoch");
-		}
-	}
-	for (auto &bits : suppressed) {
-		if (bits) {
-			throw NotImplementedException("experimental_path_finding_operator_explore_variant: the flat variants do "
-			                              "not read the tombstones of an index snapshot");
-		}
-	}
-	flat_csr = FlatCSR::Get(local_csrs, static_cast<idx_t>(v_size));
-	if (explore_variant == ExploreVariant::FLAT_LOCKED && !stripe_locks) {
-		stripe_locks = unique_ptr<LaneStripeLock[]>(new LaneStripeLock[STRIPE_COUNT]);
-	}
-}
-
-void IterativeLengthState::RunFlatExplore(const std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next) {
-	// Sources per morsel of FLAT_ATOMIC and FLAT_LOCKED: vertices of a dense level, frontier entries of a sparse one
-	static constexpr idx_t DENSE_MORSEL = 2048;
-	static constexpr idx_t SPARSE_MORSEL = 256;
-	auto &csr = *flat_csr;
-	auto vertices = static_cast<idx_t>(v_size);
-	const vector<uint32_t> *frontier = sparse_level ? &frontier_list : nullptr;
-	const uint64_t *active = use_frontier_bitmap && bitmap_filter ? active_bitmap : nullptr;
-	auto sources = frontier ? frontier->size() : vertices;
-	switch (explore_variant) {
-	case ExploreVariant::FLAT_SERIAL:
-		// One partition has one owner: the first worker to arrive expands the level
-		if (local_csr_counter.fetch_add(1) == 0) {
-			ExploreFlat(csr, visit, next, frontier, active, 0, sources, true, 0, 0, OwnedWrite());
-		}
-		return;
-	case ExploreVariant::FLAT_RANGES:
-		// A destination range per worker; every task reads every active row for its slice of it
-		while (true) {
-			auto task_idx = static_cast<idx_t>(local_csr_counter.fetch_add(1));
-			if (task_idx >= worker_count) {
-				return;
-			}
-			auto dst_begin = NumericCast<uint32_t>(vertices * task_idx / worker_count);
-			auto dst_end = NumericCast<uint32_t>(vertices * (task_idx + 1) / worker_count);
-			ExploreFlat(csr, visit, next, frontier, active, 0, sources, false, dst_begin, dst_end, OwnedWrite());
-		}
-	case ExploreVariant::FLAT_ATOMIC:
-	case ExploreVariant::FLAT_LOCKED: {
-		auto morsel = frontier ? SPARSE_MORSEL : DENSE_MORSEL;
-		while (true) {
-			auto begin = static_cast<idx_t>(local_csr_counter.fetch_add(1)) * morsel;
-			if (begin >= sources) {
-				return;
-			}
-			auto end = std::min(sources, begin + morsel);
-			if (explore_variant == ExploreVariant::FLAT_ATOMIC) {
-				ExploreFlat(csr, visit, next, frontier, active, begin, end, true, 0, 0, AtomicWrite());
-			} else {
-				ExploreFlat(csr, visit, next, frontier, active, begin, end, true, 0, 0,
-				            LockedWrite {stripe_locks.get()});
-			}
-		}
-	}
-	default:
-		throw InternalException("RunFlatExplore called for the partitioned explore");
-	}
-}
-
-bool IterativeLengthState::AdvancePhaseBody() {
+bool IterativeLengthState::AdvancePhase() {
 	if (phase == Phase::COLLECT) {
-		return false;
-	}
-	if (PastAbandonDeadline()) {
-		// A trial wave over its budget: the level in progress (or the preparation: a working set is prepared by
-		// whoever attaches it next) is dropped, Finished() releases the working set
 		return false;
 	}
 	if (phase == Phase::PREPARE) {
@@ -747,9 +481,6 @@ bool IterativeLengthState::AdvancePhaseBody() {
 		return true;
 	}
 	if (phase == Phase::EXPLORE) {
-		if (benchmark_lane_activity_enabled) {
-			WriteLaneActivity(*this, iter & 1 ? visit1 : visit2);
-		}
 		phase = Phase::CHECK;
 		partition_counter = 0;
 		if (sparse_check) {

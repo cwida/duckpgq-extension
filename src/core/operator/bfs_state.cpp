@@ -32,7 +32,6 @@ BFSState::BFSState(const shared_ptr<PathFindingBatch> &batch_, std::vector<share
 	dst = FlatVector::GetData<int64_t>(dst_data);
 
 	benchmark_enabled = settings.benchmark_enabled;
-	benchmark_lane_activity_enabled = settings.benchmark_lane_activity_enabled;
 	benchmark_output_prefix = settings.benchmark_output_prefix;
 	benchmark_run_id = CreateBenchmarkRunId();
 }

@@ -1,5 +1,5 @@
 # name: test/sql/path_finding/csr_index_fold_rule.test
-# description: The automatic fold with duckpgq_csr_index_merge_fold: a fold merges while few vertices are numbered out of key order and scans the table once they exceed duckpgq_csr_index_renumber_ratio; with duckpgq_csr_index_fold_by_cost a fold also runs when the readers have spent a fold's time on snapshots of the log
+# description: The automatic fold with duckpgq_csr_index_merge_fold: a fold merges while few vertices are numbered out of key order and scans the table once they exceed duckpgq_csr_index_renumber_ratio; a ratio the log does not reach never folds
 # group: [path_finding]
 
 require duckpgq
@@ -90,8 +90,7 @@ SELECT duckpgq_csr_index_fold_stats('knows', 'knows_csr') LIKE 'folds=3;%;merge_
 ----
 true
 
-# ---- The cost rule. The ratio alone would never fold here (the log may grow to a thousand times the epoch);
-# every commit makes the next query build a snapshot, and when those have taken as long as a fold, a query folds
+# ---- A ratio the log does not reach never folds (the log may grow to a thousand times the epoch)
 statement ok
 SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true,csr_index_merge_fold_verify=true,csr_index_renumber_ratio=0';
 
@@ -99,43 +98,12 @@ statement ok
 SET duckpgq_csr_index_fold_ratio = 1000;
 
 statement ok
-SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true,csr_index_merge_fold_verify=true,csr_index_renumber_ratio=0,csr_index_fold_by_cost=true';
-
-loop i 0 400
-
-statement ok
-INSERT INTO knows VALUES (58 + ${i}, 59 + ${i});
-
-statement ok
-SELECT count(*)
-FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 1)-[k:Knows]->*(b:Person)
-                  COLUMNS (b.id AS d, path_length(p) AS l));
-
-endloop
-
-query I
-SELECT regexp_extract(duckpgq_csr_index_fold_stats('knows', 'knows_csr'), '^folds=(\d+)', 1)::BIGINT > 3;
-----
-true
-
-query I
-SELECT count(*)
-FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 1)-[k:Knows]->*(b:Person)
-                  COLUMNS (b.id AS d, path_length(p) AS l));
-----
-458
-
-# Without the cost rule the same ratio never folds
-statement ok
-SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true,csr_index_merge_fold_verify=true,csr_index_renumber_ratio=0,csr_index_fold_by_cost=false';
-
-statement ok
 CREATE TABLE folds_before AS SELECT regexp_extract(duckpgq_csr_index_fold_stats('knows', 'knows_csr'), '^folds=(\d+)', 1)::BIGINT AS n;
 
 loop i 0 50
 
 statement ok
-INSERT INTO knows VALUES (458 + ${i}, 459 + ${i});
+INSERT INTO knows VALUES (58 + ${i}, 59 + ${i});
 
 statement ok
 SELECT count(*)

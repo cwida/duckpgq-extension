@@ -1,5 +1,5 @@
 # name: test/sql/path_finding/path_finding_microbenchmark_switches.test
-# description: the microbenchmark switches (target early termination, sparse frontier divisor, few-sources limit, snapshot cache) change the strategy or the work, never the answer
+# description: the microbenchmark switches (sparse frontier divisor, few-sources limit) change the strategy or the work, never the answer
 # group: [path_finding]
 
 require duckpgq
@@ -79,9 +79,9 @@ SET duckpgq_path_finding_debug = 'few_sources_limit=0,source_group_ratio=4';
 statement ok
 SET duckpgq_path_finding_debug = 'source_group_ratio=4';
 
-# Early termination off and both frontier expansions forced: same answer
+# Both frontier expansions forced: same answer
 statement ok
-SET duckpgq_path_finding_debug = 'source_group_ratio=4,target_early_termination=false';
+SET duckpgq_path_finding_debug = 'source_group_ratio=4';
 
 query II
 SELECT count(len), sum(len) FROM (
@@ -90,7 +90,7 @@ SELECT count(len), sum(len) FROM (
 4	8
 
 statement ok
-SET duckpgq_path_finding_debug = 'source_group_ratio=4,target_early_termination=false,sparse_frontier_divisor=0';
+SET duckpgq_path_finding_debug = 'source_group_ratio=4,sparse_frontier_divisor=0';
 
 query II
 SELECT count(len), sum(len) FROM (
@@ -99,7 +99,7 @@ SELECT count(len), sum(len) FROM (
 4	8
 
 statement ok
-SET duckpgq_path_finding_debug = 'source_group_ratio=4,target_early_termination=false,sparse_frontier_divisor=1';
+SET duckpgq_path_finding_debug = 'source_group_ratio=4,sparse_frontier_divisor=1';
 
 query II
 SELECT count(len), sum(len) FROM (
@@ -130,23 +130,6 @@ INSERT INTO pe VALUES (6, 0);
 
 statement ok
 DELETE FROM pe WHERE src = 4 AND dst = 3;
-
-statement ok
-SET duckpgq_path_finding_debug = 'source_group_ratio=4,snapshot_cache=false';
-
-query II
-SELECT src, len FROM GRAPH_TABLE (g
-    MATCH p = ANY SHORTEST (a:PV WHERE a.id IN (0, 4, 6))-[e:PE]->{1,6}(b:PV WHERE b.id = 3)
-    COLUMNS (a.id AS src, path_length(p) AS len))
-ORDER BY src;
-----
-0	3
-6	4
-
-query I
-SELECT s LIKE '%csr=index%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
-----
-true
 
 statement ok
 SET duckpgq_path_finding_debug = 'source_group_ratio=4';

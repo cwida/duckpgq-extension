@@ -210,8 +210,6 @@ struct PathFindingOperatorResult {
 	//! (the vertex key over an index, rowid on the build route); decided after the whole pattern is known
 	string destination_binding;
 	shared_ptr<PropertyGraphTable> destination_table;
-	//! The vertex key the edge table references (a condition on it pins the destination)
-	string destination_key_column;
 	string destination_join_column;
 	//! Build route: the arguments of duckpgq_path_vertex_keys that turn the path's vertex row ids into keys (empty
 	//! when the path keeps them: over an index the operator returns keys already)

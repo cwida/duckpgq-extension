@@ -421,10 +421,7 @@ private:
 	static shared_ptr<CSRIndexEpoch> MergeEpoch(ClientContext &context, const CSRIndexSnapshot &snapshot,
 	                                            VisibilityBound bound, idx_t &rebuilt);
 	//! Whether RunFold should build an epoch for this transaction (ordering and, for ratio > 0, the pending log)
-	//! `cost_guess_ns_per_edge` > 0 adds the cost rule (duckpgq_csr_index_fold_by_cost): a fold is also due when the
-	//! readers have spent as long building snapshots since the last fold as a fold takes; the fold's time is the
-	//! last fold's, and before the first fold the epoch's edge count times the guess
-	bool FoldDue(DuckTransaction &transaction, double ratio, uint64_t cost_guess_ns_per_edge = 0) const;
+	bool FoldDue(DuckTransaction &transaction, double ratio) const;
 	//! Called when an automatic fold's epoch did not fit memory_limit: the next automatic fold waits until the
 	//! pending log is twice what it is now
 	void PostponeAutomaticFold() const;
@@ -577,7 +574,7 @@ private:
 	mutable uint32_t cached_snapshot_group = 0;
 	//! Hash of the per-entry visibility decisions of the cached snapshot's reader
 	mutable uint64_t cached_snapshot_visibility = 0;
-	//! The fast path of the cache (duckpgq_csr_index_snapshot_fast_path). `cached_snapshot_complete`: the reader that
+	//! The fast path of the cache. `cached_snapshot_complete`: the reader that
 	//! built the cached snapshot had the whole log in front of it, as it was at `cached_snapshot_change_count`, and
 	//! saw every change in it as committed (every insert visible or dead, every delete applied). A reader whose bound
 	//! is not before `cached_snapshot_bound` sees those commits too, and while the log has not changed there is
@@ -611,10 +608,6 @@ private:
 	mutable bool storage_pending = false;
 	//! From this many pending tombstones on, their epoch positions are resolved on all threads
 	static constexpr idx_t PARALLEL_TOMBSTONE_THRESHOLD = 4096;
-	//! The cost rule of the automatic fold: the time readers spent building snapshots since the last fold, and how
-	//! long that fold took
-	mutable std::atomic<uint64_t> snapshot_us_since_fold {0};
-	mutable std::atomic<uint64_t> fold_cost_us {0};
 	//! Folds that scanned the table because too many vertices were numbered out of key order
 	mutable std::atomic<uint64_t> fold_renumber_count {0};
 	//! Snapshot timing (see SnapshotStats)

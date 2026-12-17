@@ -135,7 +135,6 @@ public:
 	vector<ExploreTiming> timing_data;
 	//! The query's benchmark settings (PathFindingSettings), copied so the kernels read them without the operator
 	bool benchmark_enabled;
-	bool benchmark_lane_activity_enabled;
 	string benchmark_output_prefix;
 	string benchmark_run_id;
 	std::chrono::steady_clock::time_point phase_start_time;

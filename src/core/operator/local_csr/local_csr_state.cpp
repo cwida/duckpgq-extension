@@ -14,7 +14,7 @@ LocalCSRState::LocalCSRState(ClientContext &context_p, CSR *csr_p, idx_t num_thr
 	edge_count = csr_p->e.size();
 	partition_index = 0;
 	build_forward_csr = true;
-	build_reverse_csr = GetPathFindingBuildReverseCSR(context);
+	build_reverse_csr = false;
 	build_pull_csr = false;
 	finalize_sparse_rows = true;
 	benchmark_enabled = GetPathFindingBenchmarkOption(context);
