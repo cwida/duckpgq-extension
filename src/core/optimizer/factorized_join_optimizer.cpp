@@ -37,6 +37,16 @@ static void CollectColumnBindings(const Expression &expr, column_binding_set_t &
 	result.insert(bindings.begin(), bindings.end());
 }
 
+// A volatile expression (nextval, random) is evaluated once per input row, so it must not be moved onto fewer rows
+static bool AnyVolatile(const vector<unique_ptr<Expression>> &expressions) {
+	for (auto &expr : expressions) {
+		if (expr->IsVolatile()) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static column_binding_set_t ToBindingSet(const vector<ColumnBinding> &bindings) {
 	column_binding_set_t result;
 	for (auto &binding : bindings) {
@@ -192,7 +202,8 @@ bool FactorizedJoinOptimizer::GetAggregateKind(const BoundAggregateExpression &a
 
 bool FactorizedJoinOptimizer::TryFactorizeAggregate(unique_ptr<LogicalOperator> &op) {
 	auto &aggr = op->Cast<LogicalAggregate>();
-	if (aggr.children.size() != 1 || aggr.grouping_sets.size() > 1 || !aggr.grouping_functions.empty()) {
+	if (aggr.children.size() != 1 || aggr.grouping_sets.size() > 1 || !aggr.grouping_functions.empty() ||
+	    AnyVolatile(aggr.groups) || AnyVolatile(aggr.expressions)) {
 		return false;
 	}
 	vector<FactorizedAggregateKind> kinds;
@@ -342,6 +353,9 @@ vector<FactorizedMultiplicity> FactorizedJoinOptimizer::VisitChildren(unique_ptr
 vector<FactorizedMultiplicity> FactorizedJoinOptimizer::FactorizeProjection(unique_ptr<LogicalOperator> &op,
                                                                             const column_binding_set_t &required) {
 	auto &projection = op->Cast<LogicalProjection>();
+	if (AnyVolatile(projection.expressions)) {
+		return VisitChildren(op);
+	}
 	for (auto &binding : required) {
 		if (binding.table_index != projection.table_index || binding.column_index >= projection.expressions.size()) {
 			return VisitChildren(op);
@@ -366,6 +380,9 @@ vector<FactorizedMultiplicity> FactorizedJoinOptimizer::FactorizeProjection(uniq
 vector<FactorizedMultiplicity> FactorizedJoinOptimizer::FactorizeFilter(unique_ptr<LogicalOperator> &op,
                                                                         const column_binding_set_t &required) {
 	auto &filter = op->Cast<LogicalFilter>();
+	if (AnyVolatile(filter.expressions)) {
+		return VisitChildren(op);
+	}
 	column_binding_set_t child_required = required;
 	for (auto &expr : filter.expressions) {
 		CollectColumnBindings(*expr, child_required);
