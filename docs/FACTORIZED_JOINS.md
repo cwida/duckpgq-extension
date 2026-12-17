@@ -132,6 +132,10 @@ hash table, and a side whose key is unique gains nothing from being grouped (thi
 q5 about 1.5 ms before the rule became two-sided). Without estimates the rewrite is applied, because
 the pre-aggregation costs about as much as the hash join build it replaces.
 
+A volatile expression (`nextval`, `random()`) in the aggregate, or in a projection or filter between it
+and the join, stops the rewrite: pre-aggregating would evaluate it once per join key instead of once per
+joined row.
+
 The pass runs after DuckDB's own optimizers. DuckDB 2.0 already pushes partial aggregates below a join
 when the aggregate has `GROUP BY` columns (`PartialAggregatePushdown`); this pass covers the ungrouped
 case and chains of joins, and leaves plans that DuckDB rewrote alone.
