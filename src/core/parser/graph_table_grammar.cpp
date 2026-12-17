@@ -262,10 +262,16 @@ unique_ptr<PathReference> TransformQuantifiedEdge(PEGTransformer &transformer, P
 		}
 	}
 	GetSinglePathElement(*edge).match_type = EdgeDirection(left, right);
-	if (!has_quantifier) {
+	auto &cost = list.GetChild(1).Cast<ListParseResult>().Child<OptionalParseResult>(4);
+	if (!has_quantifier && !cost.HasResult()) {
 		return edge;
 	}
 	auto result = make_uniq<SubPath>(PGQPathReferenceType::SUBPATH);
+	if (cost.HasResult()) {
+		// 'COST' Expression; an edge with a COST and no quantifier is a {1,1} subpath carrying it.
+		result->cost =
+		    transformer.Transform<unique_ptr<ParsedExpression>>(cost.GetResult().Cast<ListParseResult>().GetChild(1));
+	}
 	if (edge->path_reference_type == PGQPathReferenceType::SUBPATH) {
 		// Fold an element-local WHERE into the quantified subpath instead of nesting two subpaths.
 		auto &nested = static_cast<SubPath &>(*edge);
@@ -274,7 +280,9 @@ unique_ptr<PathReference> TransformQuantifiedEdge(PEGTransformer &transformer, P
 	} else {
 		result->path_list.push_back(std::move(edge));
 	}
-	ApplyQuantifier(transformer, quantifier, fused_quantifier, *result);
+	if (has_quantifier) {
+		ApplyQuantifier(transformer, quantifier, fused_quantifier, *result);
+	}
 	return std::move(result);
 }
 
@@ -298,6 +306,17 @@ unique_ptr<PathPattern> TransformPathSequence(PEGTransformer &transformer, Parse
 	return pattern;
 }
 
+// Whether an edge of [path_elements], a sequence of vertex and edge patterns, has a COST.
+bool HasEdgeCost(const vector<unique_ptr<PathReference>> &path_elements) {
+	for (auto &path_reference : path_elements) {
+		if (path_reference->path_reference_type == PGQPathReferenceType::SUBPATH &&
+		    static_cast<SubPath &>(*path_reference).cost) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // DuckPGQPathVariable? DuckPGQSearchPrefix? DuckPGQPathMode? DuckPGQPathSequence
 unique_ptr<PathPattern> TransformPathPattern(PEGTransformer &transformer, ParseResult &parse_result,
                                              idx_t &anonymous_counter) {
@@ -306,7 +325,8 @@ unique_ptr<PathPattern> TransformPathPattern(PEGTransformer &transformer, ParseR
 	auto &prefix = list.Child<OptionalParseResult>(1);
 	if (prefix.HasResult()) {
 		auto &choice = DuckPGQGetChoice(prefix.GetResult());
-		pattern->shortest = true;
+		pattern->cheapest = choice.Name() == "DuckPGQAnyCheapest";
+		pattern->shortest = !pattern->cheapest;
 		pattern->all = choice.Name() == "DuckPGQAllShortest";
 		if (choice.Name() == "DuckPGQTopKShortest") {
 			auto k = TransformUnsignedInteger(transformer, choice.Cast<ListParseResult>().GetChild(1), "SHORTEST k");
@@ -319,6 +339,14 @@ unique_ptr<PathPattern> TransformPathPattern(PEGTransformer &transformer, ParseR
 			}
 			pattern->topk = NumericCast<int32_t>(k);
 		}
+	}
+	// A COST is what ANY CHEAPEST minimises, and has no meaning under another search prefix.
+	auto has_cost = HasEdgeCost(pattern->path_elements);
+	if (has_cost && !pattern->cheapest) {
+		throw ParserException("COST on an edge pattern requires the search prefix ANY CHEAPEST");
+	}
+	if (!has_cost && pattern->cheapest) {
+		throw ParserException("ANY CHEAPEST requires a COST on an edge pattern, as in -[e COST e.weight]->*");
 	}
 	auto &variable = list.Child<OptionalParseResult>(0);
 	auto &mode = list.Child<OptionalParseResult>(2);

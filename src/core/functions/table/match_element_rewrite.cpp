@@ -1,4 +1,5 @@
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
+#include "duckpgq/core/functions/table/match_cheapest_path.hpp"
 
 #include "duckpgq/core/utils/duckpgq_sql.hpp"
 #include "duckpgq/core/utils/duckpgq_utils.hpp"
@@ -113,7 +114,7 @@ PGQPathFunctionCall PGQGetPathFunctionCall(const ParsedExpression &expression,
 	auto &function = expression.Cast<FunctionExpression>();
 	auto function_name = StringUtil::Lower(function.FunctionName().GetIdentifierName());
 	if (function_name != "path_length" && function_name != "vertices" && function_name != "edges" &&
-	    function_name != "element_id") {
+	    function_name != "element_id" && function_name != PGQ_PATH_COST_FUNCTION) {
 		return PGQPathFunctionCall();
 	}
 	auto &arguments = function.GetArguments();

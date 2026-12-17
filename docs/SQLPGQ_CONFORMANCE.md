@@ -25,7 +25,8 @@ feature IDs they exercise. Each test file states the clause it is derived from.
 | Item | Status |
 |---|---|
 | `vertices(p)`, `edges(p)`, `element_id(p)` on a path variable | DuckPGQ extensions returning lists of `rowid`s. Part 16 only has `PATH_LENGTH`. Like it, they may stand in any expression of `COLUMNS` and are rejected in the graph pattern `WHERE` and in element-local `WHERE` (`NotImplementedException`). |
-| `OPTIONAL MATCH`, `CHEAPEST` | Not in Part 16. Not implemented. |
+| `OPTIONAL MATCH` | Not in Part 16. Not implemented. |
+| `ANY CHEAPEST` with `COST` | Not in Part 16. `p = ANY CHEAPEST (a)-[e COST <expr>]->*(b)` keeps, per pair of endpoints, a walk whose edges have the lowest total cost, and `path_cost(p)` in `COLUMNS` is that total: `BIGINT` for an integer `COST`, `DOUBLE` for another number. The `COST` references only properties of its edge and is a value of one edge (an aggregate, a window function or a subquery is a `BinderException`); an edge whose cost is NULL is not traversed, a negative cost is an `InvalidInputException`, and a total cost that overflows `BIGINT` an `OutOfRangeException`. Only a single directed edge quantified with `*` (or `{0,}`) between two vertex patterns, over an edge table whose endpoints are one vertex table; anything else, and `path_length`, `vertices`, `edges` and `element_id` of the path, raise `NotImplementedException` (`test/sql/conformance/any_cheapest.test`). |
 
 ## Feature inventory
 
@@ -81,6 +82,7 @@ grammar, rejected by the binder with a clear error), **no**.
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
 
+- `ANY CHEAPEST` with a `COST` on the quantified edge and `path_cost(p)`, a DuckPGQ extension that is not in Part 16 (issue #14): the cheapest walk between each pair of endpoints by the total cost of its edges, searched by `cheapest_path_length` over a weighted CSR. Adds `any_cheapest.test`.
 - An undirected edge `-[e]-` matched in reverse had its source and destination key properties swapped, so `e.src` was not the stored value and a `WHERE` on it dropped the reverse matches, and `e.rowid`, `element_id(e)` and `element_id(p)` of a path over it failed: the subquery the edge is matched through wrote the oriented keys under the edge's own column names and left out `rowid`. The oriented keys now have internal names and the subquery carries `rowid`. A star over an element without properties, `COLUMNS (k.*)` of a `NO PROPERTIES` edge, fell back to every column of the translated query and now selects nothing (6.5, 6.6, G042, G090, G100, G904; issue #355). Extends `G042_edge_direction.test`, `G090_property_reference.test` and `G100_element_id.test`.
 - A full edge any direction `-[e]-` over an edge table with a composite key reversed only the first key column, so the reverse direction of each edge was lost, or with vertex join elimination returned vertex keys that exist nowhere; every key column is now reversed, paired with the destination column that references the same vertex column. A source and a destination key of different lengths raise `NotImplementedException` (10.6, G042; issue #354). Extends `G042_edge_direction.test`.
 - An edge pattern `<-[k]->` next to an element variable named `k0` returned no rows: the second copy of the edge table that `<-[k]->` joins was named `k0` as well, so both edges were read from one row. The copy now has a generated name, `__pgq_reverse_k_0`, like anonymous elements (10.6, G043; issue #357). Adds `G043_complete_edge_patterns.test`.

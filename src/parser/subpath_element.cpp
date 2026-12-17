@@ -21,6 +21,9 @@ unique_ptr<PathReference> SubPath::Copy() {
 	result->single_bind = single_bind;
 
 	result->path_variable = path_variable;
+	if (cost) {
+		result->cost = cost->Copy();
+	}
 
 	return std::move(result);
 }
@@ -48,6 +51,10 @@ bool SubPath::Equals(const PathReference *other_p) const {
 		}
 	}
 	if ((where_clause && !other->where_clause.get()) || (!where_clause && other->where_clause.get())) {
+		return false;
+	}
+
+	if (!ParsedExpression::Equals(cost, other->cost)) {
 		return false;
 	}
 
@@ -80,6 +87,7 @@ void SubPath::Serialize(Serializer &serializer) const {
 	serializer.WriteProperty(105, "where_clause", where_clause);
 	serializer.WriteProperty(106, "path_variable", path_variable);
 	serializer.WritePropertyWithDefault<bool>(107, "optional", optional, false);
+	serializer.WritePropertyWithDefault(108, "cost", cost);
 }
 
 unique_ptr<PathReference> SubPath::Deserialize(Deserializer &deserializer) {
@@ -94,6 +102,7 @@ unique_ptr<PathReference> SubPath::Deserialize(Deserializer &deserializer) {
 	deserializer.ReadProperty(105, "where_clause", result->where_clause);
 	deserializer.ReadProperty(106, "path_variable", result->path_variable);
 	deserializer.ReadPropertyWithExplicitDefault<bool>(107, "optional", result->optional, false);
+	deserializer.ReadPropertyWithDefault(108, "cost", result->cost);
 	return std::move(result);
 }
 string SubPath::ToString() const {
@@ -103,7 +112,8 @@ string SubPath::ToString() const {
 		switch (path_list[0]->path_reference_type) {
 		case PGQPathReferenceType::PATH_ELEMENT: {
 			auto path_element = reinterpret_cast<PathElement *>(path_list[0].get());
-			auto filler = path_element->FillerToString() + (where_clause ? " WHERE " + where_clause->ToString() : "");
+			auto filler = path_element->FillerToString() + (where_clause ? " WHERE " + where_clause->ToString() : "") +
+			              (cost ? " COST " + cost->ToString() : "");
 			switch (path_element->match_type) {
 			case PGQMatchType::MATCH_VERTEX:
 				result += "(" + filler + ")";

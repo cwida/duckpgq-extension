@@ -9,9 +9,11 @@ DuckPGQColumns <- 'COLUMNS' Parens(TargetList)
 # A path pattern: optional path variable, search prefix and path mode, then the element sequence.
 DuckPGQPathPattern <- DuckPGQPathVariable? DuckPGQSearchPrefix? DuckPGQPathMode? DuckPGQPathSequence
 DuckPGQPathVariable <- Identifier '='
-DuckPGQSearchPrefix <- DuckPGQAllShortest / DuckPGQAnyShortest / DuckPGQTopKShortest
+DuckPGQSearchPrefix <- DuckPGQAllShortest / DuckPGQAnyShortest / DuckPGQAnyCheapest / DuckPGQTopKShortest
 DuckPGQAllShortest <- 'ALL' 'SHORTEST'
 DuckPGQAnyShortest <- 'ANY' 'SHORTEST'
+# A DuckPGQ extension: the path whose edges have the lowest total COST, see DuckPGQEdgeCost.
+DuckPGQAnyCheapest <- 'ANY' 'CHEAPEST'
 DuckPGQTopKShortest <- 'SHORTEST' NumberLiteral
 DuckPGQPathMode <- 'WALK' / 'TRAIL' / 'SIMPLE' / 'ACYCLIC'
 DuckPGQPathSequence <- DuckPGQVertex DuckPGQEdgeVertex*
@@ -35,7 +37,9 @@ DuckPGQRangeQuantifier <- '{' NumberLiteral? ',' NumberLiteral? '}'
 # Vertex and edge element bodies. Every part of the <element pattern filler> is optional (10.6): the variable,
 # the label and the element-local WHERE. An element without a variable is anonymous.
 DuckPGQVertex <- '(' Identifier? DuckPGQElementLabel? WhereClause? ')'
-DuckPGQEdgeBody <- '[' Identifier? DuckPGQElementLabel? WhereClause? ']'
+DuckPGQEdgeBody <- '[' Identifier? DuckPGQElementLabel? WhereClause? DuckPGQEdgeCost? ']'
+# The cost of traversing the edge in an ANY CHEAPEST path pattern (a DuckPGQ extension).
+DuckPGQEdgeCost <- 'COST' Expression
 # A label or a label disjunction A|B|... (10.8 <label disjunction>).
 DuckPGQElementLabel <- (':' / 'IS') ColId DuckPGQLabelAlternative*
 DuckPGQLabelAlternative <- '|' ColId
