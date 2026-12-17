@@ -56,9 +56,8 @@ const vector<DuckPGQSetting> &Settings() {
 	     LogicalType::INTEGER, Value(4)},
 	    {"duckpgq_csr_index_fold_ratio",
 	     "A CSR index folds its change log into a new epoch when the log exceeds this fraction of "
-	     "the epoch's edges; 0 disables automatic folding. A thousandth since 18 Nov (a tenth before): with the "
-	     "merge fold a fold costs a copy of the epoch, and under 16 readers the readers' throughput at a thousandth "
-	     "was 1.4x to 5x that at a tenth (repro/results/probes_18nov_fold_policies)",
+	     "the epoch's edges; 0 disables automatic folding. A fold costs a copy of the epoch, and a lower "
+	     "fraction keeps the log that every reader applies short",
 	     LogicalType::DOUBLE, Value(0.001)},
 	    {"duckpgq_csr_index_merge_fold",
 	     "A CSR index folds by merging its newest epoch with the folding transaction's overlay, sharing "
