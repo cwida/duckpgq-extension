@@ -2016,3 +2016,25 @@ instance type and the commit hash in `--notes` (D7). Kuzu and Neo4j follow once 
   whole column from that step, checking that each configuration ran with the settings of the main run; every
   configuration takes 0.002 s (0.001 s with one thread), so one pair does not separate the mechanisms. No one-pair
   cell is missing in the outputs any more. Bucket: `rc15/rc15_one_pair2_17dec.tar.gz` (sha256 17675aa6...).
+- 17 Dec (author: "we go for 2.0.0"; control on the DuckDB release, records, three checks; no sweep). The measured
+  binary is on DuckDB 45f4fdf3 (12 Oct, a development commit); v2.0.0 is d54cbbe3 (20 Oct). Branch
+  `pathfinding-duckdb-2.0.0` (410e829e) moves the submodule and `.github/duckdb-version` to v2.0.0 with no source
+  change: 740 targets build, the suite passes (9,257 assertions in 131 test cases), stored databases and CSR
+  indexes of the earlier build open. Control on the sweep machine, three sides alternating in two rounds (sweep
+  binary; release = eval-freeze-rc16 on v2.0.0 with its own shell; merged = e10f1dd5's extension in the sweep's
+  shell, so that release / merged is DuckDB alone), nine steps each, all 54 exit 0, all answers the same. Ratios
+  release / sweep per round: BI19 SF300 0.98 / 0.99; 65,536 pairs SF100 index 1.01 / 1.00, build route 1.01 / 1.00;
+  1,024 sources x all 1.09 / 1.02 (1.00 / 0.99 against merged); update stream SF100 mean commit 0.99 / 0.99; SF10
+  with keys 1.03 / 1.03; CREATE INDEX SF100 0.97 / 0.97; load with keys 0.99 / 0.98, without 1.01 / 1.02;
+  recursive CTE SF10 2,048 pairs 1.00 / 0.99 (125.7 s). Outside 0.90 to 1.10, none with the same sign beyond 10 % in
+  both rounds: one source x all SF100 (index 1.06 / 1.12 at 17-19 ms, build 0.97 / 1.17), 128 pairs (1.06 / 0.83),
+  16-reader commit median (1.12 / 0.84) and p99 (0.81 / 0.70, release faster). The paper can name DuckDB 2.0.0 for
+  the measured numbers on this evidence; the numbers stay those of the sweep. Records: `repro/ENVIRONMENT.txt` is
+  new (instance m7a.8xlarge, gp3 1,000 GiB with 16,000 IOPS and 1,000 MiB/s, GDS 2.13.14, LadybugDB 0.23.1, Umbra
+  v0.2-1423-g7c87fba6e, -O3 -march=x86-64-v3 for DuckDB and the extension, shell v2.0.0-dev87387, vertices and edges
+  of the eleven graphs); `repro/environment.sh` asks the metadata service with a token and waits for GDS. One pair
+  at microsecond resolution, Neo4j with more memory and the fold threshold: numbers and method in
+  `repro/results/probes_17dec_release_control/README.txt`. Two statements of the text to check against them: Neo4j
+  with heap 31G and page cache 64G is 4 to 7 % slower than with 16G and 16G at SF300 on BI19, 1,024 and 16,384
+  pairs (not "within two percent"), and at SF10 LadybugDB's one pair (1.23 ms) is level with the index (1.33 ms
+  including a 0.29 ms stamp statement). Archive: bucket `rc15/rc15_release_control_17dec.tar.gz`.
