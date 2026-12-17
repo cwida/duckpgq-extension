@@ -224,7 +224,7 @@ the result. A prepared `GRAPH_TABLE` query is tested with SQL `PREPARE` in a sql
   `BindConstantArgument` evaluates a further argument that must be constant;
   `ComputeCSRVertexValues<T>` (`csr_vertex_values.hpp`) computes a per-vertex result once per query, under a lock,
   into a slot per CSR and kernel that `DuckPGQState` drops with the CSR, so the result stays out of the bind data and
-  every thread reads the same values (`graph_coloring.cpp`, `pagerank.cpp` and `label_propagation.cpp` use both).
+  every thread reads the same values (`graph_coloring.cpp`, `pagerank.cpp`, `label_propagation.cpp` and `weakly_connected_component.cpp` use both).
   `RenumberDensely` (`dense_numbering.hpp`) numbers communities 0, 1, ... in rowid order of their first vertex.
 - **Interrupts.** `InterruptChecker` (`interrupt_checker.hpp`) for the loops of a kernel, see section 8.
 - **Memory.** `DuckPGQMemoryReservation` (`memory_reservation.hpp`), see section 7. `DuckPGQBitmap` for a
@@ -254,13 +254,13 @@ Tracked:
 - The working arrays of `iterativelength`, `iterativelength2`, `iterativelength_bidirectional`, `reachability`,
   `shortestpath`, `shortestpathbounded`, `iterativelengthbounded`, `cheapest_path_length`, `dijkstra`,
   `bellman_ford`, `k_hop_neighborhood` and `astar`.
-- The working arrays and the results of `graph_coloring`, `pagerank`, `label_propagation` and `k_core`.
+- The working arrays and the results of `graph_coloring`, `pagerank`, `label_propagation`, `k_core` and
+  `weakly_connected_component`.
 - The hash table of `PhysicalFactorizedGroupJoin`, which is DuckDB's `RadixPartitionedHashTable`.
 
 Not tracked:
 
-- `weakly_connected_component` (`forest`),
-  `strongly_connected_component` (`component` in its bind data, and the `std::vector`s of Tarjan's search) and
+- `strongly_connected_component` (`component` in its bind data, and the `std::vector`s of Tarjan's search) and
   `local_clustering_coefficient` (a `DuckPGQBitmap` of the vertex count): cwida/duckpgq-extension#428,
   cwida/duckpgq-extension#435.
 - The key directory of `PhysicalFactorizedGroupJoin` (`new int64_t[directory_range]` per thread and two shared
@@ -307,10 +307,11 @@ Not tracked:
 - **`CSR` keeps `v` as a raw `new[]` array** of `atomic<int64_t>`, read through `reinterpret_cast<int64_t *>`. It
   should own its arrays through an owning type or a buffer-manager allocation: cwida/duckpgq-extension#434,
   cwida/duckpgq-extension#428.
-- **Algorithm state lives in bind data.** `WeaklyConnectedComponentFunctionData`,
-  `StronglyConnectedComponentFunctionData` and `LeidenFunctionData` hold the
-  result arrays, flags and mutexes and change them during execution, and every `*FunctionData` keeps a
-  `ClientContext &`. It should move to an execution state with tracked memory: cwida/duckpgq-extension#435.
+- **Algorithm state lives in bind data.** `StronglyConnectedComponentFunctionData` and `LeidenFunctionData` hold
+  the result arrays, flags and mutexes and change them during execution, and they, like the bind data of
+  `iterativelength`, `cheapest_path_length` and `local_clustering_coefficient`, keep a `ClientContext &`. The
+  results should move to the per-CSR slot of `ComputeCSRVertexValues`, as `pagerank` and
+  `weakly_connected_component` did: cwida/duckpgq-extension#435.
 - **Errors of the wrong kind.** The CSR functions report a missing CSR as `ConstraintException`, and
   `iterativelength2`, `iterativelength_bidirectional` and `shortestpath` start with a `D_ASSERT` on it although SQL
   can call them with any id; it should be an `InvalidInputException`, raised by the shared accessor of

@@ -345,6 +345,112 @@ FROM weakly_connected_component('het_pg', 'City', 'LivesIn');
 ----
 Binder Error: Edge table het_lives has source table het_person, expected het_city
 
+# The scalar function behind the table function needs the id of a built CSR of the query
+statement error
+SELECT weakly_connected_component(99, 0);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+statement error
+SELECT weakly_connected_component(id::INTEGER, id) FROM Student;
+----
+Invalid Input Error: Id must be constant.
+
+# A CSR with vertices and no edges is a graph without edges; an id outside it has no component
+query II
+SELECT c.t + weakly_connected_component(42, 0), weakly_connected_component(42, 1) IS NULL
+FROM (SELECT create_csr_vertex(42, 1, 0, 0) AS t) c;
+----
+0	true
+
+# The components do not depend on the number of threads, also when the vertex table is scanned in parallel
+statement ok
+CREATE TABLE par_v AS SELECT range AS id FROM range(250000);
+
+statement ok
+CREATE TABLE par_e AS SELECT range AS src, (range * 7 + 1) % 250000 AS dst FROM range(0, 250000, 5)
+UNION ALL SELECT range, range // 3 FROM range(0, 250000, 11);
+
+statement ok
+CREATE PROPERTY GRAPH par VERTEX TABLES (par_v)
+EDGE TABLES (par_e SOURCE KEY (src) REFERENCES par_v (id) DESTINATION KEY (dst) REFERENCES par_v (id));
+
+statement ok
+SET threads = 1;
+
+statement ok
+CREATE TABLE par_wcc1 AS SELECT * FROM weakly_connected_component('par', 'par_v', 'par_e');
+
+statement ok
+SET threads = 4;
+
+loop i 0 3
+
+statement ok
+CREATE OR REPLACE TABLE par_wcc4 AS SELECT * FROM weakly_connected_component('par', 'par_v', 'par_e');
+
+# Two vertices share a component with one thread exactly when they share it with four
+query II
+SELECT count(*), count(DISTINCT (a.componentId, b.componentId)) - count(DISTINCT a.componentId)
+FROM par_wcc1 a JOIN par_wcc4 b USING (id);
+----
+250000	0
+
+query I
+SELECT count(DISTINCT componentId) = (SELECT count(DISTINCT componentId) FROM par_wcc1) FROM par_wcc4;
+----
+true
+
+endloop
+
+statement ok
+RESET threads;
+
+# The union-find forest counts against memory_limit, next to the CSR: on 4M vertices each takes 32 MB
+statement ok
+CREATE TABLE big_v AS SELECT range AS id FROM range(4000000);
+
+statement ok
+CREATE TABLE big_e AS SELECT 2 * range AS src, 2 * range + 1 AS dst FROM range(1000);
+
+statement ok
+CREATE PROPERTY GRAPH big VERTEX TABLES (big_v)
+EDGE TABLES (big_e SOURCE KEY (src) REFERENCES big_v (id) DESTINATION KEY (dst) REFERENCES big_v (id));
+
+# One thread, so that the memory of the query does not depend on the machine
+statement ok
+SET threads = 1;
+
+statement ok
+SET memory_limit = '48MB';
+
+statement error
+SELECT max(componentId) FROM weakly_connected_component('big', 'big_v', 'big_e');
+----
+Out of Memory Error: failed to reserve memory
+
+# The reservations are released when the query fails
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+RESET memory_limit;
+
+query II
+SELECT count(*), count(DISTINCT componentId) FROM weakly_connected_component('big', 'big_v', 'big_e');
+----
+4000000	3999000
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+RESET threads;
+
 # statement ok
 # create or replace table nodes as select unnest(generate_series(0, 5_000)) as id;
 #
