@@ -134,11 +134,17 @@ ORDER BY ALL;
 2	20	1	10
 3	30	3	30
 
-# The edge as traversed: its key columns follow the direction of the match.
+# The edge is the stored row in both directions: matched in reverse from (2, 20), its key columns keep their values
+# (issue #355).
 query IIII
 FROM GRAPH_TABLE (cg MATCH (x:cv)-[r:ce]-(y:cv) WHERE x.a = 2 COLUMNS (r.sa, r.sb, r.da, r.db));
 ----
-2	20	1	10
+1	10	2	20
+
+query IIII
+FROM GRAPH_TABLE (cg_swapped MATCH (x:cv)-[r:ce]-(y:cv) WHERE x.a = 2 COLUMNS (r.sa, r.sb, r.da, r.db));
+----
+1	10	2	20
 
 endloop
 
