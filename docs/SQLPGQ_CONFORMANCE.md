@@ -41,7 +41,7 @@ grammar, rejected by the binder with a clear error), **no**.
 | G002, G003 | `DIFFERENT EDGES`, explicit `REPEATABLE ELEMENTS` | no | |
 | **G034** | Path concatenation | yes | |
 | **G040** | Vertex pattern | yes | A vertex without a label binds to the only vertex table a labelled edge next to it can end at, or else to the only vertex table of the graph; otherwise a label is required |
-| **G042** | Basic full edge patterns `-[]->`, `<-[]-`, `-[]-` | yes | Anonymous `-[]->` binds to the only edge table that connects its endpoints in that direction |
+| **G042** | Basic full edge patterns `-[]->`, `<-[]-`, `-[]-` | yes | Anonymous `-[]->` binds to the only edge table that connects its endpoints in that direction. `-[]-` over keys of different lengths is not implemented |
 | G043 | Complete full edge patterns `<-[]->`, `~[]~`, `<~[]~`, `~[]~>` | partial | `<-[]->` only, and not with a quantifier |
 | G044, G045 | Abbreviated edge patterns `->`, `<-`, `-`, `<->` | yes | Anonymous edges; `~` undirected spellings are not accepted (no undirected edge tables) |
 | G046, G047 | Relaxed topological consistency | no | |
@@ -81,6 +81,7 @@ grammar, rejected by the binder with a clear error), **no**.
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
 
+- A full edge any direction `-[e]-` over an edge table with a composite key reversed only the first key column, so the reverse direction of each edge was lost, or with vertex join elimination returned vertex keys that exist nowhere; every key column is now reversed, paired with the destination column that references the same vertex column. A source and a destination key of different lengths raise `NotImplementedException` (10.6, G042; issue #354). Extends `G042_edge_direction.test`.
 - An edge pattern `<-[k]->` next to an element variable named `k0` returned no rows: the second copy of the edge table that `<-[k]->` joins was named `k0` as well, so both edges were read from one row. The copy now has a generated name, `__pgq_reverse_k_0`, like anonymous elements (10.6, G043; issue #357). Adds `G043_complete_edge_patterns.test`.
 - `path_length(p)` inside an expression of `COLUMNS`, `path_length(p) * 2`, was a catalog error (no function `path_length`), and so were `vertices(p)` and `edges(p)`; they are now translated wherever they stand in `COLUMNS`, and `element_id(p)` no longer has to be a whole column. In the graph pattern `WHERE` or an element-local `WHERE`, `path_length(p)` is a binder error (6.10 SR 1, G802) and the three extensions are not implemented (issue #483). Adds `G802_path_length.test`.
 - `SHORTEST k` with a `k` above 2^31 - 1 was an internal error; it is now a parser error that names the limit, like `SHORTEST 0` (10.6, G019; issue #455). Adds `G019_shortest_k.test`.
