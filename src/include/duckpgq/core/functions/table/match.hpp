@@ -225,15 +225,11 @@ struct PathFindingOperatorResult {
 //! collects while it walks the pattern and what FinishPathFindingOperator turns into the operator queries.
 struct PathFindingOperatorPlan {
 	PathFindingOperatorPlan(ClientContext &context_p, bool setting_p, bool allowed_p)
-	    : context(context_p), enabled(setting_p && allowed_p), vertex_keys(setting_p),
-	      defer_path_functions(setting_p && allowed_p) {
+	    : context(context_p), enabled(setting_p && allowed_p), defer_path_functions(setting_p && allowed_p) {
 	}
 	ClientContext &context;
 	//! Whether this MATCH may use the operator: the setting is on and the MATCH has one branch
 	bool enabled;
-	//! Whether vertices(p) and element_id(p) name a vertex by its key instead of its row id. Over an index the
-	//! operator returns keys, so with the setting on every route does, also the SQL translation.
-	bool vertex_keys;
 	//! Whether the path functions of a named subpath wait until the pattern is processed, when it is known whether
 	//! the operator serves the subpath
 	bool defer_path_functions;

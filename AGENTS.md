@@ -119,7 +119,11 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   `ELEMENT_ID`, `MATCHNUM` and bare element variables are rewritten in `match_element_rewrite.cpp`
   (`PGQRewriteMatchFunctions`). `match_zero_length.cpp` expands `{0,1}` edges into the branches that take the edge
   once and zero times (`PGQExpandZeroOrOneEdges`, after the label disjunctions) and binds the variable of a `{0,0}`
-  edge to nulls (`PGQBindZeroLengthEdges`).
+  edge to nulls (`PGQBindZeroLengthEdges`). The path functions of a path variable are translated in
+  `match_path_functions.cpp` (`CheckNamedSubpath`). `match_path_finding_operator.cpp` holds what the path-finding
+  operator adds behind `experimental_path_finding_operator`: `PlanPathFindingOperator` takes a quantified edge out
+  of the SQL translation, and `FinishPathFindingOperator` wraps the translated MATCH in the queries that run the
+  operator; the stages share a `PathFindingOperatorPlan`.
 - Algorithm front ends: `pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
   `local_clustering_coefficient.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`,
   `astar.cpp`, `k_core.cpp`, and `single_source_cheapest_path.cpp` (`SingleSourceCheapestPathFunction`, one class for `dijkstra`,

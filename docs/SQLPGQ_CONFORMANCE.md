@@ -24,7 +24,7 @@ feature IDs they exercise. Each test file states the clause it is derived from.
 
 | Item | Status |
 |---|---|
-| `vertices(p)`, `edges(p)`, `element_id(p)` on a path variable | DuckPGQ extensions returning lists of `rowid`s. Part 16 only has `PATH_LENGTH`. Like it, they may stand in any expression of `COLUMNS` and are rejected in the graph pattern `WHERE` and in element-local `WHERE` (`NotImplementedException`). |
+| `vertices(p)`, `edges(p)`, `element_id(p)` on a path variable | DuckPGQ extensions. `vertices(p)` lists the vertices by their key, `edges(p)` the edges by their `rowid`, and `element_id(p)` both, alternating from the first vertex. A vertex is listed by its `rowid` instead when the path has more than one edge pattern, the vertex key has several columns or is not an integer, or the edge table connects two different vertex tables. Part 16 only has `PATH_LENGTH`. Like it, they may stand in any expression of `COLUMNS` and are rejected in the graph pattern `WHERE` and in element-local `WHERE` (`NotImplementedException`). |
 | `OPTIONAL MATCH`, `CHEAPEST` | Not in Part 16. Not implemented. |
 
 ## Feature inventory
@@ -81,6 +81,7 @@ grammar, rejected by the binder with a clear error), **no**.
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
 
+- `vertices(p)` and `element_id(p)` of a path variable list a vertex by its key instead of its `rowid`, with and without the path-finding operator; edges stay `rowid`s. A path keeps the `rowid`s of its vertices when it has more than one edge pattern, a key of several columns or of a type other than an integer, or an edge table between two vertex tables. Changes the expected rows of `G035_quantified_edges.test`, `G042_edge_direction.test` and `G100_element_id.test`; `test/sql/path_finding/path_vertices_are_keys.test` covers the routes.
 - A full edge any direction `-[e]-` over an edge table with a composite key reversed only the first key column, so the reverse direction of each edge was lost, or with vertex join elimination returned vertex keys that exist nowhere; every key column is now reversed, paired with the destination column that references the same vertex column. A source and a destination key of different lengths raise `NotImplementedException` (10.6, G042; issue #354). Extends `G042_edge_direction.test`.
 - An edge pattern `<-[k]->` next to an element variable named `k0` returned no rows: the second copy of the edge table that `<-[k]->` joins was named `k0` as well, so both edges were read from one row. The copy now has a generated name, `__pgq_reverse_k_0`, like anonymous elements (10.6, G043; issue #357). Adds `G043_complete_edge_patterns.test`.
 - An edge quantified with `{0,1}`, `(a)-[k]->{0,1}(b)`, matched only the one-edge walks and left out the zero-length match `b = a`, unlike `{0,2}` (10.7, G035, G036; issue #349). The MATCH is now translated once with the edge taken and once with it taken zero times, unioned; the edge variable of a zero-length match, also of `{0,0}`, is the null value. Under `ANY SHORTEST` the branch that takes the edge leaves out walks from a vertex to itself. A translation whose vertex tables the edge cannot connect, taken once or zero times, is left out, also when it comes from a label disjunction. Adds `G035_quantified_edges.test`.

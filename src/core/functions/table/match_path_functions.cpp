@@ -99,10 +99,8 @@ void PGQMatchFunction::CheckNamedSubpath(SubPath &subpath, MatchExpression &orig
 	if (DeferPathFunctions(subpath, original_ref, operator_plan)) {
 		return;
 	}
-	vector<string> vertex_key_values;
-	if (operator_plan.vertex_keys) {
-		vertex_key_values = PathVertexKeyValues(subpath, pg_table);
-	}
+	// vertices(p) and element_id(p) name a vertex by its key on every route, with the operator and without
+	const auto vertex_key_values = PathVertexKeyValues(subpath, pg_table);
 	auto make_path = [&]() {
 		return CreatePathFindingFunction(subpath.path_list, pg_table, subpath.path_variable, final_select_node,
 		                                 conditions, csrs);
