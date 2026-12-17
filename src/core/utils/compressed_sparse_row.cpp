@@ -14,6 +14,19 @@ void CSR::InitializeWithoutEdges() {
 	initialized_e = true;
 }
 
+CSRWeightType CSR::WeightType() const {
+	if (!initialized_w) {
+		return CSRWeightType::UNWEIGHTED;
+	}
+	if (!w.empty()) {
+		return CSRWeightType::INT64;
+	}
+	if (!w_double.empty()) {
+		return CSRWeightType::DOUBLE;
+	}
+	throw InternalException("Corrupted weight vector");
+}
+
 string CSR::ToString() const {
 	std::ostringstream result;
 
