@@ -61,8 +61,8 @@ void CSRIndexStatsFunction(DataChunk &args, ExpressionState &state, Vector &resu
 	auto index_name = args.data[1].GetValue(0).GetValue<string>();
 	auto resolved = ResolveCSRIndex(context, table_name, index_name);
 	auto handle = resolved.entry->GetReadHandle<CSRIndex>();
-	auto stats = StringUtil::Format("epochs=%llu;delta=%llu;tombstones=%llu", handle->EpochCount(),
-	                                handle->DeltaSize(), handle->TombstoneCount());
+	auto stats = StringUtil::Format("epochs=%llu;delta=%llu;tombstones=%llu", handle->EpochCount(), handle->DeltaSize(),
+	                                handle->TombstoneCount());
 	result.SetVectorType(VectorType::CONSTANT_VECTOR);
 	result.SetValue(0, Value(stats));
 }
@@ -107,9 +107,9 @@ PathVertexTable ResolvePathVertexTable(ClientContext &context, const Value &name
 	auto table_name = parts[2].GetValue<string>();
 	auto column_name = parts[3].GetValue<string>();
 	PathVertexTable side;
-	side.table = CSRIndex::FindTable(context, QualifiedName(Identifier(parts[0].GetValue<string>()),
-	                                                        Identifier(parts[1].GetValue<string>()),
-	                                                        Identifier(table_name)));
+	side.table =
+	    CSRIndex::FindTable(context, QualifiedName(Identifier(parts[0].GetValue<string>()),
+	                                               Identifier(parts[1].GetValue<string>()), Identifier(table_name)));
 	if (!side.table) {
 		throw CatalogException("Table '%s' does not exist", table_name);
 	}
@@ -208,8 +208,9 @@ void PathVertexKeysFunction(DataChunk &args, ExpressionState &state, Vector &res
 			ColumnFetchState fetch_state;
 			storage.Fetch(transaction, keys, side.column, row_ids, batch, fetch_state);
 			if (keys.size() != batch) {
-				throw InvalidInputException("duckpgq_path_vertex_keys: %llu of %llu path vertices have no visible row in %s",
-				                        batch - keys.size(), batch, side.table->name);
+				throw InvalidInputException(
+				    "duckpgq_path_vertex_keys: %llu of %llu path vertices have no visible row in %s",
+				    batch - keys.size(), batch, side.table->name);
 			}
 			for (idx_t i = 0; i < batch; i++) {
 				auto key = keys.data[0].GetValue(i);
@@ -231,17 +232,17 @@ void PathVertexKeysFunction(DataChunk &args, ExpressionState &state, Vector &res
 } // namespace
 
 void CoreScalarFunctions::RegisterCSRIndexScalarFunctions(ExtensionLoader &loader) {
-	auto path_vertex_keys = ScalarFunction(
-	    "duckpgq_path_vertex_keys",
-	    {LogicalType::LIST(LogicalType::BIGINT), LogicalType::LIST(LogicalType::VARCHAR),
-	     LogicalType::LIST(LogicalType::VARCHAR), LogicalType::BOOLEAN},
-	    LogicalType::LIST(LogicalType::BIGINT), PathVertexKeysFunction);
+	auto path_vertex_keys =
+	    ScalarFunction("duckpgq_path_vertex_keys",
+	                   {LogicalType::LIST(LogicalType::BIGINT), LogicalType::LIST(LogicalType::VARCHAR),
+	                    LogicalType::LIST(LogicalType::VARCHAR), LogicalType::BOOLEAN},
+	                   LogicalType::LIST(LogicalType::BIGINT), PathVertexKeysFunction);
 	path_vertex_keys.SetStability(FunctionStability::VOLATILE);
 	path_vertex_keys.SetFallible();
 	loader.RegisterFunction(path_vertex_keys);
-	auto snapshot_stats = ScalarFunction("duckpgq_csr_index_snapshot_stats",
-	                                     {LogicalType::VARCHAR, LogicalType::VARCHAR}, LogicalType::VARCHAR,
-	                                     CSRIndexSnapshotStatsFunction);
+	auto snapshot_stats =
+	    ScalarFunction("duckpgq_csr_index_snapshot_stats", {LogicalType::VARCHAR, LogicalType::VARCHAR},
+	                   LogicalType::VARCHAR, CSRIndexSnapshotStatsFunction);
 	snapshot_stats.SetStability(FunctionStability::VOLATILE);
 	snapshot_stats.SetFallible();
 	loader.RegisterFunction(snapshot_stats);

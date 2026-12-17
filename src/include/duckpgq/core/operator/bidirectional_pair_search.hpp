@@ -111,10 +111,10 @@ struct PairSampleCounts {
 //!
 //! The forward side explores the edges from the source, the backward side the reverse edges from the destination.
 //! Each level expands the side with the smaller frontier: vertex by vertex through the row lookup of the partitions
-//! while the frontier is small, by a sweep over the partitions' rows once it holds more than 1 / sparse_frontier_divisor
-//! of the vertices (both sides only grow that large when the destination is far or unreachable).
-//! Both sides are complete to their depth and share no vertex until the search ends, so no path of length <=
-//! depth(forward) + depth(backward) exists; the first vertex an expansion discovers that the other side has seen
+//! while the frontier is small, by a sweep over the partitions' rows once it holds more than 1 /
+//! sparse_frontier_divisor of the vertices (both sides only grow that large when the destination is far or
+//! unreachable). Both sides are complete to their depth and share no vertex until the search ends, so no path of length
+//! <= depth(forward) + depth(backward) exists; the first vertex an expansion discovers that the other side has seen
 //! therefore closes a path of exactly depth(forward) + depth(backward) + 1 edges, the shortest, and the search stops
 //! there without finishing the level. A side whose frontier empties has explored everything it can reach: no path.
 //!
@@ -229,8 +229,7 @@ private:
 	//! Merges the discoveries of the level into the side's frontier; false when the sides met
 	bool FinishLevel();
 	//! False when the sides met at one of the vertex's edges
-	bool ExpandVertex(Side &side, const Side &other, uint32_t vertex, vector<uint32_t> &next,
-	                  vector<Discovery> *log);
+	bool ExpandVertex(Side &side, const Side &other, uint32_t vertex, vector<uint32_t> &next, vector<Discovery> *log);
 	//! Sweep: the rows [rows x sub / subs, rows x (sub + 1) / subs) of one partition whose source is in the frontier;
 	//! false when the sides met
 	bool ExplorePartition(Side &side, const Side &other, const LocalCSR &csr, const uint64_t *suppressed_bits,

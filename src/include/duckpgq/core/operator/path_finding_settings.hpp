@@ -21,15 +21,14 @@ struct PathFindingSettings {
 	      frontier_bitmap(GetPathFindingFrontierBitmap(context)),
 	      frontier_bitmap_filter(GetPathFindingFrontierBitmapFilter(context)),
 	      bitmap_filter_working_set(NonNegative(GetPathFindingBitmapFilterWorkingSet(context))),
-	      task_edges(NonNegative(GetPathFindingTaskEdges(context))),
-	      working_set_cap(ResolveWorkingSetCap(context)),
+	      task_edges(NonNegative(GetPathFindingTaskEdges(context))), working_set_cap(ResolveWorkingSetCap(context)),
 	      reach_result_cap(ResolveReachResultCap(context, working_set_cap)),
 	      visit_prefetch(NonNegative(GetPathFindingVisitPrefetch(context))),
 	      sub_range_tasks(GetPathFindingSubRangeTasks(context)),
 	      explore_variant(ParseExploreVariant(GetPathFindingExploreVariant(context))),
 	      sparse_level_divisor(NonNegative(GetPathFindingSparseLevelDivisor(context))),
-	      sparse_check(GetPathFindingSparseCheck(context)),
-	      row_bucket_rows(GetPathFindingRowBucketRows(context)), reach_lanes(GetPathFindingReachLanes(context)),
+	      sparse_check(GetPathFindingSparseCheck(context)), row_bucket_rows(GetPathFindingRowBucketRows(context)),
+	      reach_lanes(GetPathFindingReachLanes(context)),
 	      reach_dense_divisor(NonNegative(GetPathFindingReachDenseDivisor(context))) {
 	}
 
@@ -75,7 +74,8 @@ struct PathFindingSettings {
 		if (working_set_cap == 0 || bytes_each <= 0) {
 			return at_most;
 		}
-		auto fit = static_cast<idx_t>(std::max<double>(1, std::floor(static_cast<double>(working_set_cap) / bytes_each)));
+		auto fit =
+		    static_cast<idx_t>(std::max<double>(1, std::floor(static_cast<double>(working_set_cap) / bytes_each)));
 		return std::max<idx_t>(1, std::min<idx_t>(at_most, fit));
 	}
 

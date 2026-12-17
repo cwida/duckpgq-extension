@@ -37,8 +37,8 @@ private:
 enum class ProbeOutcome : uint8_t { DEEP, WIDE, EXHAUSTED };
 
 ProbeOutcome ProbeSource(const SearchGraphSide &graph, uint32_t source, idx_t level_limit, idx_t vertex_budget,
-                         DiscoveredSet &discovered, vector<uint32_t> &frontier, vector<uint32_t> &next,
-                         idx_t &levels, idx_t &discovered_count) {
+                         DiscoveredSet &discovered, vector<uint32_t> &frontier, vector<uint32_t> &next, idx_t &levels,
+                         idx_t &discovered_count) {
 	discovered.Clear();
 	discovered.Insert(source);
 	frontier.clear();
@@ -121,8 +121,8 @@ GraphShapeProbeResult GraphShapeProbe::Run(const SearchGraphSide &graph, idx_t v
 		}
 		idx_t levels = 0;
 		idx_t discovered_count = 0;
-		auto outcome = ProbeSource(graph, NumericCast<uint32_t>(source), level_limit, vertex_budget, discovered, frontier, next,
-		                           levels, discovered_count);
+		auto outcome = ProbeSource(graph, NumericCast<uint32_t>(source), level_limit, vertex_budget, discovered,
+		                           frontier, next, levels, discovered_count);
 		result.probes++;
 		result.max_levels = std::max(result.max_levels, levels);
 		switch (outcome) {

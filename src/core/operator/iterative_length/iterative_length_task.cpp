@@ -211,11 +211,9 @@ void RunExplore(IterativeLengthState &state, const std::bitset<LANE_LIMIT> *visi
 	const uint64_t *active = state.use_frontier_bitmap && state.bitmap_filter ? state.active_bitmap : nullptr;
 	if (state.sparse_level) {
 		if (whole_partition) {
-			ExploreSparse<false>(visit, next, local_csr, suppressed, state.frontier_list, dst_begin, dst_end,
-			                     touched);
+			ExploreSparse<false>(visit, next, local_csr, suppressed, state.frontier_list, dst_begin, dst_end, touched);
 		} else {
-			ExploreSparse<true>(visit, next, local_csr, suppressed, state.frontier_list, dst_begin, dst_end,
-			                    touched);
+			ExploreSparse<true>(visit, next, local_csr, suppressed, state.frontier_list, dst_begin, dst_end, touched);
 		}
 		return;
 	}
@@ -561,8 +559,7 @@ void IterativeLengthState::RunPhaseBody(idx_t worker_id) {
 			RunExplore(*this, visit, next, *local_csr, suppressed_bits, dst_begin, dst_end, whole, touched);
 			// Edges committed after the epoch, for the same destination range
 			if (partition_idx < static_cast<int64_t>(delta_csrs.size()) && delta_csrs[partition_idx]) {
-				RunExplore(*this, visit, next, *delta_csrs[partition_idx], nullptr, dst_begin, dst_end, whole,
-				           touched);
+				RunExplore(*this, visit, next, *delta_csrs[partition_idx], nullptr, dst_begin, dst_end, whole, touched);
 			}
 		}
 		return;

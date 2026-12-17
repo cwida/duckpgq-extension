@@ -39,9 +39,9 @@ void CoreScalarFunctions::RegisterReachOperatorScalarFunction(ExtensionLoader &l
 	auto endpoint_type = LogicalType::STRUCT({{"src", LogicalType::BIGINT}, {"dst", LogicalType::BIGINT}});
 	functions.AddFunction(ReachMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, endpoint_type,
 	                                           LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::VARCHAR}));
-	functions.AddFunction(ReachMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, endpoint_type,
-	                                           LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::VARCHAR,
-	                                           LogicalType::BIGINT}));
+	functions.AddFunction(
+	    ReachMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, endpoint_type, LogicalType::BIGINT,
+	                         LogicalType::BIGINT, LogicalType::VARCHAR, LogicalType::BIGINT}));
 	loader.RegisterFunction(functions);
 }
 

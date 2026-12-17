@@ -135,8 +135,8 @@ static int64_t GetConstantInt64(const Expression &expr, const string &descriptio
 //! The vertex count at argument `vertex_index` and the edge count after it; `route_name` names the form in errors
 static void ReadGraphCounts(const PathFindingMarker &marker, idx_t vertex_index, const char *route_name,
                             PathFindingInput &input) {
-	auto vertex_count = GetConstantInt64(marker.Argument(vertex_index),
-	                                     StringUtil::Format("%s path-finding vertex count", route_name));
+	auto vertex_count =
+	    GetConstantInt64(marker.Argument(vertex_index), StringUtil::Format("%s path-finding vertex count", route_name));
 	auto edge_count = GetConstantInt64(marker.Argument(vertex_index + 1),
 	                                   StringUtil::Format("%s path-finding edge count", route_name));
 	if (vertex_count < 0 || static_cast<uint64_t>(vertex_count) > NumericLimits<uint32_t>::Maximum()) {
@@ -241,9 +241,9 @@ static unique_ptr<LogicalPathFindingOperator> MakeOperator(vector<unique_ptr<Log
                                                            const PathFindingMarker &marker, PathFindingInput input) {
 	auto &select_expr = projection.expressions[marker.offset];
 	auto marker_expr = std::move(select_expr);
-	select_expr = make_uniq<BoundColumnRefExpression>(
-	    marker_expr->GetAlias(), PathFindingResultType(marker.mode),
-	    ColumnBinding(projection.table_index, ProjectionIndex(marker.offset)));
+	select_expr =
+	    make_uniq<BoundColumnRefExpression>(marker_expr->GetAlias(), PathFindingResultType(marker.mode),
+	                                        ColumnBinding(projection.table_index, ProjectionIndex(marker.offset)));
 	return make_uniq<LogicalPathFindingOperator>(std::move(children), std::move(marker_expr), marker.mode,
 	                                             projection.table_index, marker.offset, std::move(input));
 }
@@ -331,9 +331,8 @@ static unique_ptr<LogicalPathFindingOperator> PlanCSRIndexRoute(unique_ptr<Logic
 
 //! (src, dst, csr_id): the pairs and the CSR builder (the side projecting csr_id) are the two sides of a cross
 //! product under the projection; any other shape is left for the SQL fallback
-static unique_ptr<LogicalPathFindingOperator> PlanGlobalCSRRoute(unique_ptr<LogicalOperator> &root,
-                                                                 LogicalProjection &projection,
-                                                                 const PathFindingMarker &marker) {
+static unique_ptr<LogicalPathFindingOperator>
+PlanGlobalCSRRoute(unique_ptr<LogicalOperator> &root, LogicalProjection &projection, const PathFindingMarker &marker) {
 	if (root->type != LogicalOperatorType::LOGICAL_CROSS_PRODUCT || root->children.size() != 2) {
 		return nullptr;
 	}

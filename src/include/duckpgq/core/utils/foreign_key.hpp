@@ -48,8 +48,7 @@ inline bool EdgeEndsHeldByForeignKeys(const TableCatalogEntry &edge_entry, const
 	    edge_table.destination_fk.size() != edge_table.destination_pk.size()) {
 		return false;
 	}
-	return HasEnforcedForeignKey(edge_entry, edge_table.source_fk, *edge_table.source_pg_table,
-	                             edge_table.source_pk) &&
+	return HasEnforcedForeignKey(edge_entry, edge_table.source_fk, *edge_table.source_pg_table, edge_table.source_pk) &&
 	       HasEnforcedForeignKey(edge_entry, edge_table.destination_fk, *edge_table.destination_pg_table,
 	                             edge_table.destination_pk);
 }

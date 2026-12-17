@@ -25,8 +25,8 @@ namespace {
 template <class FN>
 void ForEachRowSource(const LocalCSR &csr, idx_t begin, idx_t end, FN &&fn) {
 	if (csr.HasSparseRows()) {
-		auto first = std::lower_bound(csr.source_vertices.begin(), csr.source_vertices.end(),
-		                              NumericCast<uint32_t>(begin));
+		auto first =
+		    std::lower_bound(csr.source_vertices.begin(), csr.source_vertices.end(), NumericCast<uint32_t>(begin));
 		for (auto row = NumericCast<idx_t>(first - csr.source_vertices.begin()); row < csr.source_vertices.size();
 		     row++) {
 			auto source = csr.source_vertices[row];
@@ -71,7 +71,7 @@ bool VertexPartitionDirectory::BuiltFor(const std::vector<shared_ptr<LocalCSR>> 
 }
 
 shared_ptr<VertexPartitionDirectory> VertexPartitionDirectory::Build(const std::vector<shared_ptr<LocalCSR>> &csrs,
-                                                                   idx_t v_size, idx_t threads) {
+                                                                     idx_t v_size, idx_t threads) {
 	if (csrs.empty() || csrs.size() > NumericLimits<uint16_t>::Maximum() ||
 	    Rows(csrs) >= NumericLimits<uint32_t>::Maximum()) {
 		return nullptr;
@@ -298,8 +298,7 @@ void BidirectionalPairSearch::RunLevel(idx_t worker_id) {
 		}
 		return;
 	}
-	while (meet_vertex.load(std::memory_order_relaxed) == NO_VERTEX &&
-	       !(sample_counts && sample_counts->Stopped())) {
+	while (meet_vertex.load(std::memory_order_relaxed) == NO_VERTEX && !(sample_counts && sample_counts->Stopped())) {
 		auto begin = frontier_cursor.fetch_add(FRONTIER_SLICE);
 		if (begin >= frontier.size()) {
 			break;
@@ -379,8 +378,7 @@ bool BidirectionalPairSearch::RelaxRow(Side &side, const Side &other, const Loca
 
 bool BidirectionalPairSearch::ExplorePartition(Side &side, const Side &other, const LocalCSR &csr,
                                                const uint64_t *suppressed_bits, idx_t partition_idx, bool is_delta,
-                                               idx_t sub, idx_t subs, vector<uint32_t> &next,
-                                               vector<Discovery> *log) {
+                                               idx_t sub, idx_t subs, vector<uint32_t> &next, vector<Discovery> *log) {
 	auto in_frontier = side.in_frontier.data();
 	if (csr.HasSparseRows()) {
 		auto rows = csr.source_vertices.size();
@@ -404,8 +402,8 @@ bool BidirectionalPairSearch::ExplorePartition(Side &side, const Side &other, co
 			continue;
 		}
 		if (!RelaxRow(side, other, csr, csr.v[vertex].load(std::memory_order_relaxed),
-		              csr.v[vertex + 1].load(std::memory_order_relaxed), suppressed_bits,
-		              NumericCast<uint32_t>(vertex), partition_idx, is_delta, next, log)) {
+		              csr.v[vertex + 1].load(std::memory_order_relaxed), suppressed_bits, NumericCast<uint32_t>(vertex),
+		              partition_idx, is_delta, next, log)) {
 			return false;
 		}
 	}
@@ -432,8 +430,8 @@ bool BidirectionalPairSearch::ExpandVertex(Side &side, const Side &other, uint32
 			auto suppressed_bits = partition_idx < graph.suppressed.size() && graph.suppressed[partition_idx]
 			                           ? graph.suppressed[partition_idx]->data()
 			                           : nullptr;
-			if (!RelaxRow(side, other, csr, start_edges, end_edges, suppressed_bits, vertex, partition_idx, false,
-			              next, log)) {
+			if (!RelaxRow(side, other, csr, start_edges, end_edges, suppressed_bits, vertex, partition_idx, false, next,
+			              log)) {
 				return false;
 			}
 		}
@@ -456,8 +454,8 @@ bool BidirectionalPairSearch::ExpandVertex(Side &side, const Side &other, uint32
 			auto suppressed_bits = partition_idx < graph.suppressed.size() && graph.suppressed[partition_idx]
 			                           ? graph.suppressed[partition_idx]->data()
 			                           : nullptr;
-			if (!RelaxRow(side, other, csr, start_edges, end_edges, suppressed_bits, vertex, partition_idx, false,
-			              next, log)) {
+			if (!RelaxRow(side, other, csr, start_edges, end_edges, suppressed_bits, vertex, partition_idx, false, next,
+			              log)) {
 				return false;
 			}
 		}
@@ -574,8 +572,8 @@ void BidirectionalPairSearch::AppendPath(vector<int64_t> &values, vector<bool> &
 		auto &discovery = sides[1].DiscoveryOf(current);
 		auto next = discovery.parent;
 		row_t row = 0;
-		bool has_row = EdgeRowId(*sides[1].graph, discovery.edge, row) ||
-		               FindEdgeRowId(*sides[0].graph, current, next, row);
+		bool has_row =
+		    EdgeRowId(*sides[1].graph, discovery.edge, row) || FindEdgeRowId(*sides[0].graph, current, next, row);
 		values.push_back(has_row ? row : 0);
 		valid.push_back(has_row);
 		values.push_back(next);

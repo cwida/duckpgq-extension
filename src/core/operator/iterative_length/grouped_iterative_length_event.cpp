@@ -3,10 +3,9 @@
 namespace duckdb {
 
 GroupedIterativeLengthBatches::GroupedIterativeLengthBatches(vector<shared_ptr<IterativeLengthState>> states_p,
-                                                             ClientContext &context_p, idx_t v_size_p,
-                                                             idx_t threads_p, idx_t partitions_p, idx_t graph_edges_p,
-                                                             idx_t window_p, idx_t fixed_workers_p,
-                                                             idx_t task_edges_p)
+                                                             ClientContext &context_p, idx_t v_size_p, idx_t threads_p,
+                                                             idx_t partitions_p, idx_t graph_edges_p, idx_t window_p,
+                                                             idx_t fixed_workers_p, idx_t task_edges_p)
     : states(std::move(states_p)), context(context_p), v_size(v_size_p), threads(std::max<idx_t>(1, threads_p)),
       partitions(std::max<idx_t>(1, partitions_p)), graph_edges(std::max<idx_t>(1, graph_edges_p)),
       window(std::max<idx_t>(1, window_p)), fixed_workers(fixed_workers_p), task_edges(task_edges_p) {

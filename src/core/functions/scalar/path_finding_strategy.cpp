@@ -12,8 +12,8 @@ static void PathFindingStrategyFunction(DataChunk &args, ExpressionState &state,
 }
 
 void CoreScalarFunctions::RegisterPathFindingStrategyScalarFunction(ExtensionLoader &loader) {
-	auto function = ScalarFunction("duckpgq_path_finding_strategy", {}, LogicalType::VARCHAR,
-	                               PathFindingStrategyFunction);
+	auto function =
+	    ScalarFunction("duckpgq_path_finding_strategy", {}, LogicalType::VARCHAR, PathFindingStrategyFunction);
 	function.SetStability(FunctionStability::VOLATILE);
 	loader.RegisterFunction(function);
 }

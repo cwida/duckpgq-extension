@@ -222,7 +222,8 @@ struct CSRIndexTombstone {
 	static constexpr uint32_t DEAD_GROUP = NumericLimits<uint32_t>::Maximum();
 	//! The deleted edge's keys when the delete carried them: its epoch position is then found in the source's row of
 	//! the destination's partition (29 Oct; before, every reader scanned all of the epoch's row ids after a commit
-	//! with deletes, 46% of the CPU of 16 readers at SF300). Entries loaded from storage have no keys and keep the scan.
+	//! with deletes, 46% of the CPU of 16 readers at SF300). Entries loaded from storage have no keys and keep the
+	//! scan.
 	bool has_keys = false;
 	int64_t src_key = 0;
 	int64_t dst_key = 0;

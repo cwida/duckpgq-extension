@@ -359,7 +359,8 @@ unique_ptr<IndexBuildBindData> CSRBuildBind(IndexBuildBindInput &input) {
 	// reference the vertex tables of the graph is checked when a query chooses its route (match.cpp).
 	if (GetCSRIndexRequiresForeignKey(input.context)) {
 		for (auto column_id : input.info.column_ids) {
-			auto column_name = input.table.GetColumns().GetColumn(PhysicalIndex(column_id)).GetName().GetIdentifierName();
+			auto column_name =
+			    input.table.GetColumns().GetColumn(PhysicalIndex(column_id)).GetName().GetIdentifierName();
 			bool held = false;
 			for (auto &constraint : input.table.GetConstraints()) {
 				if (constraint->type != ConstraintType::FOREIGN_KEY) {
@@ -378,7 +379,8 @@ unique_ptr<IndexBuildBindData> CSRBuildBind(IndexBuildBindInput &input) {
 				    "CSR index on table \"%s\": column \"%s\" has no FOREIGN KEY. With "
 				    "duckpgq_csr_index_requires_foreign_key the source and the destination column of the edge table "
 				    "must each reference the key of the vertex table, so that every edge in the index has both of "
-				    "its vertices. Declare them in CREATE TABLE, for example %s BIGINT REFERENCES <vertex table>(<key>): "
+				    "its vertices. Declare them in CREATE TABLE, for example %s BIGINT REFERENCES <vertex "
+				    "table>(<key>): "
 				    "DuckDB cannot add a foreign key to an existing table. To create the index without the keys, "
 				    "SET duckpgq_csr_index_requires_foreign_key = false",
 				    input.table.name, column_name, column_name);
@@ -419,8 +421,8 @@ void CSRBuildCombine(IndexBuildCombineInput &input) {
 unique_ptr<BoundIndex> CSRBuildFinalize(IndexBuildFinalizeInput &input) {
 	auto &gstate = input.global_state.Cast<CSRBuildGlobalState>();
 	auto &transaction = DuckTransaction::Get(gstate.context, gstate.db);
-	auto epoch = CSRIndex::BuildEpoch(gstate.context, gstate.lists, gstate.index->IsUndirected(), gstate.index->IsReverse(),
-	                                  transaction.view.visibility_bound);
+	auto epoch = CSRIndex::BuildEpoch(gstate.context, gstate.lists, gstate.index->IsUndirected(),
+	                                  gstate.index->IsReverse(), transaction.view.visibility_bound);
 	gstate.index->InstallEpoch(std::move(epoch));
 	return std::move(gstate.index);
 }
@@ -820,8 +822,8 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpochFromTable(ClientContext &context, 
 	return BuildEpoch(context, lists, undirected, reverse, transaction.view.visibility_bound);
 }
 
-void CSRIndex::InstallEpochAndCompact(DuckTransaction &transaction, DataTable &table,
-                                      shared_ptr<CSRIndexEpoch> epoch_p, CSRIndexReadScope &scope) const {
+void CSRIndex::InstallEpochAndCompact(DuckTransaction &transaction, DataTable &table, shared_ptr<CSRIndexEpoch> epoch_p,
+                                      CSRIndexReadScope &scope) const {
 	// Decide, with the live transaction that built the epoch, which existing entries it accounts for. Entries appended
 	// after this point are stamped by a later epoch. Only the fields the decision reads are copied under the lock.
 	struct PendingDelta {
@@ -1141,7 +1143,8 @@ void CSRIndex::ResolveTombstonePositions(CSRIndexEpoch &epoch, idx_t tombstone_c
 				auto partition_idx = PositionPartition(position);
 				auto offset = PositionOffset(position);
 				auto &forward = *epoch.csr->forward_partitions[partition_idx];
-				// The sparse row that holds `offset`: row_offsets is sorted, row r covers [row_offsets[r], row_offsets[r+1])
+				// The sparse row that holds `offset`: row_offsets is sorted, row r covers [row_offsets[r],
+				// row_offsets[r+1])
 				auto row_it = std::upper_bound(forward.row_offsets.begin(), forward.row_offsets.end(), offset);
 				auto row_idx = NumericCast<idx_t>(row_it - forward.row_offsets.begin()) - 1;
 				auto src = forward.source_vertices[row_idx];
@@ -1211,7 +1214,8 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	auto snapshot_start = phase_start;
 	auto phase_us = [&]() {
 		auto now = std::chrono::steady_clock::now();
-		auto us = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(now - phase_start).count());
+		auto us =
+		    static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(now - phase_start).count());
 		phase_start = now;
 		return us;
 	};
@@ -1473,8 +1477,8 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	}
 
 	// Tombstones: epoch edges deleted by commits this reader sees are suppressed, on both sides
-	auto suppress = [&](std::vector<shared_ptr<vector<uint64_t>>> &suppressed, const std::vector<shared_ptr<LocalCSR>> &partitions,
-	                    idx_t position) {
+	auto suppress = [&](std::vector<shared_ptr<vector<uint64_t>>> &suppressed,
+	                    const std::vector<shared_ptr<LocalCSR>> &partitions, idx_t position) {
 		auto partition_idx = PositionPartition(position);
 		auto offset = PositionOffset(position);
 		auto &bitmap = suppressed[partition_idx];
@@ -1667,11 +1671,13 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 				auto end_vertex = std::min<idx_t>(start_vertex + width, snapshot_end);
 				vector<row_t> delta_rows(keep_rows ? entries.size() : 0);
 				auto delta_partition = CSREmitSparsePartition(
-				    start_vertex, end_vertex, snapshot->vertex_count, entries, [&](idx_t position, const DeltaEntry &entry) {
+				    start_vertex, end_vertex, snapshot->vertex_count, entries,
+				    [&](idx_t position, const DeltaEntry &entry) {
 					    if (keep_rows) {
 						    delta_rows[position] = entry.row;
 					    }
-				    }, GetPathFindingRowBucketRows(context));
+				    },
+				    GetPathFindingRowBucketRows(context));
 				if (keep_rows) {
 					delta_partition->owned_row_ids = std::move(delta_rows);
 					delta_partition->row_ids = delta_partition->owned_row_ids.data();
@@ -1720,7 +1726,8 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	snapshot_last_overlay_us = overlay_us;
 	snapshot_last_pack_us = phase_us();
 	snapshot_last_us = static_cast<uint64_t>(
-	    std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - snapshot_start).count());
+	    std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - snapshot_start)
+	        .count());
 	snapshot_us_since_fold += snapshot_last_us.load();
 	snapshot_last_delta = delta_edges.size();
 	snapshot_last_tombstones = tombstone_rows.size();
@@ -1784,14 +1791,13 @@ void CSRIndex::PostponeAutomaticFold() const {
 }
 
 void CSRIndex::InstallFoldedEpoch(DuckTransaction &transaction, DataTable &table, shared_ptr<CSRIndexEpoch> epoch,
-                                  uint64_t fold_us, uint64_t scan_us, bool merged, idx_t rebuilt,
-                                  uint64_t snapshot_us, CSRIndexReadScope &scope) const {
+                                  uint64_t fold_us, uint64_t scan_us, bool merged, idx_t rebuilt, uint64_t snapshot_us,
+                                  CSRIndexReadScope &scope) const {
 	{
 		// The ordering check again: the rebuild ran outside the index lock
 		IndexLock l(*this);
-		if (!epochs.empty() &&
-		    VisibilityBound::Min(epochs.back()->bound, transaction.view.visibility_bound) ==
-		        transaction.view.visibility_bound) {
+		if (!epochs.empty() && VisibilityBound::Min(epochs.back()->bound, transaction.view.visibility_bound) ==
+		                           transaction.view.visibility_bound) {
 			return;
 		}
 	}
@@ -2155,16 +2161,17 @@ bool CSRIndex::RunFold(ClientContext &context, const shared_ptr<IndexEntry> &ent
 			snapshot_us = static_cast<uint64_t>(
 			    std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - fold_start)
 			        .count());
-			// A merge keeps the vertex ids. Vertices that arrived since the last scan are numbered above the key-ordered
-			// ones, out of key order; once they are more than the configured fraction, the fold scans the table, which
-			// numbers every vertex in key order again.
+			// A merge keeps the vertex ids. Vertices that arrived since the last scan are numbered above the
+			// key-ordered ones, out of key order; once they are more than the configured fraction, the fold scans the
+			// table, which numbers every vertex in key order again.
 			bool renumber = false;
 			if (snapshot) {
 				auto &dictionary = *snapshot->epoch->dictionary;
 				auto out_of_order = dictionary.extra_keys.size() + snapshot->extra_keys.size();
 				auto renumber_ratio = GetCSRIndexRenumberRatio(context);
-				renumber = renumber_ratio > 0 && static_cast<double>(out_of_order) >
-				                                     renumber_ratio * static_cast<double>(std::max<idx_t>(1, dictionary.count));
+				renumber = renumber_ratio > 0 &&
+				           static_cast<double>(out_of_order) >
+				               renumber_ratio * static_cast<double>(std::max<idx_t>(1, dictionary.count));
 			}
 			if (snapshot && !renumber) {
 				epoch = MergeEpoch(context, *snapshot, transaction.view.visibility_bound, rebuilt);
@@ -2219,7 +2226,9 @@ string CSRIndex::FoldStats() const {
 }
 
 string CSRIndex::SnapshotStats() const {
-	auto ms = [](const std::atomic<uint64_t> &us) { return static_cast<double>(us.load()) / 1000.0; };
+	auto ms = [](const std::atomic<uint64_t> &us) {
+		return static_cast<double>(us.load()) / 1000.0;
+	};
 	return StringUtil::Format("snapshots=%llu;cache_hits=%llu;last_snapshot_ms=%.1f;resolve_ms=%.1f;copy_ms=%.1f;"
 	                          "visibility_ms=%.1f;hash_ms=%.1f;overlay_ms=%.1f;pack_ms=%.1f;delta=%llu;tombstones=%llu;"
 	                          "hit_ms=%.1f;hit_copy_ms=%.1f;hit_visibility_ms=%.1f;hit_hash_ms=%.1f;fast_hits=%llu",
@@ -2231,8 +2240,8 @@ string CSRIndex::SnapshotStats() const {
 	                          snapshot_fast_hits.load());
 }
 
-shared_ptr<CSRIndexSnapshot> CSRIndex::Snapshot(ClientContext &context, DuckTransaction &transaction,
-                                                DataTable &table, CSRIndexReadScope &scope) const {
+shared_ptr<CSRIndexSnapshot> CSRIndex::Snapshot(ClientContext &context, DuckTransaction &transaction, DataTable &table,
+                                                CSRIndexReadScope &scope) const {
 	// A scan of the table for an epoch: without the entry's lock (CSRIndexReadScope)
 	auto scan_epoch = [&]() {
 		auto columns = column_ids;
@@ -3259,12 +3268,13 @@ void CSRIndex::LoadFromStorageLocked(IndexLock &l, const IndexStorageInfo &info)
 	int32_t rows_per_bucket = LocalCSR::DEFAULT_ROWS_PER_BUCKET;
 	Value row_bucket_setting;
 	if (DBConfig::GetConfig(db.GetDatabase())
-	        .TryGetCurrentSetting(Identifier("experimental_path_finding_operator_row_bucket_rows"), row_bucket_setting)) {
+	        .TryGetCurrentSetting(Identifier("experimental_path_finding_operator_row_bucket_rows"),
+	                              row_bucket_setting)) {
 		rows_per_bucket = row_bucket_setting.GetValue<int32_t>();
 	}
 	vector<ManagedArray<row_t>> loaded_row_ids;
-	ReadPartitions(reader, partition_count, epoch->vertex_count, thread_count, csr->forward_partitions,
-	               &loaded_row_ids, rows_per_bucket, epoch_buffers);
+	ReadPartitions(reader, partition_count, epoch->vertex_count, thread_count, csr->forward_partitions, &loaded_row_ids,
+	               rows_per_bucket, epoch_buffers);
 	// Moving an array keeps its buffer, which the partitions point at
 	for (auto &row_ids : loaded_row_ids) {
 		epoch->partition_row_ids.push_back(make_shared_ptr<ManagedArray<row_t>>(std::move(row_ids)));

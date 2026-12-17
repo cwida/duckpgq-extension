@@ -19,7 +19,7 @@ struct TableFunctionBindInput;
 // on the lane kernel (the sweep is memory bound, so bytes per vertex are the lever). A build may override it
 // (cmake -DDUCKPGQ_LANE_LIMIT=128|512) for the lane-width microbenchmark
 #ifndef LANE_LIMIT
-#define LANE_LIMIT         256
+#define LANE_LIMIT 256
 #endif
 #define VISIT_SIZE_DIVISOR 2
 #define BUCKET_COUNT       256U

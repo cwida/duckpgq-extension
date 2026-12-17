@@ -56,7 +56,9 @@ void CSRRadixSortBySource(vector<ENTRY> &entries, vector<ENTRY> &scratch, vector
 	};
 	// Least significant first: the destination (16 bits, two passes), then the source
 	for (idx_t shift = 0; shift < 16; shift += RADIX_BITS) {
-		pass([shift](const ENTRY &entry) { return (static_cast<idx_t>(entry.local_dst) >> shift) & (RADIX_BUCKETS - 1); });
+		pass([shift](const ENTRY &entry) {
+			return (static_cast<idx_t>(entry.local_dst) >> shift) & (RADIX_BUCKETS - 1);
+		});
 	}
 	auto src_passes = (src_bits + RADIX_BITS - 1) / RADIX_BITS;
 	for (idx_t src_pass = 0; src_pass < src_passes; src_pass++) {

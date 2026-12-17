@@ -78,8 +78,7 @@ string GetDirectedPathFindingEndpointsSQL(const PropertyGraphTable &edge_table, 
 	if (with_edge_ids) {
 		query << ", CAST(" << DuckPGQSQL::Column(string("rowid"), edge_alias) << " AS BIGINT) AS pathfinding_edge_id";
 	}
-	query << " FROM " << DuckPGQSQL::TableRef(edge_table, edge_alias)
-	      << " INNER JOIN "
+	query << " FROM " << DuckPGQSQL::TableRef(edge_table, edge_alias) << " INNER JOIN "
 	      << PathFindingEndpointJoin(edge_alias, *edge_table.source_pg_table, source_alias, edge_table.source_fk,
 	                                 edge_table.source_pk)
 	      << " INNER JOIN "
@@ -98,9 +97,8 @@ static idx_t GetBufferedPartitionedCSRRequiredPartitionCount(idx_t vertex_count,
 	if (partition_vertices > 0) {
 		// Geometry from the vertex count rather than the thread count (the index freezes it at CREATE INDEX); at
 		// least eight partitions so small graphs keep some build and sweep parallelism (SF10: 8 instead of 2)
-		target_partition_count =
-		    std::max<idx_t>(8, (vertex_count + 2 + NumericCast<idx_t>(partition_vertices) - 1) /
-		                           NumericCast<idx_t>(partition_vertices));
+		target_partition_count = std::max<idx_t>(8, (vertex_count + 2 + NumericCast<idx_t>(partition_vertices) - 1) /
+		                                                NumericCast<idx_t>(partition_vertices));
 	}
 	auto minimum_partition_count = std::max<idx_t>(1, (vertex_count + 2 + UINT16_MAX - 1) / UINT16_MAX);
 	auto maximum_partition_count = RadixPartitioning::NumberOfPartitions(RadixPartitioning::MAX_RADIX_BITS);

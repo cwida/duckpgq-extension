@@ -23,8 +23,8 @@ const vector<DuckPGQSetting> &Settings() {
 	    {"experimental_path_finding_operator_heavy_partition_fraction",
 	     "Fraction of edges part of the heavy partitions for the local CSR partitioning", LogicalType::DOUBLE,
 	     Value(0.75)},
-	    {"experimental_path_finding_operator_benchmark",
-	     "Write experimental path-finding operator benchmark CSV files", LogicalType::BOOLEAN, Value(false)},
+	    {"experimental_path_finding_operator_benchmark", "Write experimental path-finding operator benchmark CSV files",
+	     LogicalType::BOOLEAN, Value(false)},
 	    {"experimental_path_finding_operator_benchmark_lane_activity",
 	     "Include per-iteration lane activity CSV output for the experimental path-finding operator",
 	     LogicalType::BOOLEAN, Value(false)},
@@ -67,7 +67,8 @@ const vector<DuckPGQSetting> &Settings() {
 	     "values <= 0 disable adaptive reverse orientation",
 	     LogicalType::INTEGER, Value(4)},
 	    {"experimental_path_finding_operator_source_group_ratio",
-	     "Group length queries by source (a few sources run the per-source frontier kernel, more run as MS-BFS waves of "
+	     "Group length queries by source (a few sources run the per-source frontier kernel, more run as MS-BFS waves "
+	     "of "
 	     "one lane per source); values <= 0 switch grouping off and run the former MS-BFS batches of one lane per pair",
 	     LogicalType::INTEGER, Value(4)},
 	    {"duckpgq_csr_index_fold_ratio",
@@ -175,8 +176,8 @@ const vector<DuckPGQSetting> &Settings() {
 	     "holds (edges + vertices); otherwise it stays one search from its source, a lane from two "
 	     "sources on. false: such groups are always one search from their source, as up to 8 Dec",
 	     LogicalType::BOOLEAN, Value(true)},
-	    {"experimental_path_finding_operator_pairs_cost_sample",
-	     "Source groups of the sample of _pairs_cost_rule", LogicalType::INTEGER, Value(32)},
+	    {"experimental_path_finding_operator_pairs_cost_sample", "Source groups of the sample of _pairs_cost_rule",
+	     LogicalType::INTEGER, Value(32)},
 	    {"experimental_path_finding_operator_pairs_cost_ratio_percent",
 	     "The cost of one unit of a lane wave's work (an edge or vertex of the graph, once per level) "
 	     "against one unit of a per-source search's work, in percent (_pairs_cost_rule)",
