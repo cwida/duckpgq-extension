@@ -24,6 +24,13 @@ public:
 	//! Creates __duckpgq_internal, or adds the columns an older database lacks. Called by the statements that define
 	//! graphs, never by a read.
 	static void InitializeInternalTable(ClientContext &context);
+	//! The database that holds __duckpgq_internal: the default database of new connections, which is where
+	//! PersistPropertyGraphs writes. Empty when none is set.
+	static Identifier InternalTableDatabase(ClientContext &context);
+	//! Throws an InvalidInputException, in DuckDB's words for a write to a read-only database, when a statement of
+	//! [type] that is about to change a graph could not persist the change because InternalTableDatabase is read-only.
+	//! Called before the change, so that the session's graphs stay as they are.
+	static void CheckPersistable(ClientContext &context, StatementType type);
 	//! Whether __duckpgq_internal is visible on the search path of [context]. Needs an active transaction.
 	static bool InternalTableExists(ClientContext &context);
 	void QueryEnd() override;
