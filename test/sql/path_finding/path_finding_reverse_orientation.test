@@ -26,7 +26,7 @@ VERTEX TABLES (pv LABEL PV)
 EDGE TABLES (pe SOURCE KEY (src) REFERENCES pv (id) DESTINATION KEY (dst) REFERENCES pv (id) LABEL PE);
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # Build route, undirected pattern: five sources, one destination (ratio 4 reached) -> reverse search over the
 # symmetric endpoint input. Vertex 6 has no edges and yields no row.

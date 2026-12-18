@@ -9,7 +9,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # A five-person chain 1 -> 2 -> 3 -> 4 -> 5.
 statement ok

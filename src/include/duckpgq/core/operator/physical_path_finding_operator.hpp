@@ -159,7 +159,7 @@ public:
 	//! Pair rows per source group, to size each group's destination set
 	vector<idx_t> source_group_row_counts;
 	//! The order in which the groups are cut into lane waves: group numbers by the vertex id of their source
-	//! (experimental_path_finding_operator_sort_source_groups). Empty: the order of the groups, which is the order
+	//! (duckpgq_path_finding_operator_sort_source_groups). Empty: the order of the groups, which is the order
 	//! of their first appearance in the input. The groups themselves keep that order whatever this holds: the rows
 	//! of the input are registered with their group and read their result from it in input order, and a group
 	//! number that follows the input keeps that walk in memory order (BI19 at SF300, 2.5 M pairs in 2186 groups:

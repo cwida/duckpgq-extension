@@ -10,16 +10,16 @@ SET active_grammar_extensions = ['duckpgq'];
 # The settings a user sees; the debug setting is registered as one and stays out of the list
 query I
 SELECT name FROM duckdb_settings()
-WHERE name LIKE 'experimental_path_finding%' OR name LIKE 'duckpgq_csr_index%' OR name = 'duckpgq_path_finding_debug'
+WHERE name LIKE 'duckpgq_path_finding%' OR name LIKE 'duckpgq_csr_index%' OR name LIKE 'experimental%'
 ORDER BY name;
 ----
 duckpgq_csr_index_fold_ratio
 duckpgq_csr_index_requires_foreign_key
-experimental_path_finding_operator
+duckpgq_path_finding_operator
 
 # An internal threshold is not a setting
 statement error
-SET experimental_path_finding_operator_few_sources_limit = 0;
+SET duckpgq_path_finding_operator_few_sources_limit = 0;
 ----
 unrecognized configuration parameter
 

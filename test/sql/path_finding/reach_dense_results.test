@@ -6,7 +6,7 @@ require duckpgq
 
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # 60000 vertices, 600000 random edges: every source reaches nearly every vertex within a few levels
 statement ok

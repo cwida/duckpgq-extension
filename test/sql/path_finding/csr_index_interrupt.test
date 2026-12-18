@@ -8,7 +8,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # Folds only when asked, and by a scan of the table: 2 million edges take tens of milliseconds on any machine
 statement ok

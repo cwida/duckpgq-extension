@@ -8,7 +8,7 @@
 
 namespace duckdb {
 
-//! The plumbing of the optional benchmark output (experimental_path_finding_operator_benchmark), shared by the
+//! The plumbing of the optional benchmark output (duckpgq_path_finding_operator_benchmark), shared by the
 //! kernels and the partitioned CSR build: every writer of <prefix>_phase_timing.csv goes through one lock, and the
 //! per-partition explore samples have one record and one writer. scripts/pathfinding_benchmark.py parses the files,
 //! so the columns and the file name suffixes are fixed.

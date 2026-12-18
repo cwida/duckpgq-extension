@@ -237,7 +237,7 @@ struct PathFindingOperatorResult {
 	bool reach = false;
 };
 
-//! The path-finding operator of one translated MATCH (experimental_path_finding_operator): what the translation
+//! The path-finding operator of one translated MATCH (duckpgq_path_finding_operator): what the translation
 //! collects while it walks the pattern and what FinishPathFindingOperator turns into the operator queries.
 struct PathFindingOperatorPlan {
 	PathFindingOperatorPlan(ClientContext &context_p, bool setting_p, bool allowed_p)

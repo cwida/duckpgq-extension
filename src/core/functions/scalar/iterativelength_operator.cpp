@@ -12,7 +12,7 @@ static ScalarFunction PathFindingMarkerFunction(vector<LogicalType> arguments, s
 [[noreturn]] static void ThrowMarkerReachedExecution(const char *function_name) {
 	throw NotImplementedException("%s is a planning marker that the path-finding optimizer rule did not replace: this "
 	                              "query shape is not supported by the path-finding operator. Set "
-	                              "experimental_path_finding_operator = false to use the SQL fallback.",
+	                              "duckpgq_path_finding_operator = false to use the SQL fallback.",
 	                              function_name);
 }
 

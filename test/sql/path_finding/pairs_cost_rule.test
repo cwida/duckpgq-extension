@@ -1,12 +1,12 @@
 # name: test/sql/path_finding/pairs_cost_rule.test
-# description: the pairs cost rule (experimental_path_finding_operator_pairs_cost_rule, default true): the source groups of a lengths query that have one destination, when there are more of them than the pairs limit, run a sample per source, compare what those searches read with the size of the graph, and run the rest on the cheaper kernel; a query that also has groups with several destinations is split, each kind of group by its own rule; the answers are those of the per-source kernel whichever kernels are chosen
+# description: the pairs cost rule (duckpgq_path_finding_operator_pairs_cost_rule, default true): the source groups of a lengths query that have one destination, when there are more of them than the pairs limit, run a sample per source, compare what those searches read with the size of the graph, and run the rest on the cheaper kernel; a query that also has groups with several destinations is split, each kind of group by its own rule; the answers are those of the per-source kernel whichever kernels are chosen
 # group: [path_finding]
 
 require duckpgq
 
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok
 SET threads = 4;

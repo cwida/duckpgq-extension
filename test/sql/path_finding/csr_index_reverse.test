@@ -11,7 +11,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # No automatic fold: the change log must stay an overlay so both sides' companions and suppression are exercised
 statement ok
@@ -153,7 +153,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 query II
 SELECT src, len FROM GRAPH_TABLE (g

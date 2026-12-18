@@ -12,7 +12,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
@@ -56,7 +56,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
@@ -101,7 +101,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
@@ -154,7 +154,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 query I
 SELECT duckpgq_csr_index_stats('likes', 'likes_csr');

@@ -14,10 +14,10 @@ statement ok con1
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok con1
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # Folding off: everything goes through the change log
 statement ok
@@ -212,7 +212,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok
 SET duckpgq_csr_index_fold_ratio = 0;

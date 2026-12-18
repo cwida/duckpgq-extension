@@ -9,7 +9,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # 200k vertices, 1.3M edges: one query wants about 20 workers (one per 65k edges), so two overlapping queries
 # already exceed a 32-thread scheduler
@@ -84,7 +84,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 loop i 0 6
 

@@ -1,12 +1,12 @@
 # name: test/sql/path_finding/source_search_directory.test
-# description: a search from its source (several destinations, or reach) looks a frontier vertex up only in the partitions the directory of the CSR index lists for it, in its sparse levels (experimental_path_finding_operator_pair_search_directory, default true); the answers are those without the directory, also with edges and deletions in the delta and after a fold
+# description: a search from its source (several destinations, or reach) looks a frontier vertex up only in the partitions the directory of the CSR index lists for it, in its sparse levels (duckpgq_path_finding_operator_pair_search_directory, default true); the answers are those without the directory, also with edges and deletions in the delta and after a fold
 # group: [path_finding]
 
 require duckpgq
 
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok
 SET threads = 4;

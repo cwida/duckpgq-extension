@@ -8,7 +8,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # No fold on its own: the changes stay in the log until a fold is asked for
 statement ok

@@ -1,12 +1,12 @@
 # name: test/sql/path_finding/pair_search_directory.test
-# description: the directory of the partitions that hold edges of each vertex, part of every epoch of a CSR index: a search from both ends asks only the partitions listed for a vertex (experimental_path_finding_operator_pair_search_directory, default true; false asks every partition); the lengths are the same either way, also with edges and deletions after the epoch and after a fold
+# description: the directory of the partitions that hold edges of each vertex, part of every epoch of a CSR index: a search from both ends asks only the partitions listed for a vertex (duckpgq_path_finding_operator_pair_search_directory, default true; false asks every partition); the lengths are the same either way, also with edges and deletions after the epoch and after a fold
 # group: [path_finding]
 
 require duckpgq
 
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok
 SET threads = 4;

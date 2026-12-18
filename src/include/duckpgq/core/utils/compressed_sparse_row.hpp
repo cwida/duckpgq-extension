@@ -121,7 +121,7 @@ public:
 		return sparse_rows_initialized;
 	}
 
-	//! Target rows per bucket of the row index (experimental_path_finding_operator_row_bucket_rows); 2 since 20 Oct,
+	//! Target rows per bucket of the row index (duckpgq_path_finding_operator_row_bucket_rows); 2 since 20 Oct,
 	//! a default rather than a tuned value: a lookup reads one bucket entry and then the 4-byte source ids of the
 	//! bucket's rows, and a 64-byte line holds 16 of them, so 2 or 8 rows cost about the same memory access
 	static constexpr int32_t DEFAULT_ROWS_PER_BUCKET = 2;

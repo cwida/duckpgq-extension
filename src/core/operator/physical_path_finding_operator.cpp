@@ -1113,7 +1113,7 @@ private:
 		}
 	}
 
-	//! experimental_path_finding_operator_sparse_frontier_divisor (0: always sweep)
+	//! duckpgq_path_finding_operator_sparse_frontier_divisor (0: always sweep)
 	idx_t sparse_frontier_divisor = 64;
 	//! Row ranges per partition in the dense sweep, so that partitions x ranges >= workers
 	idx_t dense_sub_ranges = 1;
@@ -1135,7 +1135,7 @@ private:
 	idx_t worker_count = 1;
 	bool benchmark_enabled;
 	string benchmark_output_prefix;
-	//! experimental_path_finding_operator_threads_per_batch (0: not capped)
+	//! duckpgq_path_finding_operator_threads_per_batch (0: not capped)
 	int64_t threads_per_batch = 0;
 	std::chrono::steady_clock::time_point phase_start_time;
 };
@@ -2151,7 +2151,7 @@ private:
 		return NumericCast<idx_t>(std::max<int32_t>(1, GetPathFindingPairsCostSample(context)));
 	}
 
-	//! The pairs cost rule (experimental_path_finding_operator_pairs_cost_rule). The two kernels follow different
+	//! The pairs cost rule (duckpgq_path_finding_operator_pairs_cost_rule). The two kernels follow different
 	//! cost laws. A per-source search from both ends stops at the first vertex its sides share: it costs what the
 	//! pair's two neighbourhoods hold, whatever the size of the graph. A wave of lanes runs every level in full
 	//! for all its lanes: it costs the graph, once for every level at which vertices are reached, whatever the

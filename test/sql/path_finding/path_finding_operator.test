@@ -9,7 +9,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-set experimental_path_finding_operator=true;
+set duckpgq_path_finding_operator=true;
 
 query I
 SELECT delete_csr(2147483647);

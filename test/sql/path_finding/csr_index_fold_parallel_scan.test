@@ -6,7 +6,7 @@ require duckpgq
 
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # No automatic fold: the 56000 changes below are 9% of the edges, under the earlier default ratio (a tenth) and far
 # over the current one (a thousandth, since 18 Nov), so the reads before the explicit fold sometimes folded first and

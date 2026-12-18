@@ -44,7 +44,7 @@ private:
 	//! Edges of the graph: one level of one batch sweeps this many
 	idx_t graph_edges;
 	idx_t window;
-	//! experimental_path_finding_operator_threads_per_batch (0: the rule) and _task_edges (0: no split by edges)
+	//! duckpgq_path_finding_operator_threads_per_batch (0: the rule) and _task_edges (0: no split by edges)
 	idx_t fixed_workers;
 	idx_t task_edges;
 

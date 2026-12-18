@@ -198,7 +198,7 @@ public:
 	bool sparse_level = false;
 	bool row_lookup_available = true;
 	vector<uint32_t> frontier_list;
-	//! experimental_path_finding_operator_sparse_check: the check phase of a sparse level costs what the level
+	//! duckpgq_path_finding_operator_sparse_check: the check phase of a sparse level costs what the level
 	//! touched, not a pass over every vertex. A wave on a deep, sparse graph runs hundreds of levels whose frontier
 	//! is a small part of the vertices; with the pass over all of them every such level costs the whole working set.
 	//! The explore phase of a sparse level lists per task the vertices whose `next` word it made non-empty

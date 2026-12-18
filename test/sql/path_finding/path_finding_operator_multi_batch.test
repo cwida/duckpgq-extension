@@ -9,7 +9,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # A 100-vertex chain: every pair (a, b) with a < b is reachable with length b - a.
 statement ok
@@ -78,7 +78,7 @@ true
 
 # The operator agrees with the SQL rewrite.
 statement ok
-SET experimental_path_finding_operator = false;
+SET duckpgq_path_finding_operator = false;
 
 query II
 SELECT count(*), sum(len)

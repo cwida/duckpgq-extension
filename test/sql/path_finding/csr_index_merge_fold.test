@@ -11,13 +11,13 @@ statement ok
 SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok con1
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok con2
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # Folds only when asked, by merging, and every merge is checked against an epoch built from the table
 statement ok

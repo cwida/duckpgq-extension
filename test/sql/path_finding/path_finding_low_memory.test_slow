@@ -15,7 +15,7 @@ statement ok
 SET memory_limit = '72MB';
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok
 CREATE TABLE low_memory_vertex AS

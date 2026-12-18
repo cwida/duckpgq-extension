@@ -122,7 +122,7 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   once and zero times (`PGQExpandZeroOrOneEdges`, after the label disjunctions) and binds the variable of a `{0,0}`
   edge to nulls (`PGQBindZeroLengthEdges`). The path functions of a path variable are translated in
   `match_path_functions.cpp` (`CheckNamedSubpath`). `match_path_finding_operator.cpp` holds what the path-finding
-  operator adds behind `experimental_path_finding_operator`: `PlanPathFindingOperator` takes a quantified edge out
+  operator adds behind `duckpgq_path_finding_operator`: `PlanPathFindingOperator` takes a quantified edge out
   of the SQL translation, and `FinishPathFindingOperator` wraps the translated MATCH in the queries that run the
   operator; the stages share a `PathFindingOperatorPlan`. `ANY CHEAPEST` with its `COST` and `path_cost(p)` are
   translated in `match_cheapest_path.cpp` (`PGQMatchFunction::CheapestPathCost`, over the weighted CSR of
@@ -193,7 +193,7 @@ them back. A new persisted field is a column of `__duckpgq_internal` added in `C
 `duckpgq_<what>` as a `SETTING_NAME` constant on its class, read with `context.TryGetCurrentSetting`. Existing
 settings: `duckpgq_factorized_joins`, `duckpgq_factorized_join_operator`, `duckpgq_factorized_join_directory`
 (`factorized_join_optimizer.cpp`), `duckpgq_vertex_join_elimination` (`match.cpp`), and the three of the
-path-finding operator and the CSR index in `src/core/option/duckpgq_option.cpp`: `experimental_path_finding_operator`,
+path-finding operator and the CSR index in `src/core/option/duckpgq_option.cpp`: `duckpgq_path_finding_operator`,
 `duckpgq_csr_index_requires_foreign_key`, `duckpgq_csr_index_fold_ratio`. Test both values. The operator's internal
 thresholds are not settings: they are constants in the table of that file, which a test overrides through
 `duckpgq_path_finding_debug = 'key=value,...'` when a small graph has to reach the code a threshold keeps for a

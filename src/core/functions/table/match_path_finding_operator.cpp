@@ -21,7 +21,7 @@
 
 #include <sstream>
 
-// The path-finding operator in the translation of MATCH (experimental_path_finding_operator). A quantified edge that
+// The path-finding operator in the translation of MATCH (duckpgq_path_finding_operator). A quantified edge that
 // the operator takes is left out of the SQL translation: the translated MATCH then yields the candidate pairs, and
 // FinishPathFindingOperator wraps it in the query that runs the operator and the query that filters its result.
 

@@ -10,7 +10,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # Non-contiguous keys so that dense ids differ from keys and from row ids.
 statement ok
@@ -203,7 +203,7 @@ true
 
 # The operator agrees with the SQL rewrite on the same graph.
 statement ok
-SET experimental_path_finding_operator = false;
+SET duckpgq_path_finding_operator = false;
 
 query II
 SELECT d, l
@@ -219,7 +219,7 @@ ORDER BY d;
 
 # Sparse keys far apart exercise the sorted dictionary instead of the bitmap.
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok
 CREATE TABLE sp_person(id BIGINT PRIMARY KEY);

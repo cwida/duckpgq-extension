@@ -39,7 +39,7 @@ SELECT * FROM GRAPH_TABLE (pg MATCH (a:Person)-[e:studyAt]->{1,3}(b:School) COLU
 
 # The same rows with the operator on, without an index and with one: no path from person 3 over "vertex 1" to school 2
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 query II
 SELECT * FROM GRAPH_TABLE (pg MATCH (a:Person)-[e:studyAt]->{1,3}(b:School) COLUMNS (a.id AS a, b.id AS b)) ORDER BY ALL;

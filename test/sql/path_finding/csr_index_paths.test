@@ -31,7 +31,7 @@ statement ok
 CREATE INDEX pe_csr ON pe USING CSR (src, dst);
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 query IIIII
 SELECT dst, path, vs, es, len FROM GRAPH_TABLE (path_graph
@@ -96,7 +96,7 @@ ROLLBACK;
 
 # The SQL fallback (operator off) agrees on every projection.
 statement ok
-SET experimental_path_finding_operator = false;
+SET duckpgq_path_finding_operator = false;
 
 query IIIII
 SELECT dst, path, vs, es, len FROM GRAPH_TABLE (path_graph
@@ -109,7 +109,7 @@ ORDER BY dst;
 
 # Without an index the operator still answers the length; path projections use the fallback.
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok
 DROP INDEX pe_csr;

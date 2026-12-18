@@ -25,7 +25,7 @@ struct PathFindingSettings {
 	      reach_dense_divisor(NonNegative(GetPathFindingReachDenseDivisor(context))) {
 	}
 
-	//! experimental_path_finding_operator_benchmark, _benchmark_prefix
+	//! duckpgq_path_finding_operator_benchmark, _benchmark_prefix
 	bool benchmark_enabled;
 	string benchmark_output_prefix;
 	//! Source-grouped kernel: _bidirectional_pair (a group with one destination is searched from both ends),

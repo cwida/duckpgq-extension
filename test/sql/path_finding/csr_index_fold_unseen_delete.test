@@ -15,7 +15,7 @@ statement ok con2
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET GLOBAL experimental_path_finding_operator = true;
+SET GLOBAL duckpgq_path_finding_operator = true;
 
 statement ok
 SET GLOBAL duckpgq_csr_index_fold_ratio = 0;

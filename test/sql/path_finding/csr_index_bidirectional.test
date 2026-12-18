@@ -6,7 +6,7 @@ require duckpgq
 
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # A chain 0 - 1 - 2 - 3 - 4 and a separate edge 5 - 6, stored in one direction; the undirected index adds the mirrors
 statement ok

@@ -16,13 +16,13 @@ statement ok con2
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok con1
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok con2
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok
 CREATE TABLE person(id BIGINT PRIMARY KEY);
@@ -181,7 +181,7 @@ ROLLBACK;
 
 # The operator agrees with the SQL rewrite
 statement ok
-SET experimental_path_finding_operator = false;
+SET duckpgq_path_finding_operator = false;
 
 query I
 SELECT count(*)

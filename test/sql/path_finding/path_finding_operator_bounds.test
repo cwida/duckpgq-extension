@@ -9,7 +9,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # Vertices 0..4 in a chain. Pairs reference vertex ids 99 and -1, which do not exist.
 statement ok

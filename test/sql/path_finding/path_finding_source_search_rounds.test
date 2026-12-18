@@ -5,7 +5,7 @@
 require duckpgq
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 statement ok
 SET duckpgq_path_finding_debug = 'reach=false';

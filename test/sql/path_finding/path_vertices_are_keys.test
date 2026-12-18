@@ -8,7 +8,7 @@ statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # Keys in an order that is not the row order
 statement ok
@@ -88,7 +88,7 @@ SELECT count(*) FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (a:V)-[x:E]->*(b:V)
 
 # ---- The SQL translation (operator off): the same
 statement ok
-SET experimental_path_finding_operator = false;
+SET duckpgq_path_finding_operator = false;
 
 query IIII
 SELECT len, vs, es, eid FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (a:V WHERE a.id = 10)-[x:E]->*(b:V WHERE b.id = 40)
@@ -105,7 +105,7 @@ SELECT dst, vs, es FROM GRAPH_TABLE (g_b MATCH p = ANY SHORTEST (a:V WHERE a.id 
 40	[20, 30, 40]	[2, 0]
 
 statement ok
-SET experimental_path_finding_operator = true;
+SET duckpgq_path_finding_operator = true;
 
 # ---- A key that is not an integer: no index is possible, and the path keeps the row ids of its vertices
 statement ok
