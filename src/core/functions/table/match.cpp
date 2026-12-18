@@ -1,5 +1,6 @@
 #include <duckpgq_extension.hpp>
 #include "duckpgq/core/functions/table/match.hpp"
+#include "duckpgq/core/functions/table/match_cheapest_path.hpp"
 #include "duckpgq/core/functions/table/match_column_stars.hpp"
 #include "duckpgq/core/functions/table/match_element_labels.hpp"
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
@@ -51,7 +52,7 @@ static void SetExpressionAlias(ParsedExpression &expr, const string &alias) {
 	expr.SetAlias(Identifier(alias));
 }
 
-static void PGQAppendCrossJoin(unique_ptr<TableRef> &from_clause, unique_ptr<TableRef> new_ref) {
+void PGQAppendCrossJoin(unique_ptr<TableRef> &from_clause, unique_ptr<TableRef> new_ref) {
 	if (from_clause) {
 		auto join = make_uniq<JoinRef>(JoinRefType::CROSS);
 		join->left = std::move(from_clause);
@@ -130,8 +131,11 @@ static void PGQCheckPathModeSupport(const PathPattern &path_pattern) {
 	if (path_pattern.topk) {
 		throw NotImplementedException("TopK has not been implemented yet.");
 	}
+	if (path_pattern.cheapest) {
+		PGQCheckCheapestPathPattern(path_pattern);
+	}
 	for (auto &path_reference : path_pattern.path_elements) {
-		PGQCheckPathModeSupport(*path_reference, path_pattern.shortest);
+		PGQCheckPathModeSupport(*path_reference, path_pattern.shortest || path_pattern.cheapest);
 	}
 }
 
@@ -337,6 +341,9 @@ static void PGQCheckPropertyRefs(const vector<unique_ptr<PathReference>> &path_l
 		if (subpath.where_clause) {
 			PGQCheckPropertyRefs(*subpath.where_clause, alias_map);
 		}
+		if (subpath.cost) {
+			PGQCheckPropertyRefs(*subpath.cost, alias_map);
+		}
 		PGQCheckPropertyRefs(subpath.path_list, alias_map);
 	}
 }
@@ -366,6 +373,9 @@ static void PGQResolvePropertyRefs(vector<unique_ptr<PathReference>> &path_list,
 		auto &subpath = *reinterpret_cast<SubPath *>(path_reference.get());
 		if (subpath.where_clause) {
 			PGQResolvePropertyRefs(*subpath.where_clause, alias_map);
+		}
+		if (subpath.cost) {
+			PGQResolvePropertyRefs(*subpath.cost, alias_map);
 		}
 		PGQResolvePropertyRefs(subpath.path_list, alias_map);
 	}
@@ -439,6 +449,8 @@ GetFullyQualifiedColFromPg(const CreatePropertyGraphInfo &pg,
 	return col_names;
 }
 
+} // namespace
+
 bool IsSameGraphVertexReference(const PropertyGraphTable &edge_table) {
 	if (edge_table.source_pg_table || edge_table.destination_pg_table) {
 		return edge_table.source_pg_table && edge_table.destination_pg_table &&
@@ -448,6 +460,8 @@ bool IsSameGraphVertexReference(const PropertyGraphTable &edge_table) {
 	       edge_table.source_schema == edge_table.destination_schema &&
 	       edge_table.source_reference == edge_table.destination_reference;
 }
+
+namespace {
 
 // For each column of the source key, the position of the destination key column that references the same vertex key
 // column, each destination column used once; empty when not every source key column has such a partner.
@@ -505,23 +519,55 @@ vector<idx_t> UndirectedEdgeSwapPairs(const PropertyGraphTable &edge_table, cons
 	return positional;
 }
 
-// The select list of one half of an undirected edge: every source and destination key column under its own name. In
-// the reversed half each one is fed by its partner column of the other key, as given by UndirectedEdgeSwapPairs.
-string UndirectedEdgeKeyColumns(const PropertyGraphTable &edge_table, const string &edge_binding,
-                                const vector<idx_t> &pairs, bool reversed) {
-	vector<string> source_columns;
-	vector<string> destination_columns(pairs.size());
-	for (idx_t source_idx = 0; source_idx < pairs.size(); source_idx++) {
-		const auto &source_fk = edge_table.source_fk[source_idx];
-		const auto &destination_fk = edge_table.destination_fk[pairs[source_idx]];
-		source_columns.push_back(DuckPGQSQL::Column(reversed ? destination_fk : source_fk, edge_binding) + " AS " +
-		                         DuckPGQSQL::Identifier(source_fk));
-		destination_columns[pairs[source_idx]] =
-		    DuckPGQSQL::Column(reversed ? source_fk : destination_fk, edge_binding) + " AS " +
-		    DuckPGQSQL::Identifier(destination_fk);
+// The columns of the subquery of an undirected edge that hold its key as oriented in the match, one per column of
+// [edge_keys]. They have names of their own, so that the edge's own columns keep their stored values.
+vector<Identifier> UndirectedEdgeOrientedKeys(const vector<Identifier> &edge_keys, bool source) {
+	const string prefix = source ? "__pgq_source_" : "__pgq_destination_";
+	vector<Identifier> oriented_keys;
+	for (auto &edge_key : edge_keys) {
+		oriented_keys.emplace_back(prefix + edge_key.GetIdentifierName());
 	}
-	source_columns.insert(source_columns.end(), destination_columns.begin(), destination_columns.end());
-	return StringUtil::Join(source_columns, ", ");
+	return oriented_keys;
+}
+
+// The key columns of the subquery of an undirected edge and the edge-table columns that feed them. Each oriented key
+// column is fed by its own key column in the forward half and by its partner column of the other key in the reversed
+// half, as paired by UndirectedEdgeSwapPairs; all four lists are aligned with the key they are named after.
+struct UndirectedEdgeKeys {
+	vector<Identifier> oriented_source;
+	vector<Identifier> oriented_destination;
+	//! The destination key column that feeds oriented_source[i] in the reversed half
+	vector<Identifier> source_partners;
+	//! The source key column that feeds oriented_destination[i] in the reversed half
+	vector<Identifier> destination_partners;
+};
+
+UndirectedEdgeKeys GetUndirectedEdgeKeys(const PropertyGraphTable &edge_table, const vector<idx_t> &pairs) {
+	UndirectedEdgeKeys keys;
+	keys.oriented_source = UndirectedEdgeOrientedKeys(edge_table.source_fk, true);
+	keys.oriented_destination = UndirectedEdgeOrientedKeys(edge_table.destination_fk, false);
+	keys.destination_partners.resize(pairs.size());
+	for (idx_t source_idx = 0; source_idx < pairs.size(); source_idx++) {
+		keys.source_partners.push_back(edge_table.destination_fk[pairs[source_idx]]);
+		keys.destination_partners[pairs[source_idx]] = edge_table.source_fk[source_idx];
+	}
+	return keys;
+}
+
+// The select list of one half of an undirected edge: the oriented source and destination key columns.
+string UndirectedEdgeKeyColumns(const PropertyGraphTable &edge_table, const UndirectedEdgeKeys &keys,
+                                const string &edge_binding, bool reversed) {
+	vector<string> columns;
+	auto append_columns = [&](const vector<Identifier> &own, const vector<Identifier> &partners,
+	                          const vector<Identifier> &oriented) {
+		for (idx_t key_idx = 0; key_idx < oriented.size(); key_idx++) {
+			columns.push_back(DuckPGQSQL::Column(reversed ? partners[key_idx] : own[key_idx], edge_binding) + " AS " +
+			                  DuckPGQSQL::Identifier(oriented[key_idx]));
+		}
+	};
+	append_columns(edge_table.source_fk, keys.source_partners, keys.oriented_source);
+	append_columns(edge_table.destination_fk, keys.destination_partners, keys.oriented_destination);
+	return StringUtil::Join(columns, ", ");
 }
 
 } // namespace
@@ -718,20 +764,18 @@ SubPath *PGQMatchFunction::GetSubPath(const unique_ptr<PathReference> &path_refe
 	throw InternalException("Unknown path reference type detected");
 }
 
-// Throws unless every column [expression] references is a column of the edge [edge_binding] (or unqualified).
-static void PGQCheckQuantifiedEdgeFilterRefs(ParsedExpression &expression, const string &edge_binding) {
+void PGQCheckQuantifiedEdgeRefs(ParsedExpression &expression, const string &edge_binding, const string &clause) {
 	if (expression.GetExpressionClass() == ExpressionClass::COLUMN_REF) {
 		auto &column_names = expression.Cast<ColumnRefExpression>().ColumnNames();
 		if (column_names.size() > 1 && !StringUtil::CIEquals(column_names[0].GetIdentifierName(), edge_binding)) {
-			throw NotImplementedException(
-			    "The WHERE clause of the quantified edge %s can only reference the properties "
-			    "of %s, not %s.",
-			    edge_binding, edge_binding, column_names[0].GetIdentifierName());
+			throw NotImplementedException("The %s of the quantified edge %s can only reference the properties "
+			                              "of %s, not %s.",
+			                              clause, edge_binding, edge_binding, column_names[0].GetIdentifierName());
 		}
 		return;
 	}
 	ParsedExpressionIterator::EnumerateChildren(
-	    expression, [&](ParsedExpression &child) { PGQCheckQuantifiedEdgeFilterRefs(child, edge_binding); });
+	    expression, [&](ParsedExpression &child) { PGQCheckQuantifiedEdgeRefs(child, edge_binding, clause); });
 }
 
 // The WHERE of a quantified edge, -[e WHERE ...]->*, holds for every edge of the walk, so the CSR the walk is searched
@@ -740,7 +784,7 @@ static string PGQQuantifiedEdgeFilter(SubPath &edge_subpath, const string &edge_
 	if (!edge_subpath.where_clause) {
 		return string();
 	}
-	PGQCheckQuantifiedEdgeFilterRefs(*edge_subpath.where_clause, edge_binding);
+	PGQCheckQuantifiedEdgeRefs(*edge_subpath.where_clause, edge_binding, "WHERE clause");
 	return edge_subpath.where_clause->ToString();
 }
 
@@ -748,9 +792,15 @@ PathFindingCSR &PGQMatchFunction::GetPathFindingCSR(PathFindingCSRs &csrs, uniqu
                                                     const shared_ptr<PropertyGraphTable> &edge_table, bool directed,
                                                     const string &src_binding, const string &edge_binding,
                                                     const string &dst_binding, SubPath &edge_subpath) {
-	const auto edge_filter = PGQQuantifiedEdgeFilter(edge_subpath, edge_binding);
+	auto edge_filter = PGQQuantifiedEdgeFilter(edge_subpath, edge_binding);
+	PGQEdgeCost cost;
+	if (edge_subpath.cost) {
+		cost = PGQBindEdgeCost(csrs.context, *edge_table, edge_binding, *edge_subpath.cost);
+		edge_filter = edge_filter.empty() ? cost.filter_sql : "(" + edge_filter + ") AND " + cost.filter_sql;
+	}
 	for (auto &csr : csrs.csrs) {
-		if (csr.edge_table == edge_table && csr.directed == directed && csr.edge_filter == edge_filter) {
+		if (csr.edge_table == edge_table && csr.directed == directed && csr.edge_filter == edge_filter &&
+		    csr.weight_sql == cost.weight_sql) {
 			return csr;
 		}
 	}
@@ -758,6 +808,11 @@ PathFindingCSR &PGQMatchFunction::GetPathFindingCSR(PathFindingCSRs &csrs, uniqu
 	csr.edge_table = edge_table;
 	csr.directed = directed;
 	csr.edge_filter = edge_filter;
+	csr.weight_sql = cost.weight_sql;
+	csr.integer_weights = cost.integer_weights;
+	if (!csr.weight_sql.empty() && (!directed || !IsSameGraphVertexReference(*edge_table))) {
+		throw InternalException("A weighted path-finding CSR must be directed over one vertex table");
+	}
 	const auto edge_query = CSRFilteredEdgesSQL(*edge_table, edge_binding, edge_filter);
 	csr.csr_id = csrs.state.NextCSRId();
 	// The CTE and alias names are scoped to this MATCH, so they are numbered per MATCH.
@@ -771,7 +826,8 @@ PathFindingCSR &PGQMatchFunction::GetPathFindingCSR(PathFindingCSRs &csrs, uniqu
 		                                                   csr.csr_id, edge_query)
 		               : CreateUndirectedHeterogeneousCSRCTE(edge_table, select_node, csr.csr_id, edge_query);
 	} else if (directed) {
-		cte = CreateDirectedCSRCTE(edge_table, src_binding, edge_binding, dst_binding, csr.csr_id, edge_query);
+		cte = CreateDirectedCSRCTE(edge_table, src_binding, edge_binding, dst_binding, csr.csr_id, edge_query,
+		                           csr.weight_sql);
 	} else {
 		// Adds the edges CTE it reads from to select_node first, so that it precedes this CTE.
 		cte = CreateUndirectedCSRCTE(edge_table, select_node, csr.csr_id, edge_query);
@@ -807,23 +863,26 @@ void PGQMatchFunction::EdgeTypeAny(const shared_ptr<PropertyGraphTable> &edge_ta
                                    const string &prev_binding, const string &next_binding, VertexJoinMap &vertex_joins,
                                    unique_ptr<TableRef> &from_clause) {
 	const auto key_pairs = PairEdgeKeyColumnsByName(*edge_table);
-	const auto swap_pairs = UndirectedEdgeSwapPairs(*edge_table, key_pairs);
+	auto keys = GetUndirectedEdgeKeys(*edge_table, UndirectedEdgeSwapPairs(*edge_table, key_pairs));
+	// Each half carries the edge row as stored, with its rowid, after the oriented key columns. When the table has a
+	// column named rowid, r.rowid reads that column, so both columns of the name hold the same value.
+	const auto row_columns = ", *, " + DuckPGQSQL::Column(string("rowid"), edge_binding) + " AS rowid FROM ";
 	std::ostringstream query;
-	query << "SELECT " << UndirectedEdgeKeyColumns(*edge_table, edge_binding, swap_pairs, false) << ", * FROM "
+	query << "SELECT " << UndirectedEdgeKeyColumns(*edge_table, keys, edge_binding, false) << row_columns
 	      << DuckPGQSQL::TableRef(*edge_table, edge_binding) << " UNION ALL SELECT "
-	      << UndirectedEdgeKeyColumns(*edge_table, edge_binding, swap_pairs, true) << ", * FROM "
+	      << UndirectedEdgeKeyColumns(*edge_table, keys, edge_binding, true) << row_columns
 	      << DuckPGQSQL::TableRef(*edge_table, edge_binding)
 	      << CreateReverseSelfLoopFilter(*edge_table, edge_binding, key_pairs);
 	PGQAppendCrossJoin(from_clause, DuckPGQSQL::ParseSubqueryRef(query.str(), edge_binding));
-	// The subquery exposes the source key under the source column name and the destination key under the destination
-	// column name, each fed by both underlying columns.
-	vector<vector<Identifier>> backing_keys {edge_table->source_fk, edge_table->destination_fk};
-	// (a) src.key = edge.src
-	RecordVertexJoin(vertex_joins, prev_binding, edge_table->source_pk, edge_binding, edge_table->source_fk, edge_table,
-	                 edge_table->source_pg_table, backing_keys);
-	// (b) dst.key = edge.dst
-	RecordVertexJoin(vertex_joins, next_binding, edge_table->destination_pk, edge_binding, edge_table->destination_fk,
-	                 edge_table, edge_table->destination_pg_table, backing_keys);
+	// The oriented key columns are fed by their own key in one half and by the partner columns in the other, so
+	// constraints must hold for both tuples.
+	// (a) src.key = edge.oriented_src
+	RecordVertexJoin(vertex_joins, prev_binding, edge_table->source_pk, edge_binding, keys.oriented_source, edge_table,
+	                 edge_table->source_pg_table, {edge_table->source_fk, std::move(keys.source_partners)});
+	// (b) dst.key = edge.oriented_dst
+	RecordVertexJoin(vertex_joins, next_binding, edge_table->destination_pk, edge_binding, keys.oriented_destination,
+	                 edge_table, edge_table->destination_pg_table,
+	                 {edge_table->destination_fk, std::move(keys.destination_partners)});
 }
 
 void PGQMatchFunction::EdgeTypeLeft(const shared_ptr<PropertyGraphTable> &edge_table, const Identifier &next_table_name,
@@ -1187,6 +1246,14 @@ void PGQMatchFunction::AddPathFinding(unique_ptr<SelectNode> &select_node,
 	vertex_joins.MarkRequired(next_binding);
 	if (edge_type == PGQMatchType::MATCH_EDGE_LEFT_RIGHT) {
 		throw NotImplementedException("Cannot do shortest path for edge type %s", "MATCH_EDGE_LEFT_RIGHT");
+	}
+	if (subpath->cost) {
+		// ANY CHEAPEST: the endpoints are connected when the cheapest walk between them has a cost.
+		conditions.push_back(
+		    make_uniq<OperatorExpression>(ExpressionType::OPERATOR_IS_NOT_NULL,
+		                                  CheapestPathCost(csrs, select_node, edge_table, edge_type, prev_binding,
+		                                                   edge_binding, next_binding, *subpath)));
+		return;
 	}
 	// (prev)<-[e]-(next) is (next)-[e]->(prev): search the directed CSR from next to prev.
 	const bool reversed = edge_type == PGQMatchType::MATCH_EDGE_LEFT;
@@ -1795,7 +1862,7 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 	VertexJoinMap vertex_joins;
 
 	int32_t extra_alias_counter = 0;
-	PathFindingCSRs csrs(duckpgq_state);
+	PathFindingCSRs csrs(context, duckpgq_state);
 	OptionalMatches optional_matches;
 	for (auto &path_pattern : ref->path_patterns) {
 		for (auto &path_reference : path_pattern->path_elements) {

@@ -111,6 +111,7 @@ void PGQExpandColumnStars(MatchExpression &match,
 	// elimination below judges each column like an explicit reference: a vertex whose properties are all key columns
 	// can still be left out. A star that cannot be expanded is kept and disqualifies the vertices it may cover.
 	vector<unique_ptr<ParsedExpression>> expanded_column_list;
+	bool star_without_properties = false;
 	for (auto &expression : match.column_list) {
 		if (expression->GetExpressionClass() != ExpressionClass::STAR) {
 			expanded_column_list.push_back(std::move(expression));
@@ -135,14 +136,15 @@ void PGQExpandColumnStars(MatchExpression &match,
 			throw BinderException("COLUMNS (*) has no element variable to expand: every element of the pattern is "
 			                      "anonymous");
 		}
-		// Fallback to star expression if cannot figure out the columns to query.
-		if (selected_col_exprs.empty()) {
-			expanded_column_list.push_back(std::move(expression));
-			continue;
-		}
+		// A star over elements that export no properties selects nothing; the plain star would expose the columns of
+		// the translation, such as the oriented keys of an undirected edge.
+		star_without_properties = star_without_properties || selected_col_exprs.empty();
 		for (auto &expr : selected_col_exprs) {
 			expanded_column_list.push_back(std::move(expr));
 		}
+	}
+	if (star_without_properties && expanded_column_list.empty()) {
+		throw BinderException("COLUMNS selects no column: the elements its stars cover export no properties");
 	}
 	match.column_list = std::move(expanded_column_list);
 }

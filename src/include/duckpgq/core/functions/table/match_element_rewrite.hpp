@@ -15,7 +15,8 @@
 
 namespace duckdb {
 
-//! A call of a path function (path_length, vertices, edges or element_id) whose one argument is a path variable.
+//! A call of a path function (path_length, vertices, edges, element_id or path_cost) whose one argument is a path
+//! variable.
 struct PGQPathFunctionCall {
 	//! The function name in lower case; empty when the expression is no such call.
 	string function_name;

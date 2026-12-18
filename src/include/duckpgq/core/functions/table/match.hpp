@@ -42,12 +42,14 @@ struct VertexEdgeKeyReference {
 	shared_ptr<PropertyGraphTable> edge_table;
 	//! The vertex table this end of the edge is declared to reference; the pattern's vertex must be that table
 	shared_ptr<PropertyGraphTable> referenced_vertex_table;
-	//! Columns of edge_alias that reference the vertex key
+	//! Columns of edge_alias that reference the vertex key; for an undirected edge, the oriented key columns of its
+	//! UNION ALL subquery, which are not columns of edge_table
 	vector<Identifier> edge_keys;
 	//! The vertex key columns, aligned with edge_keys
 	vector<Identifier> vertex_keys;
-	//! The column tuples of edge_table that feed edge_keys. A directed edge has one (edge_keys itself); the UNION ALL
-	//! of an undirected edge has two, the source and the destination key, so constraints must hold for both.
+	//! The column tuples of edge_table that feed edge_keys, each aligned with it. A directed edge has one (edge_keys
+	//! itself); the UNION ALL of an undirected edge has two, its own key and the partner columns of the other key, so
+	//! constraints must hold for both.
 	vector<vector<Identifier>> backing_keys;
 };
 
@@ -153,13 +155,19 @@ struct PathFindingCSR {
 	string count_alias;
 	//! Whether the count subquery has been cross-joined into the main query yet
 	bool joined_in_main_query = false;
+	//! The weight of every edge as SQL, the COST of an ANY CHEAPEST edge; empty for an unweighted CSR
+	string weight_sql;
+	//! Whether the weights are integers (BIGINT) rather than floating-point numbers (DOUBLE)
+	bool integer_weights = false;
 };
 
 //! The CSRs of one MATCH. Quantified edges over the same edge table and direction, with the same WHERE, share a CSR;
 //! every other quantified edge gets its own CSR id, CTE and count helper alias.
 struct PathFindingCSRs {
-	explicit PathFindingCSRs(DuckPGQState &state_p) : state(state_p) {
+	PathFindingCSRs(ClientContext &context_p, DuckPGQState &state_p) : context(context_p), state(state_p) {
 	}
+	//! Binds the COST of a quantified edge, see PGQBindEdgeCost
+	ClientContext &context;
 	//! Hands out the CSR ids. They live in the connection state, so two GRAPH_TABLEs of one query (UNION, a CTE
 	//! referenced twice) must not use the same id.
 	DuckPGQState &state;
@@ -187,6 +195,16 @@ struct OptionalMatches {
 	//! Element variable -> how often it occurs in the MATCH
 	case_insensitive_map_t<idx_t> binding_counts;
 };
+
+//! Appends new_ref to from_clause with a cross join; from_clause may be empty.
+void PGQAppendCrossJoin(unique_ptr<TableRef> &from_clause, unique_ptr<TableRef> new_ref);
+
+//! Whether the source and the destination of edge_table are the same vertex table.
+bool IsSameGraphVertexReference(const PropertyGraphTable &edge_table);
+
+//! Throws unless every column [expression] references is a column of the quantified edge [edge_binding] (or
+//! unqualified); [clause] names the expression in the error ("WHERE clause", "COST").
+void PGQCheckQuantifiedEdgeRefs(ParsedExpression &expression, const string &edge_binding, const string &clause);
 
 struct PGQMatchFunction : public TableFunction {
 public:
@@ -260,6 +278,21 @@ public:
 	                                                               const shared_ptr<PropertyGraphTable> &next_table,
 	                                                               const shared_ptr<PropertyGraphTable> &edge_table,
 	                                                               const SubPath *subpath, const PathFindingCSR &csr);
+
+	//! The total COST of the cheapest walk from prev_binding to next_binding along the quantified edge edge_subpath,
+	//! which has a COST: add(<count>.temp, cheapest_path_length(...)), NULL when there is none. Creates the weighted
+	//! CSR with GetPathFindingCSR and joins its count helper into select_node. Defined in match_cheapest_path.cpp.
+	static unique_ptr<ParsedExpression> CheapestPathCost(PathFindingCSRs &csrs, unique_ptr<SelectNode> &select_node,
+	                                                     const shared_ptr<PropertyGraphTable> &edge_table,
+	                                                     PGQMatchType edge_type, const string &prev_binding,
+	                                                     const string &edge_binding, const string &next_binding,
+	                                                     SubPath &edge_subpath);
+
+	//! CheapestPathCost of the named ANY CHEAPEST path whose elements are path_list, for path_cost(p).
+	static unique_ptr<ParsedExpression> NamedCheapestPathCost(vector<unique_ptr<PathReference>> &path_list,
+	                                                          CreatePropertyGraphInfo &pg_table,
+	                                                          unique_ptr<SelectNode> &select_node,
+	                                                          PathFindingCSRs &csrs);
 
 	static unique_ptr<TableRef> MatchBindReplace(ClientContext &context, TableFunctionBindInput &input);
 

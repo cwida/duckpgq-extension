@@ -1,4 +1,5 @@
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
+#include "duckpgq/core/functions/table/match_cheapest_path.hpp"
 
 #include "duckpgq/core/utils/duckpgq_sql.hpp"
 #include "duckpgq/core/utils/duckpgq_utils.hpp"
@@ -18,8 +19,6 @@ namespace duckdb {
 struct PGQElementBinding {
 	//! Bound to one element per match. The variable of a quantified edge is a group variable instead.
 	bool singleton = true;
-	//! An undirected edge -[e]-, which is matched through a subquery without the edge's rowid.
-	bool undirected_edge = false;
 };
 
 struct PGQMatchFunctionContext {
@@ -43,9 +42,6 @@ static void PGQCollectElementBindings(const vector<unique_ptr<PathReference>> &p
 			auto &element = path_reference->Cast<PathElement>();
 			auto &binding = context.element_bindings[element.variable_binding];
 			binding.singleton = binding.singleton && !in_quantifier;
-			if (element.match_type == PGQMatchType::MATCH_EDGE_ANY) {
-				binding.undirected_edge = true;
-			}
 			continue;
 		}
 		auto &subpath = path_reference->Cast<SubPath>();
@@ -118,7 +114,7 @@ PGQPathFunctionCall PGQGetPathFunctionCall(const ParsedExpression &expression,
 	auto &function = expression.Cast<FunctionExpression>();
 	auto function_name = StringUtil::Lower(function.FunctionName().GetIdentifierName());
 	if (function_name != "path_length" && function_name != "vertices" && function_name != "edges" &&
-	    function_name != "element_id") {
+	    function_name != "element_id" && function_name != PGQ_PATH_COST_FUNCTION) {
 		return PGQPathFunctionCall();
 	}
 	auto &arguments = function.GetArguments();
@@ -158,10 +154,6 @@ static void PGQRewriteElementId(unique_ptr<ParsedExpression> &expression, const 
 		throw BinderException("element_id(%s): %s is the variable of a quantified edge, which is bound to a list "
 		                      "of edges; element_id needs a variable bound to one element",
 		                      variable, variable);
-	}
-	if (binding->second.undirected_edge) {
-		throw NotImplementedException("element_id(%s) of the undirected edge %s is not supported yet", variable,
-		                              variable);
 	}
 	PGQReplaceMatchFunction(expression, PGQElementIdExpression(variable, *table->second), top_level,
 	                        "element_id(" + variable + ")");
