@@ -36,6 +36,8 @@ template <class ENTRY>
 void CSRRadixSortBySource(vector<ENTRY> &entries, vector<ENTRY> &scratch, vector<idx_t> &histogram, idx_t src_bits) {
 	constexpr idx_t RADIX_BITS = 11;
 	constexpr idx_t RADIX_BUCKETS = idx_t(1) << RADIX_BITS;
+	// Captured by value below: MSVC does not read a constexpr local inside a lambda without a capture
+	const idx_t bucket_mask = RADIX_BUCKETS - 1;
 	scratch.resize(entries.size());
 	histogram.resize(RADIX_BUCKETS);
 	auto pass = [&](auto key_of) {
@@ -56,14 +58,16 @@ void CSRRadixSortBySource(vector<ENTRY> &entries, vector<ENTRY> &scratch, vector
 	};
 	// Least significant first: the destination (16 bits, two passes), then the source
 	for (idx_t shift = 0; shift < 16; shift += RADIX_BITS) {
-		pass([shift](const ENTRY &entry) {
-			return (static_cast<idx_t>(entry.local_dst) >> shift) & (RADIX_BUCKETS - 1);
+		pass([shift, bucket_mask](const ENTRY &entry) {
+			return (static_cast<idx_t>(entry.local_dst) >> shift) & bucket_mask;
 		});
 	}
 	auto src_passes = (src_bits + RADIX_BITS - 1) / RADIX_BITS;
 	for (idx_t src_pass = 0; src_pass < src_passes; src_pass++) {
 		auto shift = src_pass * RADIX_BITS;
-		pass([shift](const ENTRY &entry) { return (static_cast<idx_t>(entry.src) >> shift) & (RADIX_BUCKETS - 1); });
+		pass([shift, bucket_mask](const ENTRY &entry) {
+			return (static_cast<idx_t>(entry.src) >> shift) & bucket_mask;
+		});
 	}
 }
 
