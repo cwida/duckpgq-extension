@@ -92,6 +92,12 @@ FROM (SELECT duckpgq_csr_index_fold_stats('knows', 'knows_csr') AS stats);
 ----
 true	true	true
 
+# The merged epoch has the edges of the table
+query I
+SELECT duckpgq_csr_index_size('knows', 'knows_csr') LIKE 'edges=' || (SELECT count(*) FROM knows) || ';%';
+----
+true
+
 statement ok
 CREATE TABLE after_reach AS SELECT s, r[1] AS dst, r[2] AS len FROM (SELECT s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_csr') AS r FROM srcs);
 
@@ -153,6 +159,11 @@ SELECT duckpgq_csr_index_fold_stats('knows', 'knows_csr') LIKE 'folds=2;%;merge_
 ----
 true
 
+query I
+SELECT duckpgq_csr_index_size('knows', 'knows_csr') LIKE 'edges=' || (SELECT count(*) FROM knows) || ';%';
+----
+true
+
 query III
 SELECT (SELECT count(*) FROM (SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_csr') AS len FROM new_pairs EXCEPT ALL SELECT * FROM before_new_pairs)),
        (SELECT count(*) FROM (SELECT s, r[1] AS dst, r[2] AS len FROM (SELECT s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_csr') AS r FROM new_srcs) EXCEPT ALL SELECT * FROM before_new_reach)),
@@ -184,6 +195,11 @@ true
 
 query I con2
 SELECT duckpgq_csr_index_fold_stats('knows', 'knows_csr') LIKE 'folds=3;%;merge_folds=3;%';
+----
+true
+
+query I con2
+SELECT duckpgq_csr_index_size('knows', 'knows_csr') LIKE 'edges=' || (SELECT count(*) FROM knows) || ';%';
 ----
 true
 
@@ -221,6 +237,11 @@ true
 
 query I
 SELECT duckpgq_csr_index_fold_stats('knows', 'knows_csr') LIKE 'folds=4;%;merge_folds=3;%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_size('knows', 'knows_csr') LIKE 'edges=' || (SELECT count(*) FROM knows) || ';%';
 ----
 true
 

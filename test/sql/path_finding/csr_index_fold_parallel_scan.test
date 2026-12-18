@@ -15,6 +15,8 @@ statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
 
 # 600000 edges over 60000 vertices: five row groups, so the fold's scan has several assignments per thread
+# (ten edges from every vertex, to ten destinations: a term per round of the range keeps the rounds apart, so a
+# fold that dropped or merged edges would change the answers)
 statement ok
 CREATE TABLE person(id BIGINT PRIMARY KEY);
 
@@ -25,7 +27,7 @@ statement ok
 CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
 
 statement ok
-INSERT INTO knows SELECT range % 60000, (range * 7919 + 13) % 60000 FROM range(0, 600000);
+INSERT INTO knows SELECT range % 60000, (range * 7919 + 13 + (range // 60000) * 104729) % 60000 FROM range(0, 600000);
 
 statement ok
 CREATE INDEX knows_csr ON knows USING CSR (src, dst);
@@ -59,6 +61,12 @@ SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
 
 query I
 SELECT duckpgq_csr_index_fold_stats('knows', 'knows_csr') LIKE 'folds=1;last_fold_ms=%;last_fold_scan_ms=%;fold_ms=%';
+----
+true
+
+# The folded epoch has the edges of the table
+query I
+SELECT duckpgq_csr_index_size('knows', 'knows_csr') LIKE 'edges=' || (SELECT count(*) FROM knows) || ';%';
 ----
 true
 
@@ -98,6 +106,11 @@ CREATE TABLE before_single AS SELECT s, r[1] AS dst, r[2] AS len FROM (SELECT s,
 
 statement ok
 SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
+
+query I
+SELECT duckpgq_csr_index_size('knows', 'knows_csr') LIKE 'edges=' || (SELECT count(*) FROM knows) || ';%';
+----
+true
 
 query II
 SELECT duckpgq_csr_index_fold_stats('knows', 'knows_csr') LIKE 'folds=2;%',
