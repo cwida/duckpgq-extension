@@ -132,7 +132,7 @@ COMMIT;
 foreach setting false true
 
 statement ok
-SET duckpgq_path_finding_operator = ${setting};
+SET duckpgq_path_finding_operator = {setting};
 
 query III
 SELECT s, d, len FROM GRAPH_TABLE (lb_b MATCH p = ANY SHORTEST (a:V)-[e:E]->*(b:V)
@@ -185,7 +185,7 @@ INSERT INTO le_b VALUES (6, 7);
 foreach setting false true
 
 statement ok
-SET duckpgq_path_finding_operator = ${setting};
+SET duckpgq_path_finding_operator = {setting};
 
 query II
 SELECT count(*), sum(len) FROM GRAPH_TABLE (lb_b MATCH p = ANY SHORTEST (a:V)-[e:E]->+(b:V)

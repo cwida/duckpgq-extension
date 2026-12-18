@@ -28,7 +28,7 @@ EDGE TABLES (se SOURCE KEY (src) REFERENCES sv (id) DESTINATION KEY (dst) REFERE
 foreach setting false true
 
 statement ok
-SET duckpgq_path_finding_operator = ${setting};
+SET duckpgq_path_finding_operator = {setting};
 
 query II
 SELECT d, len FROM GRAPH_TABLE (sg MATCH p = ANY SHORTEST (a:V WHERE a.id = 0)-[e:E]->+(b:V)
