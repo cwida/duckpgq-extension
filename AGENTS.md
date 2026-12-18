@@ -148,6 +148,18 @@ state and the output. They read the CSR by the id in their first argument. No SQ
 aggregates over n:m joins, for every query on the connection (`docs/FACTORIZED_JOINS.md`); it may emit
 `LogicalFactorizedGroupJoin`, which plans to `PhysicalFactorizedGroupJoin`. They know nothing of property graphs.
 
+**Path-finding operator and CSR index** (behind `duckpgq_path_finding_operator`; `docs/REACH_MODE_MATCH_PLANNING.md`,
+`docs/CSR_INDEX_DESIGN.md`). The translation emits the marker functions of
+`src/core/functions/scalar/iterativelength_operator.cpp`, `shortest_path_operator.cpp` and `reach_operator.cpp`, which
+never execute: `path_finding_optimizer_rule.cpp` (`src/core/optimizer/`) replaces each with `PhysicalPathFinding`.
+The operator is in `src/core/operator/`, one file per stage (`path_finding_sink.cpp`, `path_finding_finalize.cpp`,
+`path_finding_batch_events.cpp`, `source_grouped_schedule_event.cpp`, `path_finding_source.cpp`), with the kernels in
+`iterative_length/`, `bidirectional_pair_search.cpp` and `bfs_state.cpp`, and the CSR it builds for a query in
+`local_csr/` and `path_finding_csr_build.cpp`. `path_finding_strategy.cpp` reports the route and kernel of the last
+query. The CSR index (`CREATE INDEX ... USING CSR`) is `src/core/index/csr_index.cpp`, with its inspection and
+maintenance functions in `csr_index_functions.cpp`. The settings and the table of internal thresholds are in
+`src/core/option/duckpgq_option.cpp`.
+
 **Pragmas** (`src/core/pragma/`). `PRAGMA show_property_graphs` and `PRAGMA create_vertex_table(...)`, both query
 substitutions.
 
