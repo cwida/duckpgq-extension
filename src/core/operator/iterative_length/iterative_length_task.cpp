@@ -290,6 +290,14 @@ void IterativeLengthState::SubRange(const LocalCSR &local_csr, idx_t sub_idx, id
 	end = sub_idx + 1 == sub_ranges ? local_csr.end_vertex : local_csr.start_vertex + span * (sub_idx + 1) / sub_ranges;
 }
 
+//! The end of the destination range of task sub_idx for the delta partition `delta` of a partition whose own range
+//! ends at `range_end`. The delta partition of the epoch's last range also holds the edges into the vertices that
+//! only the change log knows, which are numbered above the epoch's partition and checked by a cover partition
+//! without edges: the last sub-range applies them, so that no edge of the delta partition falls between the tasks
+idx_t IterativeLengthState::CompanionRangeEnd(const LocalCSR &delta, idx_t sub_idx, idx_t range_end) const {
+	return sub_idx + 1 == sub_ranges ? std::max<idx_t>(range_end, delta.end_vertex) : range_end;
+}
+
 bool IterativeLengthState::Start() {
 	// Fewer partitions than workers: split every partition's destination range so each worker has a task per phase
 	// (coarse partitions cost a single batch its parallelism otherwise)
@@ -362,7 +370,9 @@ void IterativeLengthState::RunPhase(idx_t worker_id, InterruptChecker &interrupt
 			RunExplore(*this, visit, next, *local_csr, suppressed_bits, dst_begin, dst_end, whole, touched);
 			// Edges committed after the epoch, for the same destination range
 			if (partition_idx < static_cast<int64_t>(delta_csrs.size()) && delta_csrs[partition_idx]) {
-				RunExplore(*this, visit, next, *delta_csrs[partition_idx], nullptr, dst_begin, dst_end, whole, touched);
+				auto &delta = *delta_csrs[partition_idx];
+				RunExplore(*this, visit, next, delta, nullptr, dst_begin, CompanionRangeEnd(delta, sub_idx, dst_end),
+				           whole, touched);
 			}
 		}
 		return;

@@ -40,7 +40,7 @@ statement ok
 CREATE TABLE knows(src BIGINT, dst BIGINT);
 
 statement ok
-INSERT INTO knows SELECT range % 60000, (range * 7919 + 13) % 60000 FROM range(0, 600000);
+INSERT INTO knows SELECT range % 60000, (range * 7919 + 13 + (range // 60000) * 104729) % 60000 FROM range(0, 600000);
 
 statement ok
 CREATE INDEX knows_csr ON knows USING CSR (src, dst);

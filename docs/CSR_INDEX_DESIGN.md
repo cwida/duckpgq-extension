@@ -134,7 +134,12 @@ The overlay consists of
   same layout as an epoch partition and aligned with it, each with its own row ids. The operator explores a delta
   partition right after the epoch partition of the same range;
 - **extra keys**: a vertex that only delta edges reference gets an id above the epoch's vertex count, and ranges
-  above the epoch's get empty partitions so that every range up to the snapshot's vertex count exists.
+  above the epoch's get empty partitions so that every range up to the snapshot's vertex count exists. The epoch's
+  last partition ends at the epoch's vertex count, inside its range; the rest of that range gets an empty partition
+  of its own, while the edges into it are in the delta partition of the range, next to the epoch's last partition.
+  That delta partition therefore reaches further than the partition it belongs to. A kernel that splits the
+  destination range of a partition between tasks (the lanes, when a batch has more workers than partitions) gives
+  the last task the delta partition up to its own end.
 
 The epoch's partitions are not copied or changed. Building the overlay costs work proportional to the log, not to
 the graph.

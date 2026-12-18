@@ -237,6 +237,7 @@ private:
 	void RunSparseCheck(idx_t worker_id, std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next,
 	                    InterruptChecker &interrupt);
 	void SubRange(const LocalCSR &local_csr, idx_t sub_idx, idx_t &begin, idx_t &end) const;
+	idx_t CompanionRangeEnd(const LocalCSR &delta, idx_t sub_idx, idx_t range_end) const;
 	//! Counts the lists of the sparse levels (frontier_list, task_touched, task_frontier) for a level of `entries`
 	//! vertices against memory_limit; called from the serial steps
 	void ReserveLists(idx_t entries);
