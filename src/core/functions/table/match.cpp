@@ -1,5 +1,6 @@
 #include "duckpgq/core/functions/table/match.hpp"
 #include "duckpgq/core/functions/table/match_cheapest_path.hpp"
+#include "duckpgq/core/functions/table/match_column_stars.hpp"
 #include "duckpgq/core/functions/table/match_element_labels.hpp"
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
 #include "duckpgq/core/functions/table/match_label_disjunctions.hpp"
@@ -22,7 +23,6 @@
 #include "duckdb/parser/expression/conjunction_expression.hpp"
 #include "duckdb/parser/expression/constant_expression.hpp"
 #include "duckdb/parser/expression/function_expression.hpp"
-#include "duckdb/parser/expression/star_expression.hpp"
 #include "duckdb/parser/query_node/select_node.hpp"
 #include "duckdb/parser/query_node/set_operation_node.hpp"
 #include "duckdb/parser/statement/select_statement.hpp"
@@ -89,79 +89,6 @@ static void PGQCheckPathModeSupport(const PathReference &path_reference, bool sh
 	}
 	for (auto &child : subpath.path_list) {
 		PGQCheckPathModeSupport(*child, shortest);
-	}
-}
-
-namespace {
-
-// Appends a reference to the column of every property of [tbl], bound to [alias] and named after the property.
-void AppendPropertyColRefs(const PropertyGraphTable &tbl, const string &alias,
-                           vector<unique_ptr<ColumnRefExpression>> &col_refs) {
-	col_refs.reserve(col_refs.size() + tbl.column_names.size());
-	for (idx_t i = 0; i < tbl.column_names.size(); i++) {
-		auto col_ref = CreateColumnRefExpression(tbl.column_names[i], alias);
-		const auto &property_name = tbl.PropertyName(i);
-		if (property_name != tbl.column_names[i]) {
-			col_ref->SetAlias(property_name);
-		}
-		col_refs.push_back(std::move(col_ref));
-	}
-}
-
-// Get all fully-qualified column names from the given property graph [pg] for
-// the given relation [alias], only vertex table is selected.
-//
-// Return column reference expressions which represent columns to select.
-vector<unique_ptr<ColumnRefExpression>>
-GetColRefExprFromPg(const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map, const std::string &alias) {
-	vector<unique_ptr<ColumnRefExpression>> registered_col_names;
-	auto iter = alias_map.find(alias);
-	D_ASSERT(iter != alias_map.end());
-	const auto &tbl = iter->second;
-	AppendPropertyColRefs(*tbl, alias, registered_col_names);
-	return registered_col_names;
-}
-
-// Get all fully-qualified column names from the given property graph [pg] for
-// all element variables. Anonymous elements are not element variables (10.6 NOTE 88), so the aliases in
-// [anonymous_aliases] contribute no columns.
-//
-// Return column reference expressions which represent columns to select.
-vector<unique_ptr<ColumnRefExpression>>
-GetColRefExprFromPg(const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map,
-                    const case_insensitive_set_t &anonymous_aliases) {
-	vector<unique_ptr<ColumnRefExpression>> registered_col_names;
-	for (const auto &alias_and_table : alias_map) {
-		const auto &alias = alias_and_table.first;
-		const auto &tbl = alias_and_table.second;
-		if (anonymous_aliases.count(alias)) {
-			continue;
-		}
-		AppendPropertyColRefs(*tbl, alias, registered_col_names);
-	}
-	return registered_col_names;
-}
-
-} // namespace
-
-// Edge variables that are not bound to an edge row: a {0,0} edge joins no edge table, and path-finding ({n,m} with
-// m > 1) binds only the endpoints. The unqualified COLUMNS (*) has no columns to expand for them.
-static void PGQCollectUnboundEdgeAliases(vector<unique_ptr<PathReference>> &path_list,
-                                         case_insensitive_set_t &aliases) {
-	for (auto &path_reference : path_list) {
-		if (path_reference->path_reference_type != PGQPathReferenceType::SUBPATH) {
-			continue;
-		}
-		auto &subpath = *reinterpret_cast<SubPath *>(path_reference.get());
-		if (subpath.path_list.size() == 1 &&
-		    subpath.path_list[0]->path_reference_type == PGQPathReferenceType::PATH_ELEMENT) {
-			auto &element = *reinterpret_cast<PathElement *>(subpath.path_list[0].get());
-			if (element.match_type != PGQMatchType::MATCH_VERTEX && (subpath.upper == 0 || subpath.upper > 1)) {
-				aliases.insert(element.variable_binding);
-			}
-			continue;
-		}
-		PGQCollectUnboundEdgeAliases(subpath.path_list, aliases);
 	}
 }
 
@@ -454,67 +381,6 @@ void PGQBindElementReferences(ClientContext &context, MatchExpression &ref, cons
 	// of its row, before the path translation consumes the element WHERE clauses and before vertex-join elimination,
 	// which keeps a vertex whose rowid is used.
 	PGQRewriteMatchFunctions(context, ref, element_tables, matchnum_sql);
-}
-
-// Expand the stars of the column list into a reference to every property of the element variables, so vertex-join
-// elimination judges each column like an explicit reference: a vertex whose properties are all key columns can still
-// be left out. A star that cannot be expanded is kept and disqualifies the vertices it may cover.
-void PGQExpandColumnStars(MatchExpression &ref,
-                          const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &element_tables) {
-	// Generated aliases of anonymous elements, which the unqualified COLUMNS (*) does not expand.
-	case_insensitive_set_t anonymous_aliases;
-	for (auto &path_pattern : ref.path_patterns) {
-		vector<PathElement *> elements;
-		PGQFlattenPathElements(path_pattern->path_elements, elements);
-		for (auto *element : elements) {
-			if (element->anonymous) {
-				anonymous_aliases.insert(element->variable_binding);
-			}
-		}
-	}
-	// COLUMNS (*) also skips edge variables that are not bound to an edge row.
-	auto unexpanded_aliases = anonymous_aliases;
-	for (auto &path_pattern : ref.path_patterns) {
-		PGQCollectUnboundEdgeAliases(path_pattern->path_elements, unexpanded_aliases);
-	}
-
-	vector<unique_ptr<ParsedExpression>> expanded_column_list;
-	bool star_without_properties = false;
-	for (auto &expression : ref.column_list) {
-		if (expression->GetExpressionClass() != ExpressionClass::STAR) {
-			expanded_column_list.push_back(std::move(expression));
-			continue;
-		}
-		auto &star_expression = expression->Cast<StarExpression>();
-		auto &relation_name = star_expression.RelationName();
-		if (!relation_name.empty()) {
-			auto tbl_iter = element_tables.find(relation_name.GetIdentifierName());
-			if (tbl_iter == element_tables.end()) {
-				continue;
-			}
-		}
-
-		auto selected_col_exprs = relation_name.empty()
-		                              ? GetColRefExprFromPg(element_tables, unexpanded_aliases)
-		                              : GetColRefExprFromPg(element_tables, relation_name.GetIdentifierName());
-
-		// Without element variables there is nothing to expand; falling back to the plain star would expose the
-		// columns of the anonymous elements.
-		if (selected_col_exprs.empty() && relation_name.empty() && !anonymous_aliases.empty()) {
-			throw BinderException("COLUMNS (*) has no element variable to expand: every element of the pattern is "
-			                      "anonymous");
-		}
-		// A star over elements that export no properties selects nothing; the plain star would expose the columns of
-		// the translation, such as the oriented keys of an undirected edge.
-		star_without_properties = star_without_properties || selected_col_exprs.empty();
-		for (auto &expr : selected_col_exprs) {
-			expanded_column_list.push_back(std::move(expr));
-		}
-	}
-	if (star_without_properties && expanded_column_list.empty()) {
-		throw BinderException("COLUMNS selects no column: the elements its stars cover export no properties");
-	}
-	ref.column_list = std::move(expanded_column_list);
 }
 
 // Vertex-join elimination: at this point every expression of the translated query is either in the column list or in

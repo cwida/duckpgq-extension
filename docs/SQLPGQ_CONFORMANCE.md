@@ -25,6 +25,7 @@ feature IDs they exercise. Each test file states the clause it is derived from.
 | Item | Status |
 |---|---|
 | `vertices(p)`, `edges(p)`, `element_id(p)` on a path variable | DuckPGQ extensions returning lists of `rowid`s. Part 16 only has `PATH_LENGTH`. Like it, they may stand in any expression of `COLUMNS` and are rejected in the graph pattern `WHERE` and in element-local `WHERE` (`NotImplementedException`). |
+| Unqualified `COLUMNS (*)` | DuckPGQ extension; Part 16 only has `v.*` (7.1, G904). It stands for the properties of every element variable, in the order in which the variables first occur in the pattern. Anonymous elements add no columns, nor does the variable of an edge quantified to no step or to more than one (`{0,0}`, `*`, `+`, `{n,m}` with `m > 1`). |
 | `OPTIONAL MATCH` | Not in Part 16. Not implemented. |
 | `ANY CHEAPEST` with `COST` | Not in Part 16. `p = ANY CHEAPEST (a)-[e COST <expr>]->*(b)` keeps, per pair of endpoints, a walk whose edges have the lowest total cost, and `path_cost(p)` in `COLUMNS` is that total: `BIGINT` for an integer `COST`, `DOUBLE` for another number. The `COST` references only properties of its edge and is a value of one edge (an aggregate, a window function or a subquery is a `BinderException`); an edge whose cost is NULL is not traversed, a negative cost is an `InvalidInputException`, and a total cost that overflows `BIGINT` an `OutOfRangeException`. Only a single directed edge quantified with `*` (or `{0,}`) between two vertex patterns, over an edge table whose endpoints are one vertex table; anything else, and `path_length`, `vertices`, `edges` and `element_id` of the path, raise `NotImplementedException` (`test/sql/conformance/any_cheapest.test`). |
 
@@ -75,13 +76,14 @@ grammar, rejected by the binder with a clear error), **no**.
 | G810, G811 | `IS BOUND` | no | |
 | G120, G840 | Within-match aggregates | no | |
 | G901 to G903, G910 | `ONE ROW PER MATCH / VERTEX / STEP` | no | |
-| G904, G905 | `v.*`, optional `COLUMNS` | yes | A star over an element without properties selects nothing; a `COLUMNS` that is left empty by it is a binder error |
+| G904, G905 | `v.*`, optional `COLUMNS` | yes | The unqualified `COLUMNS (*)` is an extension, see above. A star over an element without properties selects nothing; a `COLUMNS` that is left empty by it is a binder error |
 | G906 to G909 | `EXPORT` clause | no | |
 
 ## Progress log
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
 
+- The unqualified `COLUMNS (*)` listed the element variables in the order of a hash table, so the order of the columns changed with the names of the variables and with the platform. `(a:Person)-[w:WorksAt]->(c)` gave `c, w, a` on macOS and `c, a, w` on Linux, and `(x)-[y]->(z)` gave `y, z, x` on macOS. The variables are now listed in the order in which they first occur in the pattern (7.1, G904; the unqualified star is a DuckPGQ extension). Adds `G904_all_properties_reference.test`.
 - `ANY CHEAPEST` with a `COST` on the quantified edge and `path_cost(p)`, a DuckPGQ extension that is not in Part 16 (issue #14): the cheapest walk between each pair of endpoints by the total cost of its edges, searched by `cheapest_path_length` over a weighted CSR. Adds `any_cheapest.test`.
 - An undirected edge `-[e]-` matched in reverse had its source and destination key properties swapped, so `e.src` was not the stored value and a `WHERE` on it dropped the reverse matches, and `e.rowid`, `element_id(e)` and `element_id(p)` of a path over it failed: the subquery the edge is matched through wrote the oriented keys under the edge's own column names and left out `rowid`. The oriented keys now have internal names and the subquery carries `rowid`. A star over an element without properties, `COLUMNS (k.*)` of a `NO PROPERTIES` edge, fell back to every column of the translated query and now selects nothing (6.5, 6.6, G042, G090, G100, G904; issue #355). Extends `G042_edge_direction.test`, `G090_property_reference.test` and `G100_element_id.test`.
 - A full edge any direction `-[e]-` over an edge table with a composite key reversed only the first key column, so the reverse direction of each edge was lost, or with vertex join elimination returned vertex keys that exist nowhere; every key column is now reversed, paired with the destination column that references the same vertex column. A source and a destination key of different lengths raise `NotImplementedException` (10.6, G042; issue #354). Extends `G042_edge_direction.test`.

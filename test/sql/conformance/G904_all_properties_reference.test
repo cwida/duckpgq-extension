@@ -1,0 +1,163 @@
+# name: test/sql/conformance/G904_all_properties_reference.test
+# description: 7.1 <all properties reference> v.* (G904), and the unqualified COLUMNS (*), a DuckPGQ extension
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE person(person_id INT, person_name VARCHAR); INSERT INTO person VALUES (1, 'A'), (2, 'B');
+
+statement ok
+CREATE TABLE company(company_id INT, company_name VARCHAR); INSERT INTO company VALUES (10, 'Acme');
+
+statement ok
+CREATE TABLE city(city_id INT, city_name VARCHAR); INSERT INTO city VALUES (20, 'Delft');
+
+statement ok
+CREATE TABLE works_at(employee INT, employer INT); INSERT INTO works_at VALUES (1, 10), (2, 10);
+
+statement ok
+CREATE TABLE lives_in(resident INT, residence INT); INSERT INTO lives_in VALUES (1, 20);
+
+statement ok
+CREATE PROPERTY GRAPH org
+VERTEX TABLES (person LABEL Person, company LABEL Company, city LABEL City)
+EDGE TABLES (
+    works_at SOURCE KEY (employee) REFERENCES person (person_id)
+             DESTINATION KEY (employer) REFERENCES company (company_id) LABEL WorksAt,
+    lives_in SOURCE KEY (resident) REFERENCES person (person_id)
+             DESTINATION KEY (residence) REFERENCES city (city_id) LABEL LivesIn
+);
+
+# v.* is every property of v.
+query IT
+FROM GRAPH_TABLE (org MATCH (a:Person) COLUMNS (a.*)) ORDER BY ALL;
+----
+1	A
+2	B
+
+# Several all properties references keep the order in which they are written.
+query I
+SELECT column_name FROM (DESCRIBE FROM GRAPH_TABLE (org
+    MATCH (a:Person)-[w:WorksAt]->(c:Company) COLUMNS (c.*, a.*)));
+----
+company_id
+company_name
+person_id
+person_name
+
+# The unqualified * lists the element variables in the order in which they first occur in the pattern.
+query I
+SELECT column_name FROM (DESCRIBE FROM GRAPH_TABLE (org MATCH (a:Person)-[w:WorksAt]->(c:Company) COLUMNS (*)));
+----
+person_id
+person_name
+employee
+employer
+company_id
+company_name
+
+query ITIIIT
+FROM GRAPH_TABLE (org MATCH (a:Person)-[w:WorksAt]->(c:Company) COLUMNS (*)) ORDER BY ALL;
+----
+1	A	1	10	10	Acme
+2	B	2	10	10	Acme
+
+# The names of the variables do not change the order.
+query I
+SELECT column_name FROM (DESCRIBE FROM GRAPH_TABLE (org MATCH (x:Person)-[y:WorksAt]->(z:Company) COLUMNS (*)));
+----
+person_id
+person_name
+employee
+employer
+company_id
+company_name
+
+query I
+SELECT column_name FROM (DESCRIBE FROM GRAPH_TABLE (org
+    MATCH (person:Person)-[job:WorksAt]->(company:Company) COLUMNS (*)));
+----
+person_id
+person_name
+employee
+employer
+company_id
+company_name
+
+# The same pattern written from the company lists the company first.
+query I
+SELECT column_name FROM (DESCRIBE FROM GRAPH_TABLE (org MATCH (c:Company)<-[w:WorksAt]-(a:Person) COLUMNS (*)));
+----
+company_id
+company_name
+employee
+employer
+person_id
+person_name
+
+# A variable that occurs in several path patterns is listed once, where it occurs first.
+query I
+SELECT column_name FROM (DESCRIBE FROM GRAPH_TABLE (org
+    MATCH (a:Person)-[w:WorksAt]->(c:Company), (a:Person)-[l:LivesIn]->(d:City) COLUMNS (*)));
+----
+person_id
+person_name
+employee
+employer
+company_id
+company_name
+residence
+resident
+city_id
+city_name
+
+query ITIIITIIIT
+FROM GRAPH_TABLE (org MATCH (a:Person)-[w:WorksAt]->(c:Company), (a:Person)-[l:LivesIn]->(d:City) COLUMNS (*));
+----
+1	A	1	10	10	Acme	20	1	20	Delft
+
+# Equal column names are made unique in that order: the later variable gets the suffix.
+query I
+SELECT column_name FROM (DESCRIBE FROM GRAPH_TABLE (org
+    MATCH (a:Person)-[w:WorksAt]->(c:Company), (b:Person)-[v:WorksAt]->(c) COLUMNS (*)));
+----
+person_id
+person_name
+employee
+employer
+company_id
+company_name
+person_id_1
+person_name_1
+employee_1
+employer_1
+
+# An anonymous element has no variable, so it adds no columns.
+query I
+SELECT column_name FROM (DESCRIBE FROM GRAPH_TABLE (org MATCH (a:Person)-[:WorksAt]->(c:Company) COLUMNS (*)));
+----
+person_id
+person_name
+company_id
+company_name
+
+# Vertex-join elimination does not change the order.
+statement ok
+SET duckpgq_vertex_join_elimination = false;
+
+query I
+SELECT column_name FROM (DESCRIBE FROM GRAPH_TABLE (org MATCH (a:Person)-[w:WorksAt]->(c:Company) COLUMNS (*)));
+----
+person_id
+person_name
+employee
+employer
+company_id
+company_name
+
+statement ok
+RESET duckpgq_vertex_join_elimination;

@@ -127,7 +127,8 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   shortest-path CTEs of named paths) in `match_path_finding.cpp`, and an edge quantified with `?` in
   `match_optional_segment.cpp`; `VertexEliminationPlanner` (`match_vertex_elimination.hpp`) is in
   `match_vertex_elimination.cpp`. `ELEMENT_ID`, `MATCHNUM` and bare element variables are rewritten in
-  `match_element_rewrite.cpp` (`PGQRewriteMatchFunctions`). `match_zero_length.cpp` expands `{0,1}` edges into the branches that take the edge
+  `match_element_rewrite.cpp` (`PGQRewriteMatchFunctions`); the stars of `COLUMNS` are expanded in
+  `match_column_stars.cpp` (`PGQExpandColumnStars`). `match_zero_length.cpp` expands `{0,1}` edges into the branches that take the edge
   once and zero times (`PGQExpandZeroOrOneEdges`, after the label disjunctions) and binds the variable of a `{0,0}`
   edge to nulls (`PGQBindZeroLengthEdges`). `ANY CHEAPEST` with its `COST` and `path_cost(p)` are translated in
   `match_cheapest_path.cpp` (`PGQMatchFunction::CheapestPathCost`, over the weighted CSR of `GetPathFindingCSR`).
