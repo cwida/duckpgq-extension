@@ -218,3 +218,11 @@ SELECT (SELECT count(*) FROM (SELECT * FROM b_len EXCEPT ALL SELECT * FROM p_len
        (SELECT count(*) FROM (SELECT * FROM p_len_true EXCEPT ALL SELECT * FROM b_len));
 ----
 0	0
+
+# The lanes answered it over the index, with sparse levels on: a level whose active vertices x 16 are fewer than the
+# vertices is expanded by row lookup, which on this chain is every level. (The strategy names the kernel and its
+# divisor; it does not count the levels that ran sparse.)
+query I
+SELECT s LIKE '%;csr=index;%' AND s LIKE '%;source_group_kernel=lane_waves;%' AND s LIKE '%;wave_sparse_level_divisor=16;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true

@@ -139,6 +139,13 @@ FROM single_source_pairs,
 0	0	0
 0	3	2
 
+# Every pair has the same source: the pairs are the destination list of one group as they are, without the pass
+# that assigns each pair to its source's group (that pass records source_group_order)
+query I
+SELECT s LIKE 'mode=iterativelength;pairs=5;distinct_src=1;%' AND s LIKE '%;scheduling=source_grouped;csr=built;source_groups=1;%' AND s NOT LIKE '%source_group_order%' AND s LIKE '%;source_group_kernel=per_source;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
 statement ok
 SET duckpgq_path_finding_debug = 'source_group_ratio=4';
 

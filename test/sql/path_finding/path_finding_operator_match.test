@@ -58,6 +58,22 @@ ORDER BY dst;
 100	400
 100	500
 
+# The operator answered it, in pair mode over a CSR built for the query: the source with each of the five vertices.
+# The strategy is that of the last query the operator ran, so the plan is checked as well.
+query I
+SELECT s LIKE 'mode=iterativelength;pairs=5;distinct_src=1;distinct_dst=5;%' AND s LIKE '%;csr=built;%' AND s LIKE '%;source_group_kernel=per_source;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+query II
+EXPLAIN FROM GRAPH_TABLE(operator_pg
+    MATCH p = ANY SHORTEST
+        (a:OperatorPerson WHERE a.id = 100)-[k:OperatorKnows]->{1,2}(b:OperatorPerson)
+    COLUMNS (a.id AS src, b.id AS dst)
+);
+----
+physical_plan	<REGEX>:.*CSR Input: radix-partitioned endpoints.*
+
 # An outer aggregate must not prune the operator marker from its projection.
 query I
 SELECT count(*)
@@ -68,6 +84,16 @@ FROM GRAPH_TABLE(operator_pg
 );
 ----
 4
+
+query II
+EXPLAIN SELECT count(*)
+FROM GRAPH_TABLE(operator_pg
+    MATCH p = ANY SHORTEST
+        (a:OperatorPerson WHERE a.id = 100)-[k:OperatorKnows]->{1,2}(b:OperatorPerson)
+    COLUMNS (a.id AS src, b.id AS dst)
+);
+----
+physical_plan	<REGEX>:.*CSR Input: radix-partitioned endpoints.*
 
 # Undirected syntax supplies both endpoint orientations to the same operator. 500 reaches itself over 500-300-500,
 # a walk of two edges, as with the setting off.
@@ -85,6 +111,15 @@ ORDER BY dst;
 500	400
 500	500
 
+query II
+EXPLAIN FROM GRAPH_TABLE(operator_pg
+    MATCH p = ANY SHORTEST
+        (a:OperatorPerson WHERE a.id = 500)-[k:OperatorKnows]-{1,2}(b:OperatorPerson)
+    COLUMNS (a.id AS src, b.id AS dst)
+);
+----
+physical_plan	<REGEX>:.*CSR Input: radix-partitioned endpoints.*
+
 # Projecting path length uses the BIGINT result from the physical operator.
 query III
 FROM GRAPH_TABLE(operator_pg
@@ -94,6 +129,11 @@ FROM GRAPH_TABLE(operator_pg
 );
 ----
 2	100	500
+
+query I
+SELECT s LIKE 'mode=iterativelength;pairs=1;distinct_src=1;distinct_dst=1;%' AND s LIKE '%;csr=built;%' AND s LIKE '%;source_group_kernel=per_source;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
 
 # Distance aggregates use the same optimized path-length result.
 query IIII
@@ -106,6 +146,11 @@ FROM GRAPH_TABLE(operator_pg
 ----
 5	6	0	2
 
+query I
+SELECT s LIKE 'mode=iterativelength;pairs=5;distinct_src=1;distinct_dst=5;%' AND s LIKE '%;csr=built;%' AND s LIKE '%;source_group_kernel=per_source;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
 # Multiple source values use the same path-length projection.
 query IIIII
 SELECT count(*), sum(len), min(len), max(len), count(DISTINCT src)
@@ -116,4 +161,10 @@ FROM GRAPH_TABLE(operator_pg
 );
 ----
 9	10	0	2	2
+
+# Two sources: the lanes
+query I
+SELECT s LIKE 'mode=iterativelength;pairs=10;distinct_src=2;distinct_dst=5;%' AND s LIKE '%;csr=built;%' AND s LIKE '%;source_groups=2;%' AND s LIKE '%;source_group_kernel=lane_waves;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
 

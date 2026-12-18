@@ -124,3 +124,8 @@ ORDER BY dst;
 3	1
 4	0
 5	2
+
+query I
+SELECT s LIKE 'mode=reach;pairs=1;distinct_src=1;%' AND s LIKE '%;scheduling=source_grouped;csr=index;source_groups=1;%' AND s NOT LIKE '%source_group_order%' AND s LIKE '%;source_group_kernel=per_source;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
