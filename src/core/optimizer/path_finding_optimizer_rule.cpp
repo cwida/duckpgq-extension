@@ -18,7 +18,7 @@ namespace duckdb {
 //! The marker function of a projection: where it sits in the SELECT list, what it computes and its argument shape
 struct PathFindingMarker {
 	const BoundFunctionExpression *function = nullptr;
-	//! Offset of the SELECT-list expression that contains the marker (the marker may sit inside casts)
+	//! Offset of the SELECT-list expression that contains the marker (the marker may sit inside a larger expression)
 	idx_t offset = DConstants::INVALID_INDEX;
 	PathFindingOperatorMode mode = PathFindingOperatorMode::ITERATIVE_LENGTH;
 	//! Marker arguments without the optional trailing maximum and minimum path length
@@ -32,7 +32,12 @@ struct PathFindingMarker {
 	}
 };
 
-//! The marker function inside `expr`, or nullptr
+[[noreturn]] static void ThrowSeveralMarkers() {
+	throw BinderException("Only one path-finding function per SELECT list is supported; compute the path "
+	                      "length once and reuse the column");
+}
+
+//! The marker function inside `expr`, or nullptr; an expression with more than one is rejected
 static const BoundFunctionExpression *FindMarkerFunction(const Expression &expr) {
 	if (expr.GetExpressionClass() == ExpressionClass::BOUND_FUNCTION) {
 		auto &function_expr = expr.Cast<BoundFunctionExpression>();
@@ -42,8 +47,29 @@ static const BoundFunctionExpression *FindMarkerFunction(const Expression &expr)
 	}
 	const BoundFunctionExpression *result = nullptr;
 	ExpressionIterator::EnumerateChildren(expr, [&](const Expression &child) {
+		auto found = FindMarkerFunction(child);
+		if (found && result) {
+			ThrowSeveralMarkers();
+		}
+		if (found) {
+			result = found;
+		}
+	});
+	return result;
+}
+
+//! Puts `replacement` where `marker` is inside `expr` and returns the marker expression; null when it is not there
+static unique_ptr<Expression> ReplaceMarker(unique_ptr<Expression> &expr, const BoundFunctionExpression &marker,
+                                            unique_ptr<Expression> &replacement) {
+	if (expr.get() == &marker) {
+		auto result = std::move(expr);
+		expr = std::move(replacement);
+		return result;
+	}
+	unique_ptr<Expression> result;
+	ExpressionIterator::EnumerateChildren(*expr, [&](unique_ptr<Expression> &child) {
 		if (!result) {
-			result = FindMarkerFunction(child);
+			result = ReplaceMarker(child, marker, replacement);
 		}
 	});
 	return result;
@@ -76,8 +102,7 @@ static bool FindProjectionMarker(const LogicalProjection &projection, PathFindin
 			continue;
 		}
 		if (found) {
-			throw BinderException("Only one path-finding function per SELECT list is supported; compute the path "
-			                      "length once and reuse the column");
+			ThrowSeveralMarkers();
 		}
 		found = true;
 		marker.function = function;
@@ -263,16 +288,20 @@ static idx_t ClaimInput(const Expression &argument, vector<unique_ptr<LogicalOpe
 	return DConstants::INVALID_INDEX;
 }
 
-//! Replaces the marker's SELECT-list expression by a reference to the operator's result column and hands the
-//! marker expression to the operator: its source and destination arguments are evaluated over the pairs there
+//! Replaces the marker function by a reference to the operator's result column and hands the marker to the operator:
+//! its source and destination arguments are evaluated over the pairs there. Only the marker moves: what the SELECT
+//! list computes around it (marker + 1, a CASE, a cast) stays in the projection, over the result column. That column
+//! has the binding of the SELECT-list expression it is read by, which no other column below the projection has.
 static unique_ptr<LogicalPathFindingOperator> MakeOperator(vector<unique_ptr<LogicalOperator>> children,
                                                            LogicalProjection &projection,
                                                            const PathFindingMarker &marker, PathFindingInput input) {
-	auto &select_expr = projection.expressions[marker.offset];
-	auto marker_expr = std::move(select_expr);
-	select_expr =
-	    make_uniq<BoundColumnRefExpression>(marker_expr->GetAlias(), PathFindingResultType(marker.mode),
+	unique_ptr<Expression> result_column =
+	    make_uniq<BoundColumnRefExpression>(marker.function->GetAlias(), PathFindingResultType(marker.mode),
 	                                        ColumnBinding(projection.table_index, ProjectionIndex(marker.offset)));
+	auto marker_expr = ReplaceMarker(projection.expressions[marker.offset], *marker.function, result_column);
+	if (!marker_expr) {
+		throw InternalException("The path-finding marker is not in the SELECT-list expression it was found in");
+	}
 	return make_uniq<LogicalPathFindingOperator>(std::move(children), std::move(marker_expr), marker.mode,
 	                                             projection.table_index, marker.offset, std::move(input));
 }
