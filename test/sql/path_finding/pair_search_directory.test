@@ -49,6 +49,27 @@ SET duckpgq_path_finding_debug = 'partition_vertices=128,pairs_cost_ratio_percen
 statement ok
 SET duckpgq_path_finding_debug = 'partition_vertices=128,pairs_cost_ratio_percent=100000000,pair_search_directory=false';
 
+# The reference of this file: the lengths of the iterativelength scalar of the SQL translation over a CSR built from
+# the tables, for the pairs in reference_pairs. It shares nothing with the operator or the index. The keys of pv are
+# its row ids.
+statement ok
+CREATE TABLE reference_pairs(src BIGINT, dst BIGINT);
+
+statement ok
+CREATE MACRO reference_lengths() AS TABLE
+WITH csr_cte AS (
+    SELECT CAST(min(create_csr_edge(
+        0,
+        (SELECT count(a.id) FROM pv a),
+        CAST((SELECT sum(create_csr_vertex(0, (SELECT count(a.id) FROM pv a), sub.dense_id, sub.cnt))
+              FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM pv a
+                    LEFT JOIN pe k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+        (SELECT count() FROM pe k JOIN pv a ON a.id = k.src JOIN pv c ON c.id = k.dst),
+        a.rowid, c.rowid, k.rowid)) AS BIGINT) * 0 AS temp
+    FROM pe k JOIN pv a ON a.id = k.src JOIN pv c ON c.id = k.dst)
+SELECT src, dst, iterativelength(0, (SELECT count(*) FROM pv), s.rowid, d.rowid) + temp AS len
+FROM reference_pairs JOIN pv s ON s.id = src JOIN pv d ON d.id = dst, csr_cte;
+
 statement ok
 CREATE TABLE expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs;
 
@@ -56,6 +77,18 @@ query I
 SELECT s LIKE '%pairs_cost_choice=per_source%' AND s NOT LIKE '%pair_directory%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
 ----
 true
+
+# The lengths without the directory are those of the reference
+statement ok
+INSERT INTO reference_pairs SELECT DISTINCT src, dst FROM pairs;
+
+statement ok
+CREATE TABLE reference AS FROM reference_lengths();
+
+query II
+SELECT count(*), count(*) FILTER (WHERE expected.len IS DISTINCT FROM reference.len) FROM expected JOIN pairs USING (k) JOIN reference USING (src, dst);
+----
+1200	0
 
 query II
 SELECT count(*), count(len) FROM expected;
@@ -120,6 +153,15 @@ query I
 SELECT count(*) > 0 FROM expected_changed JOIN expected USING (k) WHERE expected_changed.len IS DISTINCT FROM expected.len;
 ----
 true
+
+# ... and those of the reference over the changed table
+statement ok
+CREATE TABLE reference_changed AS FROM reference_lengths();
+
+query II
+SELECT count(*), count(*) FILTER (WHERE expected_changed.len IS DISTINCT FROM reference_changed.len) FROM expected_changed JOIN pairs USING (k) JOIN reference_changed USING (src, dst);
+----
+1200	0
 
 statement ok
 SET duckpgq_path_finding_debug = 'partition_vertices=128,pairs_cost_ratio_percent=100000000';

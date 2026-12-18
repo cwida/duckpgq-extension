@@ -38,8 +38,41 @@ CREATE INDEX pe_fwd ON pe USING CSR (src, dst);
 statement ok
 CREATE TABLE pairs AS SELECT range AS k, (range * 11) % 1190 AS src, (range * 37 + 5) % 1190 AS dst FROM range(600);
 
+# The reference of this file: the lengths of the iterativelength scalar of the SQL translation over a CSR built from
+# the tables, for the pairs in reference_pairs. It shares nothing with the operator or the index. The keys of pv are
+# its row ids.
+statement ok
+CREATE TABLE reference_pairs(src BIGINT, dst BIGINT);
+
+statement ok
+CREATE MACRO reference_lengths() AS TABLE
+WITH csr_cte AS (
+    SELECT CAST(min(create_csr_edge(
+        0,
+        (SELECT count(a.id) FROM pv a),
+        CAST((SELECT sum(create_csr_vertex(0, (SELECT count(a.id) FROM pv a), sub.dense_id, sub.cnt))
+              FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM pv a
+                    LEFT JOIN pe k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+        (SELECT count() FROM pe k JOIN pv a ON a.id = k.src JOIN pv c ON c.id = k.dst),
+        a.rowid, c.rowid, k.rowid)) AS BIGINT) * 0 AS temp
+    FROM pe k JOIN pv a ON a.id = k.src JOIN pv c ON c.id = k.dst)
+SELECT src, dst, iterativelength(0, (SELECT count(*) FROM pv), s.rowid, d.rowid) + temp AS len
+FROM reference_pairs JOIN pv s ON s.id = src JOIN pv d ON d.id = dst, csr_cte;
+
 statement ok
 CREATE TABLE expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs;
+
+# The operator's lengths are those of the reference
+statement ok
+INSERT INTO reference_pairs SELECT DISTINCT src, dst FROM pairs;
+
+statement ok
+CREATE TABLE reference AS FROM reference_lengths();
+
+query II
+SELECT count(*), count(*) FILTER (WHERE expected.len IS DISTINCT FROM reference.len) FROM expected JOIN pairs USING (k) JOIN reference USING (src, dst);
+----
+600	0
 
 # ---- Pairs over an index with a reverse side: searched from both ends while there are fewer of them than the
 # cost rule's sample and one batch of lanes (32 + 256), up to 287 sources
@@ -163,6 +196,20 @@ SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_groups=9;%' AND 
 ----
 true
 
+statement ok
+DELETE FROM reference_pairs;
+
+statement ok
+INSERT INTO reference_pairs SELECT DISTINCT src, dst FROM lists;
+
+statement ok
+CREATE TABLE lists_reference AS FROM reference_lengths();
+
+query II
+SELECT count(*), count(*) FILTER (WHERE lists_expected.len IS DISTINCT FROM lists_reference.len) FROM lists_expected JOIN lists USING (k, dst) JOIN lists_reference USING (src, dst);
+----
+180	0
+
 query I
 SELECT count(*) FROM (SELECT k, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists WHERE k < 2) got JOIN lists_expected USING (k, dst) WHERE got.len IS DISTINCT FROM lists_expected.len;
 ----
@@ -208,6 +255,24 @@ SELECT (SELECT count(*) FROM (SELECT * FROM reach_lanes WHERE k < 8 EXCEPT ALL S
        (SELECT count(*) FROM (SELECT * FROM reach_single EXCEPT ALL SELECT * FROM reach_lanes WHERE k < 8));
 ----
 0	0
+
+# ... and those of the reference for every vertex: a reach has a row for a vertex exactly when the reference has a
+# length for it
+statement ok
+DELETE FROM reference_pairs;
+
+statement ok
+INSERT INTO reference_pairs SELECT src, id FROM pairs, pv WHERE k < 9;
+
+statement ok
+CREATE TABLE reach_reference AS SELECT k, r.dst, r.len FROM reference_lengths() r JOIN pairs USING (src) WHERE k < 9 AND r.len IS NOT NULL;
+
+query III
+SELECT (SELECT count(*) FROM reach_reference),
+       (SELECT count(*) FROM (SELECT * FROM reach_lanes EXCEPT ALL SELECT * FROM reach_reference)),
+       (SELECT count(*) FROM (SELECT * FROM reach_reference EXCEPT ALL SELECT * FROM reach_lanes));
+----
+10710	0	0
 
 # ---- The limits are settings (the one for pairs applies without the cost rule)
 statement ok
