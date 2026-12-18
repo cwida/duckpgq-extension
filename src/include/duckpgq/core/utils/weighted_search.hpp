@@ -13,6 +13,7 @@
 #include "duckpgq/core/utils/compressed_sparse_row.hpp"
 #include "duckpgq/core/utils/interrupt_checker.hpp"
 #include "duckpgq/core/utils/memory_reservation.hpp"
+#include "duckpgq/core/utils/tracked_vector.hpp"
 
 #include <algorithm>
 #include <type_traits>
@@ -60,24 +61,19 @@ class WeightedSearchHeap {
 public:
 	using entry_t = pair<K, int64_t>;
 
-	explicit WeightedSearchHeap(ClientContext &context) : memory(context) {
+	explicit WeightedSearchHeap(ClientContext &context) : entries(context, INITIAL_CAPACITY) {
 	}
 	bool Empty() const {
-		return entries.empty();
+		return entries.Empty();
 	}
 	void Push(K key, int64_t vertex) {
-		if (entries.size() == entries.capacity()) {
-			auto capacity = MaxValue<idx_t>(INITIAL_CAPACITY, 2 * entries.capacity());
-			memory.Resize(capacity * sizeof(entry_t));
-			entries.reserve(capacity);
-		}
-		entries.emplace_back(key, vertex);
+		entries.EmplaceBack(key, vertex);
 		std::push_heap(entries.begin(), entries.end(), EntryGreater());
 	}
 	entry_t Pop() {
 		std::pop_heap(entries.begin(), entries.end(), EntryGreater());
-		auto top = entries.back();
-		entries.pop_back();
+		auto top = entries.Back();
+		entries.PopBack();
 		return top;
 	}
 
@@ -90,8 +86,7 @@ private:
 	};
 
 	static constexpr idx_t INITIAL_CAPACITY = 1024;
-	vector<entry_t> entries;
-	DuckPGQMemoryReservation memory;
+	TrackedVector<entry_t> entries;
 };
 
 //! Settles the vertices the source reaches in the order of their distance plus estimate(vertex): Dijkstra's

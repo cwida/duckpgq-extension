@@ -13,10 +13,9 @@
 namespace duckdb {
 
 struct LocalClusteringCoefficientFunctionData final : FunctionData {
-	ClientContext &context;
 	int32_t csr_id;
 
-	LocalClusteringCoefficientFunctionData(ClientContext &context, int32_t csr_id);
+	explicit LocalClusteringCoefficientFunctionData(int32_t csr_id);
 	static unique_ptr<FunctionData> LocalClusteringCoefficientBind(BindScalarFunctionInput &input);
 
 	unique_ptr<FunctionData> Copy() const override;
