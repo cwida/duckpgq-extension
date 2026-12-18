@@ -146,7 +146,7 @@ SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_group_kernel=per
 ----
 true
 
-# The limit is a setting: 8, as up to 8 Dec
+# The limit is a parameter: with 8
 statement ok
 SET duckpgq_path_finding_debug = 'deep_graph_levels=0,few_sources_limit_lengths=8';
 
@@ -161,9 +161,6 @@ SELECT s LIKE '%few_sources_limit=8;%' AND s LIKE '%source_group_kernel=per_sour
 true
 
 statement ok
-SET duckpgq_path_finding_debug = 'deep_graph_levels=0';
-
-statement ok
 SET duckpgq_path_finding_debug = 'deep_graph_levels=0,bidirectional_pair=false';
 
 query I
@@ -175,9 +172,6 @@ query I
 SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
 ----
 true
-
-statement ok
-SET duckpgq_path_finding_debug = 'deep_graph_levels=0';
 
 # ---- Several destinations per source, without the cost rule (with it the rule decides which groups run as
 # searches from both ends, pairs_cost_split.test): 9 sources x 20 destinations run on the lanes, and so do 2; one
@@ -276,9 +270,6 @@ SELECT (SELECT count(*) FROM reach_reference),
 
 # ---- The limits are settings (the one for pairs applies without the cost rule)
 statement ok
-SET duckpgq_path_finding_debug = 'deep_graph_levels=0,pairs_cost_rule=false';
-
-statement ok
 SET duckpgq_path_finding_debug = 'deep_graph_levels=0,pairs_cost_rule=false,few_sources_limit_pairs=100';
 
 query I
@@ -291,13 +282,7 @@ SELECT s LIKE '%few_sources_shape=pairs%' AND s LIKE '%few_sources_limit=100;%' 
 ----
 true
 
-statement ok
-SET duckpgq_path_finding_debug = 'deep_graph_levels=0,pairs_cost_rule=false';
-
-statement ok
-SET duckpgq_path_finding_debug = 'deep_graph_levels=0';
-
-# ---- An explicit limit overrides the three: 16 for every shape as up to rc14, 0 the lanes always, a large value
+# ---- An explicit limit overrides the three: 16 for every shape, 0 the lanes always, a large value
 # the per-source kernel always
 statement ok
 SET duckpgq_path_finding_debug = 'deep_graph_levels=0,few_sources_limit=16';

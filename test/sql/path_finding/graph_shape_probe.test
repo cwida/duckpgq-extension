@@ -8,8 +8,8 @@ require duckpgq
 statement ok
 SET duckpgq_path_finding_operator = true;
 
-# The kernel choices below are those of a limit of 16 sources for every query shape (the default up to rc14; the
-# limits by shape have their own test, few_sources_limit_by_shape.test)
+# The kernel choices below are those of a limit of 16 sources for every query shape (the limits by shape have their
+# own test, few_sources_limit_by_shape.test)
 statement ok
 SET duckpgq_path_finding_debug = 'few_sources_limit=16';
 
@@ -88,14 +88,8 @@ FROM (SELECT duckpgq_path_finding_strategy() AS s);
 ----
 true
 
-statement ok
-SET duckpgq_path_finding_debug = 'few_sources_limit=16';
-
 # The rule stops at deep_graph_partitions partitions (a single-source search looks every frontier vertex up in every
 # partition): the ring cut into 6 partitions keeps the lanes when the limit is 4 and is searched per source without one
-statement ok
-SET duckpgq_path_finding_debug = 'few_sources_limit=16,partition_vertices=100';
-
 statement ok
 SET duckpgq_path_finding_debug = 'few_sources_limit=16,partition_vertices=100,deep_graph_partitions=4';
 
@@ -125,9 +119,6 @@ query I
 SELECT s LIKE '%shape_probe=deep%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
 ----
 true
-
-statement ok
-SET duckpgq_path_finding_debug = 'few_sources_limit=16,partition_vertices=100';
 
 statement ok
 SET duckpgq_path_finding_debug = 'few_sources_limit=16';

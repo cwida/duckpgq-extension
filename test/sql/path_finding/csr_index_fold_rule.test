@@ -15,9 +15,6 @@ statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
 
 statement ok
-SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true';
-
-statement ok
 SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true,csr_index_merge_fold_verify=true';
 
 statement ok

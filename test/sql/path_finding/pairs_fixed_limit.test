@@ -11,11 +11,8 @@ SET duckpgq_path_finding_operator = true;
 statement ok
 SET threads = 4;
 
-# The fixed rule for pairs above the limit: the cost rule (default since 3 Dec) is another test
-statement ok
-SET duckpgq_path_finding_debug = 'pairs_cost_rule=false';
-
-# The source count alone decides between the kernels of the default route
+# The fixed rule for pairs above the limit (the cost rule, the default, has its own test, pairs_cost_rule.test), and
+# the source count alone decides between the kernels of the default route
 statement ok
 SET duckpgq_path_finding_debug = 'pairs_cost_rule=false,deep_graph_levels=0';
 

@@ -8,9 +8,8 @@ require duckpgq
 statement ok
 SET duckpgq_path_finding_operator = true;
 
-# No automatic fold: the 56000 changes below are 9% of the edges, under the earlier default ratio (a tenth) and far
-# over the current one (a thousandth, since 18 Nov), so the reads before the explicit fold sometimes folded first and
-# the checks for one epoch and for one fold failed (14 of 30 runs on a loaded machine, 19 Nov)
+# No automatic fold: the 56000 changes below are 9% of the edges, far over the default ratio (a thousandth), so a
+# read before the explicit fold would fold first and the checks for one epoch and for one fold would fail
 statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
 

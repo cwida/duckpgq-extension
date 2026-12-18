@@ -12,12 +12,6 @@ statement ok
 SET duckpgq_path_finding_operator = true;
 
 statement ok
-SET duckpgq_path_finding_debug = 'reach=false';
-
-statement ok
-SET duckpgq_path_finding_debug = 'reach=false,source_group_ratio=0';
-
-statement ok
 SET duckpgq_path_finding_debug = 'reach=false,source_group_ratio=0,few_sources_limit=0';
 
 statement ok
@@ -74,9 +68,6 @@ SELECT s LIKE '%scheduling=grouped;%' AND s LIKE '%groups=5;%' AND s LIKE '%task
 true
 
 # A fixed shape through the options: two groups of one task each
-statement ok
-SET duckpgq_path_finding_debug = 'reach=false,source_group_ratio=0,few_sources_limit=0,task_edges=100,max_concurrent_batches=2';
-
 statement ok
 SET duckpgq_path_finding_debug = 'reach=false,source_group_ratio=0,few_sources_limit=0,task_edges=100,max_concurrent_batches=2,threads_per_batch=1';
 

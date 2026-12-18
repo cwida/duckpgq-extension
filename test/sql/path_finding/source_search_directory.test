@@ -1,5 +1,5 @@
 # name: test/sql/path_finding/source_search_directory.test
-# description: a search from its source (several destinations, or reach) looks a frontier vertex up only in the partitions the directory of the CSR index lists for it, in its sparse levels (duckpgq_path_finding_operator_pair_search_directory, default true); the answers are those without the directory, also with edges and deletions in the delta and after a fold
+# description: a search from its source (several destinations, or reach) looks a frontier vertex up only in the partitions the directory of the CSR index lists for it, in its sparse levels (pair_search_directory of duckpgq_path_finding_debug, default true); the answers are those without the directory, also with edges and deletions in the delta and after a fold
 # group: [path_finding]
 
 require duckpgq
@@ -15,11 +15,7 @@ SET threads = 4;
 statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
 
-# Ten partitions of 128 vertices
-statement ok
-SET duckpgq_path_finding_debug = 'partition_vertices=128';
-
-# The per-source kernel for every query
+# Ten partitions of 128 vertices, and the per-source kernel for every query
 statement ok
 SET duckpgq_path_finding_debug = 'partition_vertices=128,few_sources_limit=1000000';
 
@@ -149,9 +145,6 @@ SELECT s LIKE '%source_search_directory=index;%' FROM (SELECT duckpgq_path_findi
 true
 
 # ---- The lanes are not affected by the directory: the same lengths (two or more sources, without the cost rule)
-statement ok
-SET duckpgq_path_finding_debug = 'partition_vertices=128,sparse_frontier_divisor=1';
-
 statement ok
 SET duckpgq_path_finding_debug = 'partition_vertices=128,sparse_frontier_divisor=1,pairs_cost_rule=false';
 

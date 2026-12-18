@@ -6,7 +6,7 @@ require duckpgq
 
 # Without the foreign keys (duckpgq_csr_index_requires_foreign_key = false): the test adds edges to vertices that have
 # no row in any vertex table (new keys such as 2000, 3000, 70000, -5), which the keys forbid. To declare the keys
-# here, each such edge needs its vertex row inserted first; not done yet (10 Dec).
+# here, each such edge needs its vertex row inserted first.
 statement ok
 SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
 
@@ -24,16 +24,10 @@ statement ok
 SET duckpgq_csr_index_fold_ratio = 0;
 
 statement ok
-SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true';
-
-statement ok
 SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true,csr_index_merge_fold_verify=true';
 
 statement ok con2
 SET duckpgq_csr_index_fold_ratio = 0;
-
-statement ok con2
-SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true';
 
 statement ok con2
 SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true,csr_index_merge_fold_verify=true';

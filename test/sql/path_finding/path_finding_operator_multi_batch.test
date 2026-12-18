@@ -32,9 +32,6 @@ EDGE TABLES (
 # 5050 pairs are reachable (including 100 zero-length self pairs); sum of lengths = sum_{k=1}^{99} k * (100 - k) = 166650.
 # The destination is unbound, which the planner would serve with the reach mode; this test is about the pair mode.
 statement ok
-SET duckpgq_path_finding_debug = 'reach=false';
-
-statement ok
 SET duckpgq_path_finding_debug = 'reach=false,source_group_ratio=0';
 
 loop i 0 3

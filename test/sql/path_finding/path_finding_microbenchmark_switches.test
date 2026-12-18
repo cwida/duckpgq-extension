@@ -43,7 +43,7 @@ SELECT s LIKE '%scheduling=source_grouped%' FROM (SELECT duckpgq_path_finding_st
 ----
 true
 
-# Few-sources rule off: lengths still group by source (29 Oct), now as MS-BFS waves of one lane per source
+# Few-sources rule off: lengths still group by source, as MS-BFS waves of one lane per source
 statement ok
 SET duckpgq_path_finding_debug = 'few_sources_limit=0';
 
@@ -73,12 +73,6 @@ SELECT s LIKE '%scheduling=source_grouped%' FROM (SELECT duckpgq_path_finding_st
 ----
 false
 
-statement ok
-SET duckpgq_path_finding_debug = 'few_sources_limit=0,source_group_ratio=4';
-
-statement ok
-SET duckpgq_path_finding_debug = 'source_group_ratio=4';
-
 # Both frontier expansions forced: same answer
 statement ok
 SET duckpgq_path_finding_debug = 'source_group_ratio=4';
@@ -107,13 +101,7 @@ SELECT count(len), sum(len) FROM (
 ----
 4	8
 
-statement ok
-SET duckpgq_path_finding_debug = 'source_group_ratio=4,sparse_frontier_divisor=1';
-
-statement ok
-SET duckpgq_path_finding_debug = 'source_group_ratio=4';
-
-# Snapshot cache off over a CSR index with an unfolded change log: every query packs its own overlay
+# Over a CSR index with an unfolded change log: the same lengths as the table gives
 statement ok
 SET duckpgq_csr_index_fold_ratio = 1000;
 

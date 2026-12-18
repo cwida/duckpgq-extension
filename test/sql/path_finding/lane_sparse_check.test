@@ -1,5 +1,5 @@
 # name: test/sql/path_finding/lane_sparse_check.test
-# description: the check phase of a sparse MS-BFS level (duckpgq_path_finding_operator_sparse_check) visits only what the level wrote; lengths and reach on the lanes give the same rows with it on and off, on a deep sparse graph and on a small-world graph, over an index with pending inserts and deletes, over the reverse partitions and with a depth bound
+# description: the check phase of a sparse MS-BFS level (sparse_check of duckpgq_path_finding_debug) visits only what the level wrote; lengths and reach on the lanes give the same rows with it on and off, on a deep sparse graph and on a small-world graph, over an index with pending inserts and deletes, over the reverse partitions and with a depth bound
 # group: [path_finding]
 
 require duckpgq
@@ -9,9 +9,6 @@ statement ok
 SET duckpgq_path_finding_operator = true;
 
 # The lanes for every query with more than one source, whatever its shape and whatever the graph looks like
-statement ok
-SET duckpgq_path_finding_debug = 'few_sources_limit=0';
-
 statement ok
 SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0';
 
@@ -208,9 +205,6 @@ SELECT (SELECT count(*) FROM (SELECT * FROM r_len_true EXCEPT ALL SELECT * FROM 
        (SELECT count(*) FROM (SELECT * FROM r_forward EXCEPT ALL SELECT * FROM r_len_true));
 ----
 0	0
-
-statement ok
-SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0,sparse_check=false';
 
 # ---- The lengths with the sparse check on, over the CSR index
 statement ok

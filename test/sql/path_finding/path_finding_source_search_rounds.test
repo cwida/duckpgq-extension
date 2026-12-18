@@ -32,9 +32,6 @@ CREATE TABLE reference_paths AS SELECT count(p) AS c, sum(len(p)) AS l, sum(hash
 
 # A cap of 60 KB holds one search's arrays (2000 vertices x 25 B): the searches run one at a time
 statement ok
-SET duckpgq_path_finding_debug = 'reach=false';
-
-statement ok
 SET duckpgq_path_finding_debug = 'reach=false,working_set_cap=60000';
 
 query I
@@ -74,9 +71,6 @@ true
 
 # Reach from the 100 sources: one search per source, bounded to one in flight (13 B per vertex: 26 KB per search).
 # More sources than the few-sources limit would run as lane waves by default; this tests the per-source rounds
-statement ok
-SET duckpgq_path_finding_debug = 'reach=false,working_set_cap=160000,reach_lanes=false';
-
 statement ok
 SET duckpgq_path_finding_debug = 'reach=false,working_set_cap=30000,reach_lanes=false';
 

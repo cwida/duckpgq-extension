@@ -1,5 +1,5 @@
 # name: test/sql/path_finding/reach_lanes.test
-# description: reach mode (sources x all) with more distinct sources than the few-sources limit runs as lane waves; the answer equals the per-source searches for one, several and partially filled waves of 512 lanes, with and without a depth bound, on the build route, the index route and an undirected index
+# description: reach mode (sources x all) with more distinct sources than the few-sources limit runs as lane waves; the answer equals the per-source searches for one, several and partially filled waves of 256 lanes, with and without a depth bound, on the build route, the index route and an undirected index
 # group: [path_finding]
 
 require duckpgq
@@ -31,10 +31,10 @@ statement ok
 CREATE INDEX pe_und ON pe USING CSR (src, dst) WITH (undirected = true);
 
 # k distinct sources (7 is coprime with 1200, so the k values below are distinct and some have no edges) plus a
-# duplicate of the first. One source is the zero-copy per-source group; 17 sources are one wave; 512, 513 and 1100
-# are one full wave, two waves and three waves of 512 lanes (a build with another DUCKPGQ_LANE_LIMIT packs them
-# differently, so the expected wave count below comes from the strategy string's source_groups and lane_limit)
-foreach k 1 17 512 513 1100
+# duplicate of the first. One source is the zero-copy per-source group; 17 sources are one wave; 256, 257, 513
+# and 1100 are one full wave, two, three and five waves of 256 lanes (a build with another DUCKPGQ_LANE_LIMIT packs
+# them differently, so the expected wave count below comes from the strategy string's source_groups and lane_limit)
+foreach k 1 17 256 257 513 1100
 
 statement ok
 CREATE OR REPLACE TABLE srcs AS SELECT (range * 7) % 1200 AS s, range AS tag FROM range({k}) UNION ALL SELECT 0, -1;

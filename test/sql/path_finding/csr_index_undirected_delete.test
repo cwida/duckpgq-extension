@@ -1,5 +1,5 @@
 # name: test/sql/path_finding/csr_index_undirected_delete.test
-# description: deleting an edge from an undirected CSR index removes both traversal directions (29 Oct: only the stored direction was suppressed)
+# description: deleting an edge from an undirected CSR index removes both traversal directions, not only the stored one
 # group: [path_finding]
 
 require duckpgq
