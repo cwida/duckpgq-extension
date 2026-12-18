@@ -32,6 +32,8 @@ static constexpr const char *PATH_FINDING_EDGE_DST = "pathfinding_edge_dst";
 static constexpr const char *PATH_FINDING_EDGE_ID = "pathfinding_edge_id";
 static constexpr const char *PATH_FINDING_RESULT_PREFIX = "__duckpgq_path_length_";
 static constexpr const char *PATH_FINDING_PAIRS_ALIAS = "__duckpgq_path_pairs";
+//! The largest lower bound of a quantifier the operator answers
+static constexpr int64_t PATH_FINDING_OPERATOR_MAX_LOWER_BOUND = 1;
 
 static bool GetPathFindingStorageCounts(ClientContext &context, const PropertyGraphTable &edge_table,
                                         PGQMatchType edge_type, idx_t &vertex_count, idx_t &edge_count) {
@@ -191,6 +193,12 @@ bool PGQMatchFunction::PlanPathFindingOperator(const string &prev_binding, const
 	// sublabel filter, which the SQL translation applies to the edges of its CSR.
 	if (!plan.enabled || !plan.results.empty() || subpath_ref.where_clause ||
 	    (edge_type != PGQMatchType::MATCH_EDGE_RIGHT && edge_type != PGQMatchType::MATCH_EDGE_ANY)) {
+		return false;
+	}
+	// A lower bound is met by the shortest walk at least that long. For {1,n} that is the shortest path, and for a
+	// vertex and itself the shortest cycle, which the operator searches (PathFindingInput::min_depth). From 2 on the
+	// walk may repeat vertices, which no shortest-path search finds: the SQL translation keeps the edge.
+	if (subpath_ref.lower > PATH_FINDING_OPERATOR_MAX_LOWER_BOUND) {
 		return false;
 	}
 	// The operator numbers the vertices of one table: over an index by key, in a CSR built for the query by row id.
@@ -511,9 +519,14 @@ unique_ptr<SelectNode> PGQMatchFunction::FinishPathFindingOperator(
 	}
 	path_length_sql << operator_result.vertex_count << "::BIGINT, " << operator_result.edge_count << "::BIGINT, "
 	                << DuckPGQSQL::StringLiteral(operator_result.cache_key);
-	if (operator_result.upper != NumericLimits<int64_t>::Maximum()) {
-		// The operator stops expanding beyond the longest path the pattern accepts
-		path_length_sql << ", " << operator_result.upper << "::BIGINT";
+	bool bounded = operator_result.upper != NumericLimits<int64_t>::Maximum();
+	if (bounded || operator_result.lower > 0) {
+		// The operator stops expanding beyond the longest path the pattern accepts (0: no bound)
+		path_length_sql << ", " << (bounded ? operator_result.upper : 0) << "::BIGINT";
+	}
+	if (operator_result.lower > 0) {
+		// With a lower bound of 1 a vertex is matched with itself over the shortest cycle, not at length 0
+		path_length_sql << ", " << operator_result.lower << "::BIGINT";
 	}
 	path_length_sql << ")";
 

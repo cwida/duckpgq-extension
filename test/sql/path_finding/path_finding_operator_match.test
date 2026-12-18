@@ -69,7 +69,8 @@ FROM GRAPH_TABLE(operator_pg
 ----
 4
 
-# Undirected syntax supplies both endpoint orientations to the same operator.
+# Undirected syntax supplies both endpoint orientations to the same operator. 500 reaches itself over 500-300-500,
+# a walk of two edges, as with the setting off.
 query II
 FROM GRAPH_TABLE(operator_pg
     MATCH p = ANY SHORTEST
@@ -82,6 +83,7 @@ ORDER BY dst;
 500	200
 500	300
 500	400
+500	500
 
 # Projecting path length uses the BIGINT result from the physical operator.
 query III

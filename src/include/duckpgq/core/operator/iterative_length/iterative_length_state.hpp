@@ -126,8 +126,9 @@ struct LaneReachRecorder {
 	//! into it (when the next level still fits a byte); dense lanes turn back into entries when it does not
 	void SwitchForms(idx_t next_level);
 	//! The lane's result (entries of every worker in worker order, each in level order, or the dense array); frees
-	//! the recorder's storage of the lane. `source` is recorded at distance 0 first when in range.
-	ReachResult Take(idx_t lane, idx_t source, bool source_in_range);
+	//! the recorder's storage of the lane. `source` is recorded at distance 0 first when in range, unless the search
+	//! did not start with it reached (source_at_zero false: what the lane recorded holds it if a cycle leads back).
+	ReachResult Take(idx_t lane, idx_t source, bool source_in_range, bool source_at_zero);
 };
 
 //! MS-BFS over one batch of up to LANE_LIMIT pairs, written as a phased kernel: a wave opens with a PREPARE phase

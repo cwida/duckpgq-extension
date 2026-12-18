@@ -21,7 +21,7 @@ struct PathFindingMarker {
 	//! Offset of the SELECT-list expression that contains the marker (the marker may sit inside casts)
 	idx_t offset = DConstants::INVALID_INDEX;
 	PathFindingOperatorMode mode = PathFindingOperatorMode::ITERATIVE_LENGTH;
-	//! Marker arguments without the optional trailing maximum path length
+	//! Marker arguments without the optional trailing maximum and minimum path length
 	idx_t base_arity = 0;
 
 	const Expression &Argument(idx_t index) const {
@@ -49,7 +49,8 @@ static const BoundFunctionExpression *FindMarkerFunction(const Expression &expr)
 	return result;
 }
 
-//! The cache key is the last VARCHAR argument; an optional BIGINT maximum path length may follow it
+//! The cache key is the last VARCHAR argument; a BIGINT maximum path length may follow it, and after that a BIGINT
+//! minimum path length
 static idx_t CacheKeyIndex(const BoundFunctionExpression &function) {
 	auto &children = function.GetChildren();
 	for (idx_t i = children.size(); i > 0; i--) {
@@ -60,9 +61,10 @@ static idx_t CacheKeyIndex(const BoundFunctionExpression &function) {
 	return DConstants::INVALID_INDEX;
 }
 
-static bool HasTrailingMaxDepth(const BoundFunctionExpression &function) {
+//! The arguments after the cache key: none, the maximum path length, or the maximum and the minimum
+static idx_t TrailingBoundCount(const BoundFunctionExpression &function) {
 	auto key_index = CacheKeyIndex(function);
-	return key_index != DConstants::INVALID_INDEX && key_index + 2 == function.GetChildren().size();
+	return key_index == DConstants::INVALID_INDEX ? 0 : function.GetChildren().size() - key_index - 1;
 }
 
 //! Finds the marker of the projection; a SELECT list with more than one is rejected
@@ -81,25 +83,52 @@ static bool FindProjectionMarker(const LogicalProjection &projection, PathFindin
 		marker.function = function;
 		marker.offset = offset;
 		marker.mode = PathFindingModeFromMarkerName(function->Function().GetName().GetIdentifierName());
-		marker.base_arity = function->GetChildren().size() - (HasTrailingMaxDepth(*function) ? 1 : 0);
+		marker.base_arity = function->GetChildren().size() - TrailingBoundCount(*function);
 	}
 	return found;
 }
 
-static idx_t GetMaxDepth(ClientContext &context, const PathFindingMarker &marker) {
-	if (!HasTrailingMaxDepth(*marker.function)) {
-		return 0;
+//! The constant BIGINT bound at `position` after the cache key (0: the maximum, 1: the minimum); false when the
+//! marker has no such argument or it is NULL. `name` names the bound in the error for one that is not constant.
+static bool TryGetBound(ClientContext &context, const PathFindingMarker &marker, idx_t position, const char *name,
+                        int64_t &bound) {
+	if (TrailingBoundCount(*marker.function) <= position) {
+		return false;
 	}
 	// Before DuckDB's own optimizer runs the literal is still wrapped in a cast, so fold it here
-	auto &depth_expr = *marker.function->GetChildren().back();
-	Value depth_value;
-	if (!depth_expr.IsFoldable() || !ExpressionExecutor::TryEvaluateScalar(context, depth_expr, depth_value)) {
-		throw BinderException("The path-finding maximum length must be a constant BIGINT");
+	auto &bound_expr = marker.Argument(CacheKeyIndex(*marker.function) + 1 + position);
+	Value bound_value;
+	if (!bound_expr.IsFoldable() || !ExpressionExecutor::TryEvaluateScalar(context, bound_expr, bound_value)) {
+		throw BinderException("The path-finding %s length must be a constant BIGINT", name);
 	}
-	if (depth_value.IsNull() || depth_value.GetValue<int64_t>() <= 0) {
+	if (bound_value.IsNull()) {
+		return false;
+	}
+	bound = bound_value.GetValue<int64_t>();
+	return true;
+}
+
+//! The longest path the query asks for; 0 when the marker gives none (unbounded)
+static idx_t GetMaxDepth(ClientContext &context, const PathFindingMarker &marker) {
+	int64_t depth;
+	if (!TryGetBound(context, marker, 0, "maximum", depth) || depth <= 0) {
 		return 0;
 	}
-	return NumericCast<idx_t>(depth_value.GetValue<int64_t>());
+	return NumericCast<idx_t>(depth);
+}
+
+//! The shortest path the query asks for, 0 or 1. With 1 a vertex is not at distance 0 from itself: the search
+//! answers it with the shortest cycle through it. A longer minimum is not a shortest-path search (the translation of
+//! MATCH keeps such a pattern with the SQL translation).
+static idx_t GetMinDepth(ClientContext &context, const PathFindingMarker &marker) {
+	int64_t depth;
+	if (!TryGetBound(context, marker, 1, "minimum", depth)) {
+		return 0;
+	}
+	if (depth < 0 || depth > 1) {
+		throw InvalidInputException("The path-finding minimum length must be 0 or 1, not %lld", depth);
+	}
+	return NumericCast<idx_t>(depth);
 }
 
 //! The marker's constant cache key; empty when the marker has none (the global-CSR form) or it is NULL
@@ -259,6 +288,7 @@ static unique_ptr<LogicalPathFindingOperator> PlanPrecountedEndpointsRoute(uniqu
 	ReadGraphCounts(marker, 4, "Pre-counted", input);
 	ReadEndpointKey(marker, input);
 	input.max_depth = GetMaxDepth(context, marker);
+	input.min_depth = GetMinDepth(context, marker);
 
 	vector<unique_ptr<LogicalOperator>> inputs;
 	CollectEndpointInputs(root, inputs);
@@ -280,7 +310,8 @@ static unique_ptr<LogicalPathFindingOperator> PlanPrecountedEndpointsRoute(uniqu
 	return MakeOperator(std::move(children), projection, marker, std::move(input));
 }
 
-//! (src, dst, {src, dst[, id]}, vertex_count, edge_count, key[, max_depth]): pairs and the endpoint input are the
+//! (src, dst, {src, dst[, id]}, vertex_count, edge_count, key[, max_depth[, min_depth]]): pairs and the endpoint
+//! input are the
 //! two inputs under the projection
 static unique_ptr<LogicalPathFindingOperator> PlanBufferedEndpointsRoute(unique_ptr<LogicalOperator> &root,
                                                                          LogicalProjection &projection,
@@ -291,6 +322,7 @@ static unique_ptr<LogicalPathFindingOperator> PlanBufferedEndpointsRoute(unique_
 	ReadGraphCounts(marker, 3, "Buffered", input);
 	ReadEndpointKey(marker, input);
 	input.max_depth = GetMaxDepth(context, marker);
+	input.min_depth = GetMinDepth(context, marker);
 
 	vector<unique_ptr<LogicalOperator>> inputs;
 	CollectEndpointInputs(root, inputs);
@@ -309,7 +341,8 @@ static unique_ptr<LogicalPathFindingOperator> PlanBufferedEndpointsRoute(unique_
 	return MakeOperator(std::move(children), projection, marker, std::move(input));
 }
 
-//! (src, dst, vertex_count, edge_count, 'csr-index|...'[, max_depth]): the projection's child is the pair input,
+//! (src, dst, vertex_count, edge_count, 'csr-index|...'[, max_depth[, min_depth]]): the projection's child is the pair
+//! input,
 //! the partitions come from the index named by the key
 static unique_ptr<LogicalPathFindingOperator> PlanCSRIndexRoute(unique_ptr<LogicalOperator> &root,
                                                                 LogicalProjection &projection,
@@ -323,6 +356,7 @@ static unique_ptr<LogicalPathFindingOperator> PlanCSRIndexRoute(unique_ptr<Logic
 		throw BinderException("Cache-only path finding requires a non-empty constant cache key");
 	}
 	input.max_depth = GetMaxDepth(context, marker);
+	input.min_depth = GetMinDepth(context, marker);
 
 	vector<unique_ptr<LogicalOperator>> children;
 	children.push_back(std::move(root));

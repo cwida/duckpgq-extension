@@ -115,7 +115,7 @@ void BFSState::AssignLanes() {
 			} else if (!IsVertexInRange(src[src_pos]) || !IsVertexInRange(dst[dst_pos])) {
 				// A pair endpoint outside the CSR cannot be reached; never index the lane arrays with it
 				result_validity.SetInvalid(search_num);
-			} else if (src[src_pos] == dst[dst_pos]) {
+			} else if (src[src_pos] == dst[dst_pos] && min_depth == 0) {
 				pf_results->data[0].SetValue(search_num, 0);
 			} else {
 				lane_to_num[lane] = NumericCast<int64_t>(search_num); // active lane

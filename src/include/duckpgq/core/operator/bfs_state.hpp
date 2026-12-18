@@ -66,7 +66,8 @@ public:
 
 	//! ---- A wave of lanes, in three steps around the kernel's prepare phase
 	//! Serial: gives the next pairs a lane each (lane_to_num, lane_active, active) and answers the pairs that need
-	//! no search (NULL or out-of-range endpoints, source equals destination); computes `seen_mask`
+	//! no search (NULL or out-of-range endpoints, source equals destination unless min_depth is 1); computes
+	//! `seen_mask`
 	virtual void AssignLanes();
 	//! Parallel, one worker's slice: zeroes the frontier arrays and fills `seen` with `seen_mask`
 	void PrepareWorkingSetSlice(idx_t worker, idx_t workers);
@@ -112,6 +113,9 @@ public:
 	int64_t iter;
 	//! Stop after this many iterations (0 = unbounded); lanes still active are unreachable within the bound
 	idx_t max_depth = 0;
+	//! 0 or 1 (PathFindingInput::min_depth). With 1 a lane whose destination is its source searches for the shortest
+	//! cycle: a lane's source is not in `seen` when the wave starts, so the search finds it again
+	idx_t min_depth = 0;
 	int64_t v_size;
 	bool change;
 	idx_t started_searches;

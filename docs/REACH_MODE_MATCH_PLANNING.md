@@ -22,7 +22,14 @@ Reach mode is only considered for an edge the operator takes. `PlanPathFindingOp
 - the `MATCH` has one branch (the branches of a label disjunction or of a `{0,1}` edge keep the SQL translation) and
   no other edge of it went to the operator;
 - the edge points right (`->`) or is undirected (`-`), and has no `WHERE` of its own;
+- the quantifier's lower bound is 0 or 1 (`*`, `+`, `{0,n}`, `{1,n}`);
 - both ends of the edge table are the same vertex table.
+
+A lower bound is met by the shortest walk at least that long (`docs/SQLPGQ_CONFORMANCE.md`, G035). With a lower
+bound of 1 that is the shortest path between two different vertices, and for a vertex and itself the shortest cycle
+through it, which the operator searches (section 3). From 2 on the walk may pass a vertex twice, for example there
+and back over an undirected edge, and is not found by a search that visits every vertex once; such an edge keeps
+the SQL translation (`iterativelengthbounded`, `shortestpathbounded`).
 
 It then reads a CSR index on the edge table when there is a usable one (`docs/CSR_INDEX_DESIGN.md`, section 8), and
 otherwise builds a CSR for the query from an endpoint subquery. The two routes number vertices differently: over an
@@ -77,9 +84,15 @@ candidate:  SELECT <a's key or rowid> AS src, <the same> AS dst, <columns withou
             FROM a, <other elements> WHERE <conditions>
 ```
 
-- `<graph>` is `V, E, '<cache key>'[, u]`, preceded on the build route by `struct_pack(src := ..., dst := ...)` over
-  the endpoint subquery. Over an index there is no endpoint input and the cache key names the index. The upper bound
-  `u` is passed when the quantifier has one, so the search stops at that depth.
+- `<graph>` is `V, E, '<cache key>'[, u[, l]]`, preceded on the build route by `struct_pack(src := ..., dst := ...)`
+  over the endpoint subquery. Over an index there is no endpoint input and the cache key names the index. The upper
+  bound `u` is passed when the quantifier has one, so the search stops at that depth. The lower bound `l` is passed
+  when it is 1, after `u` or after a 0 that stands for no upper bound.
+- With the lower bound 1 a search does not start with its source reached: it finds the source again at the length
+  of the shortest cycle through it, or not at all. A pair of a vertex with itself then has that length, and that
+  cycle as its path, instead of length 0, and a reach lists the source at that length. A self-loop is a cycle of
+  length 1, and an undirected edge one of length 2 for both of its ends. A pair of a vertex with itself is not
+  searched from both ends, whose two sides would start at the same vertex, but from the source.
 - The destination table is left out of the candidate query (`PathFindingOperatorPlan::IsReachDestination`). The
   marker keeps its two endpoint arguments; the second repeats the source and the operator ignores it.
 - `FinishPathFindingOperator` splits the columns: one that references the destination is written into the outer
@@ -89,8 +102,8 @@ candidate:  SELECT <a's key or rowid> AS src, <the same> AS dst, <columns withou
   as a count per source, has no join.
 - The join column is the vertex key over an index and `rowid` on the build route, matching what the operator
   returns on that route.
-- The lower bound is a filter on `result[2]`: `{0,u}` keeps the row of the source itself, `{1,u}` drops it. Without
-  an upper bound the filter is `result[2] >= l`.
+- The bounds are also a filter on `result[2]`, `BETWEEN l AND u`, or `>= l` without an upper bound. With `{0,u}` the
+  source itself is in the result at length 0; with `{1,u}` it is there only at the length of a cycle.
 - The function also moves conditions on the destination to the outer query. Under the rule of section 2 there are
   none.
 
@@ -102,13 +115,14 @@ yields one row per vertex the source reaches, with the input row's columns repea
 `LIST(BIGINT)`:
 
 - `dst` is the vertex, as its key over an index and as its row id otherwise;
-- `len` is the hop distance; the source itself is in the result at distance 0.
+- `len` is the hop distance; the source itself is in the result at distance 0, or, when the marker's lower bound is
+  1, at the length of the shortest cycle through it if there is one.
 
 The result is a list and not a struct because DuckDB's optimizer pulls the extraction of a struct field up through
 projections, which fails on the marker's column.
 
 A reach always searches forward, from the source. Over an index a source key that the index does not know (a
-vertex without edges) reaches only itself. The operator keeps every source's reached set until it is emitted and
+vertex without edges) reaches only itself, and nothing when the lower bound is 1. The operator keeps every source's reached set until it is emitted and
 charges it to a budget derived from `memory_limit` (`ReachResultBudget`); a result that does not fit fails the query
 with an out-of-memory error.
 

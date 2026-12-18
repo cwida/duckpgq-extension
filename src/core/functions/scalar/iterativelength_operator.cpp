@@ -28,9 +28,11 @@ static void PushPullIterativeLengthOperatorFunction(DataChunk &args, ExpressionS
 // Register functions
 //------------------------------------------------------------------------------
 //! The argument forms name the input route (PathFindingInputRoute): (src, dst, csr_id) over a global CSR;
-//! (src, dst, vertex_count, edge_count, cache_key[, max_depth]) over a CSR index; (src, dst, {src, dst},
-//! vertex_count, edge_count, cache_key[, max_depth]) over a buffered endpoint input; and (src, dst, {src, dst},
-//! {src, dst}, vertex_count, edge_count, cache_key) over endpoints scanned twice (count, then fill)
+//! (src, dst, vertex_count, edge_count, cache_key[, max_depth[, min_depth]]) over a CSR index; (src, dst, {src, dst},
+//! vertex_count, edge_count, cache_key[, max_depth[, min_depth]]) over a buffered endpoint input; and (src, dst,
+//! {src, dst}, {src, dst}, vertex_count, edge_count, cache_key) over endpoints scanned twice (count, then fill).
+//! max_depth is the longest path to report (0 or absent: any); min_depth is 0 or 1, and with 1 a pair of equal
+//! endpoints is answered with the shortest cycle through the vertex instead of 0.
 void CoreScalarFunctions::RegisterIterativeLengthOperatorScalarFunction(ExtensionLoader &loader) {
 	ScalarFunctionSet functions("iterativelengthoperator");
 	functions.AddFunction(PathFindingMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT},
@@ -41,6 +43,10 @@ void CoreScalarFunctions::RegisterIterativeLengthOperatorScalarFunction(Extensio
 	functions.AddFunction(PathFindingMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT,
 	                                                 LogicalType::BIGINT, LogicalType::VARCHAR, LogicalType::BIGINT},
 	                                                IterativeLengthOperatorFunction));
+	functions.AddFunction(
+	    PathFindingMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT,
+	                               LogicalType::VARCHAR, LogicalType::BIGINT, LogicalType::BIGINT},
+	                              IterativeLengthOperatorFunction));
 	auto endpoint_type = LogicalType::STRUCT({{"src", LogicalType::BIGINT}, {"dst", LogicalType::BIGINT}});
 	functions.AddFunction(PathFindingMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, endpoint_type,
 	                                                 LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::VARCHAR},
@@ -48,6 +54,10 @@ void CoreScalarFunctions::RegisterIterativeLengthOperatorScalarFunction(Extensio
 	functions.AddFunction(
 	    PathFindingMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, endpoint_type, LogicalType::BIGINT,
 	                               LogicalType::BIGINT, LogicalType::VARCHAR, LogicalType::BIGINT},
+	                              IterativeLengthOperatorFunction));
+	functions.AddFunction(
+	    PathFindingMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, endpoint_type, LogicalType::BIGINT,
+	                               LogicalType::BIGINT, LogicalType::VARCHAR, LogicalType::BIGINT, LogicalType::BIGINT},
 	                              IterativeLengthOperatorFunction));
 	functions.AddFunction(
 	    PathFindingMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, endpoint_type, endpoint_type,

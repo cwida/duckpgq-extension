@@ -28,20 +28,27 @@ static ScalarFunction ReachMarkerFunction(vector<LogicalType> arguments) {
 //! reachoperator(src, src, ...) has the argument forms of iterativelengthoperator (the second argument is ignored
 //! and conventionally repeats the source) and yields one row per vertex reachable from the source: a list
 //! [dst, len] with the vertex (key over an index, row id otherwise) and its hop distance, the source itself at 0.
+//! With min_depth 1 the source is listed at the length of the shortest cycle through it, or not at all.
 void CoreScalarFunctions::RegisterReachOperatorScalarFunction(ExtensionLoader &loader) {
 	ScalarFunctionSet functions("reachoperator");
-	// Cache-only form over a CSR index: (src, src, vertex_count, edge_count, cache_key[, max_depth])
+	// Cache-only form over a CSR index: (src, src, vertex_count, edge_count, cache_key[, max_depth[, min_depth]])
 	functions.AddFunction(ReachMarkerFunction(
 	    {LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::VARCHAR}));
 	functions.AddFunction(ReachMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT,
 	                                           LogicalType::BIGINT, LogicalType::VARCHAR, LogicalType::BIGINT}));
-	// Buffered endpoint form: (src, src, {src, dst}, vertex_count, edge_count, cache_key[, max_depth])
+	functions.AddFunction(
+	    ReachMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT,
+	                         LogicalType::VARCHAR, LogicalType::BIGINT, LogicalType::BIGINT}));
+	// Buffered endpoint form: (src, src, {src, dst}, vertex_count, edge_count, cache_key[, max_depth[, min_depth]])
 	auto endpoint_type = LogicalType::STRUCT({{"src", LogicalType::BIGINT}, {"dst", LogicalType::BIGINT}});
 	functions.AddFunction(ReachMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, endpoint_type,
 	                                           LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::VARCHAR}));
 	functions.AddFunction(
 	    ReachMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, endpoint_type, LogicalType::BIGINT,
 	                         LogicalType::BIGINT, LogicalType::VARCHAR, LogicalType::BIGINT}));
+	functions.AddFunction(
+	    ReachMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, endpoint_type, LogicalType::BIGINT,
+	                         LogicalType::BIGINT, LogicalType::VARCHAR, LogicalType::BIGINT, LogicalType::BIGINT}));
 	loader.RegisterFunction(functions);
 }
 

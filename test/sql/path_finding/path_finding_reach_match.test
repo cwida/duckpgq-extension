@@ -138,14 +138,15 @@ SELECT s LIKE '%mode=shortestpath%' FROM (SELECT duckpgq_path_finding_strategy()
 ----
 true
 
-# Undirected pattern, nothing of the destination projected: no join back.
+# Undirected pattern, nothing of the destination projected: no join back. Besides 3, 2, 4, 1 and 0 (total 11), 5
+# reaches itself over 5-3-5 at length 2.
 query III
 SELECT src, count(*) AS reached, sum(len) AS total FROM GRAPH_TABLE (g
     MATCH p = ANY SHORTEST (a:PV WHERE a.id = 5)-[e:PE]-{1,4}(b:PV)
     COLUMNS (a.id AS src, path_length(p) AS len))
 GROUP BY src;
 ----
-5	5	11
+5	6	13
 
 # A destination column first keeps the COLUMNS order.
 query III

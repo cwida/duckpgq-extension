@@ -24,13 +24,16 @@ void CoreScalarFunctions::RegisterShortestPathOperatorScalarFunction(ExtensionLo
 	ScalarFunctionSet functions("shortestpathoperator");
 	// Legacy global-CSR form: (src, dst, csr_id)
 	functions.AddFunction(ShortestPathMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT}));
-	// Cache-only form over a CSR index: (src, dst, vertex_count, edge_count, cache_key[, max_depth])
+	// Cache-only form over a CSR index: (src, dst, vertex_count, edge_count, cache_key[, max_depth[, min_depth]])
 	functions.AddFunction(ShortestPathMarkerFunction(
 	    {LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::VARCHAR}));
 	functions.AddFunction(ShortestPathMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT,
 	                                                  LogicalType::BIGINT, LogicalType::VARCHAR, LogicalType::BIGINT}));
+	functions.AddFunction(
+	    ShortestPathMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT,
+	                                LogicalType::VARCHAR, LogicalType::BIGINT, LogicalType::BIGINT}));
 	// Buffered endpoint form with edge row ids: (src, dst, {src, dst, id}, vertex_count, edge_count, cache_key[,
-	// max_depth])
+	// max_depth[, min_depth]])
 	auto endpoint_type =
 	    LogicalType::STRUCT({{"src", LogicalType::BIGINT}, {"dst", LogicalType::BIGINT}, {"id", LogicalType::BIGINT}});
 	functions.AddFunction(ShortestPathMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, endpoint_type,
@@ -38,6 +41,9 @@ void CoreScalarFunctions::RegisterShortestPathOperatorScalarFunction(ExtensionLo
 	functions.AddFunction(
 	    ShortestPathMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, endpoint_type, LogicalType::BIGINT,
 	                                LogicalType::BIGINT, LogicalType::VARCHAR, LogicalType::BIGINT}));
+	functions.AddFunction(ShortestPathMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, endpoint_type,
+	                                                  LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::VARCHAR,
+	                                                  LogicalType::BIGINT, LogicalType::BIGINT}));
 	loader.RegisterFunction(functions);
 }
 

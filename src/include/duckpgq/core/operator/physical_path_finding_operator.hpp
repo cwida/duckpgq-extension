@@ -179,6 +179,8 @@ public:
 	PathFindingInputRoute route;
 	//! Longest path length the query needs; 0 means unbounded
 	idx_t max_depth = 0;
+	//! Shortest path length the query accepts, 0 or 1 (PathFindingInput::min_depth)
+	idx_t min_depth = 0;
 	//! Set when the operator reads a CSR index: what this query's transaction may traverse
 	shared_ptr<CSRIndexSnapshot> index_snapshot;
 	//! The edge set holds both directions of every edge (undirected index, or an undirected MATCH pattern whose

@@ -314,12 +314,14 @@ public:
 	//! Called by the scheduler once the group's destinations are registered: a group with exactly one destination
 	//! is searched from both ends over `opposite`, the partitions of the other direction (BidirectionalPairSearch).
 	//! False when the group keeps the search from its source: several destinations, a search that must not stop at
-	//! the destination, or partitions without row lookup.
+	//! the destination, partitions without row lookup, or a destination that is the source itself under min_depth 1
+	//! (the two sides of a search from both ends start at the same vertex and meet at once; the search from the
+	//! source finds the cycle).
 	//! own, opposite: the two directions of the graph, shared by the searches of the query and checked for row lookup
 	//! by the scheduler; pool: the seen bitmaps the query's searches pass on
 	bool TryEnableBidirectional(const shared_ptr<SearchGraphSide> &own, const shared_ptr<SearchGraphSide> &opposite,
 	                            const shared_ptr<PairSearchScratchPool> &pool) {
-		if (lane_mode || reach_mode || remaining_targets.load(std::memory_order_relaxed) != 1) {
+		if (lane_mode || reach_mode || remaining_targets.load(std::memory_order_relaxed) != 1 || SearchesCycle()) {
 			return false;
 		}
 		own_side = own;
@@ -555,7 +557,10 @@ public:
 		auto current = NumericCast<uint32_t>(target);
 		reversed.push_back(vertex_value(current));
 		reversed_valid.push_back(true);
-		while (static_cast<int64_t>(current) != source) {
+		// The source as a destination under min_depth 1 was reached over a cycle: the walk goes once around it
+		bool cycle = min_depth > 0 && static_cast<int64_t>(current) == source;
+		while (cycle || static_cast<int64_t>(current) != source) {
+			cycle = false;
 			auto parent = parent_vertex[current];
 			if (parent == NumericLimits<uint32_t>::Maximum()) {
 				throw InternalException("Path reconstruction found a reached vertex without a parent");
@@ -678,7 +683,8 @@ public:
 	//! rule's sample), 0 for all. False when the group cannot be searched from both ends.
 	bool EnableSplit(const shared_ptr<SearchGraphSide> &own, const shared_ptr<SearchGraphSide> &opposite,
 	                 const shared_ptr<PairSearchScratchPool> &pool, idx_t limit) {
-		if (lane_mode || reach_mode || track_parents || remaining_targets.load(std::memory_order_relaxed) < 1) {
+		if (lane_mode || reach_mode || track_parents || remaining_targets.load(std::memory_order_relaxed) < 1 ||
+		    SearchesCycle()) {
 			return false;
 		}
 		own_side = own;
@@ -738,6 +744,9 @@ public:
 	vector<int64_t> distances;
 	//! Stop after this many iterations (0 = unbounded) or once every destination of the group has been reached
 	idx_t max_depth = 0;
+	//! 0 or 1 (PathFindingInput::min_depth). With 1 the source does not start as reached: the search finds it again
+	//! at the length of the shortest cycle through it, with a parent like any other vertex
+	idx_t min_depth = 0;
 	//! Source groups scheduled together with this one (they share the threads), set by the scheduler
 	idx_t concurrent_groups = 1;
 	SourceGroupTargets targets;
@@ -840,6 +849,11 @@ private:
 		return true;
 	}
 
+	//! Whether the source is one of the group's destinations and must be reached over a cycle (min_depth 1)
+	bool SearchesCycle() const {
+		return min_depth > 0 && source >= 0 && source < v_size && targets.Contains(NumericCast<uint32_t>(source));
+	}
+
 	bool UseSparseExpansion() const {
 		if (!row_lookup_available) {
 			return false;
@@ -867,11 +881,13 @@ private:
 			return;
 		}
 		CheckRowLookupAvailable();
-		seen[source].store(1, std::memory_order_relaxed);
-		distances[source] = 0;
 		frontier_list.push_back(NumericCast<uint32_t>(source));
-		if (!targets.Empty() && targets.Contains(NumericCast<uint32_t>(source))) {
-			remaining_targets.fetch_sub(1, std::memory_order_relaxed);
+		if (min_depth == 0) {
+			seen[source].store(1, std::memory_order_relaxed);
+			distances[source] = 0;
+			if (!targets.Empty() && targets.Contains(NumericCast<uint32_t>(source))) {
+				remaining_targets.fetch_sub(1, std::memory_order_relaxed);
+			}
 		}
 		change = !Exhausted();
 	}
@@ -1484,8 +1500,9 @@ public:
 			if (!IsVertexInRange(group.source)) {
 				continue;
 			}
-			// The source reaches itself at distance 0
-			auto self = std::find(pending.begin(), pending.end(), NumericCast<uint32_t>(group.source));
+			// The source reaches itself at distance 0; under min_depth 1 it stays a destination, found over a cycle
+			auto self = min_depth > 0 ? pending.end()
+			                          : std::find(pending.begin(), pending.end(), NumericCast<uint32_t>(group.source));
 			if (self != pending.end()) {
 				group.SetTargetDistance(*self, 0);
 				pending.erase(self);
@@ -1581,7 +1598,8 @@ protected:
 //! (vertex, level) of every lane into the worker's buffers (IterativeLengthState::reach_recorder), and the COLLECT
 //! phase at the end of the wave hands every lane its entries in parallel: at SF300 1024 sources reach 530M vertices,
 //! so nothing per entry runs in the serial step. The result equals the per-source route's: the source itself at
-//! distance 0, levels 1..max_depth, an out-of-range source reaching nothing.
+//! distance 0 (under min_depth 1 at the length of the shortest cycle through it, if there is one), levels
+//! 1..max_depth, an out-of-range source reaching nothing.
 class ReachLaneWaveState : public LaneWaveState {
 public:
 	ReachLaneWaveState(vector<shared_ptr<SourceGroupedIterativeLengthState>> groups_p,
@@ -1612,6 +1630,9 @@ public:
 
 	void MarkLaneSources() override {
 		LaneWaveState::MarkLaneSources();
+		if (min_depth > 0) {
+			return; // the source is not reached at the start: a cycle records it like any other vertex
+		}
 		// The source is reached at distance 0 (recorded at collect time); seen keeps a cycle from reporting it again
 		for (idx_t lane = 0; lane < groups.size() && lane < LANE_LIMIT; lane++) {
 			if (lane_active[lane]) {
@@ -1652,7 +1673,8 @@ public:
 		for (idx_t lane = worker_id; lane < groups.size() && lane < LANE_LIMIT; lane += workers) {
 			auto &group = *groups[lane];
 			bool in_range = IsVertexInRange(group.source);
-			group.SetReached(reach_recorder->Take(lane, in_range ? NumericCast<idx_t>(group.source) : 0, in_range));
+			group.SetReached(
+			    reach_recorder->Take(lane, in_range ? NumericCast<idx_t>(group.source) : 0, in_range, min_depth == 0));
 		}
 	}
 };
@@ -1732,6 +1754,7 @@ vector<shared_ptr<Event>> CreatePathFindingBatchEvents(PathFindingGlobalSinkStat
 		state->delta_csrs = SearchDeltaCSRs(gstate);
 		state->suppressed = SearchSuppressed(gstate);
 		state->max_depth = gstate.max_depth;
+		state->min_depth = gstate.min_depth;
 		iterative_states.push_back(state);
 		gstate.bfs_states.push_back(state);
 	}
@@ -1899,6 +1922,7 @@ public:
 				    context, gstate.source_group_sources[group_idx], group_side, gstate.num_threads,
 				    GetPathFindingVSize(gstate), gstate.settings, lane_waves);
 				state->max_depth = gstate.max_depth;
+				state->min_depth = gstate.min_depth;
 				state->reach_mode = reach;
 				state->reach_budget = gstate.reach_budget;
 				if (gstate.mode == PathFindingOperatorMode::SHORTEST_PATH) {
@@ -2002,6 +2026,7 @@ private:
 		wave->delta_csrs = SearchDeltaCSRs(gstate);
 		wave->suppressed = SearchSuppressed(gstate);
 		wave->max_depth = gstate.max_depth;
+		wave->min_depth = gstate.min_depth;
 		gstate.bfs_states.push_back(wave);
 		return wave;
 	}
@@ -3174,8 +3199,9 @@ const BoundFunctionExpression &PhysicalPathFinding::PathFindingFunction(const Ex
 
 //! Assembles an output chunk: the pair input's columns followed by the result column. A pair with equal non-NULL
 //! endpoints has distance 0 and the path [endpoint] on every route, whether or not the vertex has edges; a
-//! kernel reports NULL for it when the vertex is unknown to an index snapshot.
-static void EmitPathFindingOutput(DataChunk &result, DataChunk &pairs, Vector &results) {
+//! kernel reports NULL for it when the vertex is unknown to an index snapshot. Not so when the query asks for at
+//! least one edge (answer_self_pairs false): the kernel's answer for such a pair, a cycle or NULL, stands.
+static void EmitPathFindingOutput(DataChunk &result, DataChunk &pairs, Vector &results, bool answer_self_pairs) {
 	auto count = pairs.size();
 	auto pass_through = pairs.ColumnCount() - PhysicalPathFinding::PAIR_PREFIX_COLUMNS;
 	D_ASSERT(result.ColumnCount() == pass_through + 1);
@@ -3190,7 +3216,7 @@ static void EmitPathFindingOutput(DataChunk &result, DataChunk &pairs, Vector &r
 		auto src_keys = UnifiedVectorFormat::GetData<int64_t>(src_format);
 		auto dst_keys = UnifiedVectorFormat::GetData<int64_t>(dst_format);
 		bool return_paths = results.GetType().id() == LogicalTypeId::LIST;
-		for (idx_t row = 0; row < count; row++) {
+		for (idx_t row = 0; answer_self_pairs && row < count; row++) {
 			if (result_validity.RowIsValid(row)) {
 				continue;
 			}
@@ -3415,6 +3441,7 @@ PathFindingGlobalSinkState::PathFindingGlobalSinkState(ClientContext &context, c
 	vertex_count = op.input.vertex_count;
 	expected_edge_count = op.input.edge_count;
 	max_depth = op.input.max_depth;
+	min_depth = op.input.min_depth;
 	if (route == PathFindingInputRoute::CSR_INDEX && CSRIndex::IsCacheKey(op.input.cache_key)) {
 		index_snapshot = CSRIndex::ResolveCacheKey(context, op.input.cache_key);
 		if (!index_snapshot) {
@@ -3785,9 +3812,10 @@ static SourceResultType GetReachData(ExecutionContext &context, DataChunk &resul
 	if (out == 0) {
 		// Rows whose source key is not in the graph: one row each, the source at distance 0 (the pair mode answers
 		// a self pair of such a vertex with 0 as well)
+		// With min_depth 1 such a source has no row: it has no edge, so no cycle leads back to it
 		auto &ungrouped = pf_sink.reach_ungrouped_rows;
 		auto begin = pf_sink.reach_next_ungrouped.fetch_add(STANDARD_VECTOR_SIZE);
-		if (begin >= ungrouped.size()) {
+		if (begin >= ungrouped.size() || pf_sink.min_depth > 0) {
 			result.SetChildCardinality(0);
 			return SourceResultType::FINISHED;
 		}
@@ -3906,7 +3934,7 @@ static SourceResultType GetSourceGroupedData(ExecutionContext &context, DataChun
 		}
 	}
 
-	EmitPathFindingOutput(result, *output_pairs, output_results->data[0]);
+	EmitPathFindingOutput(result, *output_pairs, output_results->data[0], pf_sink.min_depth == 0);
 	return SourceResultType::HAVE_MORE_OUTPUT;
 }
 
@@ -3936,7 +3964,8 @@ SourceResultType PhysicalPathFinding::GetDataInternal(ExecutionContext &context,
 	auto current_state = pf_sink.bfs_states[scan_idx];
 	D_ASSERT(current_state->batch->output_index == scan_idx);
 	current_state->pf_results->SetChildCardinality(current_state->pairs->size());
-	EmitPathFindingOutput(result, *current_state->batch->output_pairs, current_state->pf_results->data[0]);
+	EmitPathFindingOutput(result, *current_state->batch->output_pairs, current_state->pf_results->data[0],
+	                      pf_sink.min_depth == 0);
 	return SourceResultType::HAVE_MORE_OUTPUT;
 }
 

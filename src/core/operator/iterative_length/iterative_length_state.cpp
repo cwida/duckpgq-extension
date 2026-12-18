@@ -208,22 +208,26 @@ void LaneReachRecorder::SwitchForms(idx_t next_level) {
 	}
 }
 
-ReachResult LaneReachRecorder::Take(idx_t lane, idx_t source, bool source_in_range) {
+ReachResult LaneReachRecorder::Take(idx_t lane, idx_t source, bool source_in_range, bool source_at_zero) {
 	ReachResult result;
 	if (!source_in_range) {
 		return result; // reaches nothing, as the per-source search (Initialize returns before the source)
 	}
 	if (dense[lane].data) {
 		result.distances = std::move(dense[lane]);
-		result.distances.data[source] = 1; // distance 0
-		result.count = 1;
+		if (source_at_zero) {
+			result.distances.data[source] = 1; // distance 0
+		}
+		result.count = 0;
 		for (idx_t v = 0; v < result.distances.size; v++) {
-			result.count += v != source && result.distances.data[v] != 0;
+			result.count += result.distances.data[v] != 0;
 		}
 		return result;
 	}
 	result.entries.reserve(CountOf(lane) + 1);
-	result.entries.push_back({NumericCast<uint32_t>(source), 0});
+	if (source_at_zero) {
+		result.entries.push_back({NumericCast<uint32_t>(source), 0});
+	}
 	for (auto &lane_buffers : buffers) {
 		auto &entries = lane_buffers[lane];
 		result.entries.insert(result.entries.end(), entries.begin(), entries.end());
