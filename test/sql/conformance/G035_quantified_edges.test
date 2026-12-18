@@ -179,8 +179,8 @@ query IIII rowsort
 FROM GRAPH_TABLE (g MATCH p = (a:student WHERE a.id = 40)-[k:know]->{0,1}(b:student)
     COLUMNS (b.id AS b_id, vertices(p) AS v, edges(p) AS e, path_length(p) AS len));
 ----
-20	[40, 20]	[0]	1
-40	[40]	[]	0
+20	[3, 1]	[0]	1
+40	[3]	[]	0
 
 # MATCHNUM() is unique over the matches of both iteration counts.
 query II

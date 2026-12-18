@@ -1,4 +1,5 @@
 #include "duckpgq/core/functions/table/match.hpp"
+#include "duckpgq/core/option/duckpgq_option.hpp"
 #include "duckpgq/core/functions/table/match_cheapest_path.hpp"
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
 
@@ -99,8 +100,11 @@ void PGQMatchFunction::CheckNamedSubpath(SubPath &subpath, MatchExpression &orig
 	if (DeferPathFunctions(subpath, original_ref, operator_plan)) {
 		return;
 	}
-	// vertices(p) and element_id(p) name a vertex by its key on every route, with the operator and without
-	const auto vertex_key_values = PathVertexKeyValues(subpath, pg_table);
+	// With duckpgq_path_finding_operator, vertices(p) and element_id(p) name a vertex by its key, also for a path
+	// that the operator leaves to this translation, so that the setting decides the form and not the route.
+	// Without the setting they list rowids.
+	const auto vertex_key_values =
+	    GetPathFindingOption(operator_plan.context) ? PathVertexKeyValues(subpath, pg_table) : vector<string>();
 	PGQPathFunctionTranslator translate = [&](const string &function_name) {
 		if (function_name == PGQ_PATH_COST_FUNCTION) {
 			throw BinderException("path_cost(%s) requires an ANY CHEAPEST path pattern", subpath.path_variable);

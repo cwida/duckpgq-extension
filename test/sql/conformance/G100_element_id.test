@@ -136,12 +136,12 @@ FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]-(b:Person) WHERE a.id = 2 COLUMN
 Knows	0	1
 Knows	1	3
 
-# element_id of a path over an undirected edge lists the rowid of the edge row, between the keys of its vertices.
+# element_id of a path over an undirected edge lists the rowid of the edge row.
 query II
 FROM GRAPH_TABLE (pg MATCH p = (a:Person)-[k:Knows]-(b:Person) WHERE a.id = 2 COLUMNS (b.id, element_id(p))) ORDER BY 1;
 ----
-1	[2, 0, 1]
-3	[2, 1, 3]
+1	[1, 0, 0]
+3	[1, 1, 2]
 
 # The ids of the vertices of an undirected edge are supported.
 query II
@@ -150,23 +150,12 @@ FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]-(b:Person) WHERE a.id = 2 COLUMN
 1	0
 1	2
 
-# element_id of a path variable keeps its DuckPGQ meaning, the list of the elements along the path: a vertex by its
-# key and an edge by its rowid, alternating from the first vertex. A vertex is listed by its rowid instead when the
-# path has more than one edge pattern, the vertex key has several columns or is not an integer, or the edge table
-# connects two vertex tables (docs/SQLPGQ_CONFORMANCE.md). The vertex entries are therefore not the rowid of
-# ELEMENT_ID(a), which the query after this one shows.
+# element_id of a path variable keeps its DuckPGQ meaning, the list of rowids along the path.
 query II
 FROM GRAPH_TABLE (pg MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->(b:Person) COLUMNS (a.name, element_id(p))) ORDER BY 1;
 ----
-A	[1, 0, 2]
-B	[2, 1, 3]
-
-# The first vertex of the path is a: its entry in element_id(p) is the key a.id, not the rowid of ELEMENT_ID(a).
-query III
-FROM GRAPH_TABLE (pg MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->(b:Person) COLUMNS (element_id(a).rowid AS a_rowid, a.id AS a_key, element_id(p))) ORDER BY 1;
-----
-0	1	[1, 0, 2]
-1	2	[2, 1, 3]
+A	[0, 0, 1]
+B	[1, 1, 2]
 
 # ... and only in the COLUMNS clause.
 statement error
