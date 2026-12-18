@@ -1,0 +1,36 @@
+== part 5: fold threshold, update stream with the keys, index_auto (ms)
+run                       q median   q mean    q p99  folds   of  q folding    q not  commit med
+SF10   ratio 0.001           37.0     30.2     42.0    145  190       38.0      6.0        17.0   last answer 439,1607
+SF10   ratio 0.01             7.0     11.0     52.0     18  190       47.5      7.0        17.0   last answer 439,1607
+SF10   ratio 0.1             18.0     17.8     29.0      1  190      109.0     18.0        17.0   last answer 439,1607
+SF100  ratio 0.001           93.5     96.4    184.0     75  150      173.0     20.0        70.0   last answer 457,1887
+SF100  ratio 0.01            32.0     43.2    273.0      7  150      258.0     31.0        71.0   last answer 457,1887
+SF100  ratio 0.1             86.5     90.0    179.0      0  150        nan     86.5        71.0   last answer 457,1887
+
+== part 3: one pair, 100 repetitions after the warm-up (microseconds: median, p10, p90; answer)
+10         duckpgq_index       1326      1278      1408   answer 1,4  (stamp statement 295 us, included)
+10         duckpgq_build      23646     22778     24455   answer 1,4  (stamp statement 291 us, included)
+10         kuzu                5691      5500      5829   answer 1,4  (100 repetitions, statuses ['ok'])
+10         neo4j               3501      2695      5126   answer 1,4  (100 repetitions, statuses ['ok'])
+10         ladybug             1226      1175      1588   answer 1,4  (100 repetitions, statuses ['ok'])
+100        duckpgq_index       1516      1429      1683   answer 1,4  (stamp statement 285 us, included)
+100        duckpgq_build     142188    135926    150402   answer 1,4  (stamp statement 303 us, included)
+100        kuzu               19056     18402     19623   answer 1,4  (100 repetitions, statuses ['ok'])
+100        neo4j               2502      2349      3612   answer 1,4  (100 repetitions, statuses ['ok'])
+100        ladybug             2392      2091      2529   answer 1,4  (100 repetitions, statuses ['ok'])
+300        duckpgq_index       1862      1757      2035   answer 1,5  (stamp statement 287 us, included)
+300        duckpgq_build     280528    268906    290246   answer 1,5  (stamp statement 314 us, included)
+300        kuzu               50939     49671     52739   answer 1,5  (100 repetitions, statuses ['ok'])
+300        neo4j               3309      3110      3888   answer 1,5  (100 repetitions, statuses ['ok'])
+300        ladybug             6144      5845      7414   answer 1,5  (100 repetitions, statuses ['ok'])
+wiki-Talk  duckpgq_index       1430      1379      1729   answer 1,4  (stamp statement 295 us, included)
+wiki-Talk  duckpgq_build      93961     89379    107553   answer 1,4  (stamp statement 308 us, included)
+wiki-Talk  kuzu              110024    106594    111847   answer 1,4  (100 repetitions, statuses ['ok'])
+wiki-Talk  neo4j               1995      1639      2781   answer 1,4  (100 repetitions, statuses ['ok'])
+wiki-Talk  ladybug             8083      7915      8481   answer 1,4  (100 repetitions, statuses ['ok'])
+
+== part 4: Neo4j at SF300 (seconds)
+heap31G_cache64G   BI19 63.293 (5 parameter sets)  1 pairs 0.0077  1,024 pairs 49.4586  16,384 pairs 262.3701
+   NEO4J_server_memory_heap_initial__size=31G  NEO4J_server_memory_heap_max__size=31G  NEO4J_server_memory_pagecache_size=64G  
+heap16G_cache16G   BI19 60.207 (5 parameter sets)  1 pairs 0.0098  1,024 pairs 47.4257  16,384 pairs 244.2266
+   NEO4J_server_memory_heap_initial__size=16G  NEO4J_server_memory_heap_max__size=16G  NEO4J_server_memory_pagecache_size=16G  

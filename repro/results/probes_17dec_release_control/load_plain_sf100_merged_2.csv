@@ -1,0 +1,4 @@
+scale_factor,schema,repeat,primary_key_s,load_s,index_s,memory_mib,file_mib,edges,constraints,pairs_65536_s,pairs_answer
+100,plain,1,0.0,0.101,1.489,370.7,4675.0,18655515,0,2.127,"31274,118174"
+100,plain,2,0.0,0.101,1.47,370.7,4675.0,18655515,0,2.107,"31274,118174"
+100,plain,3,0.0,0.102,1.472,370.7,4675.0,18655515,0,2.124,"31274,118174"

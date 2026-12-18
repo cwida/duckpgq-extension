@@ -1,12 +1,13 @@
-date:        2026-11-20T09:32Z
-instance:    m7a.8xlarge (EC2 i-0566c24c1d1b9531e, eu-west-1c; the record script could not read the instance type: IMDSv2 only)
+date:        2026-12-17T15:53Z
+instance:    m7a.8xlarge  eu-west-1c
+volume:      gp3 1000 GiB, 16000 IOPS, 1000 MiB/s provisioned (EC2 API, 17 Dec)
 cpu:         AMD EPYC 9R14  cores=32
 memory:      123 GiB
 disk:        1000G /dev/nvme0n1p1  nvme0n1 Amazon Elastic Block Store 1000G
 kernel:      6.18.62-127.179.amzn2023.x86_64  Amazon Linux 2023.12.20261119
 toolchain:   gcc 11.5.0 cmake 3.22.2 ninja 1.10.2 python 3.9.25
 docker:      25.0.14
-duckpgq:     3025ab1b (pathfindingoperator-forward-port)  duckdb submodule 45f4fdf3153
+duckpgq:     c98aa632 (HEAD)  duckdb submodule 45f4fdf3153
 generator:   1add85f at /home/ec2-user/git/ldbc-data-gen
 python pkgs: FalkorDB 1.2.2  kuzu 0.11.3  matplotlib 3.9.4  neo4j 5.28.8  
 container:   pf-memgraph memgraph/memgraph@sha256:a732421217951066e42f5749111bc3d0c7b
@@ -14,7 +15,24 @@ container:   pf-falkordb falkordb/falkordb@sha256:03f53c46223ac2c0aab05ede7c6a8d
 container:   pf-neo4j neo4j@sha256:652d07486a5b1bf7300c0be4dba5b47e6c44f957f72a127
 memgraph:    memgraph version 3.14.0
 falkordb:    module version 42202 (4.2.2 = 42202)
-neo4j:       5.26.32 enterprise, GDS 
+neo4j:       5.26.32 enterprise, GDS 2.13.14, heap 16G, page cache 16G
+ladybug:     ladybug 0.23.1 (/home/ec2-user/sweep/ladybug-venv311-v023)
+umbra:       Umbra version v0.2-1423-g7c87fba6e (2026-06-01, format 40)
+shell:       "v2.0.0-dev87387, source 45f4fdf315, Development Version"  platform linux_amd64
+flags duckdb:    -DDUCKDB_ENABLE_JEMALLOC -O3 -DNDEBUG -ffunction-sections -fdata-sections -O3 -DNDEBUG   -fPIC -fdiagnostics-color=always -march=x86-64-v3 -mtune=generic -std=c++17
+flags extension: -O3 -DNDEBUG -ffunction-sections -fdata-sections -O3 -DNDEBUG   -fPIC -fdiagnostics-color=always -march=x86-64-v3 -mtune=generic -std=c++17
+graphs as loaded (vertices, edges):
+  ldbc_sf10  68673 1839354
+  ldbc_sf100  473001 18655515
+  ldbc_sf300  1193579 55656915
+  cit-Patents  3774768 16518947
+  datagen-7_7-zf  13180508 65582534
+  datagen-8_4-fb  3809084 538958354
+  dota-league  61170 101740626
+  graph500-24  8870942 520759040
+  kgs  832247 35783396
+  osm-oberbayern  495357 805743
+  wiki-Talk  2394385 5021410
 duckpgq operator option defaults (the measured configuration):
   duckpgq_csr_index_change_groups,true
   duckpgq_csr_index_fold_by_cost,false
@@ -31,12 +49,16 @@ duckpgq operator option defaults (the measured configuration):
   experimental_path_finding_operator_benchmark_prefix,path_finding_operator
   experimental_path_finding_operator_bidirectional_pair,true
   experimental_path_finding_operator_bitmap_filter_working_set,33554432
+  experimental_path_finding_operator_both_ends_lanes,false
   experimental_path_finding_operator_build_reverse_csr,false
   experimental_path_finding_operator_deduplicate_pairs,false
   experimental_path_finding_operator_deep_graph_levels,16
   experimental_path_finding_operator_deep_graph_partitions,32
   experimental_path_finding_operator_explore_variant,partitioned
-  experimental_path_finding_operator_few_sources_limit,16
+  experimental_path_finding_operator_few_sources_limit,-1
+  experimental_path_finding_operator_few_sources_limit_lengths,1
+  experimental_path_finding_operator_few_sources_limit_pairs,512
+  experimental_path_finding_operator_few_sources_limit_reach,8
   experimental_path_finding_operator_frontier_bitmap,true
   experimental_path_finding_operator_frontier_bitmap_filter,-1
   experimental_path_finding_operator_grouped_batches,true
@@ -44,6 +66,14 @@ duckpgq operator option defaults (the measured configuration):
   experimental_path_finding_operator_lane_waves,true
   experimental_path_finding_operator_light_partition_multiplier,1
   experimental_path_finding_operator_max_concurrent_batches,0
+  experimental_path_finding_operator_pair_search_directory,true
+  experimental_path_finding_operator_pairs_cost_ratio_percent,100
+  experimental_path_finding_operator_pairs_cost_rule,true
+  experimental_path_finding_operator_pairs_cost_sample,32
+  experimental_path_finding_operator_pairs_cost_split,true
+  experimental_path_finding_operator_pairs_trial,false
+  experimental_path_finding_operator_pairs_trial_margin_percent,100
+  experimental_path_finding_operator_pairs_trial_sample,64
   experimental_path_finding_operator_partition_vertices,65535
   experimental_path_finding_operator_push_pull_frontier_gate,2
   experimental_path_finding_operator_reach,true
@@ -56,6 +86,7 @@ duckpgq operator option defaults (the measured configuration):
   experimental_path_finding_operator_sort_source_groups,true
   experimental_path_finding_operator_source_group_ratio,4
   experimental_path_finding_operator_source_search_rounds,true
+  experimental_path_finding_operator_sparse_check,true
   experimental_path_finding_operator_sparse_frontier_divisor,64
   experimental_path_finding_operator_sparse_level_divisor,16
   experimental_path_finding_operator_sub_range_tasks,true
