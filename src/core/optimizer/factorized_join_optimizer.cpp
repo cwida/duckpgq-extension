@@ -223,6 +223,9 @@ bool FactorizedJoinOptimizer::TryFactorizeAggregate(unique_ptr<LogicalOperator> 
 	if (!GetAggregateKinds(op->Cast<LogicalAggregate>(), kinds)) {
 		return false;
 	}
+	if (TrySubtractInequality(op, kinds)) {
+		return true;
+	}
 	FactorizeAggregate(op, kinds);
 	return true;
 }
@@ -459,6 +462,9 @@ vector<FactorizedMultiplicity> FactorizedJoinOptimizer::FactorizeJoin(unique_ptr
 	bool aggregate_side[2];
 	for (idx_t side = 0; side < 2; side++) {
 		aggregate_side[side] = required_side[side].empty() && SideCollapses(join, side);
+	}
+	if (watched_join.get() == &join && (aggregate_side[0] || aggregate_side[1])) {
+		watched_join_factorized = true;
 	}
 
 	// The operator only emits keys found on both sides

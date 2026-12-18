@@ -51,6 +51,26 @@ private:
 	static bool GetAggregateKinds(const LogicalAggregate &aggr, vector<FactorizedAggregateKind> &kinds);
 	//! Factorizes the subtree below the aggregate `op` and corrects its aggregates; false when nothing was factorized
 	bool FactorizeAggregate(unique_ptr<LogicalOperator> &op, const vector<FactorizedAggregateKind> &kinds);
+	//! Computes an ungrouped aggregate over a join with one `<>` condition as the factorized aggregate over the join
+	//! without it minus the one over the join with `=` in its place (factorized_inequality_join.cpp)
+	bool TrySubtractInequality(unique_ptr<LogicalOperator> &op, const vector<FactorizedAggregateKind> &kinds);
+	static bool CanSubtractInequality(const LogicalAggregate &aggr, const vector<FactorizedAggregateKind> &kinds);
+	//! Whether the subtree has one such join, with an estimate of its output, and gives the same rows when read twice
+	static bool HasRepeatableInequalityJoin(LogicalOperator &child);
+	//! A copy of the aggregate `op` over the join without the inequality, or with `=` in its place when `equal`;
+	//! appends the count of the input of each sum and records its position in `sum_counts`. `join` is set to that join
+	//! in the copy. Null when the plan cannot be copied
+	unique_ptr<LogicalOperator> CreateInequalityBranch(unique_ptr<LogicalOperator> &op, bool equal,
+	                                                   const vector<FactorizedAggregateKind> &kinds,
+	                                                   vector<idx_t> &sum_counts,
+	                                                   optional_ptr<LogicalComparisonJoin> &join);
+	//! Factorizes the aggregate of a branch; true when `join`, the former inequality join, was factorized
+	bool FactorizeInequalityBranch(unique_ptr<LogicalOperator> &branch, const vector<FactorizedAggregateKind> &kinds,
+	                               LogicalComparisonJoin &join);
+	//! The sum over the first branch minus the one over the second, NULL when no counted input is left
+	unique_ptr<Expression> SubtractSums(unique_ptr<Expression> sums[2], unique_ptr<Expression> counts[2],
+	                                    const LogicalType &type);
+	unique_ptr<Expression> Subtract(unique_ptr<Expression> left, unique_ptr<Expression> right);
 	//! Replaces `op` by a projection of `projection_list` over `child`, and rebinds the references to `old_bindings`
 	//! in the plan to the columns of that projection
 	void ProjectOutput(unique_ptr<LogicalOperator> &op, unique_ptr<LogicalOperator> child,
@@ -94,6 +114,9 @@ private:
 	Optimizer &optimizer;
 	unique_ptr<LogicalOperator> *root = nullptr;
 	bool changed = false;
+	//! The join whose factorization `FactorizeJoin` reports in `watched_join_factorized`
+	optional_ptr<LogicalComparisonJoin> watched_join;
+	bool watched_join_factorized = false;
 	//! Use the dedicated operator instead of GROUP BY + hash join when both join sides collapse
 	bool use_operator = true;
 	//! Let the operator count into a dense array when the key bounds are known
