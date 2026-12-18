@@ -1,114 +1,135 @@
-# Planning MATCH onto the reach mode (W29, step 2)
+# Reach mode in the translation of MATCH
 
-Status: implemented 26 October 2026 (`9272fcb4`); rule 2 below is not implemented (it was a switch, off by default, and has been removed) after the SF100 measurement in the plan's 26 Oct entry: a selective destination predicate favours the pair mode's early termination, so a destination with any predicate keeps the pair mode. Design note, 23 October 2026. The operator side of the reach mode is done (`bf149024`): `reachoperator(src,
-src, ...)` yields one `[dst, len]` row per vertex a source reaches, on the build route and over a CSR index. This
-note describes how `MATCH` should choose it, grounded in the current `match.cpp` (functions `AddPathFinding`,
-`CreatePathFindingEndpointSubquery`, the result assembly around `PATH_FINDING_RESULT_PREFIX`).
+With `duckpgq_path_finding_operator` on, the translation of `GRAPH_TABLE` hands one quantified edge of a
+`MATCH` to the path-finding operator instead of translating it to SQL. The operator answers it in one of two ways:
 
-## 1. What the pair mode does today
+- **Pair mode.** The translated `MATCH` yields the candidate pairs (source, destination), and the operator returns
+  the length of the shortest path, or the path itself, for each pair.
+- **Reach mode.** The translated `MATCH` yields the sources only, and the operator returns every vertex each source
+  reaches, with its distance. The destination table is joined to that result afterwards.
 
-For a pattern `(a)-[e:KNOWS]->{l,u}(b)` MATCH builds one SELECT in three layers:
+For a pattern such as `(a WHERE a.id IN (...))-[e:Knows]->{1,4}(b)` the pair list is the cross product of the
+selected sources with every row of `b`, although the search from a source finds all of its destinations by itself.
+Reach mode exists to skip that list. This note describes when the translation takes it and what it generates. The
+code is in `src/core/functions/table/match_path_finding_operator.cpp`: `PlanPathFindingOperator` decides whether
+the operator takes the edge, `PlanPathFindingReach` chooses the mode, and `FinishPathFindingOperator` builds the
+queries.
+
+## 1. When the operator takes the edge
+
+Reach mode is only considered for an edge the operator takes. `PlanPathFindingOperator` takes a quantified edge when
+
+- the `MATCH` has one branch (the branches of a label disjunction or of a `{0,1}` edge keep the SQL translation) and
+  no other edge of it went to the operator;
+- the edge points right (`->`) or is undirected (`-`), and has no `WHERE` of its own;
+- both ends of the edge table are the same vertex table.
+
+It then reads a CSR index on the edge table when there is a usable one (`docs/CSR_INDEX_DESIGN.md`, section 8), and
+otherwise builds a CSR for the query from an endpoint subquery. The two routes number vertices differently: over an
+index a vertex is its key, in a CSR built for the query it is its row id in the vertex table.
+
+## 2. The rule
+
+`PlanPathFindingReach` runs after the whole pattern is processed, when all conditions and the destination's use are
+known. It chooses reach mode when none of the following holds; each of them keeps the pair mode.
+
+1. **A condition references the destination.** Any predicate on the destination variable counts, a key lookup
+   (`b.id = 5`) as much as any other (`b.city = 'B'`), and so does the join of a further edge that continues from
+   the destination. With few selected destinations each search stops early in pair mode, while a reach runs to
+   exhaustion and is filtered afterwards.
+2. **A condition contains a subquery.** The translation does not look into a subquery, so it cannot know whether
+   it refers to the destination.
+3. **A column uses the destination together with another element**, for example `a.id + b.id`, or **contains a
+   subquery**. In reach mode a column is computed either before the operator, without the destination table, or
+   after it, from the destination table alone.
+4. **The path is projected**: `element_id(p)`, `vertices(p)` or `edges(p)` is a column (`CollectPathProjections`).
+   A path is reconstructed per pair; the reach result has distances only. `path_length(p)` alone is served by reach
+   mode.
+5. **The `MATCH` has an optional segment.** The conditions of an optional segment are kept apart from the ones this
+   rule examines.
+6. **The source and the destination are the same variable** (a self pattern).
+
+The mode can be switched off for tests with `SET duckpgq_path_finding_debug = 'reach=false'`; it is an internal
+parameter, on by default, not a setting.
+
+## 3. The generated queries
+
+Pair mode, for `(a)-[e]->{l,u}(b)`:
 
 ```
-outer:      SELECT <projections, path functions derived from the result column>
-            FROM pairs WHERE len BETWEEN l AND u
-operator:   SELECT candidate.*, iterativelengthoperator(src, dst, <edges>, V, E, key) AS __duckpgq_result_0
-            FROM candidate [, endpoint input]
-candidate:  SELECT a.rowid AS src, b.rowid AS dst, <a.*, b.*, other elements>
-            FROM a, b, <other pattern elements> WHERE <all predicates on a, b, ...>
+outer:      SELECT * EXCLUDE (pair columns, result) REPLACE (<path functions derived from the result>)
+            FROM pairs WHERE <length> BETWEEN l AND u
+operator:   SELECT candidate.*, iterativelengthoperator(src, dst, <graph>) AS result      -- shortestpathoperator
+            FROM candidate [, endpoints]                                                 -- when a path is projected
+candidate:  SELECT <a's key or rowid> AS src, <b's key or rowid> AS dst, <columns>
+            FROM a, b, <other elements> WHERE <conditions>
 ```
 
-The candidate query is a cross product of the source and destination vertex tables restricted by every WHERE
-predicate of the pattern. When `b` carries no predicate, the candidate query is `|a| x |b|` rows and the operator
-sinks, groups and scatters that list although the search would discover every destination by itself (plan, 23 Oct
-entries: 70M pairs at SF10, 1.2G pairs at SF300 for 1024 sources). The reach mode exists to skip the list.
-
-## 2. Recognising the shape
-
-MATCH knows, for the destination element `b`, (i) whether the pattern's WHERE mentions it (the predicates are
-collected per element into `conditions`; `PGQNormalizeGraphElementRefs` rewrites the references), (ii) whether its
-columns are projected, and (iii) whether it is bound to another pattern element by a second edge.
-
-Rule, in the order checked:
-
-1. **Unbound destination**: `b` has no predicate in the WHERE and is the last element of the path pattern (nothing
-   continues from it). Use reach mode. Its projected columns are fetched by a join on the result's `dst`.
-2. **Weakly bound destination**: `b` has a predicate but the predicate is not a key lookup (`b.id = c` or `b.id IN
-   (...)`), for example `b.cityId = 42` or `b.name LIKE 'A%'`. Use reach mode and apply the predicate after the join
-   on `dst`. This is the LDBC BI19 shape (every person of city 1 to every person of city 2). The alternative, the pair
-   list restricted by the predicate, costs the cross product of the source set with the selected destinations plus a
-   traversal that cannot stop early; reach mode costs the traversal plus a join. Reach mode wins unless the selected
-   destinations are very few; that threshold is the cost rule of W12 (section 5), and the default here is reach.
-3. **Bound destination**: `b.id = c`, `b.id IN (...)`, or `b` joined to another element. Pair mode as today.
-4. **Path projections** (`element_id(p)`, `vertices(p)`, `edges(p)`): pair mode, because paths are reconstructed per
-   (source, destination) pair with parent pointers; reach mode returns distances only. `path_length(p)` alone is
-   served by reach mode (it is `len`).
-
-The source side is unchanged: `a` keeps its predicates in the candidate query, which now has only `a`'s rows.
-
-## 3. The rewrite
+Reach mode:
 
 ```
-outer:      SELECT <projections>, r[2] AS path_length
-            FROM reached JOIN b_table b ON b.<key or rowid> = reached.dst
-            WHERE r[2] BETWEEN l AND u AND <predicates on b>
-reached:    SELECT candidate.*, reachoperator(src, src, <edges>, V, E, key[, u]) AS r
-            FROM candidate [, endpoint input]
-candidate:  SELECT a.rowid AS src, <a.*, other elements> FROM a, <other elements> WHERE <predicates on a, ...>
+outer:      SELECT <columns in the order of COLUMNS>
+            FROM pairs [JOIN <destination table> b ON CAST(b.<key or rowid> AS BIGINT) = result[1]]
+            WHERE result[2] BETWEEN l AND u
+operator:   SELECT candidate.*, reachoperator(src, src, <graph>) AS result
+            FROM candidate [, endpoints]
+candidate:  SELECT <a's key or rowid> AS src, <the same> AS dst, <columns without the destination>
+            FROM a, <other elements> WHERE <conditions>
 ```
 
-Details:
+- `<graph>` is `V, E, '<cache key>'[, u]`, preceded on the build route by `struct_pack(src := ..., dst := ...)` over
+  the endpoint subquery. Over an index there is no endpoint input and the cache key names the index. The upper bound
+  `u` is passed when the quantifier has one, so the search stops at that depth.
+- The destination table is left out of the candidate query (`PathFindingOperatorPlan::IsReachDestination`). The
+  marker keeps its two endpoint arguments; the second repeats the source and the operator ignores it.
+- `FinishPathFindingOperator` splits the columns: one that references the destination is written into the outer
+  query as it is, every other column is computed in the candidate query under its alias and passed through. The
+  outer query lists them in their original order. A column `path_length(p)` becomes `result[2]`.
+- The destination table is joined only when a column uses it. A query that projects nothing of the destination, such
+  as a count per source, has no join.
+- The join column is the vertex key over an index and `rowid` on the build route, matching what the operator
+  returns on that route.
+- The lower bound is a filter on `result[2]`: `{0,u}` keeps the row of the source itself, `{1,u}` drops it. Without
+  an upper bound the filter is `result[2] >= l`.
+- The function also moves conditions on the destination to the outer query. Under the rule of section 2 there are
+  none.
 
-- `reachoperator` repeats the source as its second argument (the operator ignores it; the argument forms stay
-  those of `iterativelengthoperator`, so the optimizer rule and both input forms are reused unchanged).
-- `r[1]` is a vertex **row id** on the build route and a vertex **key** over an index, exactly as `vertices(p)`
-  behaves today; the join uses `b.rowid` or `b.<key>` accordingly. MATCH already knows which route it planned
-  (`use_index` in the result assembly).
-- The upper bound `u` is passed as the operator's `max_depth` as today; the lower bound stays a filter. A `{0,u}`
-  quantifier keeps the source's own row (`len = 0`); `{1,u}` filters it.
-- Predicates on `b` move from the candidate query to the outer query. They must not reference `e` (the edge of a
-  variable-length pattern has no single row), which MATCH already enforces for the pair mode.
-- The outer join on `dst` is a hash join of `|reached|` rows against the vertex table; at SF10 for 1024 sources that
-  is 22.5M probes, about 0.3 s, against 0.2 s for the traversal. When no column of `b` is projected and `b` has no
-  predicate, the join is skipped entirely (count and sum queries, the sweep).
-- Pass-through columns: the operator repeats the source row's columns once per reached vertex as constant vectors,
-  so projecting `a.*` costs nothing extra in the operator and the usual amount in the join above it.
+## 4. What the operator returns in reach mode
 
-## 4. Where it lives in `match.cpp`
+`reachoperator` is a marker function (`src/core/functions/scalar/reach_operator.cpp`) with the argument forms of
+`iterativelengthoperator`; the optimizer rule replaces it by the operator in the mode `REACH`. For each input row it
+yields one row per vertex the source reaches, with the input row's columns repeated and the result `[dst, len]`, a
+`LIST(BIGINT)`:
 
-- `AddPathFinding(...)`: after `return_path` is known, compute `destination_kind` (unbound / weak / bound) from
-  `conditions` for `next_binding` and from whether `next_vertex_element` is the last element. Push a
-  `PathFindingOperatorResult` with a new field `reach = true`; its `destination_expression` is unused.
-- Result assembly (the block that builds `path_length_sql`): emit `reachoperator(` with the source expression
-  twice when `reach`; the outer query derives `path_length` as `r[2]` and adds the join on `r[1]` when `b` is
-  projected or has a predicate. `projected_aliases` already carries which path functions are requested; `reach`
-  rejects `element_id`, `vertices`, `edges` (rule 4 above sends those to pair mode before this point).
-- `CreatePathFindingEndpointSubquery` is unchanged; the undirected pattern's both-directions input and the
-  `|undirected` cache key (reverse orientation) work as they do now, although reach mode is forward only.
-- The CSR index route needs nothing new: `CSRIndex::FindForEdgeTable` picks the index as today and the operator
-  translates the source keys through the snapshot's dictionary.
+- `dst` is the vertex, as its key over an index and as its row id otherwise;
+- `len` is the hop distance; the source itself is in the result at distance 0.
 
-## 5. Cost rule (W12 hook)
+The result is a list and not a struct because DuckDB's optimizer pulls the extraction of a struct field up through
+projections, which fails on the marker's column.
 
-Inputs available at plan time: `|a_selected|` (unknown, estimate from the predicate), `V`, `E`, whether `b` is
-bound. Reach mode costs `|a_selected|` traversals plus `sum(reachable)` output rows; pair mode costs the same
-traversals (one per source, or one multi-source traversal per 512 sources when the destinations are few) plus the
-pair list `|a_selected| x |b_selected|`. The switch point is where `|b_selected|` falls below the average reachable
-set, roughly `V / 4` for LDBC knows. A first rule that needs no estimates: reach mode when `b` is unbound or weakly
-bound, pair mode when `b` is bound by key; the exact threshold can follow once W12 has the estimates.
+A reach always searches forward, from the source. Over an index a source key that the index does not know (a
+vertex without edges) reaches only itself. The operator keeps every source's reached set until it is emitted and
+charges it to a budget derived from `memory_limit` (`ReachResultBudget`); a result that does not fit fails the query
+with an out-of-memory error.
 
-## 6. Tests to add
+## 5. Paths in pair mode
 
-- `(a WHERE a.id IN (...))-[e:PE]->{1,4}(b)` with `b.id` projected: rows equal the pair-mode query over `a x pv`,
-  strategy string shows `mode=reach`.
-- Weakly bound `b` (`b.id > 2`): same rows filtered.
-- `{0,u}` keeps `len = 0` rows, `{1,u}` drops them.
-- Undirected pattern `-[e:PE]-` on both routes.
-- `element_id(p)` projected: strategy string shows `mode=shortestpath` (pair mode kept).
-- Over a CSR index with a source key absent from the graph: the source appears once with `len = 0`.
+A `MATCH` that projects the path stays in pair mode, with `shortestpathoperator`, whose result is the list
+`[v0, e0, v1, ..., vk]`. The outer query derives `path_length(p)` as half its length, `vertices(p)` and `edges(p)`
+as its even and odd positions, and `element_id(p)` as the list itself.
 
-## 7. What this changes in the paper
+`vertices(p)` and `element_id(p)` name a vertex by its key on both routes. Over an index the operator returns keys.
+On the build route the path holds row ids of the vertex table, and the outer query wraps it in
+`duckpgq_path_vertex_keys`, which replaces each vertex row id by the key of that row. The row ids stay when the
+vertex key has several columns or is not an integer that fits a `BIGINT`. Edges are row ids of the edge table on
+both routes.
 
-The sweep's sources x all persons column becomes a MATCH query rather than a marker call, and BI19 can be written
-as the natural pattern `(a WHERE a.cityId = c1)-[:knows]-{1,30}(b WHERE b.cityId = c2)` on every system, including
-ours, which is the predicate-driven multi-source query W27 asks for.
+## 6. Limits
+
+- One quantified edge per `MATCH` goes to the operator, so at most one reach.
+- Any predicate on the destination keeps the pair mode, also one that selects most of the vertex table. The rule
+  does not estimate selectivity.
+- A reach returns every vertex in the CSR that the source reaches. Over an index that is used with
+  `duckpgq_csr_index_requires_foreign_key` off, that can include a key with no row in the vertex table; such a row
+  is dropped only when the destination table is joined.
+- Paths are not available in reach mode.
