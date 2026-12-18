@@ -47,6 +47,14 @@ private:
 	void VisitOperator(unique_ptr<LogicalOperator> &op);
 	//! Returns true when the subtree below the aggregate has been visited, whether or not it was rewritten
 	bool TryFactorizeAggregate(unique_ptr<LogicalOperator> &op);
+	//! Whether every aggregate of `aggr` has a factorized form, and which
+	static bool GetAggregateKinds(const LogicalAggregate &aggr, vector<FactorizedAggregateKind> &kinds);
+	//! Factorizes the subtree below the aggregate `op` and corrects its aggregates; false when nothing was factorized
+	bool FactorizeAggregate(unique_ptr<LogicalOperator> &op, const vector<FactorizedAggregateKind> &kinds);
+	//! Replaces `op` by a projection of `projection_list` over `child`, and rebinds the references to `old_bindings`
+	//! in the plan to the columns of that projection
+	void ProjectOutput(unique_ptr<LogicalOperator> &op, unique_ptr<LogicalOperator> child,
+	                   const vector<ColumnBinding> &old_bindings, vector<unique_ptr<Expression>> projection_list);
 	//! Rewrites `op` so that it still emits the `required` columns under their current bindings, but possibly with
 	//! fewer rows; returns the multiplicity columns that were added to the output (empty when nothing changed)
 	vector<FactorizedMultiplicity> Factorize(unique_ptr<LogicalOperator> &op, const column_binding_set_t &required);
