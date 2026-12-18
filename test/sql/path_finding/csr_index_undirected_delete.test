@@ -54,11 +54,22 @@ SET duckpgq_csr_index_fold_ratio = 0.0000001;
 statement ok
 INSERT INTO e VALUES (999, 500);
 
+query I
+SELECT duckpgq_csr_index_fold_stats('e', 'und') LIKE 'folds=0;%';
+----
+true
+
 query II
 SELECT (SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|und') FROM (SELECT 6::BIGINT AS src, 5::BIGINT AS dst)),
        (SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|und') FROM (SELECT 5::BIGINT AS src, 6::BIGINT AS dst));
 ----
 3	3
+
+# The read folded
+query I
+SELECT duckpgq_csr_index_fold_stats('e', 'und') LIKE 'folds=1;%';
+----
+true
 
 # ---- A self-loop: the undirected index holds it twice in the same row, under one row id. Deleting it removed one
 # of the two copies, so a merge fold wrote the other into the next epoch (5 edges where the table gives 4).

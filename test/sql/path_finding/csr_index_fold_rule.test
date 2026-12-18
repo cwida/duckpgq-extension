@@ -103,7 +103,7 @@ CREATE TABLE folds_before AS SELECT regexp_extract(duckpgq_csr_index_fold_stats(
 loop i 0 50
 
 statement ok
-INSERT INTO knows VALUES (58 + ${i}, 59 + ${i});
+INSERT INTO knows VALUES (58 + {i}, 59 + {i});
 
 statement ok
 SELECT count(*)
@@ -114,5 +114,54 @@ endloop
 
 query I
 SELECT regexp_extract(duckpgq_csr_index_fold_stats('knows', 'knows_csr'), '^folds=(\d+)', 1)::BIGINT = (SELECT n FROM folds_before);
+----
+true
+
+# ---- The automatic fold: with a ratio the log exceeds (its fifty edges are far over a hundredth of the epoch's), the
+# next read folds, by a merge (renumber ratio 0 never scans for the vertices out of key order)
+statement ok
+SET duckpgq_csr_index_fold_ratio = 0.01;
+
+statement ok
+CREATE TABLE merge_folds_before AS SELECT regexp_extract(duckpgq_csr_index_fold_stats('knows', 'knows_csr'), ';merge_folds=(\d+)', 1)::BIGINT AS n;
+
+statement ok
+CREATE TABLE renumber_folds_before AS SELECT regexp_extract(duckpgq_csr_index_fold_stats('knows', 'knows_csr'), ';renumber_folds=(\d+)', 1)::BIGINT AS n;
+
+query I
+SELECT count(*)
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 1)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l));
+----
+108
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query III
+SELECT regexp_extract(s, '^folds=(\d+)', 1)::BIGINT = (SELECT n + 1 FROM folds_before),
+       regexp_extract(s, ';merge_folds=(\d+)', 1)::BIGINT = (SELECT n + 1 FROM merge_folds_before),
+       regexp_extract(s, ';renumber_folds=(\d+)', 1)::BIGINT = (SELECT n FROM renumber_folds_before)
+FROM (SELECT duckpgq_csr_index_fold_stats('knows', 'knows_csr') AS s);
+----
+true	true	true
+
+# The folded epoch has the edges of the table, and a second read does not fold again
+query I
+SELECT duckpgq_csr_index_size('knows', 'knows_csr') LIKE 'edges=' || (SELECT count(*) FROM knows) || ';%';
+----
+true
+
+query I
+SELECT count(*)
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 1)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l));
+----
+108
+
+query I
+SELECT regexp_extract(duckpgq_csr_index_fold_stats('knows', 'knows_csr'), '^folds=(\d+)', 1)::BIGINT = (SELECT n + 1 FROM folds_before);
 ----
 true
