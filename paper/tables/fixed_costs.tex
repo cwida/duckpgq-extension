@@ -1,12 +1,17 @@
-\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{1.6pt}
-\caption{Fixed costs per graph, 32 threads: creating the CSR index over the loaded edge table, its bytes per edge, its load on the first query after a restart (database file in the page cache), the native systems' import of the same data (Kuzu from Parquet) and Kuzu's bytes per edge.}\label{tab:fixed-costs}
-\begin{tabular}{lrrrrrrrrr}\toprule
-graph & edges & \multicolumn{3}{c}{CSR index} & \multicolumn{2}{c}{Kuzu} & Neo4j & Memgraph & FalkorDB \\
- & & create & B/edge & load & import & B/edge & import & import & import \\ \midrule
-SNB SF10 & 1.8\,M & 0.13\,s & 11.4 & 16\,ms & 1.2\,s & 31 & 24\,s & 6.8\,s & 85\,s \\
-SNB SF100 & 18.7\,M & 1.3\,s & 10.9 & 60\,ms & 3.6\,s & 24 & 4\,min & 89\,s & 15\,min \\
-SNB SF300 & 55.7\,M & 4.5\,s & 11.1 & 117\,ms & 8.8\,s & 24 & 14\,min & 4\,min & 43\,min \\
-cit-Patents & 16.5\,M & 0.98\,s & 17.1 & 54\,ms & 2.8\,s & 24 & 4\,min & 88\,s & 13\,min \\
-datagen-8\_4-fb & 539.0\,M & 60\,s & 11.6 & 856\,ms & 69\,s & 16 & -- & -- & -- \\
-graph500-24 & 520.8\,M & 50\,s & 12.9 & 939\,ms & 68\,s & 18 & -- & -- & -- \\
+\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{2.4pt}
+\caption{Fixed costs per graph, 32 threads: creating the CSR index over the loaded edge table, its bytes per edge, and the other systems' import of the same data (Kuzu and LadybugDB from Parquet); a dash where a system was not run on the graph.}\label{tab:fixed-costs}
+\begin{tabular}{lrrrrrrrr}\toprule
+ & & \multicolumn{2}{c}{CSR index} & \multicolumn{5}{c}{import} \\
+graph & edges & create & B/edge & Kuzu & LadybugDB & Neo4j & Memgraph & FalkorDB \\ \midrule
+SNB SF10 & 1.8\,M & 0.15\,s & 15.4 & 1.3\,s & 1.5\,s & 24\,s & 6.9\,s & 87\,s \\
+SNB SF100 & 18.7\,M & 1.6\,s & 14.3 & 3.2\,s & 4.0\,s & 4\,min & 68\,s & 15\,min \\
+SNB SF300 & 55.7\,M & 3.7\,s & 14.9 & 5.7\,s & 7.2\,s & 14\,min & 4\,min & 44\,min \\
+cit-Patents & 16.5\,M & 1.3\,s & 30.8 & 2.7\,s & 3.1\,s & 5\,min & 2\,min & 13\,min \\
+datagen-8\_4-fb & 539.0\,M & 50\,s & 15.8 & 35\,s & 41\,s & -- & -- & -- \\
+graph500-24 & 520.8\,M & 36\,s & 19.1 & 34\,s & 37\,s & -- & -- & -- \\
+osm-oberbayern & 0.8\,M & 0.10\,s & 35.0 & 1.2\,s & 1.1\,s & 13\,s & 23\,s & 37\,s \\
+wiki-Talk & 5.0\,M & 0.64\,s & 22.3 & 2.0\,s & 2.3\,s & 77\,s & 25\,s & 4\,min \\
+kgs & 35.8\,M & 2.3\,s & 14.0 & 3.8\,s & 4.8\,s & 9\,min & 2\,min & 27\,min \\
+dota-league & 101.7\,M & 6.2\,s & 12.1 & 19\,s & 24\,s & 20\,min & 5\,min & 75\,min \\
+datagen-7\_7-zf & 65.6\,M & 6.3\,s & 25.4 & 8.3\,s & 9.5\,s & 17\,min & 6\,min & 55\,min \\
 \bottomrule\end{tabular}\end{table}

@@ -1,14 +1,15 @@
 \begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{1.4pt}
-\caption{LDBC IC13 (one pair), BI19 (city $\times$ city) and BI20 (company $\to$ one person) as hop-count shortest paths on the undirected knows graph: seconds per query, the median of three runs per parameter set averaged over five sets, 32 threads, each system in its fastest formulation; GDS at its four-thread limit.}\label{tab:ldbc}
+\caption{LDBC IC13 (one pair), BI19 (city $\times$ city) and BI20 (company $\to$ one person) as hop-count shortest paths on the undirected knows graph: seconds per query, the median of three runs per parameter set averaged over five sets, 32 threads, each system in its fastest formulation (one query, or the work split over 32 client connections); GDS at its four-thread limit.}\label{tab:ldbc}
 \begin{tabular}{lrrrrrrrrr}\toprule
  & \multicolumn{9}{c}{seconds per query} \\
  & \multicolumn{3}{c}{SF10} & \multicolumn{3}{c}{SF100} & \multicolumn{3}{c}{SF300} \\
 system & IC13 & BI19 & BI20 & IC13 & BI19 & BI20 & IC13 & BI19 & BI20 \\ \midrule
-DuckPGQ index & 0.004 & \textbf{0.012} & \textbf{0.005} & 0.014 & \textbf{0.137} & \textbf{0.026} & 0.028 & \textbf{0.765} & \textbf{0.061} \\
-DuckPGQ build & 0.033 & 0.044 & 0.037 & 0.267 & 0.423 & 0.288 & 0.626 & 1.6 & 0.692 \\
-Neo4j & \textbf{0.003} & 0.040 & 0.022 & \textbf{0.007} & 3.9 & 0.126 & \textbf{0.006} & 47.0 & 1.2 \\
-Kuzu & 0.007 & 0.524 & 1.4 & 0.024 & 22.3 & 29.4 & 0.050 & 332 & $>$600 \\
-FalkorDB & 0.012 & 18.4 & 2.9 & 0.052 & $>$600 & 212 & 0.116 & $>$600 & $>$600 \\
-Memgraph & 0.375 & 0.140 & 0.097 & 8.6 & 17.0 & 0.646 & 31.8 & $>$600 & 47.8 \\
-Neo4j GDS & 0.069 & 11.0 & 66.9 & 0.530 & $>$600 & $>$600 & 1.5 & $>$600 & $>$600 \\
+DuckPGQ index & \textbf{0.002} & \textbf{0.012} & \textbf{0.005} & \textbf{0.002} & \textbf{0.093} & \textbf{0.027} & \textbf{0.002} & \textbf{0.456} & \textbf{0.060} \\
+DuckPGQ build & 0.033 & 0.044 & 0.037 & 0.261 & 0.358 & 0.290 & 0.626 & 1.2 & 0.699 \\
+Neo4j & 0.004 & 0.043 & 0.024 & 0.006 & 3.9 & 0.113 & 0.006 & 42.7 & 0.586 \\
+Kuzu & 0.006 & 0.540 & 1.1 & 0.022 & 22.9 & 23.5 & 0.065 & 342 & $>$600 \\
+LadybugDB & 0.003 & 9.1 & 0.080 & 0.004 & 129 & 1.7 & 0.058 & $>$600 & 277 \\
+FalkorDB & 0.010 & 15.0 & 2.4 & 0.048 & $>$600 & 127 & 0.121 & $>$600 & $>$600 \\
+Memgraph & 0.399 & 0.136 & 0.081 & 8.7 & 17.0 & 0.516 & 33.2 & $>$600 & 62.5 \\
+Neo4j GDS & 0.040 & 9.9 & 48.9 & 0.439 & $>$600 & $>$600 & 2.2 & $>$600 & $>$600 \\
 \bottomrule\end{tabular}\end{table}

@@ -556,3 +556,163 @@ scripts/pathfinding_benchmark.py, scripts/plot_sweep_results.py, scripts/tools/,
 ENVIRONMENT.txt, and the query appendix as markdown once it leaves the paper. Paper sources, plan, NOTES and the LDBC
 data stay out. First commit message names cwida/duckpgq-extension and the eval-freeze tag. Private for submission
 (single-blind), public at camera-ready.
+
+## Numbers checked against eval-freeze-rc16 (17 Dec 2026): outputs verified, text not changed yet
+
+Which run. eval-freeze-rc16 = acd2cee9, the tip of pathfindingoperator-forward-port. rc16 has no sweep of its own. Its
+numbers are those of the sweep of 8 Dec (binary c98aa632, edge tables without keys; rc15_archive.tar.gz of 16 Dec)
+and of the follow-up runs of 16 and 17 Dec with the same binary (rc15_fk_topup, rc15_followups_16dec,
+rc15_one_pair2_17dec, rc15_umbra_snb, all under s3://duckpgq-sweep-773658095030-euw1/rc15/). The code at the tag
+adds the foreign-key requirement (on by default) and d0232909 (a delete reverted by a failed commit); neither is in
+the sweep's binary. Plan section 11, entries of 16 and 17 Dec, has the method.
+
+What was checked.
+- The five tables (ablation, fixed_costs, graphalytics, ldbc_queries, update_stream) regenerate byte-identically from
+  the S3 archives with the plot script of the tag, which selects every input by sweep step through the Wrote line of
+  the step's log. They equal the desk's ~/sweep/rc16_out.
+- Follow-up runs, from the rows: every step exits 0 except Umbra's navigational index at SF100 (stopped at two
+  hours); the answers are equal across systems, configurations and binaries at every point; the concurrency steps
+  have 0 mismatches. The cells of the ablation table and the SNB cells of the fixed-cost table were recomputed.
+- The merged binary against the sweep's, back to back in two rounds, 26 points: 0.94 to 1.11 on random pairs, 0.99
+  to 1.05 on sources x all, BI19 at SF300 0.95; commit under 16 readers 56 against 50 to 51 ms.
+
+Not changed. The text, tables and figures under paper/ at the tag are those of 10 to 12 Nov (rc13). The rc14 edits
+and the NOTES entry of 26 Nov are on the local branch worktree-verify-numbers-rc14 (4cec81dd), never merged, and
+are superseded by this entry. The rc16 tables and figures are not installed; the author rewrites Section 5 block
+by block (line-up of 16 Dec, my-beans-q008, which holds the verified numbers per block).
+
+Findings about the data.
+- A follow-up run is compared only with the DuckPGQ row of its own run. After a stop and start of the instance the
+  same binary measured BI19 at SF300 at 0.53 to 0.54 s (0.456 s in the sweep), and the SF100 commit median moved
+  between 28 and 36 ms across four runs of one day.
+- Every row of the follow-ups is stamped c98aa632, also those of the merged binary; the step's note and the
+  --extension path in its .out file tell them apart.
+- With the keys the first commits of a run are cold (548 to 594 ms at SF300, gone within about 8 commits). The
+  driver's p99 over 60 commits is the second commit, so the p99 commit with keys measures the cold start. Medians
+  are unaffected: 1.5 to 1.9 times the unkeyed commit under concurrent readers, readers unchanged.
+- The desk's "2.6 to 3.8 times at SF100" for a commit with keys are means (one more checkpoint in the keyed runs);
+  the medians give 2.4 with the index (30 to 31 -> 72 to 75 ms) and 3.3 without (21 -> 70 ms).
+- Pairs cost rule off: 9 to 197 times slower on six graphs, not "7 to 197 on seven"; no change on osm-oberbayern.
+- The read-only experiments ran on tables without keys and a binary without the requirement. Keys do not change a
+  query: 65,536 pairs at SF100 2.29 s without, 2.24 s with, same answer.
+- The one-pair point is the first pair of the sample that has a path (SF100 and wiki-Talk changed, length 4), and
+  every system was re-measured on it.
+- concurrency_column.pdf prints the writer's commit without keys (23.7 / 46.0 / 81.5 ms under 16 readers); with keys
+  it is 34.8 / 83.8 / 159.2 ms. The ablation table's row "with reverse partitions" equals the default, because the
+  harness creates the benchmark index WITH (reverse = true); the forward-only run (0.046 against 0.005 s) is not a
+  row. Its one-pair column is 0.002 s in every row.
+- Two artefacts of my own check files, not of the data: CREATE INDEX at SF300 is 3.7 s in the fixed-costs step (3.9
+  to 4.0 s when later files of the same pattern are pooled), and the graph500-24 baseline of 19.96 and 76.9 s in
+  rc15_candidates.txt pools steps (the sweep step has 0.22 and 0.777 s).
+
+Claims in the text that change meaning (15, listed with file and line in my-beans-38k9).
+- One pair: the index leads at every scale (0.001 / 0.002 to 0.003 / 0.002 s against 0.0013 / 0.0035 / 0.0053 s);
+  the text has Neo4j and Kuzu ahead and a bidirectional search as future work. Another system still leads at one
+  source x all at SF100 and SF300 (Kuzu, 0.013 against 0.018 s and 0.036 against 0.039 s).
+- Update stream at SF10: the query over the index takes 37 ms, behind Kuzu (16) and the per-query build (27); the
+  text says 15 ms and level. Without folds the median falls (38 -> 25 ms) where the text says it rises; 145 of 190
+  commits fold at the default threshold of a thousandth, where the text says a tenth and one fold.
+- Commit under 16 readers: below the build route at every scale and growing with the graph; the text says 150 to
+  210 ms at every scale and above the build route at SF10.
+- Eleven graphs, among them a road network on which the index loses random pairs 3 to 26 times to Umbra's
+  navigational index; the text says six graphs, none of high diameter. LadybugDB and Umbra are rows; the text's
+  footnote drops LadybugDB.
+- The sweep's index has reverse partitions; the text says it has none. The anomaly "16 sources slower than 128" is
+  gone. Kuzu's import is 0.7 to 12 times the index creation, not 2 to 9. The fastest other system on pairs at SF100
+  is Kuzu over 32 connections, not Neo4j. The crossover figure and the numbering table are not produced. The index
+  takes 14.3 to 15.4 bytes per edge on SNB and is larger than Kuzu's store on cit-Patents and graph500-24.
+- Index against per-query build: slower at 2 of 114 points (1,024 sources x all on datagen-7_7-zf and wiki-Talk).
+- Headline numbers in the abstract, introduction and conclusion: BI19 at SF300 0.456 against 42.7 s (was 0.77
+  against 47), 65,536 pairs 5.94 s (10), reader median under a writer 63.1 ms against 3.77 s (82 ms against 3.9 s),
+  1,024 sources 722 ms against 22.6 s (773 against 21.9), 785 queries per second (329).
+
+Layout, on scratch builds with the old text: graphalytics.tex is 32 pt and fixed_costs.tex 69 pt wider than a
+column, explore_scaling.pdf is drawn at text width, and the body is 1.4 to 1.75 pages over the limit with the new
+floats (1.55 with the old ones).
+
+Open. The author's choices are in my-beans-kpus (keyed commit in the concurrency figure, the two wide tables, the
+15-row ablation table and its reverse-partitions row) and my-beans-amph (how to tell the SF10 update stream). The
+text is my-beans-38k9; the audit of Sections 3 and 4 against the tag is my-beans-4a1x. The rc14-era decision beans
+wqza, 159j, rcfv, gp2g and 6ew0 are closed, bfk7 and hwce re-filed.
+
+17 Dec, later the same day. Decided by the author for my-beans-kpus, point 1: the concurrency figure prints the
+writer's commit with the keys for the index. The plot script reads it from the sweep's step
+concurrent_sf<sf>_r16_index_fk (34.8 / 83.8 / 159 ms); the build route's commit stays that of the matrix step, since
+the per-query build has no CSR index and needs no keys. The reader lines are unchanged. The five tables and the other
+three figures regenerate identically.
+
+Correction to the SF100 update stream as first recorded in my-beans-amph ("29 ms, six times faster than the build"):
+75 of the 150 queries fold, so the median lies on the edge between two groups and is 29 to 30 ms only when the query
+before the first commit is counted; over the 150 queries after a commit it is 92 to 96 ms. A query that folds takes
+178 to 182 ms (the fold 150 to 154 ms), one that does not 21 ms, the mean is 99 to 102 ms; the per-query build takes
+171 ms. At SF10, 145 of 190 queries fold: 38 to 39 ms with a fold (the fold 32 to 33 ms), 6 ms without, mean 30 to
+32 ms, against 27 ms for the build. A fold costs about one build of the CSR at both scales.
+
+## Control on DuckDB 2.0.0 and the rc16 floats installed (17 and 18 Dec 2026)
+
+Control, 17 Dec. The desk built eval-freeze-rc16 against the release v2.0.0 (d54cbbe3; branch
+pathfinding-duckdb-2.0.0, 410e829e, the submodule and .github/duckdb-version only, no source change; 9,257 assertions
+in 131 cases pass) and ran it back to back with the measured binary (c98aa632 on DuckDB 45f4fdf3, eight days and 113
+first-parent commits before the release) and with the merged extension on the old DuckDB, two rounds, 54 steps. The
+twelve points of the tables are within 0.97 to 1.09 of the measured binary and every answer is identical; the points
+outside 0.90 to 1.10 in one round are below 0.2 s or the 16-reader commit, and none repeats its sign in both rounds.
+Recomputed here from the raw files (rc15_release_control_17dec.tar.gz). Decided by the author: the paper names DuckDB
+2.0.0 and the reproduction package builds on it; the numbers stay those of the sweep. Records for Setup are in
+repro/ENVIRONMENT.txt of branch release-control-17dec (54c1e521).
+
+Three results of the same job that change the text when Section 5 is rewritten. One pair at 0.1 ms resolution, median
+of 100 repetitions, index / LadybugDB / Neo4j / Kuzu in ms: SF10 1.33 / 1.23 / 3.50 / 5.69, SF100 1.52 / 2.39 / 2.50 /
+19.1, SF300 1.86 / 6.14 / 3.31 / 50.9, wiki-Talk 1.43 / 8.08 / 2.00 / 110 (the index value includes parse, plan,
+printing and a stamp statement of 0.29 ms). Neo4j with a 31 GB heap and a 64 GB page cache at SF300 is 4 to 7 % slower
+than with 16 and 16 on three points, so "changed by less than two percent" goes; Neo4j's BI19 at SF300 moved between
+42.7 s (the sweep) and 60.2 s across runs with the same settings. Fold threshold on the update stream with keys, query
+median and queries that fold: SF10 0.001: 37.0 ms, 145 of 190; 0.01: 7.0 ms, 18; 0.1: 18.0 ms, 1. SF100 0.001: 93.5 ms,
+75 of 150; 0.01: 32.0 ms, 7. Decided by the author: it goes with the design choices, without the tenth at SF100.
+
+Floats, 18 Dec. The tables ablation, fixed_costs, graphalytics, ldbc_queries and update_stream and the figures teaser,
+scaling_column, concurrency_column and explore_scaling (new) under paper/ are those of eval-freeze-rc16, generated by
+scripts/plot_sweep_results.py as it is in this commit from rc15_archive.tar.gz and the follow-up archives (fk_topup,
+fk_topup2, one_pair, one_pair2, umbra_snb). tables/numbering.tex and figures/crossover_sf100.pdf are removed: rc16
+does not produce them (line-up of 16 Dec). The cells equal the desk's ~/sweep/rc16_out; two things differ from it. The
+concurrency figure prints the writer's commit with the keys (entry above). The layout of three floats is changed so
+that nothing overlaps: fixed_costs is a table* (thirteen columns, 69 pt wider than a column), graphalytics is scaled
+to the column width (32 pt wider), and explore_scaling, drawn at text width, is included as a figure* at 0.8 of the
+text width. These three are provisional until the columns and the figure's width are decided (my-beans-kpus).
+
+In evaluation.tex only the wiring changed: the include of the numbering table and the crossover figure are gone, the
+explore figure has a caption, and a \todo stands at the two places where the text referred to the removed floats
+(5.3 and 5.5). The text of Section 5, the captions of the figures and the numbers in the introduction, abstract and
+conclusion are still those of rc13 and are rewritten block by block. With these floats the paper has 16 pages and the
+body 13.66, 1.66 over the limit (13.42 before, with the old floats).
+
+Layout of the floats decided, 18 Dec (my-beans-kpus, points 2 to 4). The three provisional floats are replaced, and
+the ablation table is shortened; all four come from the plot script as it is in this commit, no new runs.
+- fixed_costs: one column, nine columns (graph, edges, index create and bytes per edge, the five imports). What exists
+  for the LDBC scale factors only goes to the text and is printed by the script as notes "for the text": index load
+  after a restart 26 / 90 / 178 ms, bulk load of the edge table with the keys 2.6 s / 37 s / 2 min, without 18 / 102 /
+  321 ms (SF10 / SF100 / SF300). Kuzu's bytes per edge (14 to 49 over the eleven graphs) is printed the same way.
+- graphalytics: no edges column (the fixed-costs table and Setup give the edges), a dagger for the work split over
+  32 connections, not scaled.
+- explore_scaling: drawn at column width with a shared y axis and the legend below; included as a figure.
+- ablation: eight rows and two columns (65,536 random pairs; 1,024 sources x all). Not in the table, printed as notes
+  for the text: multi-source traversal for every query and reverse partitions (no effect; the harness creates the
+  index with reverse partitions, so that configuration is the default), reach as one search per source (1.1 s at 1,024
+  sources), paths (15.9 s at 65,536 pairs), and the columns 1 pair, 1 source and 1,024 sources to one destination.
+  The forward-only result (1,024 sources to one destination 0.046 against 0.005 s; 65,536 pairs to one destination
+  2.21 against 0.011 s) goes into one sentence of the text.
+
+Three rows of the ablation table (one batch at a time, no summary bitmap, destination ranges of 4096) come from the
+scheduling, memory and partition steps, which run with the pairs cost rule switched off so that the pairs stay on
+batches (plan, 4 Dec). The author decided on 18 Dec to print them like the other rows, under the main run's default
+and without a mark. What supports it: the main default's strategy records pairs_cost_choice=lane_waves in all three
+repeats (estimated work 178 to 196 M reads for separate searches against 128 to 130 M for batches) and the same batch
+schedule as the rule-off defaults (32 batches at a time, 5 threads each, 1,331 MB of working sets), so the two kinds
+of default differ in the rule's sample of 32 pairs only. Medians at 65,536 pairs: main default 1.890 s; rule-off
+defaults 1.945, 1.910 and 1.861 s (2.9, 1.1 and 1.5 % away; all print as 1.9). The rule decides from the sample's
+read counts and levels and the graph's size, so one batch at a time and the summary bitmap cannot change its choice;
+the partition width can move the sample's lookups and is not proven the same. The script prints such a row only if
+the main default chose batches and the step's own default is within 5 % of it; otherwise it leaves the row out and
+says so. This relaxes the rule of 16 Dec (a rule-off step is never pooled with another step's default) for the
+table's rows; no cell mixes two steps.
+
+With these floats the paper has 15 pages and the body 13.27, 1.27 over the limit (13.66 with the provisional layout).

@@ -1,24 +1,14 @@
-\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{3pt}
-\caption{Three Graphalytics graphs: seconds per query for $k$ sources to every reachable vertex and for 65\,536 random pairs (none on the citation DAG is reachable); median of three runs, 32 threads, fastest formulation; the fastest cell per column in bold.}\label{tab:graphalytics}
-\begin{tabular}{lrrrrr}\toprule
- & \multicolumn{5}{c}{seconds per query} \\
-system & 1 source & 16 & 128 & 1024 & 65\,536 pairs \\ \midrule
-\multicolumn{6}{l}{\textit{cit-Patents: 3.8M V, 16.5M E, directed, deep levels}} \\
-\quad DuckPGQ index & 0.032 & 0.104 & 0.172 & \textbf{0.437} & -- \\
-\quad DuckPGQ build & 0.141 & 0.231 & 0.270 & 0.502 & -- \\
-\quad Neo4j & 27.2 & 309 & $>$600 & $>$600 & -- \\
-\quad Kuzu & 0.007 & 0.071 & 0.299 & 1.5 & -- \\
-\quad FalkorDB & $>$600 & $>$600 & $>$600 & $>$600 & -- \\
-\quad Memgraph & \textbf{0.004} & \textbf{0.048} & \textbf{0.127} & 0.498 & -- \\
-\quad Neo4j GDS (4 thr.) & 0.068 & 1.0 & 8.3 & 66.7 & -- \\
-\addlinespace
-\multicolumn{6}{l}{\textit{graph500-24: 8.9M V, 521M E, hubs}} \\
-\quad DuckPGQ index & 0.351 & \textbf{4.5} & \textbf{2.7} & \textbf{8.8} & \textbf{144} \\
-\quad DuckPGQ build & 2.8 & 7.0 & 5.6 & 10.8 & 148 \\
-\quad Kuzu & \textbf{0.336} & 8.1 & 61.6 & 495 & $>$600 \\
-\addlinespace
-\multicolumn{6}{l}{\textit{datagen-8\_4-fb: 3.8M V, 539M E, dense}} \\
-\quad DuckPGQ index & \textbf{0.175} & \textbf{1.9} & \textbf{1.1} & \textbf{4.1} & \textbf{51.0} \\
-\quad DuckPGQ build & 2.7 & 4.5 & 3.9 & 6.8 & 53.3 \\
-\quad Kuzu & 0.189 & 3.0 & 24.0 & 191 & $>$600 \\
+\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{2.6pt}
+\caption{The graphs beside LDBC knows: seconds per query over the CSR index for 1024 sources to every reachable vertex and for 65\,536 random pairs, the same pairs with the pairs cost rule switched off, and the fastest other system at each point ($\dagger$: the work split over 32 client connections); median of three runs, 32 threads, 600\,s limit; the faster of DuckPGQ and the other system in bold. cit-Patents is swept for sources $\times$ all only.}\label{tab:graphalytics}
+\begin{tabular}{lrlrrl}\toprule
+ & \multicolumn{2}{c}{1024 sources $\times$ all} & \multicolumn{3}{c}{65\,536 random pairs} \\
+graph & DuckPGQ & fastest other & DuckPGQ & rule off & fastest other \\ \midrule
+cit-Patents & \textbf{0.270} & 0.500 Memgraph$^\dagger$ & -- & -- & -- \\
+datagen-8\_4-fb & \textbf{4.0} & 199 Kuzu & \textbf{1.5} & 54.2 & all $>$600 \\
+graph500-24 & \textbf{8.7} & 495 Kuzu & \textbf{0.777} & 153 & all $>$600 \\
+osm-oberbayern & \textbf{2.2} & 46.1 Kuzu$^\dagger$ & 17.7 & 17.9 & \textbf{0.681} Umbra NavIndex \\
+wiki-Talk & \textbf{1.7} & 27.6 Kuzu$^\dagger$ & \textbf{0.279} & 5.2 & 0.569 Neo4j \\
+kgs & \textbf{0.715} & 21.0 Kuzu$^\dagger$ & \textbf{0.262} & 6.1 & 0.896 Neo4j \\
+dota-league & \textbf{0.123} & 14.4 Kuzu$^\dagger$ & \textbf{0.227} & 2.1 & 0.660 Neo4j \\
+datagen-7\_7-zf & \textbf{10.3} & 248 Kuzu$^\dagger$ & \textbf{2.0} & 59.5 & 2.8 Neo4j \\
 \bottomrule\end{tabular}\end{table}

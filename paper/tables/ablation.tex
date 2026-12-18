@@ -1,19 +1,13 @@
-\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{2.6pt}
-\caption{One mechanism switched off or changed at a time, over the index at SF100, 32 threads unless stated; seconds per query, median of three runs, for 1 and 65\,536 random pairs, 1 and 1024 sources to every reachable person, and 1024 sources to one destination. A dash marks a combination that was not measured; the scheduling and bitmap switches were run on 2048 random pairs and more.}\label{tab:ablation}
-\begin{tabular}{lrrrrr}\toprule
- & \multicolumn{5}{c}{seconds per query} \\
- & \multicolumn{2}{c}{random pairs} & \multicolumn{2}{c}{sources $\times$ all} & $\to$ 1 \\
-configuration & 1 & 65\,536 & 1 & 1024 & 1024 \\ \midrule
-default, 32 threads & 0.015 & 3.3 & 0.019 & 0.421 & 0.116 \\
-single-source traversal for every query & 0.015 & 39.1 & 0.019 & 1.1 & 1.1 \\
-multi-source traversal for every query & 0.015 & 3.3 & 0.019 & 0.397 & 0.118 \\
-batches not grouped by the scheduler & 0.015 & 7.9 & 0.019 & 0.377 & 0.151 \\
-one batch at a time & -- & 26.7 & -- & -- & -- \\
-no summary bitmap & -- & 4.2 & -- & -- & -- \\
-destination ranges of 4096 & -- & 6.0 & 0.018 & 0.335 & -- \\
-with reverse partitions & 0.015 & 3.3 & 0.018 & 0.419 & 0.006 \\
-sources $\times$ all in \texttt{lengths} mode & 0.015 & 3.3 & 0.083 & 31.7 & 0.117 \\
-\texttt{reach} as one search per source & 0.015 & 3.3 & 0.019 & 1.1 & 0.117 \\
-\texttt{paths} instead of \texttt{lengths} & 0.018 & 45.9 & 0.019 & 0.433 & 1.3 \\
-1 thread & 0.025 & 76.5 & 0.043 & 4.6 & 1.3 \\
+\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{4pt}
+\caption{One mechanism of the operator switched off or changed at a time, over the index at SF100 with 32 threads unless stated: seconds per query for 65\,536 random pairs and for 1024 sources to every reachable person, median of three runs; a dash where the point was not measured.}\label{tab:ablation}
+\begin{tabular}{lrr}\toprule
+configuration & 65\,536 pairs & 1024 sources $\times$ all \\ \midrule
+default & 1.9 & 0.365 \\
+single-source traversal for every query & 14.6 & 1.1 \\
+batches not grouped by the scheduler & 4.6 & 0.321 \\
+one batch at a time & 16.0 & -- \\
+no summary bitmap & 3.3 & -- \\
+destination ranges of 4096 & 3.1 & 0.307 \\
+sources $\times$ all in \texttt{lengths} mode & 1.9 & 33.3 \\
+1 thread & 39.4 & 3.8 \\
 \bottomrule\end{tabular}\end{table}

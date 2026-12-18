@@ -106,7 +106,6 @@ BI20 is the opposite shape, the distance from every person of one company to one
 \label{sec:eval-index}
 
 \input{tables/fixed_costs}
-\input{tables/numbering}
 
 The index route is faster than the build route on every point of Figure~\ref{fig:scaling}, and on large queries
 by more than the build it saves. For one pair the difference is the build of the CSR, which takes 22, 126 and
@@ -116,7 +115,7 @@ stays close to that. At 65\,536 pairs it is 2.8\,s at SF300, ten times the build
 The cause is the numbering of the vertices. Both routes traverse a CSR of the same layout, built by the same code,
 but the build route numbers the vertices by their row in the person table and the index by the sorted order of their
 keys. To separate the numbering from the build we created a second index keyed by the persons' row ids, which has the
-build route's numbering and no build (Table~\ref{tab:numbering}). For 65\,536 pairs at SF300 it takes 12.1\,s, which
+build route's numbering and no build (\todo{the numbering table is removed with the rc16 floats}). For 65\,536 pairs at SF300 it takes 12.1\,s, which
 is 0.7\,s less than the build route, about the build, and 2.3\,s more than the index on keys. The numbering therefore
 accounts for most of the index's lead on large queries. We attribute it to locality, because the traversal's per-vertex state is read and written in id order and ids that follow the keys keep those accesses closer together.
 
@@ -170,16 +169,15 @@ four folds, the four queries that triggered them took 1.7 to 1.8\,s, while the m
 
 \begin{figure}[t]
   \centering
-  \includegraphics[width=\linewidth]{figures/crossover_sf100.pdf}
-  \caption{Seconds per query over the index at SF100, 32 threads, median of three runs, for $k$ distinct sources run two ways, the single-source traversal once per source and the multi-source traversal with one lane per source. Left: $k$ random pairs, one destination each; right: $k$ sources with 200 destinations each. The dotted
-  line is the smallest $k$ at which the single-source traversal is no longer within a tenth of the fastest way.}
-  \label{fig:crossover}
+  \includegraphics[width=\columnwidth]{figures/explore_scaling.pdf}
+  \caption{Seconds per query at SF300 against the number of threads for the partitioned CSR and four flat variants of the explore step; left 2048 random pairs, right 1024 sources to every reachable person; median of three runs, log scales.}
+  \label{fig:explore-scaling}
 \end{figure}
 
 Table~\ref{tab:ablation} changes one mechanism of the operator at a time, over the index at SF100. The choice of
 traversal (Section~\ref{sec:choice}) has the largest effect. With the single-source traversal forced, 65\,536 pairs
 take twelve times as long and 1024 sources 2.7 times, because every source then sweeps the graph on its own. With the
-multi-source traversal forced nothing changes on the table's points, which lie far from the crossover, and Figure~\ref{fig:crossover} shows where it lies. Up to 8 distinct sources the single-source traversal is within a tenth of the
+multi-source traversal forced nothing changes on the table's points, which lie far from the crossover, and \todo{the crossover figure is removed with the rc16 floats} shows where it lies. Up to 8 distinct sources the single-source traversal is within a tenth of the
 fastest way, and from 16, the default limit, the lanes are faster. They need more memory, a working set of 41\,MB per batch against 5\,MB for a single-source search.
 
 The scheduling of the batches (Section~\ref{sec:phases}) comes second; without the grouping every batch is

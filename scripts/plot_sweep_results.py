@@ -1107,7 +1107,7 @@ def concurrent_figure(filename):
                 and series["query_index"][r][2] is not None and series["query_build"][r][2] is not None]
         if both:
             r = both[-1]
-            ax.text(0.03, 0.03, f"writer commits at {r} readers\nindex {ms_label(series['query_index'][r][2])} ms, "
+            ax.text(0.03, 0.03, f"writer commits at {r} readers\n{keyed_commit_label(sf, r)} ms, "
                                 f"build {ms_label(series['query_build'][r][2])} ms",
                     transform=ax.transAxes, fontsize=6, color=INK2, va="bottom", ha="left", linespacing=1.3)
         ax.set_title(f"LDBC SF{sf}", loc="left")
@@ -1746,22 +1746,22 @@ def fastest_other(points, shape, count):
 
 
 def graphalytics_table(filename):
-    """Table: the eight graphs beside LDBC knows, one row each: edges; 1,024 sources to every reachable vertex on the
+    """Table: the eight graphs beside LDBC knows, one row each: 1,024 sources to every reachable vertex on the
     index route and the fastest other system; 65,536 random pairs on the index route, the same pairs with the pairs
-    cost rule switched off, and the fastest other system.
-    Edges: the graph's fixed-costs step. DuckPGQ and the other systems: the graph's sweep steps (sweep_pairs_<graph>,
+    cost rule switched off, and the fastest other system. The graphs' edges are in the fixed-costs table.
+    DuckPGQ and the other systems: the graph's sweep steps (sweep_pairs_<graph>,
     its 32-connection step and its LadybugDB steps). Rule off: config no_pairs_cost_rule of microbench_pairs_rule_<graph>,
     the one cell of the table from another step than the sweep; that step's own default (config baseline) at the same
     point is printed beside the sweep's value so that the two runs can be compared."""
     lines = [r"\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{2.6pt}",
              r"\caption{The graphs beside LDBC knows: seconds per query over the CSR index for 1024 sources to every "
              r"reachable vertex and for 65\,536 random pairs, the same pairs with the pairs cost rule switched off, and "
-             r"the fastest other system at each point (32~c.: the work split over 32 client connections); median of three "
+             r"the fastest other system at each point ($\dagger$: the work split over 32 client connections); median of three "
              r"runs, 32 threads, 600\,s limit; the faster of DuckPGQ and the other system in bold. cit-Patents is swept "
              r"for sources $\times$ all only.}\label{tab:graphalytics}",
-             r"\begin{tabular}{lrrlrrl}\toprule",
-             r" & & \multicolumn{2}{c}{1024 sources $\times$ all} & \multicolumn{3}{c}{65\,536 random pairs} \\",
-             r"graph & edges & DuckPGQ & fastest other & DuckPGQ & rule off & fastest other \\ \midrule"]
+             r"\begin{tabular}{lrlrrl}\toprule",
+             r" & \multicolumn{2}{c}{1024 sources $\times$ all} & \multicolumn{3}{c}{65\,536 random pairs} \\",
+             r"graph & DuckPGQ & fastest other & DuckPGQ & rule off & fastest other \\ \midrule"]
 
     def other_cell(points, shape, count, ours):
         seconds, label = fastest_other(points, shape, count)
@@ -1771,7 +1771,9 @@ def graphalytics_table(filename):
         text = plain_seconds(seconds)
         if ours is not None and seconds < ours:
             text = f"\\textbf{{{text}}}"
-        return f"{text} {SHORT_NAME.get(base, base)}" + (f", {connections}~c." if connections else ""), seconds
+        if connections and connections != "32":
+            note(f"{SHORT_NAME.get(base, base)} with {connections} connections is marked with the dagger of 32")
+        return f"{text} {SHORT_NAME.get(base, base)}" + (r"$^\dagger$" if connections else ""), seconds
 
     def ours_cell(point, other):
         if point is None:
@@ -1782,10 +1784,6 @@ def graphalytics_table(filename):
         return f"\\textbf{{{text}}}" if other is None or point["mean"] <= other else text
 
     for directory, name in GRAPH_TABLE:
-        costs, _ = fixed_cost_rows(directory)
-        edges = int(costs[0]["edges"]) if costs else None
-        if edges is None:
-            note_missing(f"{name}: no fixed-costs step, edges unknown")
         points = load("sweep_pairs", directory, one_pair=False)
         if not points:
             note_missing(f"{name}: no sweep step")
@@ -1795,7 +1793,7 @@ def graphalytics_table(filename):
         sources_ok = sources["mean"] if sources and sources["status"] == "ok" else None
         pairs_ok = pairs["mean"] if pairs and pairs["status"] == "ok" else None
         other_sources, other_sources_s = other_cell(points, "multi_source", 1024, sources_ok)
-        cells = [f"{edges / 1e6:.1f}\\,M" if edges else "--", ours_cell(sources, other_sources_s), other_sources]
+        cells = [ours_cell(sources, other_sources_s), other_sources]
         if has_pairs:
             other_pairs, other_pairs_s = other_cell(points, "random_pairs", 65536, pairs_ok)
             rule_off = "--"
@@ -1872,19 +1870,20 @@ def probe_seconds(kind, sf, schema):
 
 
 def fixed_costs_table(filename):
-    """Table: per graph, the edges, the CSR index's creation, bytes per edge and load on the first query after a
-    restart, the bulk load of the edge table with and without the keys, and the other systems' imports.
+    """Table: per graph, the edges, the CSR index's creation and bytes per edge, and the other systems' imports.
     Index creation, bytes per edge and the imports of Kuzu, Neo4j, Memgraph and FalkorDB: the step fixed_costs_<graph>.
     LadybugDB's import: the step fixed_costs_<graph>_ladybug (that step measures the index again beside it; those
-    rows are not used)."""
-    lines = [r"\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{1.6pt}",
-             r"\caption{Fixed costs per graph, 32 threads: creating the CSR index over the loaded edge table, its bytes per edge, "
-             r"its load on the first query after a restart, the bulk load of the edge table with and without the keys, and "
-             r"the other systems' import of the same data (Kuzu and LadybugDB from Parquet) with Kuzu's bytes per edge; "
-             r"a dash where a system was not run on the graph or the measurement is not in yet.}\label{tab:fixed-costs}",
-             r"\begin{tabular}{lrrrrrrrrrrrr}\toprule",
-             r"graph & edges & \multicolumn{3}{c}{CSR index} & \multicolumn{2}{c}{bulk load} & \multicolumn{2}{c}{Kuzu} & LadybugDB & Neo4j & Memgraph & FalkorDB \\",
-             r" & & create & B/edge & load & keys & no keys & import & B/edge & import & import & import & import \\ \midrule"]
+    rows are not used).
+    The table fits one column of the paper with these nine columns. The measures that exist for the LDBC scale
+    factors only (the index's load on the first query after a restart, the bulk load of the edge table with and
+    without the keys) and Kuzu's bytes per edge are printed as notes, for the text."""
+    lines = [r"\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{2.4pt}",
+             r"\caption{Fixed costs per graph, 32 threads: creating the CSR index over the loaded edge table, its bytes per "
+             r"edge, and the other systems' import of the same data (Kuzu and LadybugDB from Parquet); a dash where a "
+             r"system was not run on the graph.}\label{tab:fixed-costs}",
+             r"\begin{tabular}{lrrrrrrrr}\toprule",
+             r" & & \multicolumn{2}{c}{CSR index} & \multicolumn{5}{c}{import} \\",
+             r"graph & edges & create & B/edge & Kuzu & LadybugDB & Neo4j & Memgraph & FalkorDB \\ \midrule"]
     absent = defaultdict(list)   # what is not there -> graphs
     for sf, name in FIXED_COST_GRAPHS:
         rows, ladybug_rows = fixed_cost_rows(sf)
@@ -1911,12 +1910,16 @@ def fixed_costs_table(filename):
                 return "--"
             return f"{v * 1000:.0f}\\,ms" if v < 1 else seconds_label(v)
 
-        restart = measured("restart", "fk", "load after a restart")
-        with_keys = measured("bulk", "fk", "bulk load with the keys")
-        without_keys = measured("bulk", "plain", "bulk load without the keys")
+        if name.startswith("SNB"):
+            restart = measured("restart", "fk", "load after a restart")
+            with_keys = measured("bulk", "fk", "bulk load with the keys")
+            without_keys = measured("bulk", "plain", "bulk load without the keys")
+            note(f"{name}, for the text: index load after a restart {restart}, bulk load of the edge table with the "
+                 f"keys {with_keys}, without {without_keys}".replace("\\,", " "))
+        note(f"{name}, for the text: Kuzu's store {kuzu_bpe} bytes per edge")
         lines.append(f"{tex(name)} & {edges / 1e6:.1f}\\,M & {seconds_label(build)} & "
-                     f"{'--' if bpe is None else f'{bpe:.1f}'} & {restart} & {with_keys} & {without_keys} & "
-                     f"{imp('kuzu')} & {kuzu_bpe} & {imp('ladybug')} & {imp('neo4j')} & {imp('memgraph')} & {imp('falkordb')} \\\\")
+                     f"{'--' if bpe is None else f'{bpe:.1f}'} & "
+                     f"{imp('kuzu')} & {imp('ladybug')} & {imp('neo4j')} & {imp('memgraph')} & {imp('falkordb')} \\\\")
     for what, graphs in absent.items():
         note_missing(f"{what}; \"--\" for {'every graph' if len(graphs) == len(FIXED_COST_GRAPHS) else ', '.join(graphs)}")
     lines.append(r"\bottomrule\end{tabular}\end{table}")
@@ -2008,8 +2011,8 @@ def concurrent_series(sf):
     runs with the default fold ratio and the 200 ms writer pause.
     Step mode: the matrix steps concurrent_sf<sf>_r<readers>_index and _build, one route per step; the foreign-key
     steps (_index_fk, _index_plain), the correctness checks, the unpaced and the fold-latency steps are other
-    populations and are not read. Pattern mode: the files of the pattern without a tag, the newest per (route,
-    readers) wins."""
+    populations and are not read here (the writer's commit with the keys is read by keyed_commit). Pattern mode: the
+    files of the pattern without a tag, the newest per (route, readers) wins."""
     series = {"query_index": {}, "query_build": {}}
     files = family(sf, rf"^concurrent_sf{sf}_r\d+_(index|build)$",
                    f"concurrent_sssp_pairs1024_threads32_readers*_pause200_fold{DEFAULT_FOLD_RATIO}_*.csv",
@@ -2032,6 +2035,29 @@ def concurrent_series(sf):
     if not files:
         note_missing(f"SF{sf}: no readers-under-a-writer steps")
     return series
+
+
+def keyed_commit(sf, readers):
+    """Median commit (ms) of the writer under `readers` readers of the index route on an edge table WITH the foreign
+    keys that a CSR index requires: the step concurrent_sf<sf>_r<readers>_index_fk. The matrix's index steps ran on
+    a table without keys, so their commit is not the cost the requirement implies (decided 17 Dec 2026: the figures
+    print the keyed commit for the index). The per-query build has no CSR index and needs no keys, so its commit
+    stays that of the matrix's build step; the readers' latencies are the same with and without the keys and stay
+    those of the matrix's steps. None, and a MISSING line, when the step is not there."""
+    _, path = pick(sf, rf"^concurrent_sf{sf}_r{readers}_index_fk$",
+                   f"concurrent_sssp_pairs1024_threads32_readers{readers}_*_pause200_fold{DEFAULT_FOLD_RATIO}_fk_fk_*.csv",
+                   what=f"SF{sf}: no keyed readers-under-a-writer step at {readers} readers "
+                        f"(concurrent_sf{sf}_r{readers}_index_fk)")
+    if path is None:
+        return None
+    commits = [1000 * float(r["elapsed_s"]) for r in read_rows(path) if r["kind"] == "commit"]
+    return statistics.median(commits) if commits else None
+
+
+def keyed_commit_label(sf, readers):
+    """The index route's commit as the figures print it: "index with keys <ms>", -- when the keyed step is missing"""
+    value = keyed_commit(sf, readers)
+    return f"index with keys {ms_label(value) if value is not None else '--'}"
 
 
 def throughput_rows(sf):
@@ -2101,7 +2127,7 @@ def concurrency_figure(filename):
                 and series["query_index"][r][2] is not None and series["query_build"][r][2] is not None]
         if both:
             r = both[-1]
-            bottom.text(0.03, 0.96, f"writer's commit at {r} readers\nindex {ms_label(series['query_index'][r][2])} ms, "
+            bottom.text(0.03, 0.96, f"writer's commit at {r} readers\n{keyed_commit_label(sf, r)} ms, "
                                     f"build {ms_label(series['query_build'][r][2])} ms",
                         transform=bottom.transAxes, fontsize=6, color=INK2, va="top", ha="left", linespacing=1.3)
         bottom.set_xticks(readers)
@@ -2143,25 +2169,37 @@ ABLATION_BLOCKS = [
 ]
 ABLATION_COLUMNS = [("random_pairs", "1"), ("random_pairs", "65536"),
                     ("multi_source", "1"), ("multi_source", "1024"), ("same_dst", "1024")]
+# The table prints these rows and columns; every configuration of the blocks is printed with all five shapes as a
+# note, for the text. (step name with {sf}, config, label)
+ABLATION_TABLE = [
+    ("microbench_sf{sf}", "baseline", "default"),
+    ("microbench_sf{sf}", "single_source_kernel", "single-source traversal for every query"),
+    ("microbench_sf{sf}", "no_grouped_batches", "batches not grouped by the scheduler"),
+    ("microbench_scheduling_sf{sf}", "sched_g1_w32", "one batch at a time"),
+    ("microbench_memory_sf{sf}", "no_frontier_bitmap", "no summary bitmap"),
+    ("microbench_partitions_sf{sf}", "partitions_4096", "destination ranges of 4096"),
+    ("microbench_sf{sf}", "pair_mode", "sources $\\times$ all in \\texttt{lengths} mode"),
+    ("microbench_sf{sf}", "threads_1", "1 thread"),
+]
+ABLATION_TABLE_COLUMNS = [("random_pairs", "65536"), ("multi_source", "1024")]
+ABLATION_DEFAULT_TOLERANCE = 0.05
 RULE_OFF = "experimental_path_finding_operator_pairs_cost_rule=false"
 
 
 def ablation_table(filename, sf="100", system="duckpgq_index"):
-    """Table: the operator's mechanisms switched off or changed one at a time, index route at SF100, five query
-    shapes; medians of the microbenchmark repeats. A configuration is compared with the default row of the SAME
-    step: the scheduling, memory and partition steps run with the pairs cost rule switched off (--set
-    pairs_cost_rule=false), so their default is another configuration than the main microbenchmark's and gets a
-    block of its own; rows of two steps are never pooled into one cell."""
-    lines = [r"\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{2.6pt}",
-             r"\caption{One mechanism switched off or changed at a time, over the index at SF100, 32 threads unless stated; "
-             r"seconds per query, median of three runs, for 1 and 65\,536 random pairs, 1 and 1024 sources to every "
-             r"reachable person, and 1024 sources to one destination. Each block is one run with its own default row; the "
-             r"runs marked so have the pairs cost rule switched off in every row. A dash marks a combination that was "
-             r"not measured.}\label{tab:ablation}",
-             r"\begin{tabular}{lrrrrr}\toprule",
-             r" & \multicolumn{5}{c}{seconds per query} \\",
-             r" & \multicolumn{2}{c}{random pairs} & \multicolumn{2}{c}{sources $\times$ all} & $\to$ 1 \\",
-             r"configuration & 1 & 65\,536 & 1 & 1024 & 1024 \\ \midrule"]
+    """Table: the operator's mechanisms switched off or changed one at a time, index route at SF100, for 65,536
+    random pairs and 1,024 sources to every reachable person; medians of the microbenchmark repeats. The rows are
+    those of ABLATION_TABLE under one default row, the main microbenchmark's.
+    The scheduling, memory and partition steps run with the pairs cost rule switched off (--set
+    pairs_cost_rule=false), which pins the pairs to batches; their default is another configuration than the main
+    microbenchmark's. A row of such a step is printed like the other rows (author, 18 Dec 2026), under two
+    conditions that are checked here: the main default's strategy records that the rule chose batches at the pairs
+    column (pairs_cost_choice=lane_waves), so both defaults run the same batches and differ in the rule's sample
+    only; and the step's own default is within ABLATION_DEFAULT_TOLERANCE of the main default at every column the
+    row has a value in. Otherwise the row is left out and reported. Rows of two steps are never pooled into one
+    cell. Every configuration of ABLATION_BLOCKS is printed as a note with its five shapes, for the text."""
+    medians, rule_off_of = {}, {}   # (step, config) -> {(shape, count): seconds}; step -> pairs cost rule off
+    strategies = defaultdict(set)   # (step, config, shape, count) -> strategy texts of the completed rows
     blocks = 0
     for step_name, notes, configs in ABLATION_BLOCKS:
         step_name = step_name.format(sf=sf)
@@ -2180,6 +2218,7 @@ def ablation_table(filename, sf="100", system="duckpgq_index"):
                 empty.add(r["config"])
                 continue
             by[(r["config"], r["shape"], count)].append(float(r["query_s"]))
+            strategies[(step_name, r["config"], r["shape"], count)].add(r.get("strategy") or "")
         # The one-pair point of a block whose pair had no path, measured again by the step microbench_one_pair_sf<sf>
         # (every configuration of the main run, the first pair of the sample that has a path). The whole column
         # then comes from that step, so its cells are still compared within one run.
@@ -2209,20 +2248,56 @@ def ablation_table(filename, sf="100", system="duckpgq_index"):
             values = by.get((config, shape, count))
             return plain_seconds(statistics.median(values)) if values else "--"
 
-        if blocks:
-            lines.append(r"\addlinespace")
         blocks += 1
-        title = {"microbench_sf": "main run", "microbench_scheduling": "scheduling run", "microbench_memory": "memory run",
-                 "microbench_partitions": "partition run"}[step_name.rsplit("_sf", 1)[0] + ("_sf" if step_name.startswith("microbench_sf") else "")]
-        lines.append(f"\\multicolumn{{6}}{{l}}{{\\textit{{{title}{', pairs cost rule off' if rule_off else ''}}}}} \\\\")
+        rule_off_of[step_name] = rule_off
         for config, label in configs:
             if not any((config, shape, count) in by for shape, count in ABLATION_COLUMNS):
                 note_missing(f"{step_name}: no completed rows of config {config}")
                 continue
-            lines.append(f"\\quad {label} & " + " & ".join(fmt(config, shape, count) for shape, count in ABLATION_COLUMNS) + r" \\")
+            medians[(step_name, config)] = {(shape, count): statistics.median(by[(config, shape, count)])
+                                            for shape, count in ABLATION_COLUMNS if (config, shape, count) in by}
+            note(f"{step_name}, {config}, for the text (1 pair | 65,536 pairs | 1 source | 1,024 sources | 1,024 sources "
+                 f"to one destination): " + " | ".join(fmt(config, shape, count) for shape, count in ABLATION_COLUMNS))
     if not blocks:
         print("no microbenchmark steps, skipping", filename)
         return
+    main_step = ABLATION_TABLE[0][0].format(sf=sf)
+    main_default = medians.get((main_step, "baseline"), {})
+    rows = []
+    for step_name, config, label in ABLATION_TABLE:
+        step_name = step_name.format(sf=sf)
+        values = medians.get((step_name, config))
+        if values is None:
+            note_missing(f"ablation table: no row {config} of {step_name}")
+            continue
+        cells = [plain_seconds(values[c]) if c in values else "--" for c in ABLATION_TABLE_COLUMNS]
+        if step_name != main_step:
+            own = medians.get((step_name, "baseline"), {})
+            apart = [abs(own[c] / main_default[c] - 1) if c in own and c in main_default else None
+                     for c in ABLATION_TABLE_COLUMNS if c in values]
+            if not apart or any(a is None or a > ABLATION_DEFAULT_TOLERANCE for a in apart):
+                note(f"ablation table: the default of {step_name} is not within {ABLATION_DEFAULT_TOLERANCE:.0%} of the main "
+                     f"run's at the columns of {config}; row left out")
+                continue
+            pairs_columns = [c for c in ABLATION_TABLE_COLUMNS if c in values and c[0] == "random_pairs"]
+            chosen = {m.group(1) if m else "not recorded" for c in pairs_columns
+                      for text in strategies[(main_step, "baseline") + c]
+                      for m in [re.search(r"pairs_cost_choice=(\w+)", text)]}
+            if rule_off_of[step_name] and pairs_columns and chosen != {"lane_waves"}:
+                note(f"ablation table: the main run's default did not run batches at the pairs column "
+                     f"(pairs_cost_choice: {', '.join(sorted(chosen)) or 'no rows'}); row {config} of {step_name} left out")
+                continue
+            note(f"ablation table: {config} of {step_name} (pairs cost rule {'off' if rule_off_of[step_name] else 'on'}) "
+                 f"under the main run's default: the main default chose batches, and that step's default is within "
+                 f"{max(apart):.1%} of it")
+        rows.append(f"{label} & " + " & ".join(cells) + r" \\")
+    lines = [r"\begin{table}[t]\centering\scriptsize\setlength{\tabcolsep}{4pt}",
+             r"\caption{One mechanism of the operator switched off or changed at a time, over the index at SF100 with 32 "
+             r"threads unless stated: seconds per query for 65\,536 random pairs and for 1024 sources to every reachable "
+             r"person, median of three runs; a dash where the point was not measured.}\label{tab:ablation}",
+             r"\begin{tabular}{lrr}\toprule",
+             r"configuration & 65\,536 pairs & 1024 sources $\times$ all \\ \midrule"]
+    lines += rows
     lines.append(r"\bottomrule\end{tabular}\end{table}")
     write_table(filename, lines)
 
@@ -2280,8 +2355,9 @@ def explore_scaling_figure(filename, sf="300"):
     for key, found in sorted(statuses.items()):
         if found != {"ok"}:
             note(f"{key[1][0]} at {key[1][1]} threads, {key[0][0]} {key[0][1]}: statuses {sorted(found)}")
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.7), sharey=False, squeeze=False)
-    for ax, (shape, count, title) in zip(axes[0], panels):
+    # one column of the paper: the two panels share the y axis and the legend below names the variants
+    fig, axes = plt.subplots(1, 2, figsize=(3.33, 1.9), sharey=True, squeeze=False)
+    for col, (ax, (shape, count, title)) in enumerate(zip(axes[0], panels)):
         data = series.get((shape, count), {})
         ax.set_xscale("log", base=2)
         ax.set_yscale("log")
@@ -2297,20 +2373,25 @@ def explore_scaling_figure(filename, sf="300"):
             missing = [t for t in (1, 2, 4, 8, 16, 32) if t not in xs]
             if missing:
                 note_missing(f"SF{sf}, {title}: variant {variant} has no completed rows at threads {missing}")
-            plot_series(ax, xs, ys, [], color, linewidth=2.0 if variant == "partitioned" else 1.3,
+            plot_series(ax, xs, ys, [], color, linewidth=1.7 if variant == "partitioned" else 1.1,
                         zorder=5 if variant == "partitioned" else 3)
-            labels.append((ys[-1], xs[-1], name, color))
-        ax.set_ylim(*ax.get_ylim())
         if thread_counts:
-            direct_labels(ax, labels, thread_counts[-1] * 1.12, factor=1.32)
             ax.set_xticks(thread_counts)
-            ax.set_xticklabels([str(t) for t in thread_counts], fontsize=6.5)
+            ax.set_xticklabels([str(t) for t in thread_counts], fontsize=6)
         ax.set_xticks([], minor=True)
-        ax.set_title(f"LDBC SF{sf}, {title}", loc="left")
-        ax.set_xlabel("threads")
-        ax.set_ylabel("seconds per query (median of 3)")
-    series_legend(fig, EXPLORE_VARIANTS, ncol=5, y=-0.02, timed_out=False)
-    fig.tight_layout(rect=(0, 0.07, 1, 1), w_pad=5.5)
+        ax.set_yticks([0.2, 0.5, 1, 2, 5, 10, 20])
+        ax.set_yticklabels(["0.2", "0.5", "1", "2", "5", "10", "20"], fontsize=6)
+        ax.set_yticks([], minor=True)
+        ax.tick_params(pad=1.5)
+        ax.set_title(title, loc="left", fontsize=7.5)
+        ax.set_xlabel("threads", fontsize=7)
+        if col == 0:
+            ax.set_ylabel("seconds per query", fontsize=7)
+    handles = [Line2D([], [], color=c, linewidth=1.7 if k == "partitioned" else 1.1, marker="o", markersize=3,
+                      markeredgecolor=SURFACE) for k, _, c in EXPLORE_VARIANTS]
+    fig.legend(handles, [n for _, n, _ in EXPLORE_VARIANTS], loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.01),
+               handlelength=1.6, columnspacing=0.9, handletextpad=0.4, fontsize=6, labelspacing=0.3)
+    fig.tight_layout(rect=(0, 0.13, 1.0, 1.0), w_pad=0.8)
     save(fig, filename)
 
 
@@ -2425,7 +2506,7 @@ def concurrency_column_figure(filename):
                 and series["query_index"][r][2] is not None and series["query_build"][r][2] is not None]
         if both:
             r = both[-1]
-            right.annotate(f"writer's commit, {r} readers\nindex {ms_label(series['query_index'][r][2])}, build {ms_label(series['query_build'][r][2])} ms",
+            right.annotate(f"writer's commit, {r} readers\n{keyed_commit_label(sf, r)} ms\nbuild {ms_label(series['query_build'][r][2])} ms",
                            (0.03, 0.96), xycoords="axes fraction", fontsize=5.5, color=INK2, va="top", ha="left", linespacing=1.2)
         right.set_xticks(readers)
         right.set_xticklabels([str(r) for r in readers], fontsize=5.5)
