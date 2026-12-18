@@ -1,6 +1,7 @@
 #include "duckpgq/core/functions/table/match_cheapest_path.hpp"
 
-#include "duckpgq/core/functions/table/match.hpp"
+#include "duckpgq/core/functions/table/match_edge_joins.hpp"
+#include "duckpgq/core/functions/table/match_path_finding.hpp"
 #include "duckpgq/core/utils/compressed_sparse_row.hpp"
 #include "duckpgq/core/utils/duckpgq_sql.hpp"
 #include "duckpgq/parser/path_element.hpp"

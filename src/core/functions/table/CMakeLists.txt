@@ -12,9 +12,15 @@ set(EXTENSION_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/local_clustering_coefficient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_cheapest_path.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/match_edge_joins.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_element_labels.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_element_rewrite.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/match_label_disjunctions.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/match_optional_segment.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/match_path_finding.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_path_functions.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/match_property_refs.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/match_vertex_elimination.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_zero_length.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/pagerank.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/pgq_scan.cpp
