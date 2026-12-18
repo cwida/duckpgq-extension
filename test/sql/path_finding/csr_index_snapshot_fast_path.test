@@ -219,7 +219,9 @@ SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows', 'knows_csr'), 'f
 ----
 true
 
-# ---- After a fold the log is empty and the fast path applies again
+# ---- After a fold the newest epoch accounts for every entry of the log, also for the rows of the group that was
+# deleted entirely (the folding transaction sees every commit in the log, so it is the delete that hides them), and
+# the fast path applies again
 query I
 SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
 ----
@@ -232,9 +234,214 @@ FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 21)-[k:Knows]-
 ----
 36
 
+statement ok
+CREATE OR REPLACE TABLE hits AS SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows', 'knows_csr'), 'fast_hits=(\d+)', 1)::BIGINT AS n;
+
 query I
 SELECT count(*)
 FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 21)-[k:Knows]->*(b:Person)
                   COLUMNS (b.id AS d, path_length(p) AS l));
 ----
 36
+
+query I
+SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows', 'knows_csr'), 'fast_hits=(\d+)', 1)::BIGINT > (SELECT n FROM hits);
+----
+true
+
+# ---- The same with a commit after the deleted group, before and after the fold. Before it the group is undecided for
+# every reader
+statement ok
+INSERT INTO knows VALUES (70, 71);
+
+statement ok
+DELETE FROM knows WHERE src = 70;
+
+statement ok
+INSERT INTO knows VALUES (60, 61);
+
+query I
+SELECT count(*)
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 21)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l));
+----
+36
+
+statement ok
+CREATE OR REPLACE TABLE hits AS SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows', 'knows_csr'), 'fast_hits=(\d+)', 1)::BIGINT AS n;
+
+query I
+SELECT count(*)
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 21)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l));
+----
+36
+
+query I
+SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows', 'knows_csr'), 'fast_hits=(\d+)', 1)::BIGINT = (SELECT n FROM hits);
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
+----
+true
+
+query I
+SELECT count(*)
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 21)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l));
+----
+36
+
+statement ok
+CREATE OR REPLACE TABLE hits AS SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows', 'knows_csr'), 'fast_hits=(\d+)', 1)::BIGINT AS n;
+
+query I
+SELECT count(*)
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 21)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l));
+----
+36
+
+query I
+SELECT count(*)
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 21)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l));
+----
+36
+
+query I
+SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows', 'knows_csr'), 'fast_hits=(\d+)', 1)::BIGINT = 2 + (SELECT n FROM hits);
+----
+true
+
+# The second fold drops what both retained epochs account for: the log is empty
+query I
+SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
+----
+true
+
+query I
+SELECT duckpgq_csr_index_stats('knows', 'knows_csr');
+----
+epochs=2;delta=0;tombstones=0
+
+query I
+SELECT count(*)
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 21)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l));
+----
+36
+
+statement ok
+CREATE OR REPLACE TABLE hits AS SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows', 'knows_csr'), 'fast_hits=(\d+)', 1)::BIGINT AS n;
+
+query I
+SELECT count(*)
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 21)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l));
+----
+36
+
+query I
+SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows', 'knows_csr'), 'fast_hits=(\d+)', 1)::BIGINT > (SELECT n FROM hits);
+----
+true
+
+# ---- A fold by a transaction that started before the insert cannot tell why it does not see the row: the entry stays
+# in the log, a transaction that started between the insert and the delete still sees the edge on the new epoch, and
+# no reader takes the fast path until a fold that sees both commits
+statement ok con1
+BEGIN TRANSACTION;
+
+query I con1
+SELECT count(*) FROM knows;
+----
+54
+
+statement ok
+INSERT INTO knows VALUES (80, 81);
+
+statement ok con2
+BEGIN TRANSACTION;
+
+query I con2
+SELECT count(*) FROM knows;
+----
+55
+
+statement ok
+DELETE FROM knows WHERE src = 80;
+
+query I con1
+SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
+----
+true
+
+statement ok con1
+COMMIT;
+
+query I
+SELECT duckpgq_csr_index_stats('knows', 'knows_csr');
+----
+epochs=2;delta=1;tombstones=0
+
+query I con2
+SELECT count(*)
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 80)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l));
+----
+2
+
+statement ok con2
+COMMIT;
+
+query I
+SELECT count(*)
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 80)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l));
+----
+1
+
+statement ok
+CREATE OR REPLACE TABLE hits AS SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows', 'knows_csr'), 'fast_hits=(\d+)', 1)::BIGINT AS n;
+
+query I
+SELECT count(*)
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 80)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l));
+----
+1
+
+query I
+SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows', 'knows_csr'), 'fast_hits=(\d+)', 1)::BIGINT = (SELECT n FROM hits);
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
+----
+true
+
+query I
+SELECT count(*)
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 80)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l));
+----
+1
+
+statement ok
+CREATE OR REPLACE TABLE hits AS SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows', 'knows_csr'), 'fast_hits=(\d+)', 1)::BIGINT AS n;
+
+query I
+SELECT count(*)
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person WHERE a.id = 80)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l));
+----
+1
+
+query I
+SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows', 'knows_csr'), 'fast_hits=(\d+)', 1)::BIGINT > (SELECT n FROM hits);
+----
+true

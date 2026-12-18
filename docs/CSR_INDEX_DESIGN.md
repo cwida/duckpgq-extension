@@ -7,8 +7,8 @@ of building a CSR from the edge table. DuckDB maintains it as it maintains any i
 index hooks, a checkpoint persists it, `DROP INDEX` and `DROP TABLE` remove it.
 
 A query that reads the index traverses exactly the edges its transaction sees, also while other connections insert
-and delete, inside an explicit transaction and after a rollback. The index stores no commit ids for this. It asks
-the edge table about row versions, once per query.
+and delete, inside an explicit transaction and after a rollback. The index stores no commit id of a row or of a
+change for this. It asks the edge table about row versions, once per query.
 
 ## 1. SQL surface
 
@@ -120,7 +120,8 @@ rather than per row:
 - A delete applies when the reader sees the insert and the deleting group's commit: given a visible insert, the row
   cannot be fetched exactly when the reader sees the delete.
 - Entries loaded from storage have no group and are decided per row, as are the rows of a group that is deleted
-  entirely.
+  entirely. A row of such a group that the reader cannot fetch leaves open whether the reader sees the delete or
+  does not see the insert.
 
 What a reader learns about a group is remembered as a pair of visibility bounds (`GroupBounds`): every reader whose
 bound is at least `seen_from` sees the group, none whose bound is at most `unseen_until` does, so only a reader
@@ -147,8 +148,10 @@ the graph.
 **Snapshot cache.** The index keeps the last shared snapshot. A reader is served it when it has the same epoch, the
 same newest visible group and the same per-entry decisions (compared by a hash). When the reader that built it saw
 every change in the whole log as committed, a later reader whose bound is not before that reader's is served the
-snapshot without copying the log or asking the table, for as long as the log is unchanged. Private snapshots are not
-cached.
+snapshot without copying the log or asking the table, for as long as the log is unchanged (the *fast path*). A
+reader has not seen every change as committed when the log holds a row of an entirely deleted group that its epoch
+does not account for, so the fast path is off from the delete of such a group until the next fold that accounts for
+its rows (section 5). Private snapshots are not cached.
 
 **Locks.** A reader holds the index entry's read handle (`CSRIndexReadScope`) while it touches the index object and
 gives it up around every read of the table (row-version checks and scans), because DuckDB's transaction cleanup and
@@ -194,6 +197,18 @@ so the result does not depend on how long DuckDB keeps row versions. A delta row
 deleted by a commit the folding transaction did not see gets a tombstone, so that the delete reaches readers of the
 new epoch. Then the ids stored in the delta are resolved against the new dictionary and the snapshot cache is
 emptied.
+
+A deleted delta row that the folding transaction cannot fetch is accounted for when the transaction sees its
+insert, which an undeleted row of the same change group tells. A group whose rows are all deleted has no such row.
+Its rows are accounted for when the folding transaction sees the commit of every delete in the log
+(`SeesEveryLoggedDeleteLocked`): then it is the delete that hides the row from it and from every later reader. For
+this the index remembers one value, the database's last commit id at the newest call of `Append` or `TryDelete`.
+DuckDB calls `TryDelete` for a commit, and the hooks that revert a failed commit, after it has assigned the
+commit's id and before it publishes the id as the last commit, in one step under the lock that the start and the
+commit of every transaction take. So when the last commit has changed since the newest hook call, the commit of
+every logged delete has ended, and a transaction that sees the last commit sees all of them. A fold by a
+transaction that started before the last commit, or while the newest change is still committing, leaves such a
+row in the log for the next fold; until then readers decide it per row and none takes the fast path.
 
 **Retention.** The index keeps `MAX_RETAINED_EPOCHS = 2` epochs: the newest, and the previous one for transactions
 that started before the fold. A third fold drops the oldest. Compaction removes a log entry once the oldest retained

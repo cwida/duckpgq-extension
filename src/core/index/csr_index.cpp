@@ -32,6 +32,7 @@
 #include "duckdb/storage/table/scan_state.hpp"
 #include "duckdb/storage/table_io_manager.hpp"
 #include "duckdb/transaction/duck_transaction.hpp"
+#include "duckdb/transaction/duck_transaction_manager.hpp"
 
 #include <algorithm>
 #include <bitset>
@@ -905,9 +906,11 @@ void CSRIndex::InstallEpochAndCompact(DuckTransaction &transaction, DataTable &t
 	};
 	vector<PendingDelta> delta_prefix;
 	vector<row_t> tombstone_prefix;
+	bool sees_logged_deletes = false;
 	{
 		IndexLock l(*this);
 		EnsureLoadedLocked(l);
+		sees_logged_deletes = SeesEveryLoggedDeleteLocked(transaction);
 		delta_prefix.reserve(delta.size());
 		for (auto &entry : delta) {
 			delta_prefix.push_back({entry.row, entry.group, entry.deleted_group});
@@ -923,7 +926,12 @@ void CSRIndex::InstallEpochAndCompact(DuckTransaction &transaction, DataTable &t
 	scope.Release();
 	// A row the folding transaction can fetch is in the new epoch. A deleted delta row whose insert the folding
 	// transaction sees was deleted before the fold, so the new epoch accounts for it (by excluding it) as well;
-	// the insert's visibility is that of any undeleted row of the same change group.
+	// the insert's visibility is that of any undeleted row of the same change group. A group whose rows are all
+	// deleted has no such row: the folding transaction cannot fetch a row of it because it sees the delete or
+	// because it does not see the insert. When it sees the commit of every delete in the log it is the delete (or
+	// the delete is the revert of an insert that failed, a row nobody ever sees), which every reader of the new
+	// epoch sees as well. Otherwise the entry stays for a later fold, and until then no reader can tell that it has
+	// seen every change (BuildSnapshot).
 	unordered_map<uint32_t, bool> group_insert_visible;
 	for (idx_t i = 0; i < delta_prefix.size(); i++) {
 		auto &entry = delta_prefix[i];
@@ -954,7 +962,7 @@ void CSRIndex::InstallEpochAndCompact(DuckTransaction &transaction, DataTable &t
 		auto &entry = delta_prefix[i];
 		if (!delta_covered[i] && entry.deleted_group != 0 && entry.group != 0) {
 			auto known = group_insert_visible.find(entry.group);
-			delta_covered[i] = known != group_insert_visible.end() && known->second;
+			delta_covered[i] = known != group_insert_visible.end() ? known->second : sees_logged_deletes;
 		}
 	}
 	for (idx_t i = 0; i < tombstone_prefix.size(); i++) {
@@ -1004,6 +1012,19 @@ void CSRIndex::InstallEpochAndCompact(DuckTransaction &transaction, DataTable &t
 	change_count++;
 	// The new dictionary is rebuilt in key order: ids resolved against the previous one no longer apply
 	ResolveDeltaIdsLocked();
+}
+
+void CSRIndex::NoteChangeLocked() const {
+	commit_before_newest_change = DuckTransactionManager::Get(db).GetLastCommit();
+	change_logged = true;
+}
+
+bool CSRIndex::SeesEveryLoggedDeleteLocked(DuckTransaction &transaction) const {
+	auto last_commit = DuckTransactionManager::Get(db).GetLastCommit();
+	if (change_logged && last_commit == commit_before_newest_change) {
+		return false;
+	}
+	return last_commit < transaction.view.visibility_bound;
 }
 
 idx_t CSRIndex::PendingLogLocked() const {
@@ -1434,9 +1455,12 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 			if (known == commit_visible.end()) {
 				// Every row of the group is deleted: this row's fetchability decides for it. Fetchable, the reader
 				// does not see the delete; not fetchable, it sees the delete or does not see the insert. Neither
-				// says that it has seen both commits.
+				// says that it has seen both commits, unless the reader's epoch accounts for the row: the fold
+				// that built it had seen both, and the row is no change to a reader of that epoch.
 				delta_visible[i] = table.CanFetch(transaction, entry.row);
-				every_change_seen = false;
+				if (entry.covered_epoch > epoch.generation) {
+					every_change_seen = false;
+				}
 				continue;
 			}
 			insert_visible = known->second;
@@ -2698,6 +2722,7 @@ ErrorData CSRIndex::Append(IndexLock &l, DataChunk &chunk, Vector &row_ids) {
 	l.AssertHeld(*this);
 	EnsureLoadedLocked(l);
 	change_count++;
+	NoteChangeLocked();
 	// Evaluate the key expressions on the incoming rows, like the ART does
 	DataChunk key_chunk;
 	key_chunk.Initialize(Allocator::DefaultAllocator(), logical_types);
@@ -2792,6 +2817,7 @@ idx_t CSRIndex::TryDelete(IndexLock &l, DataChunk &entries, Vector &row_identifi
 	l.AssertHeld(*this);
 	EnsureLoadedLocked(l);
 	change_count++;
+	NoteChangeLocked();
 	auto count = entries.size();
 	auto row_values = row_identifiers.Values<row_t>();
 	// The deleted rows' keys, so that a tombstone's epoch position is a lookup rather than a scan

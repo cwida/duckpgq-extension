@@ -477,6 +477,22 @@ private:
 		idx_t pending_count = 0;
 	};
 	LogState LogStateFor(VisibilityBound bound) const;
+	//! Whether `transaction` sees the commit of every delete in the log, and with it the insert of the deleted row,
+	//! which that commit saw. DuckDB calls TryDelete for a commit after it has assigned the commit's id, in the step
+	//! that ends by publishing the id as the database's last commit. The step holds the lock that the start and the
+	//! commit of every transaction take, so the last commit does not change while it runs, and a commit that fails
+	//! reverts its changes within it. (Append may be called before the step, while the commit writes its rows to
+	//! the write-ahead log.) So when the last commit is another one than at the newest call of Append or TryDelete,
+	//! the commit of every logged delete has ended: the newest call is its own and its step is over, or that of a
+	//! later commit, whose calls start after it. A transaction that sees the last commit then sees every delete in
+	//! the log that succeeded. False when that cannot be told: the newest change may still be committing, or the
+	//! transaction started before the last commit. The caller holds the index lock.
+	bool SeesEveryLoggedDeleteLocked(DuckTransaction &transaction) const;
+	//! The database's last commit at the newest call of Append or TryDelete, and whether either was called
+	mutable transaction_t commit_before_newest_change = 0;
+	mutable bool change_logged = false;
+	//! Records the above; called by Append and TryDelete
+	void NoteChangeLocked() const;
 	//! Log entries not accounted for by the newest epoch: the raw log also keeps entries only the retained older
 	//! epoch needs, so a trigger on the raw size would fold twice per crossing
 	idx_t PendingLogLocked() const;
