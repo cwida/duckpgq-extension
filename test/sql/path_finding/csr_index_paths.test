@@ -1,5 +1,5 @@
 # name: test/sql/path_finding/csr_index_paths.test
-# description: element_id, vertices, edges and path_length of a shortest path are produced by the operator over a CSR index
+# description: element_id, vertices, edges and path_length of a shortest path are produced by the operator over a CSR index; the vertices are keys, which differ from the row ids here, and the edges are row ids
 # group: [path_finding]
 
 require duckpgq
@@ -8,19 +8,19 @@ require duckpgq
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
-# Vertex keys equal row ids so the operator result (keys) and the SQL fallback (row ids) can be compared.
+# The key of the vertex at row id r is (r + 1) * 100, so a row id or a dense id in a path shows in the expected rows.
 statement ok
 CREATE TABLE pv(id BIGINT PRIMARY KEY);
 
 statement ok
-INSERT INTO pv VALUES (0), (1), (2), (3), (4), (5), (6);
+INSERT INTO pv VALUES (100), (200), (300), (400), (500), (600), (700);
 
 statement ok
 CREATE TABLE pe(src BIGINT REFERENCES pv(id), dst BIGINT REFERENCES pv(id));
 
-# Row ids 0..5. 0->3 has a two-hop path via 4 (edges 3 and 4) and a three-hop path via 1 and 2.
+# Row ids 0..5. 100->400 has a two-hop path via 500 (edges 3 and 4) and a three-hop path via 200 and 300.
 statement ok
-INSERT INTO pe VALUES (0, 1), (1, 2), (2, 3), (0, 4), (4, 3), (3, 5);
+INSERT INTO pe VALUES (100, 200), (200, 300), (300, 400), (100, 500), (500, 400), (400, 600);
 
 statement ok
 CREATE PROPERTY GRAPH path_graph
@@ -35,12 +35,12 @@ SET duckpgq_path_finding_operator = true;
 
 query IIIII
 SELECT dst, path, vs, es, len FROM GRAPH_TABLE (path_graph
-    MATCH p = ANY SHORTEST (a:PV WHERE a.id = 0)-[e:PE]->{1,4}(b:PV WHERE b.id IN (3, 5, 6))
+    MATCH p = ANY SHORTEST (a:PV WHERE a.id = 100)-[e:PE]->{1,4}(b:PV WHERE b.id IN (400, 600, 700))
     COLUMNS (b.id AS dst, element_id(p) AS path, vertices(p) AS vs, edges(p) AS es, path_length(p) AS len))
 ORDER BY dst;
 ----
-3	[0, 3, 4, 4, 3]	[0, 4, 3]	[3, 4]	2
-5	[0, 3, 4, 4, 3, 5, 5]	[0, 4, 3, 5]	[3, 4, 5]	3
+400	[100, 3, 500, 4, 400]	[100, 500, 400]	[3, 4]	2
+600	[100, 3, 500, 4, 400, 5, 600]	[100, 500, 400, 600]	[3, 4, 5]	3
 
 query I
 SELECT s LIKE '%mode=shortestpath%' AND s LIKE '%csr=index%' AND s LIKE '%scheduling=source_grouped%'
@@ -51,42 +51,47 @@ true
 # The quantifier bounds the search: three hops are no longer accepted.
 query II
 SELECT dst, path FROM GRAPH_TABLE (path_graph
-    MATCH p = ANY SHORTEST (a:PV WHERE a.id = 0)-[e:PE]->{1,2}(b:PV WHERE b.id IN (3, 5))
+    MATCH p = ANY SHORTEST (a:PV WHERE a.id = 100)-[e:PE]->{1,2}(b:PV WHERE b.id IN (400, 600))
     COLUMNS (b.id AS dst, element_id(p) AS path))
 ORDER BY dst;
 ----
-3	[0, 3, 4, 4, 3]
+400	[100, 3, 500, 4, 400]
 
 # Several sources, one search per source.
 query III
 SELECT src, dst, path FROM GRAPH_TABLE (path_graph
-    MATCH p = ANY SHORTEST (a:PV WHERE a.id IN (0, 1, 4))-[e:PE]->*(b:PV WHERE b.id = 5)
+    MATCH p = ANY SHORTEST (a:PV WHERE a.id IN (100, 200, 500))-[e:PE]->*(b:PV WHERE b.id = 600)
     COLUMNS (a.id AS src, b.id AS dst, element_id(p) AS path))
 ORDER BY src;
 ----
-0	5	[0, 3, 4, 4, 3, 5, 5]
-1	5	[1, 1, 2, 2, 3, 5, 5]
-4	5	[4, 4, 3, 5, 5]
+100	600	[100, 3, 500, 4, 400, 5, 600]
+200	600	[200, 1, 300, 2, 400, 5, 600]
+500	600	[500, 4, 400, 5, 600]
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
 
 # A zero-length path is the vertex alone.
-query II
-SELECT path, len FROM GRAPH_TABLE (path_graph
-    MATCH p = ANY SHORTEST (a:PV WHERE a.id = 3)-[e:PE]->*(b:PV WHERE b.id = 3)
-    COLUMNS (element_id(p) AS path, path_length(p) AS len));
+query III
+SELECT path, vs, len FROM GRAPH_TABLE (path_graph
+    MATCH p = ANY SHORTEST (a:PV WHERE a.id = 400)-[e:PE]->*(b:PV WHERE b.id = 400)
+    COLUMNS (element_id(p) AS path, vertices(p) AS vs, path_length(p) AS len));
 ----
-[3]	0
+[400]	[400]	0
 
 # Edges inserted by this transaction come from the delta overlay with their (transaction-local) row ids.
 statement ok
 BEGIN;
 
 statement ok
-INSERT INTO pe VALUES (0, 6);
+INSERT INTO pe VALUES (100, 700);
 
 query I
-SELECT path[1] = 0 AND path[3] = 6 AND path[2] = (SELECT rowid FROM pe WHERE src = 0 AND dst = 6) AND es = [path[2]]
+SELECT path[1] = 100 AND path[3] = 700 AND path[2] = (SELECT rowid FROM pe WHERE src = 100 AND dst = 700) AND es = [path[2]]
 FROM GRAPH_TABLE (path_graph
-    MATCH p = ANY SHORTEST (a:PV WHERE a.id = 0)-[e:PE]->{1,4}(b:PV WHERE b.id = 6)
+    MATCH p = ANY SHORTEST (a:PV WHERE a.id = 100)-[e:PE]->{1,4}(b:PV WHERE b.id = 700)
     COLUMNS (element_id(p) AS path, edges(p) AS es));
 ----
 true
@@ -94,31 +99,36 @@ true
 statement ok
 ROLLBACK;
 
-# The SQL fallback (operator off) agrees on every projection.
+# The SQL translation (setting off) finds the same paths and lists the row ids of their vertices.
 statement ok
 SET duckpgq_path_finding_operator = false;
 
 query IIIII
 SELECT dst, path, vs, es, len FROM GRAPH_TABLE (path_graph
-    MATCH p = ANY SHORTEST (a:PV WHERE a.id = 0)-[e:PE]->{1,4}(b:PV WHERE b.id IN (3, 5, 6))
+    MATCH p = ANY SHORTEST (a:PV WHERE a.id = 100)-[e:PE]->{1,4}(b:PV WHERE b.id IN (400, 600, 700))
     COLUMNS (b.id AS dst, element_id(p) AS path, vertices(p) AS vs, edges(p) AS es, path_length(p) AS len))
 ORDER BY dst;
 ----
-3	[0, 3, 4, 4, 3]	[0, 4, 3]	[3, 4]	2
-5	[0, 3, 4, 4, 3, 5, 5]	[0, 4, 3, 5]	[3, 4, 5]	3
+400	[0, 3, 4, 4, 3]	[0, 4, 3]	[3, 4]	2
+600	[0, 3, 4, 4, 3, 5, 5]	[0, 4, 3, 5]	[3, 4, 5]	3
 
-# Without an index the operator still answers the length; path projections use the fallback.
+# Without an index the operator builds its CSR and gives the same rows as over the index.
 statement ok
 SET duckpgq_path_finding_operator = true;
 
 statement ok
 DROP INDEX pe_csr;
 
-query III
-SELECT dst, path, len FROM GRAPH_TABLE (path_graph
-    MATCH p = ANY SHORTEST (a:PV WHERE a.id = 0)-[e:PE]->{1,4}(b:PV WHERE b.id IN (3, 5, 6))
-    COLUMNS (b.id AS dst, element_id(p) AS path, path_length(p) AS len))
+query IIIII
+SELECT dst, path, vs, es, len FROM GRAPH_TABLE (path_graph
+    MATCH p = ANY SHORTEST (a:PV WHERE a.id = 100)-[e:PE]->{1,4}(b:PV WHERE b.id IN (400, 600, 700))
+    COLUMNS (b.id AS dst, element_id(p) AS path, vertices(p) AS vs, edges(p) AS es, path_length(p) AS len))
 ORDER BY dst;
 ----
-3	[0, 3, 4, 4, 3]	2
-5	[0, 3, 4, 4, 3, 5, 5]	3
+400	[100, 3, 500, 4, 400]	[100, 500, 400]	[3, 4]	2
+600	[100, 3, 500, 4, 400, 5, 600]	[100, 500, 400, 600]	[3, 4, 5]	3
+
+query I
+SELECT s LIKE '%mode=shortestpath%' AND s LIKE '%csr=built%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
