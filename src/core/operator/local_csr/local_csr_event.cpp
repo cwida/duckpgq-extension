@@ -215,15 +215,13 @@ void LocalCSRBuildKernel::PlanDenseBuild(bool reverse) {
 	AddStep([this, &partitions]() { workers[0]->PrepareDistributeEdges(partitions); },
 	        [reverse, &partitions](LocalCSRWorker &worker) { worker.DistributeEdges(reverse, partitions); },
 	        [record]() { record("distribute_edges"); });
-	if (st->finalize_sparse_rows) {
-		AddStep(
-		    [this, st]() {
-			    st->partition_index = 0;
-			    subphase_start = std::chrono::steady_clock::now();
-		    },
-		    [&partitions](LocalCSRWorker &worker) { worker.FinalizeSparseRows(partitions); },
-		    [record]() { record("finalize_sparse_rows"); });
-	}
+	AddStep(
+	    [this, st]() {
+		    st->partition_index = 0;
+		    subphase_start = std::chrono::steady_clock::now();
+	    },
+	    [&partitions](LocalCSRWorker &worker) { worker.FinalizeSparseRows(partitions); },
+	    [record]() { record("finalize_sparse_rows"); });
 	auto previous_after = steps.back().after;
 	steps.back().after = [previous_after, &end_time]() {
 		if (previous_after) {
@@ -309,10 +307,8 @@ bool LocalCSRBuildKernel::Start() {
 			state->forward_build_buffers.clear();
 			state->forward_end_time = std::chrono::steady_clock::now();
 			RecordSubphase(*state, false, "streaming_promote", state->forward_start_time);
-		} else if (state->finalize_sparse_rows) {
-			PlanSparseForwardBuild();
 		} else {
-			PlanDenseBuild(false);
+			PlanSparseForwardBuild();
 		}
 	}
 	if (state->build_reverse_csr) {

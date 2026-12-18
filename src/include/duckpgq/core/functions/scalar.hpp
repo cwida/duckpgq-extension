@@ -28,7 +28,6 @@ struct CoreScalarFunctions {
 		RegisterReachOperatorScalarFunction(loader);
 		RegisterIterativeLengthOperatorScalarFunction(loader);
 		RegisterPushPullIterativeLengthOperatorScalarFunction(loader);
-		RegisterBidirectionalIterativeLengthOperatorScalarFunction(loader);
 		RegisterWeaklyConnectedComponentScalarFunction(loader);
 		RegisterPageRankScalarFunction(loader);
 		RegisterPathFindingStrategyScalarFunction(loader);
@@ -59,7 +58,6 @@ private:
 	static void RegisterReachOperatorScalarFunction(ExtensionLoader &loader);
 	static void RegisterIterativeLengthOperatorScalarFunction(ExtensionLoader &loader);
 	static void RegisterPushPullIterativeLengthOperatorScalarFunction(ExtensionLoader &loader);
-	static void RegisterBidirectionalIterativeLengthOperatorScalarFunction(ExtensionLoader &loader);
 	static void RegisterWeaklyConnectedComponentScalarFunction(ExtensionLoader &loader);
 	static void RegisterPageRankScalarFunction(ExtensionLoader &loader);
 	static void RegisterPathFindingStrategyScalarFunction(ExtensionLoader &loader);

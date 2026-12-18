@@ -74,7 +74,6 @@ public:
 	bool build_forward_csr;
 	bool build_reverse_csr;
 	bool build_pull_csr;
-	bool finalize_sparse_rows;
 	bool benchmark_enabled;
 	//! Set when the partitions come from a CSR index snapshot instead of a build for this query
 	bool loaded_from_cache = false;

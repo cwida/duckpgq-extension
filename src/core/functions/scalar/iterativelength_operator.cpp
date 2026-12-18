@@ -20,10 +20,6 @@ static void IterativeLengthOperatorFunction(DataChunk &args, ExpressionState &st
 	ThrowMarkerReachedExecution("iterativelengthoperator");
 }
 
-static void BidirectionalIterativeLengthOperatorFunction(DataChunk &args, ExpressionState &state, Vector &result) {
-	ThrowMarkerReachedExecution("bidirectionaliterativelengthoperator");
-}
-
 static void PushPullIterativeLengthOperatorFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	ThrowMarkerReachedExecution("pushpulliterativelengthoperator");
 }
@@ -65,17 +61,6 @@ void CoreScalarFunctions::RegisterPushPullIterativeLengthOperatorScalarFunction(
 	ScalarFunctionSet functions("pushpulliterativelengthoperator");
 	functions.AddFunction(PathFindingMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT},
 	                                                PushPullIterativeLengthOperatorFunction));
-	loader.RegisterFunction(functions);
-}
-
-//! Over a global CSR, (src, dst, csr_id), or a CSR index, (src, dst, vertex_count, edge_count, cache_key)
-void CoreScalarFunctions::RegisterBidirectionalIterativeLengthOperatorScalarFunction(ExtensionLoader &loader) {
-	ScalarFunctionSet functions("bidirectionaliterativelengthoperator");
-	functions.AddFunction(PathFindingMarkerFunction({LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT},
-	                                                BidirectionalIterativeLengthOperatorFunction));
-	functions.AddFunction(PathFindingMarkerFunction(
-	    {LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::VARCHAR},
-	    BidirectionalIterativeLengthOperatorFunction));
 	loader.RegisterFunction(functions);
 }
 

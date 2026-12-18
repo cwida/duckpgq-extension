@@ -16,7 +16,6 @@ LocalCSRState::LocalCSRState(ClientContext &context_p, CSR *csr_p, idx_t num_thr
 	build_forward_csr = true;
 	build_reverse_csr = false;
 	build_pull_csr = false;
-	finalize_sparse_rows = true;
 	benchmark_enabled = GetPathFindingBenchmarkOption(context);
 	benchmark_output_prefix = GetPathFindingBenchmarkPrefix(context);
 	benchmark_run_id = CreateBenchmarkRunId();
@@ -33,7 +32,6 @@ LocalCSRState::LocalCSRState(ClientContext &context_p,
 	build_forward_csr = true;
 	build_reverse_csr = false;
 	build_pull_csr = false;
-	finalize_sparse_rows = true;
 	benchmark_enabled = GetPathFindingBenchmarkOption(context);
 	benchmark_output_prefix = GetPathFindingBenchmarkPrefix(context);
 	benchmark_run_id = CreateBenchmarkRunId();

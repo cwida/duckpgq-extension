@@ -8,7 +8,6 @@ namespace duckdb {
 enum class PathFindingOperatorMode {
 	ITERATIVE_LENGTH,
 	PUSH_PULL_ITERATIVE_LENGTH,
-	BIDIRECTIONAL_ITERATIVE_LENGTH,
 	SHORTEST_PATH,
 	//! One row per vertex reachable from each source (dst, len), no destination input
 	REACH

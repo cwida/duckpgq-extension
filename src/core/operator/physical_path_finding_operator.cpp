@@ -29,7 +29,6 @@
 #include "duckpgq/core/operator/bfs_state.hpp"
 #include <duckpgq/core/operator/bidirectional_pair_search.hpp>
 #include <duckpgq/core/operator/graph_shape_probe.hpp>
-#include <duckpgq/core/operator/iterative_length/bidirectional_iterative_length_state.hpp>
 #include <duckpgq/core/operator/iterative_length/grouped_iterative_length_event.hpp>
 #include <duckpgq/core/operator/iterative_length/iterative_length_state.hpp>
 #include <duckpgq/core/operator/iterative_length/push_pull_iterative_length_state.hpp>
@@ -1335,16 +1334,8 @@ void FinalizePairStats(PathFindingGlobalSinkState &gstate, PathFindingPairStats 
 }
 
 void ConfigureLocalCSRStateForMode(LocalCSRState &local_csr_state, PathFindingOperatorMode mode) {
-	switch (mode) {
-	case PathFindingOperatorMode::BIDIRECTIONAL_ITERATIVE_LENGTH:
-		local_csr_state.build_reverse_csr = true;
-		local_csr_state.finalize_sparse_rows = false;
-		break;
-	case PathFindingOperatorMode::PUSH_PULL_ITERATIVE_LENGTH:
+	if (mode == PathFindingOperatorMode::PUSH_PULL_ITERATIVE_LENGTH) {
 		local_csr_state.build_pull_csr = true;
-		break;
-	default:
-		break;
 	}
 }
 
@@ -1399,9 +1390,6 @@ shared_ptr<BFSState> CreateBFSStateForMode(const PathFindingGlobalSinkState &gst
 	case PathFindingOperatorMode::PUSH_PULL_ITERATIVE_LENGTH:
 		return make_shared_ptr<PushPullIterativeLengthState>(
 		    batch, local_csr_state.partition_csrs, local_csr_state.pull_partition_csrs, num_threads, context, vsize);
-	case PathFindingOperatorMode::BIDIRECTIONAL_ITERATIVE_LENGTH:
-		return make_shared_ptr<BidirectionalIterativeLengthState>(
-		    batch, local_csr_state.partition_csrs, local_csr_state.reverse_partition_csrs, num_threads, context, vsize);
 	case PathFindingOperatorMode::SHORTEST_PATH:
 	case PathFindingOperatorMode::REACH:
 		// Both run on the source-grouped kernel only
@@ -1486,7 +1474,7 @@ private:
 };
 
 //! The grouped scheduler runs every MS-BFS query of the iterativelength mode; see AppendGroupedKernelEvents for its
-//! rule. The push-pull and bidirectional variants run one event per batch.
+//! rule. The push-pull variant runs one event per batch.
 bool ShouldUseGroupedIterativeLengthBatches(PathFindingGlobalSinkState &gstate, idx_t batch_count) {
 	return batch_count > 0 && gstate.mode == PathFindingOperatorMode::ITERATIVE_LENGTH;
 }
@@ -1512,7 +1500,7 @@ bool ShouldUseSourceGroupedIterativeLength(PathFindingGlobalSinkState &gstate, C
 	// waves of one lane per source with its destination list (SourceGroupedScheduleEvent). A pair whose source is
 	// unique is a lane with one destination, the same per-level work as the former lanes-per-pair batches. Those
 	// batches remain behind source_group_ratio <= 0 (the microbenchmark switch no_source_grouping) and for the
-	// push-pull and bidirectional variants.
+	// push-pull variant.
 	return true;
 }
 

@@ -19,8 +19,6 @@ const vector<PathFindingModeEntry> &PathFindingModes() {
 	    {"iterativelengthoperator", "iterativelength", PathFindingOperatorMode::ITERATIVE_LENGTH, LogicalType::BIGINT},
 	    {"pushpulliterativelengthoperator", "pushpulliterativelength",
 	     PathFindingOperatorMode::PUSH_PULL_ITERATIVE_LENGTH, LogicalType::BIGINT},
-	    {"bidirectionaliterativelengthoperator", "bidirectionaliterativelength",
-	     PathFindingOperatorMode::BIDIRECTIONAL_ITERATIVE_LENGTH, LogicalType::BIGINT},
 	    {"shortestpathoperator", "shortestpath", PathFindingOperatorMode::SHORTEST_PATH,
 	     LogicalType::LIST(LogicalType::BIGINT)},
 	    {"reachoperator", "reach", PathFindingOperatorMode::REACH, ReachOperatorResultType()},
