@@ -2944,13 +2944,16 @@ struct SourceGroupBuildState {
 	idx_t row_count = 0;
 };
 
-//! single_source: the source every pair searches from, when TryGetExactSingleSearchSource found one
+//! single_source: the source every pair searches from, when TryGetExactSingleSearchSource found one. It is the
+//! value of the pair column, so it may lie outside the graph (negative, or past the last vertex): such a source
+//! reaches nothing.
 SinkFinalizeType FinalizeSourceGroupedPathFindingPhase(PathFindingGlobalSinkState &gstate, Pipeline &pipeline,
                                                        Event &event, const PhysicalPathFinding &op,
-                                                       ClientContext &context, optional_idx single_source) {
+                                                       ClientContext &context,
+                                                       optional_ptr<const int64_t> single_source) {
 	RecordStrategy(context, "scheduling", "source_grouped");
-	if (single_source.IsValid()) {
-		gstate.source_group_sources.push_back(NumericCast<int64_t>(single_source.GetIndex()));
+	if (single_source) {
+		gstate.source_group_sources.push_back(*single_source);
 		gstate.source_group_row_counts.push_back(gstate.pair_stats.pair_count);
 		gstate.source_group_output_chunks.push_back(std::move(gstate.global_output_batches));
 		gstate.use_source_grouping = true;
@@ -2971,14 +2974,19 @@ SinkFinalizeType FinalizeSourceGroupedPathFindingPhase(PathFindingGlobalSinkStat
 		chunk->data[1].ToUnifiedFormat(dst_format);
 		auto src_data = UnifiedVectorFormat::GetData<int64_t>(src_format);
 		auto dst_data = UnifiedVectorFormat::GetData<int64_t>(dst_format);
+		// The source as the query gave it (column 0 is its vertex id, NULL also for a key the index does not know)
+		UnifiedVectorFormat source_keys;
+		chunk->data[PhysicalPathFinding::SOURCE_KEY_COLUMN].ToUnifiedFormat(source_keys);
 
 		for (idx_t row = 0; row < chunk->size(); row++) {
 			auto src_idx = src_format.sel->get_index(row);
 			auto dst_idx = dst_format.sel->get_index(row);
 			if (!src_format.validity.RowIsValid(src_idx) || !dst_format.validity.RowIsValid(dst_idx)) {
-				// No group searches this row; the scatter emits NULL for it (reach: the row reaches only itself)
+				// No group searches this row; the scatter emits NULL for it. Reach: a source whose key the index
+				// does not know reaches only itself; a source whose key is NULL has no row, as a pair of it with
+				// itself has none in pair mode
 				output_states.push_back(DConstants::INVALID_INDEX);
-				if (reach) {
+				if (reach && source_keys.validity.RowIsValid(source_keys.sel->get_index(row))) {
 					gstate.reach_ungrouped_rows.emplace_back(chunk.get(), row);
 				}
 				continue;
@@ -3105,9 +3113,9 @@ SinkFinalizeType FinalizePathFindingPhase(PathFindingGlobalSinkState &gstate, Pi
 	RecordStrategy(context, "orientation", OrientationName(gstate.search_orientation));
 	bool source_grouped = ShouldUseSourceGroupedIterativeLength(gstate, context);
 	int64_t single_source_value;
-	optional_idx single_source;
+	optional_ptr<const int64_t> single_source;
 	if (TryGetExactSingleSearchSource(gstate, single_source_value)) {
-		single_source = NumericCast<idx_t>(single_source_value);
+		single_source = &single_source_value;
 	}
 	// Every pair from one source (single_source): the pairs are the group's destination list as they are, no rescan
 	if (source_grouped) {
@@ -3827,7 +3835,9 @@ static SourceResultType GetReachData(ExecutionContext &context, DataChunk &resul
 				    out, row.first->GetValue(PhysicalPathFinding::PAIR_PREFIX_COLUMNS + column, row.second));
 			}
 			list_entries[out] = list_entry_t(2 * out, 2);
-			list_child[2 * out] = row.first->GetValue(2, row.second).GetValue<int64_t>();
+			// Not NULL: FinalizeSourceGroupedPathFindingPhase lists only rows with a source key
+			list_child[2 * out] =
+			    row.first->GetValue(PhysicalPathFinding::SOURCE_KEY_COLUMN, row.second).GetValue<int64_t>();
 			list_child[2 * out + 1] = 0;
 			out++;
 		}

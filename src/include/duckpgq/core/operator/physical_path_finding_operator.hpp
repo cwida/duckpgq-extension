@@ -57,6 +57,8 @@ public:
 	//! index snapshot after translation), then the untranslated source and destination keys. The pair input's own
 	//! columns follow and are passed through to the output.
 	static constexpr idx_t PAIR_PREFIX_COLUMNS = 4;
+	//! The untranslated source key among them
+	static constexpr idx_t SOURCE_KEY_COLUMN = 2;
 	//! Types of the buffered pair rows: the prefix columns followed by the pair input's columns
 	vector<LogicalType> PairTypes() const;
 	//! The path-finding marker function inside a projection expression (possibly wrapped in casts)
