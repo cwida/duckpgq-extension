@@ -472,7 +472,7 @@ private:
 	//! undirected edge and the reverse-side position when the index stores one. A tombstone that carries its keys is
 	//! looked up: the destination's partition, the source's sparse row, the row id among that row's edges. Keyless
 	//! entries (loaded from storage) are found by one scan over the epoch's row ids.
-	void ResolveTombstonePositions(CSRIndexEpoch &epoch, idx_t tombstone_count) const;
+	void ResolveTombstonePositions(ClientContext &context, CSRIndexEpoch &epoch, idx_t tombstone_count) const;
 	//! The newest retained epoch a reader at `bound` may traverse, or nullptr; the index lock must be held
 	shared_ptr<CSRIndexEpoch> EpochForLocked(VisibilityBound bound) const;
 	//! Builds the reader's snapshot: the epoch plus the overlay of the change log visible to `transaction`. With

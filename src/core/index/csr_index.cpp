@@ -8,11 +8,13 @@
 #include "duckpgq/core/operator/partitioned_csr_geometry.hpp"
 #include "duckpgq/core/option/duckpgq_option.hpp"
 #include "duckpgq/core/utils/csr_build.hpp"
+#include "duckpgq/core/utils/interrupt_checker.hpp"
 #include "duckpgq/parser/property_graph_table.hpp"
 
 #include "duckdb/catalog/catalog.hpp"
 #include "duckdb/catalog/catalog_entry/duck_table_entry.hpp"
 #include "duckdb/catalog/catalog_entry/table_catalog_entry.hpp"
+#include "duckdb/common/vector/vector_iterator.hpp"
 #include "duckdb/common/vector_operations/vector_operations.hpp"
 #include "duckdb/execution/index/index_lock.hpp"
 #include "duckdb/main/client_context.hpp"
@@ -138,26 +140,20 @@ void CollectEdges(ClientContext &context, DataChunk &key_chunk, Vector &row_id_v
 	Vector dst_cast(LogicalType::BIGINT);
 	VectorOperations::Cast(context, key_chunk.data[0], src_cast, count);
 	VectorOperations::Cast(context, key_chunk.data[1], dst_cast, count);
-	UnifiedVectorFormat src_format;
-	UnifiedVectorFormat dst_format;
-	UnifiedVectorFormat row_format;
-	src_cast.ToUnifiedFormat(src_format);
-	dst_cast.ToUnifiedFormat(dst_format);
-	row_id_vector.ToUnifiedFormat(row_format);
-	auto src_data = UnifiedVectorFormat::GetData<int64_t>(src_format);
-	auto dst_data = UnifiedVectorFormat::GetData<int64_t>(dst_format);
-	auto row_data = UnifiedVectorFormat::GetData<row_t>(row_format);
+	auto src_values = src_cast.Values<int64_t>();
+	auto dst_values = dst_cast.Values<int64_t>();
+	auto row_values = row_id_vector.Values<row_t>();
 	for (idx_t row = 0; row < count; row++) {
-		auto src_idx = src_format.sel->get_index(row);
-		auto dst_idx = dst_format.sel->get_index(row);
-		if (!src_format.validity.RowIsValid(src_idx) || !dst_format.validity.RowIsValid(dst_idx)) {
+		auto src_entry = src_values[row];
+		auto dst_entry = dst_values[row];
+		if (!src_entry.IsValid() || !dst_entry.IsValid()) {
 			continue;
 		}
-		auto src = src_data[src_idx];
-		auto dst = dst_data[dst_idx];
+		auto src = src_entry.GetValue();
+		auto dst = dst_entry.GetValue();
 		list.src_keys.push_back(src);
 		list.dst_keys.push_back(dst);
-		list.row_ids.push_back(row_data[row_format.sel->get_index(row)]);
+		list.row_ids.push_back(row_values[row].GetValue());
 		list.min_key = std::min(list.min_key, std::min(src, dst));
 		list.max_key = std::max(list.max_key, std::max(src, dst));
 	}
@@ -213,9 +209,11 @@ idx_t PartitionBytes(const LocalCSR &partition) {
 	       partition.owned_row_ids.size() * sizeof(row_t);
 }
 
-//! Builds the dictionary: a presence bitmap when the key space is compact, a sorted key array otherwise
-shared_ptr<CSRIndexDictionary> BuildDictionary(const vector<CSRIndexEdgeList> &lists, idx_t total_edges,
-                                               int64_t min_key, int64_t max_key, idx_t thread_count,
+//! Builds the dictionary: a presence bitmap when the key space is compact, a sorted key array otherwise. The loops
+//! over the edges, here and in the other steps of an epoch's build, report to an InterruptChecker of their thread:
+//! an epoch is built inside a query (a fold, the first read of an index), which must stay cancellable.
+shared_ptr<CSRIndexDictionary> BuildDictionary(ClientContext &context, const vector<CSRIndexEdgeList> &lists,
+                                               idx_t total_edges, int64_t min_key, int64_t max_key, idx_t thread_count,
                                                BufferManager &buffer_manager) {
 	auto dictionary = make_shared_ptr<CSRIndexDictionary>(&buffer_manager);
 	if (total_edges == 0) {
@@ -235,6 +233,7 @@ shared_ptr<CSRIndexDictionary> BuildDictionary(const vector<CSRIndexEdgeList> &l
 		auto word_count = (range + 63) / 64;
 		unique_ptr<std::atomic<uint64_t>[]> bits(new std::atomic<uint64_t>[word_count]());
 		ParallelFor(slices.size(), thread_count, [&](idx_t begin, idx_t end, idx_t) {
+			InterruptChecker interrupt(context);
 			for (idx_t slice_idx = begin; slice_idx < end; slice_idx++) {
 				auto &slice = slices[slice_idx];
 				auto &list = lists[slice.list_idx];
@@ -244,16 +243,19 @@ shared_ptr<CSRIndexDictionary> BuildDictionary(const vector<CSRIndexEdgeList> &l
 					bits[src >> 6].fetch_or(uint64_t(1) << (src & 63), std::memory_order_relaxed);
 					bits[dst >> 6].fetch_or(uint64_t(1) << (dst & 63), std::memory_order_relaxed);
 				}
+				interrupt.Step(slice.end - slice.begin);
 			}
 		});
 		dictionary->bitmap.resize(word_count);
 		dictionary->word_rank.resize(word_count);
 		idx_t rank = 0;
+		InterruptChecker interrupt(context);
 		for (idx_t word_idx = 0; word_idx < word_count; word_idx++) {
 			auto word = bits[word_idx].load(std::memory_order_relaxed);
 			dictionary->bitmap[word_idx] = word;
 			dictionary->word_rank[word_idx] = NumericCast<uint32_t>(rank);
 			rank += PopCount(word);
+			interrupt.Step();
 		}
 		dictionary->count = rank;
 		if (rank == range) {
@@ -277,6 +279,7 @@ shared_ptr<CSRIndexDictionary> BuildDictionary(const vector<CSRIndexEdgeList> &l
 	vector<vector<vector<int64_t>>> thread_buckets(thread_count, vector<vector<int64_t>>(KEY_BUCKETS));
 	ParallelFor(slices.size(), thread_count, [&](idx_t begin, idx_t end, idx_t thread_idx) {
 		auto &buckets = thread_buckets[thread_idx];
+		InterruptChecker interrupt(context);
 		for (idx_t slice_idx = begin; slice_idx < end; slice_idx++) {
 			auto &slice = slices[slice_idx];
 			auto &list = lists[slice.list_idx];
@@ -288,10 +291,12 @@ shared_ptr<CSRIndexDictionary> BuildDictionary(const vector<CSRIndexEdgeList> &l
 				buckets[std::min<idx_t>(KEY_BUCKETS - 1, src_offset >> bucket_shift)].push_back(src);
 				buckets[std::min<idx_t>(KEY_BUCKETS - 1, dst_offset >> bucket_shift)].push_back(dst);
 			}
+			interrupt.Step(slice.end - slice.begin);
 		}
 	});
 	vector<vector<int64_t>> bucket_keys(KEY_BUCKETS);
 	ParallelFor(KEY_BUCKETS, thread_count, [&](idx_t begin, idx_t end, idx_t) {
+		InterruptChecker interrupt(context);
 		for (idx_t bucket_idx = begin; bucket_idx < end; bucket_idx++) {
 			auto &keys = bucket_keys[bucket_idx];
 			for (auto &buckets : thread_buckets) {
@@ -300,6 +305,7 @@ shared_ptr<CSRIndexDictionary> BuildDictionary(const vector<CSRIndexEdgeList> &l
 				bucket.clear();
 				bucket.shrink_to_fit();
 			}
+			interrupt.Step(keys.size());
 			std::sort(keys.begin(), keys.end());
 			keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
 		}
@@ -311,9 +317,11 @@ shared_ptr<CSRIndexDictionary> BuildDictionary(const vector<CSRIndexEdgeList> &l
 	dictionary->sorted_keys.resize(bucket_offsets[KEY_BUCKETS]);
 	auto keys = dictionary->sorted_keys.data();
 	ParallelFor(KEY_BUCKETS, thread_count, [&](idx_t begin, idx_t end, idx_t) {
+		InterruptChecker interrupt(context);
 		for (idx_t bucket_idx = begin; bucket_idx < end; bucket_idx++) {
 			std::copy(bucket_keys[bucket_idx].begin(), bucket_keys[bucket_idx].end(),
 			          keys + bucket_offsets[bucket_idx]);
+			interrupt.Step(bucket_keys[bucket_idx].size());
 		}
 	});
 	dictionary->count = dictionary->sorted_keys.size();
@@ -608,7 +616,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpoch(ClientContext &context, vector<CS
 		max_key = std::max(max_key, list.max_key);
 	}
 
-	auto dictionary = BuildDictionary(lists, total_edges, min_key, max_key, thread_count, buffer_manager);
+	auto dictionary = BuildDictionary(context, lists, total_edges, min_key, max_key, thread_count, buffer_manager);
 	auto vertex_count = dictionary->Size();
 	if (vertex_count > NumericLimits<uint32_t>::Maximum()) {
 		throw OutOfRangeException("A CSR index supports at most %llu distinct vertices",
@@ -637,9 +645,11 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpoch(ClientContext &context, vector<CS
 	                                                  vector<vector<BuildEdge>>(partition_count));
 	ParallelFor(slices.size(), thread_count, [&](idx_t begin, idx_t end, idx_t thread_idx) {
 		auto &buckets = thread_buckets[thread_idx];
+		InterruptChecker interrupt(context);
 		for (idx_t slice_idx = begin; slice_idx < end; slice_idx++) {
 			auto &slice = slices[slice_idx];
 			auto &list = lists[slice.list_idx];
+			interrupt.Step(slice.end - slice.begin);
 			for (idx_t edge_idx = slice.begin; edge_idx < slice.end; edge_idx++) {
 				auto src = NumericCast<uint32_t>(dictionary->Lookup(list.src_keys[edge_idx]));
 				auto dst = NumericCast<uint32_t>(dictionary->Lookup(list.dst_keys[edge_idx]));
@@ -668,11 +678,13 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpoch(ClientContext &context, vector<CS
 		vector<BuildEdge> edges;
 		vector<BuildEdge> scratch;
 		vector<idx_t> histogram;
+		InterruptChecker interrupt(context);
 		for (idx_t partition_idx = begin; partition_idx < end; partition_idx++) {
 			idx_t partition_edges = 0;
 			for (auto &buckets : thread_buckets) {
 				partition_edges += buckets[partition_idx].size();
 			}
+			interrupt.Step(partition_edges + 1);
 			edges.clear();
 			edges.reserve(partition_edges);
 			for (auto &buckets : thread_buckets) {
@@ -704,6 +716,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpoch(ClientContext &context, vector<CS
 			vector<BuildEdge> edges;
 			vector<BuildEdge> scratch;
 			vector<idx_t> histogram;
+			InterruptChecker interrupt(context);
 			for (idx_t partition_idx = begin; partition_idx < end; partition_idx++) {
 				edges.clear();
 				for (auto &buckets : reverse_buckets) {
@@ -712,6 +725,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpoch(ClientContext &context, vector<CS
 					bucket.clear();
 					bucket.shrink_to_fit();
 				}
+				interrupt.Step(edges.size() + 1);
 				CSRRadixSortBySource(edges, scratch, histogram, src_bits);
 				auto start_vertex = partition_idx * width;
 				auto end_vertex = std::min<idx_t>(start_vertex + width, vertex_count + 2);
@@ -803,6 +817,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpochFromTable(ClientContext &context, 
 		state.Initialize(scan_columns, context);
 		DataChunk chunk;
 		chunk.Initialize(context, scan_types);
+		InterruptChecker interrupt(context);
 		while (table.NextParallelScan(context, parallel_state, state).IsValid()) {
 			while (true) {
 				chunk.Reset();
@@ -815,6 +830,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpochFromTable(ClientContext &context, 
 				key_chunk.ReferenceColumns(chunk, {0, 1});
 				key_chunk.CheckCardinality(chunk.size());
 				CollectEdges(context, key_chunk, chunk.data[2], chunk.size(), list);
+				interrupt.Step(chunk.size());
 			}
 		}
 	});
@@ -1022,7 +1038,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::EpochForLocked(VisibilityBound bound) const 
 	return nullptr;
 }
 
-void CSRIndex::ResolveTombstonePositions(CSRIndexEpoch &epoch, idx_t tombstone_count) const {
+void CSRIndex::ResolveTombstonePositions(ClientContext &context, CSRIndexEpoch &epoch, idx_t tombstone_count) const {
 	vector<CSRIndexTombstone> pending_entries;
 	idx_t known;
 	uint64_t compactions;
@@ -1092,7 +1108,9 @@ void CSRIndex::ResolveTombstonePositions(CSRIndexEpoch &epoch, idx_t tombstone_c
 		}
 	}
 	ParallelFor(pending_count, resolve_threads, [&](idx_t begin, idx_t end, idx_t) {
+		InterruptChecker interrupt(context);
 		for (idx_t i = begin; i < end; i++) {
+			interrupt.Step();
 			auto &tombstone = pending_entries[i];
 			if (!tombstone.has_keys) {
 				continue;
@@ -1116,8 +1134,10 @@ void CSRIndex::ResolveTombstonePositions(CSRIndexEpoch &epoch, idx_t tombstone_c
 		std::unordered_map<row_t, vector<idx_t>> found_positions;
 		ParallelFor(partition_row_ids.size(), thread_count, [&](idx_t begin, idx_t end, idx_t) {
 			vector<std::pair<row_t, idx_t>> found;
+			InterruptChecker interrupt(context);
 			for (idx_t partition_idx = begin; partition_idx < end; partition_idx++) {
 				auto &rows = *partition_row_ids[partition_idx];
+				interrupt.Step(rows.size() + 1);
 				for (idx_t offset = 0; offset < rows.size(); offset++) {
 					if (scan_rows.find(rows[offset]) != scan_rows.end()) {
 						found.emplace_back(rows[offset], PackPosition(partition_idx, offset));
@@ -1146,7 +1166,9 @@ void CSRIndex::ResolveTombstonePositions(CSRIndexEpoch &epoch, idx_t tombstone_c
 	if (!epoch.csr->reverse_partitions.empty()) {
 		reverse_positions.assign(pending_count, DConstants::INVALID_INDEX);
 		ParallelFor(pending_count, resolve_threads, [&](idx_t begin, idx_t end, idx_t) {
+			InterruptChecker interrupt(context);
 			for (idx_t i = begin; i < end; i++) {
+				interrupt.Step();
 				auto position = positions[i];
 				if (position == DConstants::INVALID_INDEX) {
 					continue;
@@ -1245,7 +1267,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	while (true) {
 		phase_us();
 		if (wanted_tombstones > 0) {
-			ResolveTombstonePositions(epoch, wanted_tombstones);
+			ResolveTombstonePositions(context, epoch, wanted_tombstones);
 		}
 		resolve_us += phase_us();
 		IndexLock l(*this);
@@ -1617,12 +1639,14 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 		auto slice_size = (edges.size() + slice_count - 1) / slice_count;
 		vector<vector<idx_t>> slice_histograms(slice_count, vector<idx_t>(total_ranges, 0));
 		ParallelFor(slice_count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
+			InterruptChecker interrupt(context);
 			for (idx_t slice = begin; slice < end; slice++) {
 				auto &histogram = slice_histograms[slice];
 				auto first = slice * slice_size;
 				auto last = std::min<idx_t>(edges.size(), first + slice_size);
 				for (idx_t i = first; i < last; i++) {
 					histogram[edges[i].dst / width]++;
+					interrupt.Step();
 				}
 			}
 		});
@@ -1639,6 +1663,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 		}
 		vector<DeltaEntry> bucketed(edges.size());
 		ParallelFor(slice_count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
+			InterruptChecker interrupt(context);
 			for (idx_t slice = begin; slice < end; slice++) {
 				auto &cursor = slice_histograms[slice];
 				auto first = slice * slice_size;
@@ -1647,6 +1672,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 					auto &edge = edges[i];
 					auto range = edge.dst / width;
 					bucketed[cursor[range]++] = {edge.src, NumericCast<uint16_t>(edge.dst - range * width), edge.row};
+					interrupt.Step();
 				}
 			}
 		});
@@ -1655,9 +1681,11 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 			vector<DeltaEntry> entries;
 			vector<DeltaEntry> scratch;
 			vector<idx_t> histogram;
+			InterruptChecker interrupt(context);
 			for (idx_t range = begin; range < end; range++) {
 				auto first = range_offsets[range];
 				auto last = range_offsets[range + 1];
+				interrupt.Step(last - first + 1);
 				if (first == last) {
 					continue;
 				}
@@ -1897,6 +1925,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::MergeEpoch(ClientContext &context, const CSR
 		std::atomic<idx_t> rebuilt_count {0};
 		ParallelFor(partition_count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
 			vector<MergeEdge> edges;
+			InterruptChecker interrupt(context);
 			for (idx_t range = begin; range < end; range++) {
 				auto list_idx = range_to_list[range];
 				auto start_vertex = range * width;
@@ -1924,6 +1953,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::MergeEpoch(ClientContext &context, const CSR
 				// Merge by source. Where both have a row for a source, the two runs are merged by destination offset.
 				edges.clear();
 				edges.reserve((old_partition ? old_partition->e.size() : 0) + (companion ? companion->e.size() : 0));
+				interrupt.Step(edges.capacity() + 1);
 				idx_t old_rows = old_partition ? old_partition->source_vertices.size() : 0;
 				idx_t new_rows = companion ? companion->source_vertices.size() : 0;
 				idx_t old_row = 0;
@@ -2493,13 +2523,11 @@ namespace {
 
 template <class T>
 void ReadIntegerKeys(Vector &input, idx_t count, vector<int64_t> &keys, vector<uint8_t> &valid) {
-	UnifiedVectorFormat format;
-	input.ToUnifiedFormat(format);
-	auto data = UnifiedVectorFormat::GetData<T>(format);
+	auto values = input.Values<T>();
 	for (idx_t row = 0; row < count; row++) {
-		auto idx = format.sel->get_index(row);
-		valid[row] = format.validity.RowIsValid(idx);
-		keys[row] = valid[row] ? static_cast<int64_t>(data[idx]) : 0;
+		auto entry = values[row];
+		valid[row] = entry.IsValid();
+		keys[row] = valid[row] ? static_cast<int64_t>(entry.GetValue()) : 0;
 	}
 }
 
@@ -2622,9 +2650,7 @@ ErrorData CSRIndex::Append(IndexLock &l, DataChunk &chunk, Vector &row_ids) {
 	vector<uint8_t> dst_valid;
 	ReadKeys(key_chunk.data[0], count, src_keys, src_valid);
 	ReadKeys(key_chunk.data[1], count, dst_keys, dst_valid);
-	UnifiedVectorFormat row_format;
-	row_ids.ToUnifiedFormat(row_format);
-	auto row_data = UnifiedVectorFormat::GetData<row_t>(row_format);
+	auto row_values = row_ids.Values<row_t>();
 	// One call appends the rows of one commit chunk of one transaction: one change group
 	auto group = next_change_group++;
 	// Resolve the keys once here rather than in every reader's snapshot; unknown keys stay unresolved
@@ -2648,7 +2674,7 @@ ErrorData CSRIndex::Append(IndexLock &l, DataChunk &chunk, Vector &row_ids) {
 		if (!src_valid[row] || !dst_valid[row]) {
 			continue;
 		}
-		auto row_id = row_data[row_format.sel->get_index(row)];
+		auto row_id = row_values[row].GetValue();
 		auto previous = delta_row_index.find(row_id);
 		if (previous != delta_row_index.end() &&
 		    delta[previous->second].covered_epoch != NumericLimits<uint32_t>::Maximum() &&
@@ -2708,9 +2734,7 @@ idx_t CSRIndex::TryDelete(IndexLock &l, DataChunk &entries, Vector &row_identifi
 	EnsureLoadedLocked(l);
 	change_count++;
 	auto count = entries.size();
-	UnifiedVectorFormat row_format;
-	row_identifiers.ToUnifiedFormat(row_format);
-	auto row_data = UnifiedVectorFormat::GetData<row_t>(row_format);
+	auto row_values = row_identifiers.Values<row_t>();
 	// The deleted rows' keys, so that a tombstone's epoch position is a lookup rather than a scan
 	DataChunk key_chunk;
 	key_chunk.Initialize(Allocator::DefaultAllocator(), logical_types);
@@ -2724,7 +2748,7 @@ idx_t CSRIndex::TryDelete(IndexLock &l, DataChunk &entries, Vector &row_identifi
 	bool keys_available = key_chunk.size() == count;
 	auto group = next_change_group++;
 	for (idx_t row = 0; row < count; row++) {
-		auto row_id = row_data[row_format.sel->get_index(row)];
+		auto row_id = row_values[row].GetValue();
 		auto delta_entry = delta_row_index.find(row_id);
 		bool epoch_row = true;
 		if (delta_entry != delta_row_index.end()) {
