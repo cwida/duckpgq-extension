@@ -4,8 +4,12 @@
 
 require duckpgq
 
+# The number of worker groups is min(batches, threads), so the checks below need a fixed thread count
 statement ok
-SET experimental_path_finding_operator = true;
+SET threads = 8;
+
+statement ok
+SET duckpgq_path_finding_operator = true;
 
 statement ok
 SET duckpgq_path_finding_debug = 'reach=false';
