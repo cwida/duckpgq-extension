@@ -754,10 +754,10 @@ public:
 	int64_t source;
 	//! The graph side shared by the groups of the query; the three lists below are its members
 	shared_ptr<SearchGraphSide> graph;
-	const std::vector<shared_ptr<LocalCSR>> &local_csrs;
+	const unsafe_vector<shared_ptr<LocalCSR>> &local_csrs;
 	//! Index snapshot overlay aligned with local_csrs (empty for a plain CSR), see BFSState
-	const std::vector<shared_ptr<LocalCSR>> &delta_csrs;
-	const std::vector<shared_ptr<vector<uint64_t>>> &suppressed;
+	const unsafe_vector<shared_ptr<LocalCSR>> &delta_csrs;
+	const unsafe_vector<shared_ptr<vector<uint64_t>>> &suppressed;
 	idx_t num_threads;
 	int64_t v_size;
 	vector<int64_t> distances;
@@ -1201,13 +1201,13 @@ static bool CanSearchInReverse(const PathFindingGlobalSinkState &gstate) {
 }
 
 //! The snapshot overlay that goes with the partitions of the search orientation
-static const std::vector<shared_ptr<LocalCSR>> &SearchDeltaCSRs(const PathFindingGlobalSinkState &gstate) {
+static const unsafe_vector<shared_ptr<LocalCSR>> &SearchDeltaCSRs(const PathFindingGlobalSinkState &gstate) {
 	auto &state = *gstate.local_csr_state;
 	return gstate.search_orientation == PathFindingSearchOrientation::REVERSE ? state.reverse_partition_delta_csrs
 	                                                                          : state.partition_delta_csrs;
 }
 
-static const std::vector<shared_ptr<vector<uint64_t>>> &SearchSuppressed(const PathFindingGlobalSinkState &gstate) {
+static const unsafe_vector<shared_ptr<vector<uint64_t>>> &SearchSuppressed(const PathFindingGlobalSinkState &gstate) {
 	auto &state = *gstate.local_csr_state;
 	return gstate.search_orientation == PathFindingSearchOrientation::REVERSE ? state.reverse_partition_suppressed
 	                                                                          : state.partition_suppressed;
@@ -1510,7 +1510,7 @@ bool TryGetExactSingleSearchSource(const PathFindingGlobalSinkState &gstate, int
 class LaneWaveState : public IterativeLengthState {
 public:
 	LaneWaveState(vector<shared_ptr<SourceGroupedIterativeLengthState>> groups_p,
-	              std::vector<shared_ptr<LocalCSR>> &local_csrs_p, idx_t num_threads_p, ClientContext &context_p,
+	              unsafe_vector<shared_ptr<LocalCSR>> &local_csrs_p, idx_t num_threads_p, ClientContext &context_p,
 	              int64_t vsize_p, const PathFindingSettings &settings)
 	    : IterativeLengthState(MakeLaneBatch(groups_p, context_p), local_csrs_p, num_threads_p, context_p, vsize_p,
 	                           settings),
@@ -1634,7 +1634,7 @@ protected:
 class ReachLaneWaveState : public LaneWaveState {
 public:
 	ReachLaneWaveState(vector<shared_ptr<SourceGroupedIterativeLengthState>> groups_p,
-	                   std::vector<shared_ptr<LocalCSR>> &local_csrs_p, idx_t num_threads_p, ClientContext &context_p,
+	                   unsafe_vector<shared_ptr<LocalCSR>> &local_csrs_p, idx_t num_threads_p, ClientContext &context_p,
 	                   int64_t vsize_p, const PathFindingSettings &settings, shared_ptr<ReachResultBudget> budget_p)
 	    : LaneWaveState(std::move(groups_p), local_csrs_p, num_threads_p, context_p, vsize_p, settings) {
 		reach_recorder = make_uniq<LaneReachRecorder>();
@@ -2055,7 +2055,7 @@ public:
 	}
 
 private:
-	std::vector<shared_ptr<LocalCSR>> &SearchPartitionCSRs() const {
+	unsafe_vector<shared_ptr<LocalCSR>> &SearchPartitionCSRs() const {
 		return gstate.search_orientation == PathFindingSearchOrientation::REVERSE
 		           ? gstate.local_csr_state->reverse_partition_csrs
 		           : gstate.local_csr_state->partition_csrs;
@@ -2492,7 +2492,7 @@ private:
 
 	//! True when the graph around the sources is deep and sparse (GraphShapeProbe): lanes would run hundreds of
 	//! levels with a pass over all vertices each, so the sources are searched one by one
-	bool ProbeDeepGraph(const std::vector<shared_ptr<LocalCSR>> &partition_csrs) const {
+	bool ProbeDeepGraph(const unsafe_vector<shared_ptr<LocalCSR>> &partition_csrs) const {
 		auto level_limit = GetPathFindingDeepGraphLevels(context);
 		if (level_limit <= 0) {
 			return false;
@@ -2946,7 +2946,7 @@ void ScheduleLocalCSRBuildThen(PathFindingGlobalSinkState &gstate, Pipeline &pip
 	if (route == PathFindingInputRoute::GLOBAL_CSR) {
 		local_csr_state = make_shared_ptr<LocalCSRState>(context, gstate.csr, gstate.num_threads);
 	} else {
-		std::vector<std::vector<LocalCSRBuildPartition>> empty_buffers;
+		unsafe_vector<unsafe_vector<LocalCSRBuildPartition>> empty_buffers;
 		local_csr_state = make_shared_ptr<LocalCSRState>(context, std::move(empty_buffers), gstate.vertex_count,
 		                                                 GetPathFindingEdgeCount(gstate),
 		                                                 gstate.endpoint_partition_width, gstate.num_threads);

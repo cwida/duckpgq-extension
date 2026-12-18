@@ -56,7 +56,7 @@ private:
 //! shared by the lane kernels: the lane bookkeeping, the result chunk and the working set.
 class BFSState : public enable_shared_from_this<BFSState> {
 public:
-	BFSState(const shared_ptr<PathFindingBatch> &batch_, std::vector<shared_ptr<LocalCSR>> &local_csrs_,
+	BFSState(const shared_ptr<PathFindingBatch> &batch_, unsafe_vector<shared_ptr<LocalCSR>> &local_csrs_,
 	         idx_t num_threads_, PathFindingOperatorMode mode_, ClientContext &context_, int64_t vsize_);
 
 	virtual ~BFSState();
@@ -101,11 +101,11 @@ public:
 	// Common members
 	shared_ptr<PathFindingBatch> batch;
 	shared_ptr<DataChunk> pairs;
-	std::vector<shared_ptr<LocalCSR>> local_csrs;
+	unsafe_vector<shared_ptr<LocalCSR>> local_csrs;
 	//! Index snapshot overlay, aligned with local_csrs (empty when traversing a plain CSR): delta edges of the
 	//! partition's destination range and the epoch edge positions this reader must skip
-	std::vector<shared_ptr<LocalCSR>> delta_csrs;
-	std::vector<shared_ptr<vector<uint64_t>>> suppressed;
+	unsafe_vector<shared_ptr<LocalCSR>> delta_csrs;
+	unsafe_vector<shared_ptr<vector<uint64_t>>> suppressed;
 	atomic<int64_t> partition_counter;
 	PathFindingOperatorMode mode;
 	shared_ptr<DataChunk> pf_results;

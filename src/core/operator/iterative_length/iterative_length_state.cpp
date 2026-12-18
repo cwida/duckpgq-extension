@@ -12,7 +12,7 @@
 namespace duckdb {
 
 IterativeLengthState::IterativeLengthState(const shared_ptr<PathFindingBatch> &batch_,
-                                           std::vector<shared_ptr<LocalCSR>> &local_csrs_, idx_t num_threads_,
+                                           unsafe_vector<shared_ptr<LocalCSR>> &local_csrs_, idx_t num_threads_,
                                            ClientContext &context_, int64_t vsize_, const PathFindingSettings &settings)
     : BFSState(batch_, local_csrs_, num_threads_, PathFindingOperatorMode::ITERATIVE_LENGTH, context_, vsize_) {
 	worker_changed.resize(num_threads_, 0);

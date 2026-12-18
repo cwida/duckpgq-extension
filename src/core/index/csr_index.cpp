@@ -1546,8 +1546,8 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	}
 
 	// Tombstones: epoch edges deleted by commits this reader sees are suppressed, on both sides
-	auto suppress = [&](std::vector<shared_ptr<vector<uint64_t>>> &suppressed,
-	                    const std::vector<shared_ptr<LocalCSR>> &partitions, idx_t position) {
+	auto suppress = [&](unsafe_vector<shared_ptr<vector<uint64_t>>> &suppressed,
+	                    const unsafe_vector<shared_ptr<LocalCSR>> &partitions, idx_t position) {
 		auto partition_idx = PositionPartition(position);
 		auto offset = PositionOffset(position);
 		auto &bitmap = suppressed[partition_idx];
@@ -1635,7 +1635,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	auto snapshot_end = snapshot->vertex_count + 2;
 	// Ranges beyond the epoch get empty cover partitions (same ranges on both sides, so one range -> list mapping)
 	vector<idx_t> range_to_list(total_ranges, DConstants::INVALID_INDEX);
-	auto add_covers = [&](std::vector<shared_ptr<LocalCSR>> &partitions, bool record) {
+	auto add_covers = [&](unsafe_vector<shared_ptr<LocalCSR>> &partitions, bool record) {
 		auto epoch_ranges = partitions.size();
 		if (record) {
 			for (idx_t partition_idx = 0; partition_idx < epoch_ranges; partition_idx++) {
@@ -1679,7 +1679,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	// Bucket the visible edges by destination range, then sort and pack every range in parallel: the rebuild after
 	// a commit is O(D) and this is where its time goes once visibility is decided per change group. The reverse side
 	// packs the same edges with the endpoints swapped and without row ids.
-	auto pack_companions = [&](const vector<VisibleDeltaEdge> &edges, std::vector<shared_ptr<LocalCSR>> &companions,
+	auto pack_companions = [&](const vector<VisibleDeltaEdge> &edges, unsafe_vector<shared_ptr<LocalCSR>> &companions,
 	                           bool keep_rows) {
 		if (edges.empty()) {
 			return;
@@ -1780,8 +1780,8 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	// The overlay is heap memory this read query built: the buffer pool accounts for it until the snapshot goes,
 	// without failing the query when it does not fit (see MemoryReservation)
 	idx_t overlay_bytes = snapshot->extra_keys.capacity() * sizeof(int64_t) + HashMapBytes(snapshot->extra_key_to_id);
-	auto add_overlay = [&](const std::vector<shared_ptr<LocalCSR>> &companions,
-	                       const std::vector<shared_ptr<vector<uint64_t>>> &suppressed) {
+	auto add_overlay = [&](const unsafe_vector<shared_ptr<LocalCSR>> &companions,
+	                       const unsafe_vector<shared_ptr<vector<uint64_t>>> &suppressed) {
 		for (auto &companion : companions) {
 			overlay_bytes += companion ? PartitionBytes(*companion) : 0;
 		}
@@ -1967,10 +1967,10 @@ shared_ptr<CSRIndexEpoch> CSRIndex::MergeEpoch(ClientContext &context, const CSR
 	// One side of the index: the forward partitions with their row ids, or the reverse partitions without. A
 	// partition of the old epoch that the overlay neither adds to nor suppresses in is shared; every other range is
 	// merged by source from the old partition's unsuppressed rows and the overlay's rows.
-	auto merge_side = [&](const std::vector<shared_ptr<LocalCSR>> &old_partitions,
-	                      const std::vector<shared_ptr<LocalCSR>> &companions,
-	                      const std::vector<shared_ptr<vector<uint64_t>>> &suppressed_bitmaps,
-	                      std::vector<shared_ptr<LocalCSR>> &result, bool with_rows, idx_t &edge_total,
+	auto merge_side = [&](const unsafe_vector<shared_ptr<LocalCSR>> &old_partitions,
+	                      const unsafe_vector<shared_ptr<LocalCSR>> &companions,
+	                      const unsafe_vector<shared_ptr<vector<uint64_t>>> &suppressed_bitmaps,
+	                      unsafe_vector<shared_ptr<LocalCSR>> &result, bool with_rows, idx_t &edge_total,
 	                      idx_t &rebuilt_total) {
 		result.resize(partition_count);
 		std::atomic<idx_t> edge_count {0};
@@ -2936,7 +2936,7 @@ struct ByteWriter {
 		bytes.resize(offset + sizeof(T));
 		memcpy(bytes.data() + offset, &value, sizeof(T));
 	}
-	//! A length-prefixed array of T from a std::vector, a duckdb::vector or a ManagedArray
+	//! A length-prefixed array of T from a vector or a ManagedArray
 	template <class T, class ARRAY>
 	void WriteVector(const ARRAY &values) {
 		static_assert(std::is_same<typename ARRAY::value_type, T>::value, "the array holds another element type");
@@ -2976,7 +2976,7 @@ struct ByteReader {
 		}
 		position += count * sizeof(T);
 	}
-	//! A length-prefixed array of T into a std::vector, a duckdb::vector or a ManagedArray. assign() copies once;
+	//! A length-prefixed array of T into a vector or a ManagedArray. assign() copies once;
 	//! resize() followed by memcpy would write the memory twice
 	template <class T, class ARRAY>
 	void ReadVector(ARRAY &values) {
@@ -3044,7 +3044,7 @@ shared_ptr<LocalCSR> ReadPartition(ByteReader &reader, idx_t vertex_count, Manag
 //! receives one row-id array per partition; the reverse side passes nullptr. Every array is a buffer of
 //! `buffer_manager`; an allocation that does not fit memory_limit throws out of the parallel loop.
 void ReadPartitions(ByteReader &reader, idx_t count, idx_t vertex_count, idx_t thread_count,
-                    std::vector<shared_ptr<LocalCSR>> &partitions, vector<ManagedArray<row_t>> *row_ids,
+                    unsafe_vector<shared_ptr<LocalCSR>> &partitions, vector<ManagedArray<row_t>> *row_ids,
                     int32_t rows_per_bucket, BufferManager &buffer_manager) {
 	vector<idx_t> offsets(count);
 	for (idx_t partition_idx = 0; partition_idx < count; partition_idx++) {

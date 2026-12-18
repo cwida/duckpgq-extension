@@ -190,8 +190,8 @@ public:
 	unique_ptr<RadixPartitionedColumnData> endpoint_partition_data;
 	std::atomic<idx_t> next_endpoint_partition {0};
 	std::atomic<idx_t> built_endpoint_count {0};
-	std::vector<idx_t> endpoint_partition_build_order;
-	std::vector<shared_ptr<LocalCSR>> endpoint_partition_csrs;
+	vector<idx_t> endpoint_partition_build_order;
+	unsafe_vector<shared_ptr<LocalCSR>> endpoint_partition_csrs;
 	idx_t counted_endpoint_count = 0;
 	idx_t endpoint_count = 0;
 	idx_t vertex_count = 0;

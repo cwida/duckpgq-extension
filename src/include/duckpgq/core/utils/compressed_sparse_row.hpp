@@ -35,9 +35,9 @@ enum class CSRWeightType : int32_t {
 };
 
 struct LocalCSRSegment {
-	std::vector<uint16_t> edges;
-	std::vector<uint32_t> source_vertices;
-	std::vector<uint32_t> row_offsets;
+	unsafe_vector<uint16_t> edges;
+	unsafe_vector<uint32_t> source_vertices;
+	unsafe_vector<uint32_t> row_offsets;
 };
 
 class LocalCSR {
@@ -205,7 +205,7 @@ public:
 	uint8_t bucket_shift = 0;
 	//! Edge-table row id per edge position when the build tracked them. `row_ids` points at owned_row_ids or at
 	//! storage of a CSR index epoch, which outlives every partition built from it.
-	std::vector<row_t> owned_row_ids;
+	vector<row_t> owned_row_ids;
 	const row_t *row_ids = nullptr;
 	//! The bytes of `v` and of owned_row_ids when the build that allocated them counts them against memory_limit
 	//! (the path-finding operator's builds); released with the arrays
@@ -215,7 +215,7 @@ public:
 		return row_ids != nullptr;
 	}
 	idx_t expected_sparse_row_count = DConstants::INVALID_INDEX;
-	std::vector<LocalCSRSegment> segments;
+	vector<LocalCSRSegment> segments;
 
 	idx_t start_vertex;
 	idx_t end_vertex;
@@ -257,7 +257,7 @@ public:
 	DuckPGQMemoryReservation memory;
 	std::atomic<uint32_t> *offsets {};
 	size_t offsets_size;
-	std::vector<uint32_t> predecessors;
+	unsafe_vector<uint32_t> predecessors;
 
 	idx_t start_vertex;
 	idx_t end_vertex;
@@ -284,8 +284,8 @@ struct PartitionedCSRIndex {
 	idx_t vertex_count = 0;
 	idx_t edge_count = 0;
 	PartitionedCSRCapabilities capabilities = PartitionedCSRCapabilities::NONE;
-	std::vector<shared_ptr<LocalCSR>> forward_partitions;
-	std::vector<shared_ptr<LocalCSR>> reverse_partitions;
+	unsafe_vector<shared_ptr<LocalCSR>> forward_partitions;
+	unsafe_vector<shared_ptr<LocalCSR>> reverse_partitions;
 };
 
 class CSR {

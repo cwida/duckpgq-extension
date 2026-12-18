@@ -13,22 +13,23 @@ class LocalCSRWorker {
 public:
 	LocalCSRWorker(shared_ptr<LocalCSRState> state_p, idx_t worker_id_p);
 
-	void PromoteStreamingEndpointBuffers(std::vector<shared_ptr<LocalCSR>> &partition_csrs);
-	void BufferForwardEdges(std::vector<shared_ptr<LocalCSR>> &partition_csrs, InterruptChecker &interrupt);
-	void MergeForwardBuffers(std::vector<shared_ptr<LocalCSR>> &partition_csrs, InterruptChecker &interrupt);
-	void BufferReverseEdges(std::vector<shared_ptr<LocalCSR>> &partition_csrs, InterruptChecker &interrupt);
-	void MergeReverseBuffers(std::vector<shared_ptr<LocalCSR>> &partition_csrs, InterruptChecker &interrupt);
-	void CreateStatistics(bool reverse, std::vector<int64_t> &statistics_chunks, InterruptChecker &interrupt) const;
+	void PromoteStreamingEndpointBuffers(unsafe_vector<shared_ptr<LocalCSR>> &partition_csrs);
+	void BufferForwardEdges(unsafe_vector<shared_ptr<LocalCSR>> &partition_csrs, InterruptChecker &interrupt);
+	void MergeForwardBuffers(unsafe_vector<shared_ptr<LocalCSR>> &partition_csrs, InterruptChecker &interrupt);
+	void BufferReverseEdges(unsafe_vector<shared_ptr<LocalCSR>> &partition_csrs, InterruptChecker &interrupt);
+	void MergeReverseBuffers(unsafe_vector<shared_ptr<LocalCSR>> &partition_csrs, InterruptChecker &interrupt);
+	void CreateStatistics(bool reverse, vector<int64_t> &statistics_chunks, InterruptChecker &interrupt) const;
 	//! Partitions of at most 65,535 vertices each, without a vertex array: the builds write sparse rows
-	void DeterminePartitions(std::vector<int64_t> &statistics_chunks,
-	                         std::vector<shared_ptr<LocalCSR>> &partition_csrs) const;
-	void DeterminePullPartitions(std::vector<shared_ptr<PullCSR>> &pull_partition_csrs) const;
-	void CountIncomingEdgesPerPullPartition(std::vector<shared_ptr<PullCSR>> &pull_partition_csrs,
+	void DeterminePartitions(vector<int64_t> &statistics_chunks,
+	                         unsafe_vector<shared_ptr<LocalCSR>> &partition_csrs) const;
+	void DeterminePullPartitions(unsafe_vector<shared_ptr<PullCSR>> &pull_partition_csrs) const;
+	void CountIncomingEdgesPerPullPartition(unsafe_vector<shared_ptr<PullCSR>> &pull_partition_csrs,
 	                                        InterruptChecker &interrupt);
-	idx_t GetPartitionForVertex(idx_t vertex, std::vector<shared_ptr<LocalCSR>> &partition_csrs) const;
-	idx_t GetPullPartitionForVertex(idx_t vertex, std::vector<shared_ptr<PullCSR>> &pull_partition_csrs) const;
-	void CreatePullRunningSum(std::vector<shared_ptr<PullCSR>> &pull_partition_csrs, InterruptChecker &interrupt) const;
-	void DistributePullEdges(std::vector<shared_ptr<PullCSR>> &pull_partition_csrs, InterruptChecker &interrupt);
+	idx_t GetPartitionForVertex(idx_t vertex, unsafe_vector<shared_ptr<LocalCSR>> &partition_csrs) const;
+	idx_t GetPullPartitionForVertex(idx_t vertex, unsafe_vector<shared_ptr<PullCSR>> &pull_partition_csrs) const;
+	void CreatePullRunningSum(unsafe_vector<shared_ptr<PullCSR>> &pull_partition_csrs,
+	                          InterruptChecker &interrupt) const;
+	void DistributePullEdges(unsafe_vector<shared_ptr<PullCSR>> &pull_partition_csrs, InterruptChecker &interrupt);
 
 	//! A buffered reverse edge is (source << shift) | destination within the partition, which fits 16 bits
 	static constexpr idx_t REVERSE_EDGE_SOURCE_SHIFT = 16;

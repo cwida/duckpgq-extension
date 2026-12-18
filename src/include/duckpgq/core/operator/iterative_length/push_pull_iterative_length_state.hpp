@@ -23,8 +23,8 @@ class PushPullIterativeLengthWorker;
 class PushPullIterativeLengthState : public BFSState, public PhasedKernel {
 public:
 	PushPullIterativeLengthState(const shared_ptr<PathFindingBatch> &batch_,
-	                             std::vector<shared_ptr<LocalCSR>> &local_csrs_,
-	                             std::vector<shared_ptr<PullCSR>> &pull_local_csrs_, idx_t num_threads_,
+	                             unsafe_vector<shared_ptr<LocalCSR>> &local_csrs_,
+	                             unsafe_vector<shared_ptr<PullCSR>> &pull_local_csrs_, idx_t num_threads_,
 	                             ClientContext &context_, int64_t vsize_);
 
 	shared_ptr<Event> CreateBFSEvent(Pipeline &pipeline, const PhysicalPathFinding *op) override;
@@ -38,7 +38,7 @@ public:
 	void Clear() override;
 
 public:
-	std::vector<shared_ptr<PullCSR>> pull_local_csrs;
+	unsafe_vector<shared_ptr<PullCSR>> pull_local_csrs;
 	vector<PushPullPullBlock> pull_blocks;
 	vector<idx_t> frontier_count_by_worker;
 	//! Set by a worker whose check or pull discovered a vertex; folded into `change` after the phase

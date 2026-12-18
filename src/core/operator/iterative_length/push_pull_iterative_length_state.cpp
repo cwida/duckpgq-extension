@@ -8,8 +8,8 @@
 namespace duckdb {
 
 PushPullIterativeLengthState::PushPullIterativeLengthState(const shared_ptr<PathFindingBatch> &batch_,
-                                                           std::vector<shared_ptr<LocalCSR>> &local_csrs_,
-                                                           std::vector<shared_ptr<PullCSR>> &pull_local_csrs_,
+                                                           unsafe_vector<shared_ptr<LocalCSR>> &local_csrs_,
+                                                           unsafe_vector<shared_ptr<PullCSR>> &pull_local_csrs_,
                                                            idx_t num_threads_, ClientContext &context_, int64_t vsize_)
     : BFSState(batch_, local_csrs_, num_threads_, PathFindingOperatorMode::PUSH_PULL_ITERATIVE_LENGTH, context_,
                vsize_),

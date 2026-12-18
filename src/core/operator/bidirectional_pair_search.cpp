@@ -48,7 +48,7 @@ void ForEachRowSource(const LocalCSR &csr, idx_t begin, idx_t end, FN &&fn) {
 }
 } // namespace
 
-idx_t VertexPartitionDirectory::Rows(const std::vector<shared_ptr<LocalCSR>> &csrs) {
+idx_t VertexPartitionDirectory::Rows(const unsafe_vector<shared_ptr<LocalCSR>> &csrs) {
 	idx_t rows = 0;
 	for (auto &csr : csrs) {
 		if (csr) {
@@ -58,7 +58,7 @@ idx_t VertexPartitionDirectory::Rows(const std::vector<shared_ptr<LocalCSR>> &cs
 	return rows;
 }
 
-bool VertexPartitionDirectory::BuiltFor(const std::vector<shared_ptr<LocalCSR>> &csrs) const {
+bool VertexPartitionDirectory::BuiltFor(const unsafe_vector<shared_ptr<LocalCSR>> &csrs) const {
 	if (built_for.size() != csrs.size()) {
 		return false;
 	}
@@ -70,7 +70,7 @@ bool VertexPartitionDirectory::BuiltFor(const std::vector<shared_ptr<LocalCSR>> 
 	return true;
 }
 
-shared_ptr<VertexPartitionDirectory> VertexPartitionDirectory::Build(const std::vector<shared_ptr<LocalCSR>> &csrs,
+shared_ptr<VertexPartitionDirectory> VertexPartitionDirectory::Build(const unsafe_vector<shared_ptr<LocalCSR>> &csrs,
                                                                      idx_t v_size, idx_t threads) {
 	if (csrs.empty() || csrs.size() > NumericLimits<uint16_t>::Maximum() ||
 	    Rows(csrs) >= NumericLimits<uint32_t>::Maximum()) {

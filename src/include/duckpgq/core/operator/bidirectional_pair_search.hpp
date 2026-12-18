@@ -21,20 +21,20 @@ struct VertexPartitionDirectory {
 	vector<const LocalCSR *> built_for;
 
 	//! Rows of the partitions: what one pass to build the directory reads
-	static idx_t Rows(const std::vector<shared_ptr<LocalCSR>> &csrs);
+	static idx_t Rows(const unsafe_vector<shared_ptr<LocalCSR>> &csrs);
 	//! Null when the partitions cannot be listed (streaming segments, more than 65,535 partitions, 2^32 rows)
-	static shared_ptr<VertexPartitionDirectory> Build(const std::vector<shared_ptr<LocalCSR>> &csrs, idx_t v_size,
+	static shared_ptr<VertexPartitionDirectory> Build(const unsafe_vector<shared_ptr<LocalCSR>> &csrs, idx_t v_size,
 	                                                  idx_t threads);
-	bool BuiltFor(const std::vector<shared_ptr<LocalCSR>> &csrs) const;
+	bool BuiltFor(const unsafe_vector<shared_ptr<LocalCSR>> &csrs) const;
 	idx_t Bytes() const {
 		return offsets.size() * sizeof(uint32_t) + partitions.size() * sizeof(uint16_t);
 	}
 };
 
 struct SearchGraphSide {
-	std::vector<shared_ptr<LocalCSR>> csrs;
-	std::vector<shared_ptr<LocalCSR>> delta_csrs;
-	std::vector<shared_ptr<vector<uint64_t>>> suppressed;
+	unsafe_vector<shared_ptr<LocalCSR>> csrs;
+	unsafe_vector<shared_ptr<LocalCSR>> delta_csrs;
+	unsafe_vector<shared_ptr<vector<uint64_t>>> suppressed;
 	//! Null: a vertex is looked up in every partition
 	shared_ptr<VertexPartitionDirectory> directory;
 	//! The partitions that have a delta, for the lookups beside the directory (FillDeltaIndices)

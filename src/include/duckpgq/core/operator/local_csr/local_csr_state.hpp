@@ -40,8 +40,8 @@ class LocalCSRState {
 public:
 	LocalCSRState(ClientContext &context_p, CSR *csr, idx_t num_threads_p);
 	LocalCSRState(ClientContext &context_p,
-	              std::vector<std::vector<LocalCSRBuildPartition>> &&streaming_build_buffers_p, idx_t vertex_count_p,
-	              idx_t edge_count_p, idx_t partition_width_p, idx_t num_threads_p);
+	              unsafe_vector<unsafe_vector<LocalCSRBuildPartition>> &&streaming_build_buffers_p,
+	              idx_t vertex_count_p, idx_t edge_count_p, idx_t partition_width_p, idx_t num_threads_p);
 
 	//! The buffer manager of the partitions this state builds
 	BufferManager &PartitionBuffers() const;
@@ -61,21 +61,21 @@ public:
 	idx_t num_threads;
 
 	//! The edge histograms the workers of this build merge their counts into, under statistics_lock
-	std::vector<int64_t> statistics_chunks;
-	std::vector<int64_t> reverse_statistics_chunks;
+	vector<int64_t> statistics_chunks;
+	vector<int64_t> reverse_statistics_chunks;
 	mutex statistics_lock;
-	std::vector<shared_ptr<LocalCSR>> partition_csrs;
+	unsafe_vector<shared_ptr<LocalCSR>> partition_csrs;
 	//! Index snapshot overlay aligned with partition_csrs, see BFSState
-	std::vector<shared_ptr<LocalCSR>> partition_delta_csrs;
-	std::vector<shared_ptr<vector<uint64_t>>> partition_suppressed;
-	std::vector<shared_ptr<LocalCSR>> reverse_partition_csrs;
+	unsafe_vector<shared_ptr<LocalCSR>> partition_delta_csrs;
+	unsafe_vector<shared_ptr<vector<uint64_t>>> partition_suppressed;
+	unsafe_vector<shared_ptr<LocalCSR>> reverse_partition_csrs;
 	//! Index snapshot overlay of the reverse side, aligned with reverse_partition_csrs (empty without an index)
-	std::vector<shared_ptr<LocalCSR>> reverse_partition_delta_csrs;
-	std::vector<shared_ptr<vector<uint64_t>>> reverse_partition_suppressed;
-	std::vector<shared_ptr<PullCSR>> pull_partition_csrs;
-	std::vector<std::vector<LocalCSRBuildPartition>> forward_build_buffers;
+	unsafe_vector<shared_ptr<LocalCSR>> reverse_partition_delta_csrs;
+	unsafe_vector<shared_ptr<vector<uint64_t>>> reverse_partition_suppressed;
+	unsafe_vector<shared_ptr<PullCSR>> pull_partition_csrs;
+	unsafe_vector<unsafe_vector<LocalCSRBuildPartition>> forward_build_buffers;
 	//! The reverse build's edges per worker and partition, packed (LocalCSRWorker::BufferReverseEdges)
-	std::vector<std::vector<vector<uint64_t>>> reverse_build_buffers;
+	unsafe_vector<unsafe_vector<vector<uint64_t>>> reverse_build_buffers;
 	//! The bytes each worker appended to its buffers of the running build step
 	vector<DuckPGQSteppedMemoryReservation> build_buffer_memory;
 	std::atomic<idx_t> partition_index;

@@ -9,7 +9,7 @@
 
 namespace duckdb {
 
-BFSState::BFSState(const shared_ptr<PathFindingBatch> &batch_, std::vector<shared_ptr<LocalCSR>> &local_csrs_,
+BFSState::BFSState(const shared_ptr<PathFindingBatch> &batch_, unsafe_vector<shared_ptr<LocalCSR>> &local_csrs_,
                    idx_t num_threads_, PathFindingOperatorMode mode_, ClientContext &context_, int64_t vsize_)
     : batch(batch_), pairs(batch->search_pairs), local_csrs(local_csrs_), context(context_), num_threads(num_threads_),
       mode(mode_), v_size(vsize_), src_values(pairs->data[0]), dst_values(pairs->data[1]) {

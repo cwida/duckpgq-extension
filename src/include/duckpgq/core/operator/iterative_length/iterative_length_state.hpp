@@ -139,7 +139,7 @@ struct LaneReachRecorder {
 //! A reach wave ends with a COLLECT phase that gathers what every lane reached (LaneReachRecorder).
 class IterativeLengthState : public BFSState, public PhasedKernel {
 public:
-	IterativeLengthState(const shared_ptr<PathFindingBatch> &batch_, std::vector<shared_ptr<LocalCSR>> &local_csrs_,
+	IterativeLengthState(const shared_ptr<PathFindingBatch> &batch_, unsafe_vector<shared_ptr<LocalCSR>> &local_csrs_,
 	                     idx_t num_threads_, ClientContext &context_, int64_t vsize_,
 	                     const PathFindingSettings &settings);
 

@@ -251,16 +251,16 @@ struct CSRIndexSnapshot {
 	//! The index holds both directions of every edge, so a search may run from the destination side
 	bool undirected = false;
 	//! One entry per destination range: the epoch partition (an empty one beyond the epoch's ranges)
-	std::vector<shared_ptr<LocalCSR>> partitions;
+	unsafe_vector<shared_ptr<LocalCSR>> partitions;
 	//! Aligned with partitions: delta edges of that destination range, or null
-	std::vector<shared_ptr<LocalCSR>> delta_partitions;
+	unsafe_vector<shared_ptr<LocalCSR>> delta_partitions;
 	//! Aligned with partitions: bit set for epoch edge positions this reader must not traverse, or null
-	std::vector<shared_ptr<vector<uint64_t>>> suppressed;
+	unsafe_vector<shared_ptr<vector<uint64_t>>> suppressed;
 	//! The reverse direction (edges by source range), with its own companions and suppression, when the index
 	//! stores one (`reverse = true`); an undirected index aliases the forward vectors; empty otherwise
-	std::vector<shared_ptr<LocalCSR>> reverse_partitions;
-	std::vector<shared_ptr<LocalCSR>> reverse_delta_partitions;
-	std::vector<shared_ptr<vector<uint64_t>>> reverse_suppressed;
+	unsafe_vector<shared_ptr<LocalCSR>> reverse_partitions;
+	unsafe_vector<shared_ptr<LocalCSR>> reverse_delta_partitions;
+	unsafe_vector<shared_ptr<vector<uint64_t>>> reverse_suppressed;
 	//! The epoch's directories for `partitions` and `reverse_partitions` (the same one when the index is undirected)
 	shared_ptr<VertexPartitionDirectory> directory;
 	shared_ptr<VertexPartitionDirectory> reverse_directory;
