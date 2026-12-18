@@ -3084,11 +3084,7 @@ SinkFinalizeType FinalizePathFindingPhase(PathFindingGlobalSinkState &gstate, Pi
 	if (TryGetExactSingleSearchSource(gstate, single_source_value)) {
 		single_source = NumericCast<idx_t>(single_source_value);
 	}
-	// Every pair from one source: the pairs are the group's destination list as they are, no rescan
-	if (source_grouped && single_source.IsValid()) {
-		return FinalizeSourceGroupedPathFindingPhase(gstate, pipeline, event, op, context, single_source);
-	}
-
+	// Every pair from one source (single_source): the pairs are the group's destination list as they are, no rescan
 	if (source_grouped) {
 		return FinalizeSourceGroupedPathFindingPhase(gstate, pipeline, event, op, context, single_source);
 	}

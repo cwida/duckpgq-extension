@@ -66,8 +66,6 @@ public:
 		return &e;
 	}
 
-	string ToString() const;
-
 	size_t GetVertexSize() const {
 		return sparse_rows_initialized ? source_vertices.size() : v_array_size - 2;
 	}
