@@ -2,16 +2,20 @@
 
 namespace duckdb {
 
-DuckPGQBitmap::DuckPGQBitmap(size_t size) {
-	bitmap.resize((size + 63) / 64, 0);
+static constexpr size_t BITS_PER_WORD = 64;
+
+DuckPGQBitmap::DuckPGQBitmap(ClientContext &context, size_t size) : memory(context) {
+	auto words = (size + BITS_PER_WORD - 1) / BITS_PER_WORD;
+	memory.Reserve(words * sizeof(uint64_t));
+	bitmap.resize(words, 0);
 }
 
 void DuckPGQBitmap::set(size_t index) {
-	bitmap[index / 64] |= (1ULL << (index % 64));
+	bitmap[index / BITS_PER_WORD] |= (1ULL << (index % BITS_PER_WORD));
 }
 
 bool DuckPGQBitmap::test(size_t index) const {
-	return (bitmap[index / 64] & (1ULL << (index % 64))) != 0;
+	return (bitmap[index / BITS_PER_WORD] & (1ULL << (index % BITS_PER_WORD))) != 0;
 }
 
 void DuckPGQBitmap::reset() {

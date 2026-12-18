@@ -13,15 +13,10 @@
 namespace duckdb {
 
 struct StronglyConnectedComponentFunctionData final : FunctionData {
-	ClientContext &context;
+	//! The CSR to split into components. The components are computed per query and kept in DuckPGQState with the CSR.
 	int32_t csr_id;
-	//! Guards computed and component
-	std::mutex scc_lock;
-	bool computed;
-	//! component[v] is the lowest vertex id of the strongly connected component of v
-	vector<int64_t> component;
 
-	StronglyConnectedComponentFunctionData(ClientContext &context, int32_t csr_id);
+	explicit StronglyConnectedComponentFunctionData(int32_t csr_id);
 
 	static unique_ptr<FunctionData> StronglyConnectedComponentBind(BindScalarFunctionInput &input);
 

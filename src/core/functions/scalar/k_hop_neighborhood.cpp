@@ -6,7 +6,6 @@
 #include <duckpgq/core/functions/scalar.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
 #include <duckpgq/core/utils/interrupt_checker.hpp>
-#include <duckpgq/core/utils/memory_reservation.hpp>
 #include <duckpgq/core/utils/tracked_vector.hpp>
 
 namespace duckdb {
@@ -50,9 +49,7 @@ static void SearchKHops(ClientContext &context, InterruptChecker &interrupt, CSR
 		return;
 	}
 	auto vertex_count = NumericCast<idx_t>(csr.vsize) - 2;
-	DuckPGQMemoryReservation visited_memory(context);
-	visited_memory.Reserve<uint64_t>(NumericCast<int64_t>((vertex_count + 63) / 64));
-	DuckPGQBitmap visited(vertex_count);
+	DuckPGQBitmap visited(context, vertex_count);
 	visited.set(NumericCast<idx_t>(source));
 	// Vertices are appended level by level, so the frontier is the range of the last level.
 	for (idx_t index = 0; index < result.vertices.Size(); index++) {
