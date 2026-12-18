@@ -29,7 +29,7 @@ private:
 	};
 	void AddStep(std::function<void()> before, std::function<void(LocalCSRWorker &)> parallel,
 	             std::function<void()> after);
-	void PlanDenseBuild(bool reverse);
+	void PlanSparseReverseBuild();
 	void PlanSparseForwardBuild();
 	void PlanPullBuild();
 

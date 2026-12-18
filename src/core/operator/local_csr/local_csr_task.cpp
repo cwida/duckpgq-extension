@@ -1,5 +1,7 @@
 #include "duckpgq/core/operator/local_csr/local_csr_task.hpp"
 #include "duckdb/common/bit_utils.hpp"
+
+#include <algorithm>
 #include <duckdb/parallel/event.hpp>
 #include <duckpgq/core/operator/local_csr/local_csr_state.hpp>
 #include <duckpgq/core/operator/physical_path_finding_operator.hpp>
@@ -91,52 +93,81 @@ void LocalCSRWorker::MergeForwardBuffers(std::vector<shared_ptr<LocalCSR>> &part
 			target.e.insert(target.e.end(), source.destinations.begin(), source.destinations.end());
 		}
 		target.row_offsets.push_back(NumericCast<uint32_t>(target.e.size()));
+		// A row holds its destinations in the order of the global CSR, which is the order the edges were inserted
+		// in. The lane kernel splits a partition between tasks by destination range and finds a task's part of a
+		// row by binary search (RowSubRange), so every row is sorted by destination, as on the other routes.
+		for (idx_t row = 0; row + 1 < target.row_offsets.size(); row++) {
+			std::sort(target.e.data() + target.row_offsets[row], target.e.data() + target.row_offsets[row + 1]);
+		}
 		target.initialized_e = true;
 		target.sparse_rows_initialized = true;
 	}
 }
 
-void LocalCSRWorker::PrepareDistributeEdges(std::vector<shared_ptr<LocalCSR>> &partition_csrs) const {
-	// One-time setup before the workers distribute: size the edge arrays
-	for (auto &csr_ptr : partition_csrs) {
-		auto &csr = *csr_ptr;
-		auto edge_count = csr.v[csr.v_array_size - 1].load(std::memory_order_relaxed);
-		csr.e.resize(edge_count);
-		csr.initialized_e = true;
-	}
-}
-
-void LocalCSRWorker::DistributeEdges(bool reverse, std::vector<shared_ptr<LocalCSR>> &partition_csrs) {
-	auto &v = local_csr_state->global_csr->v;
-	auto &e = local_csr_state->global_csr->e;
-	idx_t total_vertices = local_csr_state->global_csr->vsize - 1;
-
-	// Determine per-thread vertex range
-	idx_t vertices_per_worker = (total_vertices + local_csr_state->num_threads - 1) / local_csr_state->num_threads;
-	idx_t src_start = worker_id * vertices_per_worker;
-	idx_t src_end = std::min(src_start + vertices_per_worker, total_vertices);
+//! The reverse orientation: an edge (src, dst) of the global CSR is the edge dst -> src, and the partitions are
+//! ranges of src. Each worker lists the edges of its range of src per partition, packed so that their order is
+//! (source of the reverse edge, destination within the partition).
+void LocalCSRWorker::BufferReverseEdges(std::vector<shared_ptr<LocalCSR>> &partition_csrs) {
+	auto &global_csr = *local_csr_state->global_csr;
+	auto &worker_buffers = local_csr_state->reverse_build_buffers[worker_id];
+	const idx_t vertex_count = global_csr.vsize - 2;
+	const idx_t vertices_per_worker = (vertex_count + local_csr_state->num_threads - 1) / local_csr_state->num_threads;
+	const idx_t src_start = worker_id * vertices_per_worker;
+	const idx_t src_end = std::min(src_start + vertices_per_worker, vertex_count);
 
 	for (idx_t src = src_start; src < src_end; src++) {
-		for (idx_t i = v[src]; i < v[src + 1]; i++) {
-			idx_t dst = e[i];
-			idx_t local_src = reverse ? dst : src;
-			idx_t local_dst = reverse ? src : dst;
-			idx_t p = GetPartitionForVertex(local_dst, partition_csrs);
-			auto &csr = *partition_csrs[p];
-			auto &offset = csr.v[local_src + 1];
-			idx_t pos = offset.fetch_add(1);
-			csr.e[pos] = local_dst - csr.start_vertex;
+		const idx_t edge_start = global_csr.v[src];
+		const idx_t edge_end = global_csr.v[src + 1];
+		if (edge_start == edge_end) {
+			continue;
+		}
+		const idx_t partition_idx = GetPartitionForVertex(src, partition_csrs);
+		const uint64_t local_destination = src - partition_csrs[partition_idx]->start_vertex;
+		auto &buffer = worker_buffers[partition_idx];
+		for (idx_t edge_idx = edge_start; edge_idx < edge_end; edge_idx++) {
+			const uint64_t reverse_source = global_csr.e[edge_idx];
+			buffer.push_back((reverse_source << REVERSE_EDGE_SOURCE_SHIFT) | local_destination);
 		}
 	}
 }
 
-void LocalCSRWorker::FinalizeSparseRows(std::vector<shared_ptr<LocalCSR>> &partition_csrs) const {
+//! Sorts the reverse edges of a partition and writes them as sparse rows: memory in the order of the edges, where
+//! an offset array over all vertices per partition grew with the square of the vertex count (partitions hold at
+//! most 65,535 vertices, so there are at least vertices / 65,535 of them)
+void LocalCSRWorker::MergeReverseBuffers(std::vector<shared_ptr<LocalCSR>> &partition_csrs) {
+	static constexpr uint64_t LOCAL_DESTINATION_MASK = (uint64_t(1) << REVERSE_EDGE_SOURCE_SHIFT) - 1;
 	while (true) {
-		idx_t partition_idx = local_csr_state->partition_index.fetch_add(1);
+		const idx_t partition_idx = local_csr_state->partition_index.fetch_add(1);
 		if (partition_idx >= partition_csrs.size()) {
 			break;
 		}
-		partition_csrs[partition_idx]->FinalizeSparseRows();
+		vector<uint64_t> edges;
+		idx_t edge_count = 0;
+		for (auto &worker_buffers : local_csr_state->reverse_build_buffers) {
+			edge_count += worker_buffers[partition_idx].size();
+		}
+		edges.reserve(edge_count);
+		for (auto &worker_buffers : local_csr_state->reverse_build_buffers) {
+			auto &buffer = worker_buffers[partition_idx];
+			edges.insert(edges.end(), buffer.begin(), buffer.end());
+			vector<uint64_t>().swap(buffer);
+		}
+		std::sort(edges.begin(), edges.end());
+
+		auto &target = *partition_csrs[partition_idx];
+		target.e.reserve(edges.size());
+		for (auto edge : edges) {
+			auto source = NumericCast<uint32_t>(edge >> REVERSE_EDGE_SOURCE_SHIFT);
+			if (target.source_vertices.empty() || target.source_vertices.back() != source) {
+				target.source_vertices.push_back(source);
+				target.row_offsets.push_back(NumericCast<uint32_t>(target.e.size()));
+			}
+			target.e.push_back(static_cast<uint16_t>(edge & LOCAL_DESTINATION_MASK));
+		}
+		target.row_offsets.push_back(NumericCast<uint32_t>(target.e.size()));
+		target.initialized_e = true;
+		target.sparse_rows_initialized = true;
+		target.BuildRowBuckets(local_csr_state->vsize);
 	}
 }
 
@@ -158,24 +189,6 @@ void LocalCSRWorker::DistributePullEdges(std::vector<shared_ptr<PullCSR>> &pull_
 			auto &offset = pull_csr.offsets[local_dst + 1];
 			idx_t pos = offset.fetch_add(1);
 			pull_csr.predecessors[pos] = static_cast<uint32_t>(src);
-		}
-	}
-}
-
-void LocalCSRWorker::CreateRunningSum(std::vector<shared_ptr<LocalCSR>> &partition_csrs) const {
-	while (true) {
-		idx_t i = local_csr_state->partition_index.fetch_add(1);
-		if (i >= partition_csrs.size()) {
-			break;
-		}
-
-		auto &v = partition_csrs[i]->v;
-		auto v_array_size = partition_csrs[i]->v_array_size;
-		int64_t sum = 0;
-		for (idx_t i = 0; i < v_array_size; i++) {
-			auto current = v[i].load(std::memory_order_relaxed);
-			v[i].store(sum, std::memory_order_relaxed);
-			sum += current;
 		}
 	}
 }
@@ -236,55 +249,6 @@ idx_t LocalCSRWorker::GetPullPartitionForVertex(idx_t vertex,
 	throw OutOfRangeException("Vertex %llu not found in any pull partition", vertex);
 }
 
-void LocalCSRWorker::CountOutgoingEdgesPerPartition(bool reverse, std::vector<shared_ptr<LocalCSR>> &partition_csrs) {
-	auto &v = local_csr_state->global_csr->v;
-	auto &e = local_csr_state->global_csr->e;
-	if (!reverse) {
-		idx_t total_edges = e.size();
-
-		// Determine work range for this worker
-		idx_t edges_per_worker = (total_edges + local_csr_state->num_threads - 1) / local_csr_state->num_threads;
-		idx_t start_edge = worker_id * edges_per_worker;
-		idx_t end_edge = std::min(start_edge + edges_per_worker, total_edges);
-
-		for (idx_t src = 0; src + 1 < local_csr_state->global_csr->vsize; src++) {
-			idx_t start = v[src];
-			idx_t end = v[src + 1];
-			if (start >= end_edge || end <= start_edge) {
-				continue; // skip vertices outside this worker's edge range
-			}
-
-			idx_t local_start = std::max(start, start_edge);
-			idx_t local_end = std::min(end, end_edge);
-			for (idx_t i = local_start; i < local_end; i++) {
-				idx_t dst = e[i];
-				idx_t p = GetPartitionForVertex(dst, partition_csrs); // Map global vertex ID to partition index
-				auto &csr = *partition_csrs[p];
-				// Map global src to local src in partition
-				csr.v[src + 1]++;
-			}
-		}
-		return;
-	}
-
-	idx_t total_vertices = local_csr_state->global_csr->vsize - 1;
-	idx_t vertices_per_worker = (total_vertices + local_csr_state->num_threads - 1) / local_csr_state->num_threads;
-	idx_t src_start = worker_id * vertices_per_worker;
-	idx_t src_end = std::min(src_start + vertices_per_worker, total_vertices);
-	for (idx_t src = src_start; src < src_end; src++) {
-		idx_t start = v[src];
-		idx_t end = v[src + 1];
-		for (idx_t i = start; i < end; i++) {
-			idx_t dst = e[i];
-			idx_t local_src = reverse ? dst : src;
-			idx_t local_dst = reverse ? src : dst;
-			idx_t p = GetPartitionForVertex(local_dst, partition_csrs);
-			auto &csr = *partition_csrs[p];
-			csr.v[local_src + 1]++;
-		}
-	}
-}
-
 void LocalCSRWorker::CountIncomingEdgesPerPullPartition(std::vector<shared_ptr<PullCSR>> &pull_partition_csrs) {
 	auto &v = local_csr_state->global_csr->v;
 	auto &e = local_csr_state->global_csr->e;
@@ -313,8 +277,7 @@ void LocalCSRWorker::CountIncomingEdgesPerPullPartition(std::vector<shared_ptr<P
 }
 
 void LocalCSRWorker::DeterminePartitions(std::vector<int64_t> &statistics_chunks,
-                                         std::vector<shared_ptr<LocalCSR>> &partition_csrs,
-                                         bool initialize_vertex_arrays) const {
+                                         std::vector<shared_ptr<LocalCSR>> &partition_csrs) const {
 	const idx_t max_vertex = local_csr_state->vsize;
 
 	// Get edge histogram across 256 chunks
@@ -350,14 +313,14 @@ void LocalCSRWorker::DeterminePartitions(std::vector<int64_t> &statistics_chunks
 		// If the vertex range exceeds UINT16_MAX, split into multiple subpartitions
 		while ((end_vertex - start_vertex) > UINT16_MAX) {
 			idx_t mid_vertex = start_vertex + UINT16_MAX;
-			auto csr = make_shared_ptr<LocalCSR>(start_vertex, mid_vertex, max_vertex, initialize_vertex_arrays);
+			auto csr = make_shared_ptr<LocalCSR>(start_vertex, mid_vertex, max_vertex, false);
 			partition_csrs.push_back(csr);
 			start_vertex = mid_vertex;
 		}
 
 		// Final partition covering the remainder
 		if (start_vertex < end_vertex) {
-			auto csr = make_shared_ptr<LocalCSR>(start_vertex, end_vertex, max_vertex, initialize_vertex_arrays);
+			auto csr = make_shared_ptr<LocalCSR>(start_vertex, end_vertex, max_vertex, false);
 			partition_csrs.push_back(csr);
 		}
 	};

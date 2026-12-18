@@ -13,28 +13,30 @@ void LocalCSRBuildKernel::AddStep(std::function<void()> before, std::function<vo
 	steps.push_back({std::move(before), std::move(parallel), std::move(after)});
 }
 
-//! Statistics, partitions, edge counts, running sums, distribution and sparse rows
-void LocalCSRBuildKernel::PlanDenseBuild(bool reverse) {
+//! The reverse orientation: statistics, partitions, per-worker edge buffers, merge
+void LocalCSRBuildKernel::PlanSparseReverseBuild() {
 	auto st = state;
-	auto &statistics = reverse ? st->reverse_statistics_chunks : st->statistics_chunks;
-	auto &partitions = reverse ? st->reverse_partition_csrs : st->partition_csrs;
 	AddStep(
-	    [st, &statistics, &partitions]() {
-		    std::fill(statistics.begin(), statistics.end(), 0);
-		    partitions.clear();
+	    [st]() {
+		    std::fill(st->reverse_statistics_chunks.begin(), st->reverse_statistics_chunks.end(), 0);
+		    st->reverse_partition_csrs.clear();
+		    st->reverse_build_buffers.clear();
 		    st->partition_index = 0;
 	    },
-	    [reverse, &statistics](LocalCSRWorker &worker) { worker.CreateStatistics(reverse, statistics); }, nullptr);
+	    [st](LocalCSRWorker &worker) { worker.CreateStatistics(true, st->reverse_statistics_chunks); }, nullptr);
 	AddStep(
-	    [this, &statistics, &partitions]() { workers[0]->DeterminePartitions(statistics, partitions); },
-	    [reverse, &partitions](LocalCSRWorker &worker) { worker.CountOutgoingEdgesPerPartition(reverse, partitions); },
+	    [this, st]() {
+		    workers[0]->DeterminePartitions(st->reverse_statistics_chunks, st->reverse_partition_csrs);
+		    st->reverse_build_buffers.resize(st->num_threads);
+		    for (auto &worker_buffers : st->reverse_build_buffers) {
+			    worker_buffers.resize(st->reverse_partition_csrs.size());
+		    }
+	    },
+	    [st](LocalCSRWorker &worker) { worker.BufferReverseEdges(st->reverse_partition_csrs); },
 	    [st]() { st->partition_index = 0; });
 	AddStep(
-	    nullptr, [&partitions](LocalCSRWorker &worker) { worker.CreateRunningSum(partitions); }, nullptr);
-	AddStep([this, &partitions]() { workers[0]->PrepareDistributeEdges(partitions); },
-	        [reverse, &partitions](LocalCSRWorker &worker) { worker.DistributeEdges(reverse, partitions); }, nullptr);
-	AddStep([st]() { st->partition_index = 0; },
-	        [&partitions](LocalCSRWorker &worker) { worker.FinalizeSparseRows(partitions); }, nullptr);
+	    nullptr, [st](LocalCSRWorker &worker) { worker.MergeReverseBuffers(st->reverse_partition_csrs); },
+	    [st]() { st->reverse_build_buffers.clear(); });
 }
 
 //! Statistics, partitions, per-worker edge buffers, merge
@@ -50,7 +52,7 @@ void LocalCSRBuildKernel::PlanSparseForwardBuild() {
 	    [st](LocalCSRWorker &worker) { worker.CreateStatistics(false, st->statistics_chunks); }, nullptr);
 	AddStep(
 	    [this, st]() {
-		    workers[0]->DeterminePartitions(st->statistics_chunks, st->partition_csrs, false);
+		    workers[0]->DeterminePartitions(st->statistics_chunks, st->partition_csrs);
 		    st->forward_build_buffers.resize(st->num_threads);
 		    for (auto &worker_buffers : st->forward_build_buffers) {
 			    worker_buffers.resize(st->partition_csrs.size());
@@ -99,7 +101,7 @@ bool LocalCSRBuildKernel::Start() {
 		if (state->streaming_endpoint_input) {
 			throw InternalException("Streaming endpoint CSR cannot build reverse input");
 		}
-		PlanDenseBuild(true);
+		PlanSparseReverseBuild();
 	}
 	if (state->build_pull_csr) {
 		PlanPullBuild();

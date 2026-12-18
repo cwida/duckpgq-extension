@@ -61,6 +61,8 @@ public:
 	std::vector<shared_ptr<vector<uint64_t>>> reverse_partition_suppressed;
 	std::vector<shared_ptr<PullCSR>> pull_partition_csrs;
 	std::vector<std::vector<LocalCSRBuildPartition>> forward_build_buffers;
+	//! The reverse build's edges per worker and partition, packed (LocalCSRWorker::BufferReverseEdges)
+	std::vector<std::vector<vector<uint64_t>>> reverse_build_buffers;
 	std::atomic<idx_t> partition_index;
 	bool build_forward_csr;
 	bool build_reverse_csr;

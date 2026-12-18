@@ -277,7 +277,25 @@ vector<std::pair<string, string>> ParseDebugOverrides(const string &text) {
 	return overrides;
 }
 
-//! Rejects an unknown key or a value of the wrong type when the debug setting is set
+//! The values an internal parameter may take, for the parameters whose code divides by them or subtracts them
+struct InternalParameterRange {
+	const char *name;
+	double minimum;
+	double maximum;
+};
+
+//! The local CSR build makes threads x multiplier light partitions and divides the edges left for them by that
+//! count; the heavy partitions get the fraction of the edges and the light ones the rest
+const vector<InternalParameterRange> &InternalParameterRanges() {
+	static const vector<InternalParameterRange> ranges = {
+	    {"duckpgq_path_finding_operator_light_partition_multiplier", 1, static_cast<double>(1 << 16)},
+	    {"duckpgq_path_finding_operator_heavy_partition_fraction", 0, 1},
+	};
+	return ranges;
+}
+
+//! Rejects an unknown key, a value of the wrong type or a value outside the parameter's range when the debug setting
+//! is set
 void CheckDebugOverrides(ClientContext &context, SetScope scope, Value &parameter) {
 	if (parameter.IsNull()) {
 		return;
@@ -290,6 +308,18 @@ void CheckDebugOverrides(ClientContext &context, SetScope scope, Value &paramete
 		if (!Value(entry.second).DefaultTryCastAs(setting->type)) {
 			throw InvalidInputException("%s: '%s' is not a value for %s (%s)", DEBUG_SETTING_NAME, entry.second,
 			                            entry.first, setting->type.ToString());
+		}
+		for (auto &range : InternalParameterRanges()) {
+			if (setting->name != string(range.name)) {
+				continue;
+			}
+			// Not (minimum <= value <= maximum), so that NaN is rejected as well
+			auto value = Value(entry.second).DefaultCastAs(LogicalType::DOUBLE).GetValue<double>();
+			if (!(value >= range.minimum && value <= range.maximum)) {
+				throw InvalidInputException("%s: %s must be between %s and %s, not '%s'", DEBUG_SETTING_NAME,
+				                            entry.first, Value(range.minimum).ToString(),
+				                            Value(range.maximum).ToString(), entry.second);
+			}
 		}
 	}
 }

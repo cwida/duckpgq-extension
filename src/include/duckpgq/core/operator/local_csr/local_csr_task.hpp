@@ -14,20 +14,21 @@ public:
 	void PromoteStreamingEndpointBuffers(std::vector<shared_ptr<LocalCSR>> &partition_csrs);
 	void BufferForwardEdges(std::vector<shared_ptr<LocalCSR>> &partition_csrs);
 	void MergeForwardBuffers(std::vector<shared_ptr<LocalCSR>> &partition_csrs);
+	void BufferReverseEdges(std::vector<shared_ptr<LocalCSR>> &partition_csrs);
+	void MergeReverseBuffers(std::vector<shared_ptr<LocalCSR>> &partition_csrs);
 	void CreateStatistics(bool reverse, std::vector<int64_t> &statistics_chunks) const;
-	void DeterminePartitions(std::vector<int64_t> &statistics_chunks, std::vector<shared_ptr<LocalCSR>> &partition_csrs,
-	                         bool initialize_vertex_arrays = true) const;
+	//! Partitions of at most 65,535 vertices each, without a vertex array: the builds write sparse rows
+	void DeterminePartitions(std::vector<int64_t> &statistics_chunks,
+	                         std::vector<shared_ptr<LocalCSR>> &partition_csrs) const;
 	void DeterminePullPartitions(std::vector<shared_ptr<PullCSR>> &pull_partition_csrs) const;
-	void CountOutgoingEdgesPerPartition(bool reverse, std::vector<shared_ptr<LocalCSR>> &partition_csrs);
 	void CountIncomingEdgesPerPullPartition(std::vector<shared_ptr<PullCSR>> &pull_partition_csrs);
 	idx_t GetPartitionForVertex(idx_t vertex, std::vector<shared_ptr<LocalCSR>> &partition_csrs) const;
 	idx_t GetPullPartitionForVertex(idx_t vertex, std::vector<shared_ptr<PullCSR>> &pull_partition_csrs) const;
-	void CreateRunningSum(std::vector<shared_ptr<LocalCSR>> &partition_csrs) const;
 	void CreatePullRunningSum(std::vector<shared_ptr<PullCSR>> &pull_partition_csrs) const;
-	void PrepareDistributeEdges(std::vector<shared_ptr<LocalCSR>> &partition_csrs) const;
-	void DistributeEdges(bool reverse, std::vector<shared_ptr<LocalCSR>> &partition_csrs);
 	void DistributePullEdges(std::vector<shared_ptr<PullCSR>> &pull_partition_csrs);
-	void FinalizeSparseRows(std::vector<shared_ptr<LocalCSR>> &partition_csrs) const;
+
+	//! A buffered reverse edge is (source << shift) | destination within the partition, which fits 16 bits
+	static constexpr idx_t REVERSE_EDGE_SOURCE_SHIFT = 16;
 
 	shared_ptr<LocalCSRState> local_csr_state;
 	idx_t worker_id;
