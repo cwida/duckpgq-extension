@@ -14,6 +14,7 @@ set(EXTENSION_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/match_cheapest_path.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_column_stars.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_element_labels.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/match_element_predicates.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_element_rewrite.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_path_functions.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_zero_length.cpp

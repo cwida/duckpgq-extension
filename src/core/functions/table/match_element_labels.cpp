@@ -1,6 +1,7 @@
 #include "duckpgq/core/functions/table/match_element_labels.hpp"
 
 #include "duckpgq/core/functions/table/match.hpp"
+#include "duckpgq/core/utils/duckpgq_sql.hpp"
 #include "duckpgq/parser/subpath_element.hpp"
 #include "duckdb/common/case_insensitive_map.hpp"
 #include "duckdb/common/string_util.hpp"
@@ -19,6 +20,18 @@ void PGQFlattenPathElements(vector<unique_ptr<PathReference>> &path_list, vector
 
 bool PGQSameVertexTable(const shared_ptr<PropertyGraphTable> &reference, const shared_ptr<PropertyGraphTable> &table) {
 	return reference && reference->SameTableIdentity(*table);
+}
+
+string PGQSublabelCondition(const PropertyGraphTable &table, const string &label, const string &variable) {
+	if (table.discriminator.empty()) {
+		return string();
+	}
+	auto sublabel = std::find(table.sub_labels.begin(), table.sub_labels.end(), label);
+	if (sublabel == table.sub_labels.end()) {
+		return string();
+	}
+	auto bit = std::to_string(int64_t(1) << std::distance(table.sub_labels.begin(), sublabel));
+	return "(" + DuckPGQSQL::Column(table.discriminator, variable) + " & " + bit + ") = " + bit;
 }
 
 bool PGQVariableIsLabel(const PathElement &element, const CreatePropertyGraphInfo &pg_table) {

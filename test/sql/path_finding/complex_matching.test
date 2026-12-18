@@ -93,7 +93,7 @@ FROM GRAPH_TABLE (snb
     ) tmp
     limit 10;
 ----
-Binder Error: element_id(a): a is neither an element variable nor a path variable of the MATCH
+Binder Error: element_id(a): a is not an element variable of the MATCH
 
 query III
 FROM GRAPH_TABLE (snb
