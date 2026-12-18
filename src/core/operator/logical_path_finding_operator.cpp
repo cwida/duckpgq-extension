@@ -31,7 +31,7 @@ PhysicalOperator &LogicalPathFindingOperator::CreatePlan(ClientContext &context,
 
 vector<ColumnBinding> LogicalPathFindingOperator::GetColumnBindings() {
 	auto bindings = children[0]->GetColumnBindings();
-	bindings.emplace_back(table_index, ProjectionIndex(result_offset));
+	bindings.emplace_back(table_index, ProjectionIndex(0));
 	return bindings;
 }
 

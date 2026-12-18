@@ -11,9 +11,8 @@ namespace duckdb {
 class LogicalPathFindingOperator : public LogicalExtensionOperator {
 public:
 	LogicalPathFindingOperator(vector<unique_ptr<LogicalOperator>> children_p, unique_ptr<Expression> marker,
-	                           PathFindingOperatorMode mode_p, TableIndex table_index_p, idx_t result_offset_p,
-	                           PathFindingInput input_p)
-	    : mode(mode_p), table_index(table_index_p), result_offset(result_offset_p), input(std::move(input_p)) {
+	                           PathFindingOperatorMode mode_p, TableIndex table_index_p, PathFindingInput input_p)
+	    : mode(mode_p), table_index(table_index_p), input(std::move(input_p)) {
 		children = std::move(children_p);
 		expressions.push_back(std::move(marker));
 	}
@@ -37,9 +36,8 @@ public:
 
 public:
 	PathFindingOperatorMode mode;
-	//! The replaced projection's table index and the SELECT-list offset of the marker: the result column's binding
+	//! The table index of the result column, the only column the operator adds to its pair input
 	TableIndex table_index;
-	idx_t result_offset;
 	PathFindingInput input;
 };
 } // namespace duckdb

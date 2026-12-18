@@ -10,6 +10,8 @@
 #include <duckdb/planner/operator/logical_cross_product.hpp>
 #include <duckdb/planner/operator/logical_projection.hpp>
 #include "duckdb/main/extension_callback_manager.hpp"
+#include "duckdb/optimizer/optimizer.hpp"
+#include "duckdb/planner/binder.hpp"
 #include <duckpgq/core/operator/logical_path_finding_operator.hpp>
 #include <duckpgq/core/option/duckpgq_option.hpp>
 
@@ -291,19 +293,21 @@ static idx_t ClaimInput(const Expression &argument, vector<unique_ptr<LogicalOpe
 //! Replaces the marker function by a reference to the operator's result column and hands the marker to the operator:
 //! its source and destination arguments are evaluated over the pairs there. Only the marker moves: what the SELECT
 //! list computes around it (marker + 1, a CASE, a cast) stays in the projection, over the result column. That column
-//! has the binding of the SELECT-list expression it is read by, which no other column below the projection has.
+//! is the one column of a table index of its own, so no other operator of the plan emits a binding with its index.
 static unique_ptr<LogicalPathFindingOperator> MakeOperator(vector<unique_ptr<LogicalOperator>> children,
                                                            LogicalProjection &projection,
-                                                           const PathFindingMarker &marker, PathFindingInput input) {
+                                                           const PathFindingMarker &marker, PathFindingInput input,
+                                                           Binder &binder) {
+	auto table_index = binder.GenerateTableIndex();
 	unique_ptr<Expression> result_column =
 	    make_uniq<BoundColumnRefExpression>(marker.function->GetAlias(), PathFindingResultType(marker.mode),
-	                                        ColumnBinding(projection.table_index, ProjectionIndex(marker.offset)));
+	                                        ColumnBinding(table_index, ProjectionIndex(0)));
 	auto marker_expr = ReplaceMarker(projection.expressions[marker.offset], *marker.function, result_column);
 	if (!marker_expr) {
 		throw InternalException("The path-finding marker is not in the SELECT-list expression it was found in");
 	}
-	return make_uniq<LogicalPathFindingOperator>(std::move(children), std::move(marker_expr), marker.mode,
-	                                             projection.table_index, marker.offset, std::move(input));
+	return make_uniq<LogicalPathFindingOperator>(std::move(children), std::move(marker_expr), marker.mode, table_index,
+	                                             std::move(input));
 }
 
 //! (src, dst, {src, dst}, {src, dst}, vertex_count, edge_count, key): pairs, count endpoints and fill endpoints
@@ -311,7 +315,7 @@ static unique_ptr<LogicalPathFindingOperator> MakeOperator(vector<unique_ptr<Log
 static unique_ptr<LogicalPathFindingOperator> PlanPrecountedEndpointsRoute(unique_ptr<LogicalOperator> &root,
                                                                            LogicalProjection &projection,
                                                                            const PathFindingMarker &marker,
-                                                                           ClientContext &context) {
+                                                                           ClientContext &context, Binder &binder) {
 	PathFindingInput input;
 	input.route = PathFindingInputRoute::PRECOUNTED_ENDPOINTS;
 	ReadGraphCounts(marker, 4, "Pre-counted", input);
@@ -336,7 +340,7 @@ static unique_ptr<LogicalPathFindingOperator> PlanPrecountedEndpointsRoute(uniqu
 	children.push_back(std::move(inputs[pair_index]));
 	children.push_back(std::move(inputs[count_index]));
 	children.push_back(std::move(inputs[edge_index]));
-	return MakeOperator(std::move(children), projection, marker, std::move(input));
+	return MakeOperator(std::move(children), projection, marker, std::move(input), binder);
 }
 
 //! (src, dst, {src, dst[, id]}, vertex_count, edge_count, key[, max_depth[, min_depth]]): pairs and the endpoint
@@ -345,7 +349,7 @@ static unique_ptr<LogicalPathFindingOperator> PlanPrecountedEndpointsRoute(uniqu
 static unique_ptr<LogicalPathFindingOperator> PlanBufferedEndpointsRoute(unique_ptr<LogicalOperator> &root,
                                                                          LogicalProjection &projection,
                                                                          const PathFindingMarker &marker,
-                                                                         ClientContext &context) {
+                                                                         ClientContext &context, Binder &binder) {
 	PathFindingInput input;
 	input.route = PathFindingInputRoute::BUFFERED_ENDPOINTS;
 	ReadGraphCounts(marker, 3, "Buffered", input);
@@ -367,7 +371,7 @@ static unique_ptr<LogicalPathFindingOperator> PlanBufferedEndpointsRoute(unique_
 	vector<unique_ptr<LogicalOperator>> children;
 	children.push_back(std::move(inputs[pair_index]));
 	children.push_back(std::move(inputs[edge_index]));
-	return MakeOperator(std::move(children), projection, marker, std::move(input));
+	return MakeOperator(std::move(children), projection, marker, std::move(input), binder);
 }
 
 //! (src, dst, vertex_count, edge_count, 'csr-index|...'[, max_depth[, min_depth]]): the projection's child is the pair
@@ -375,8 +379,8 @@ static unique_ptr<LogicalPathFindingOperator> PlanBufferedEndpointsRoute(unique_
 //! the partitions come from the index named by the key
 static unique_ptr<LogicalPathFindingOperator> PlanCSRIndexRoute(unique_ptr<LogicalOperator> &root,
                                                                 LogicalProjection &projection,
-                                                                const PathFindingMarker &marker,
-                                                                ClientContext &context) {
+                                                                const PathFindingMarker &marker, ClientContext &context,
+                                                                Binder &binder) {
 	PathFindingInput input;
 	input.route = PathFindingInputRoute::CSR_INDEX;
 	ReadGraphCounts(marker, 2, "Cached", input);
@@ -389,13 +393,14 @@ static unique_ptr<LogicalPathFindingOperator> PlanCSRIndexRoute(unique_ptr<Logic
 
 	vector<unique_ptr<LogicalOperator>> children;
 	children.push_back(std::move(root));
-	return MakeOperator(std::move(children), projection, marker, std::move(input));
+	return MakeOperator(std::move(children), projection, marker, std::move(input), binder);
 }
 
 //! (src, dst, csr_id): the pairs and the CSR builder (the side projecting csr_id) are the two sides of a cross
 //! product under the projection; any other shape is left for the SQL fallback
-static unique_ptr<LogicalPathFindingOperator>
-PlanGlobalCSRRoute(unique_ptr<LogicalOperator> &root, LogicalProjection &projection, const PathFindingMarker &marker) {
+static unique_ptr<LogicalPathFindingOperator> PlanGlobalCSRRoute(unique_ptr<LogicalOperator> &root,
+                                                                 LogicalProjection &projection,
+                                                                 const PathFindingMarker &marker, Binder &binder) {
 	if (root->type != LogicalOperatorType::LOGICAL_CROSS_PRODUCT || root->children.size() != 2) {
 		return nullptr;
 	}
@@ -410,12 +415,12 @@ PlanGlobalCSRRoute(unique_ptr<LogicalOperator> &root, LogicalProjection &project
 	vector<unique_ptr<LogicalOperator>> children;
 	children.push_back(std::move(csr_left ? right : left));
 	children.push_back(std::move(csr_left ? left : right));
-	return MakeOperator(std::move(children), projection, marker, std::move(input));
+	return MakeOperator(std::move(children), projection, marker, std::move(input), binder);
 }
 
 //! Replaces the path-finding marker in this projection with the operator; the marker's argument shape names the
 //! route (PathFindingInputRoute). Returns whether the plan changed.
-static bool TryReplaceProjection(LogicalProjection &projection, ClientContext &context) {
+static bool TryReplaceProjection(LogicalProjection &projection, ClientContext &context, Binder &binder) {
 	PathFindingMarker marker;
 	if (!FindProjectionMarker(projection, marker)) {
 		return false;
@@ -424,13 +429,13 @@ static bool TryReplaceProjection(LogicalProjection &projection, ClientContext &c
 	auto &root = projection.children[0];
 	unique_ptr<LogicalPathFindingOperator> path_finding_operator;
 	if (marker.base_arity == 5 && !marker.ArgumentIsStruct(2)) {
-		path_finding_operator = PlanCSRIndexRoute(root, projection, marker, context);
+		path_finding_operator = PlanCSRIndexRoute(root, projection, marker, context, binder);
 	} else if (marker.base_arity == 6 && marker.ArgumentIsStruct(2)) {
-		path_finding_operator = PlanBufferedEndpointsRoute(root, projection, marker, context);
+		path_finding_operator = PlanBufferedEndpointsRoute(root, projection, marker, context, binder);
 	} else if (marker.base_arity == 7 && marker.ArgumentIsStruct(2) && marker.ArgumentIsStruct(3)) {
-		path_finding_operator = PlanPrecountedEndpointsRoute(root, projection, marker, context);
+		path_finding_operator = PlanPrecountedEndpointsRoute(root, projection, marker, context, binder);
 	} else {
-		path_finding_operator = PlanGlobalCSRRoute(root, projection, marker);
+		path_finding_operator = PlanGlobalCSRRoute(root, projection, marker, binder);
 	}
 	if (!path_finding_operator) {
 		return false;
@@ -440,15 +445,15 @@ static bool TryReplaceProjection(LogicalProjection &projection, ClientContext &c
 	return true;
 }
 
-bool DuckpgqOptimizerExtension::InsertPathFindingOperator(LogicalOperator &op, ClientContext &context) {
+bool DuckpgqOptimizerExtension::InsertPathFindingOperator(LogicalOperator &op, ClientContext &context, Binder &binder) {
 	// Every projection in the plan may carry a marker (comma joins, subqueries, set operations), so the whole plan
 	// is visited and every marker is replaced; the children of a replaced projection are visited as well
 	bool changed = false;
 	if (op.type == LogicalOperatorType::LOGICAL_PROJECTION) {
-		changed = TryReplaceProjection(op.Cast<LogicalProjection>(), context);
+		changed = TryReplaceProjection(op.Cast<LogicalProjection>(), context, binder);
 	}
 	for (auto &child : op.children) {
-		if (InsertPathFindingOperator(*child, context)) {
+		if (InsertPathFindingOperator(*child, context, binder)) {
 			changed = true;
 		}
 	}
@@ -460,7 +465,7 @@ void DuckpgqOptimizerExtension::DuckpgqOptimizeFunction(OptimizerExtensionInput 
 	if (!GetPathFindingOption(input.context)) {
 		return;
 	}
-	InsertPathFindingOperator(*plan, input.context);
+	InsertPathFindingOperator(*plan, input.context, input.optimizer.binder);
 }
 
 //------------------------------------------------------------------------------
