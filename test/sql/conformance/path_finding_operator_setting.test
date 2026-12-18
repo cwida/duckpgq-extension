@@ -511,6 +511,93 @@ FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:
 2	Cy
 3	Di
 
+# ---- MATCHNUM (6.7), ELEMENT_ID (6.6) and element variables in COLUMNS next to a quantified edge
+
+# A number per match: as many numbers as rows
+query II
+SELECT count(*), count(DISTINCT m) FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (matchnum() AS m, a.id AS a, b.id AS b));
+----
+17	17
+
+query II
+SELECT count(*), count(DISTINCT m) FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->{1,3}(b:person) COLUMNS (matchnum() AS m, a.id AS a, b.id AS b));
+----
+16	16
+
+# The numbers are 1 to the number of matches, also inside an expression and without a column of the destination
+query IIII
+SELECT count(*), count(DISTINCT m), min(m), max(m) FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (matchnum() * 2 AS m, a.id AS a));
+----
+17	17	2	34
+
+query IIII
+SELECT count(*), count(DISTINCT m), min(m), max(m) FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (matchnum() + b.id * 0 AS m));
+----
+17	17	1	17
+
+# With a column of the source in the same expression, and with a condition on the destination
+query IIII
+SELECT count(*), count(DISTINCT m), min(m), max(m) FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (matchnum() + a.id * 0 AS m, b.id AS b));
+----
+17	17	1	17
+
+query IIII
+SELECT count(*), count(DISTINCT m), min(m), max(m) FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person WHERE b.id < 3) COLUMNS (matchnum() AS m, a.id AS a, b.id AS b));
+----
+12	12	1	12
+
+# Any other window function ranges over the matches as well: 17 of the 36 pairs of persons have a path
+query IIII
+SELECT count(*), min(c), max(c), count(DISTINCT a) FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (count(*) OVER () AS c, a.id AS a, b.id AS b));
+----
+17	17	17	5
+
+query IIII
+SELECT count(*), min(c), max(c), count(DISTINCT a) FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person WHERE b.id < 3) COLUMNS (count(*) OVER () AS c, a.id AS a, b.id AS b));
+----
+12	12	12	4
+
+# The destinations of each source, numbered from the largest
+query IIII rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id IN (3, 4))-[k:knows]->+(b:person) COLUMNS (a.id AS a, b.id AS b, row_number() OVER (PARTITION BY a.id ORDER BY b.id DESC) AS r, count(*) OVER (PARTITION BY a.id) AS n));
+----
+3	3	1	1
+4	0	4	4
+4	1	3	4
+4	2	2	4
+4	3	1	4
+
+# and with the path
+query IIIT rowsort
+SELECT a, count(DISTINCT m) OVER (), n, vs FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id IN (3, 4))-[k:knows]->+(b:person) COLUMNS (a.id AS a, matchnum() AS m, count(*) OVER (PARTITION BY a.id) AS n, vertices(p) AS vs));
+----
+3	5	1	[3, 3]
+4	5	4	[4, 0, 1, 2, 3]
+4	5	4	[4, 0, 1, 2]
+4	5	4	[4, 0, 1]
+4	5	4	[4, 0]
+
+query IIII
+SELECT count(*), count(DISTINCT m), min(m), max(m) FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (matchnum() AS m, path_length(p) AS len));
+----
+17	17	1	17
+
+query TITI rowsort
+SELECT ea.label, ea.rowid, eb.label, eb.rowid FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) COLUMNS (element_id(a) AS ea, element_id(b) AS eb));
+----
+person	4	person	0
+person	4	person	1
+person	4	person	2
+person	4	person	3
+
+query ITIT rowsort
+SELECT a.id, a.name, b.id, b.name FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) COLUMNS (a, b));
+----
+4	Ed	0	Ada
+4	Ed	1	Bo
+4	Ed	2	Cy
+4	Ed	3	Di
+
 # ---- What is rejected is rejected with either setting
 
 # A path function outside COLUMNS
@@ -579,6 +666,17 @@ physical_plan	<REGEX>:.*Mode: iterativelength.*
 
 query II
 EXPLAIN FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id IN (4, 2))-[k:knows]->+(b:person), (b:person)-[l:livesIn]->?(c:city) COLUMNS (a.id AS a, c.name AS c, b.id AS b));
+----
+physical_plan	<REGEX>:.*Mode: iterativelength.*
+
+# MATCHNUM() numbers the rows the reach returns; in an expression with a column of the source it needs the pairs
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (matchnum() AS m, a.id AS a, b.id AS b));
+----
+physical_plan	<REGEX>:.*Mode: reach.*
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (matchnum() + a.id * 0 AS m, b.id AS b));
 ----
 physical_plan	<REGEX>:.*Mode: iterativelength.*
 

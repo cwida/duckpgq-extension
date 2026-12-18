@@ -52,7 +52,10 @@ known. It chooses reach mode when none of the following holds; each of them keep
    it refers to the destination.
 3. **A column uses the destination together with another element**, for example `a.id + b.id`, or **contains a
    subquery**. In reach mode a column is computed either before the operator, without the destination table, or
-   after it, from the destination table alone.
+   after it, from the destination table alone. `MATCHNUM()` numbers the matches, which are the rows after the
+   operator, so a column with it is of the second kind and keeps the pair mode when it also uses another element
+   (`matchnum() + a.id`). `MATCHNUM()` is a window function by then, and the same holds for any window function
+   in `COLUMNS`.
 4. **The path is projected**: `element_id(p)`, `vertices(p)` or `edges(p)` is a column (`CollectPathProjections`).
    A path is reconstructed per pair; the reach result has distances only. `path_length(p)` alone is served by reach
    mode.
@@ -68,7 +71,8 @@ parameter, on by default, not a setting.
 Pair mode, for `(a)-[e]->{l,u}(b)`:
 
 ```
-outer:      SELECT * EXCLUDE (pair columns, result) REPLACE (<path functions derived from the result>)
+outer:      SELECT * EXCLUDE (pair columns, result) REPLACE (<path functions derived from the result>,
+                                                             <columns with a window function>)
             FROM pairs WHERE <length> BETWEEN l AND u
 operator:   SELECT candidate.*, iterativelengthoperator(src, dst, <graph>) AS result      -- shortestpathoperator
             FROM candidate [, endpoints]                                                 -- when a path is projected
@@ -99,9 +103,11 @@ candidate:  SELECT <a's key or rowid> AS src, <the same> AS dst, <columns withou
   searched from both ends, whose two sides would start at the same vertex, but from the source.
 - The destination table is left out of the candidate query (`PathFindingOperatorPlan::IsReachDestination`). The
   marker keeps its two endpoint arguments; the second repeats the source and the operator ignores it.
-- `FinishPathFindingOperator` splits the columns: one that references the destination is written into the outer
-  query as it is, every other column is computed in the candidate query under its alias and passed through. The
-  outer query lists them in their original order. A column `path_length(p)` becomes `result[2]`.
+- `FinishPathFindingOperator` splits the columns: one that references the destination, or that contains a window
+  function (`MATCHNUM()` is `row_number() OVER ()` by then), is written into the outer query as it is, every other
+  column is computed in the candidate query under its alias and passed through. The outer query lists them in
+  their original order. A column `path_length(p)` becomes `result[2]`. In the candidate query a window function
+  would range over the sources: `MATCHNUM()` would give one number to all the vertices a source reaches.
 - The destination table is joined only when a column uses it. A query that projects nothing of the destination, such
   as a count per source, has no join.
 - The join column is the vertex key over an index and `rowid` on the build route, matching what the operator
@@ -110,6 +116,12 @@ candidate:  SELECT <a's key or rowid> AS src, <the same> AS dst, <columns withou
   source itself is in the result at length 0; with `{1,u}` it is there only at the length of a cycle.
 - The function also moves conditions on the destination to the outer query. Under the rule of section 2 there are
   none.
+
+In both modes a window function in `COLUMNS` ranges over the matches, which are the rows of the outer query. In
+pair mode the candidate query also holds the pairs without a path, so the outer query computes a column with a
+window function (`PGQMoveWindowColumns`): the candidate query has a placeholder in its position and passes the
+element columns it reads under hidden names, which the outer query excludes again. Such a column with a subquery
+raises a `NotImplementedException`.
 
 ## 4. What the operator returns in reach mode
 
