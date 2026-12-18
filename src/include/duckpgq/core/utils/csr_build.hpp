@@ -29,8 +29,8 @@ inline idx_t CSRSourceBits(idx_t vertex_count) {
 }
 
 //! LSD radix sort of entries by (`src`, `local_dst`): the rows of a partition come out grouped by source with the
-//! destinations of a row in ascending order, so a destination sub-range of a row is found by binary search (W32:
-//! sub-range tasks on coarse partitions read only their own edges). `scratch` and `histogram` are reused across
+//! destinations of a row in ascending order, so a destination sub-range of a row is found by binary search
+//! (sub-range tasks on coarse partitions read only their own edges). `scratch` and `histogram` are reused across
 //! calls.
 template <class ENTRY>
 void CSRRadixSortBySource(vector<ENTRY> &entries, vector<ENTRY> &scratch, vector<idx_t> &histogram, idx_t src_bits) {

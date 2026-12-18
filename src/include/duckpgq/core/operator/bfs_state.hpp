@@ -20,8 +20,7 @@ class PhysicalPathFinding; // Forward declaration
 //! rather than with the number of batches of the query. The arrays are never cleared when a set is allocated or when
 //! a batch is done: every wave of a batch starts with a phase in which the kernel's workers zero their slice and fill
 //! their slice of `seen` (BFSState::PrepareWorkingSetSlice), so the last batch of a group does not pay for a clear
-//! nobody reads (29 Oct: a serial memset of 229 MB per batch at SF300 and 724 MB on cit-Patents was the lane kernel's
-//! fixed cost for small searches, 66 ms per empty single pair).
+//! nobody reads and no serial pass over the working set is the fixed cost of a small search.
 class BFSWorkingSet {
 public:
 	BFSWorkingSet(ClientContext &context, idx_t v_size);
@@ -45,7 +44,7 @@ public:
 	std::bitset<LANE_LIMIT> *visit2 = nullptr;
 	std::bitset<LANE_LIMIT> *seen = nullptr;
 	//! Frontier summary: bit v set when visit[v] (the frontier of the coming iteration) has any lane active, so the
-	//! explore phase skips the 64-byte visit line of inactive sources (W31 step 3; the bitmap is 1/512 of visit)
+	//! explore phase skips the 64-byte visit line of inactive sources (the bitmap is 1/512 of visit)
 	uint64_t *active_bitmap = nullptr;
 	idx_t v_size;
 

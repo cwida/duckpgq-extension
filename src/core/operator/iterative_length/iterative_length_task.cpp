@@ -93,9 +93,9 @@ inline bool IsSuppressed(const uint64_t *suppressed, idx_t position) {
 
 //! The explore phase of one partition: for every source with edges into the partition whose lanes are active, OR
 //! its visit line into the lines of its targets. `active` (may be null) skips inactive sources without reading their
-//! 64-byte visit line (W31 step 3).
+//! 64-byte visit line.
 //! FILTER: only edges whose destination lies in [dst_begin, dst_end) are applied, so several tasks can share one
-//! partition with disjoint writes (W32: coarse partitions keep the parallelism of a single batch)
+//! partition with disjoint writes (coarse partitions keep the parallelism of a single batch)
 template <bool FILTER>
 void Explore(const std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next, const LocalCSR &local_csr,
              const uint64_t *suppressed, const uint64_t *active, idx_t dst_begin, idx_t dst_end) {
@@ -192,7 +192,7 @@ void RunExplore(IterativeLengthState &state, const std::bitset<LANE_LIMIT> *visi
                 const LocalCSR &local_csr, const uint64_t *suppressed, idx_t dst_begin, idx_t dst_end,
                 bool whole_partition, vector<uint32_t> *touched) {
 	// Dense levels sweep the partition's rows without consulting the bitmap: when most vertices have an active lane
-	// the per-source bit test only costs (SF10, 65536 pairs: 10% slower with it); the bitmap's job is the frontier
+	// the per-source bit test only costs; the bitmap's job is the frontier
 	// list of a sparse level
 	const uint64_t *active = state.bitmap_filter ? state.active_bitmap : nullptr;
 	if (state.sparse_level) {
@@ -292,7 +292,7 @@ void IterativeLengthState::SubRange(const LocalCSR &local_csr, idx_t sub_idx, id
 
 bool IterativeLengthState::Start() {
 	// Fewer partitions than workers: split every partition's destination range so each worker has a task per phase
-	// (W32: coarse partitions cost a single batch its parallelism otherwise)
+	// (coarse partitions cost a single batch its parallelism otherwise)
 	auto partitions = std::max<idx_t>(1, local_csrs.size());
 	sub_ranges = 1;
 	if (worker_count > partitions) {
@@ -421,8 +421,7 @@ void IterativeLengthState::RunSparseCheck(idx_t worker_id, std::bitset<LANE_LIMI
 		auto &frontier = task_frontier[NumericCast<idx_t>(task_idx)];
 		frontier.clear();
 		// In vertex order, as a scan of the bitmap lists them: the coming level looks every frontier vertex up in
-		// every partition, and its rows and lane words are laid out by vertex (graph500-24, 1024 sources x all:
-		// 6% slower in discovery order)
+		// every partition, and its rows and lane words are laid out by vertex
 		auto &touched = task_touched[NumericCast<idx_t>(task_idx)];
 		interrupt.Step(touched.size() + 1);
 		std::sort(touched.begin(), touched.end());
@@ -481,7 +480,7 @@ bool IterativeLengthState::AdvancePhase() {
 		if (sparse_check) {
 			// A level that wrote a large part of the vertices (a small frontier of high degree: the first levels on
 			// a dense graph) is folded by the pass over every vertex: listing and sorting what it wrote would cost
-			// more (graph500-24 and datagen-8_4-fb, 1024 pairs and more: 3 to 7% slower without this bound)
+			// more
 			idx_t touched_total = 0;
 			for (auto &touched : task_touched) {
 				touched_total += touched.size();

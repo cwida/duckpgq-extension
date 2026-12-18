@@ -35,8 +35,7 @@ struct GraphShapeProbeResult {
 //! summary bitmap), and it runs as many levels as its slowest lane. On a small-world graph a search is over in a
 //! handful of levels and the lanes share most of their work. On a sparse graph of high diameter (a road network: a
 //! path of several hundred edges, frontiers that are thin rings in different places) the wave runs hundreds of levels
-//! in which the lanes share nothing, and one single-source search per source is several times faster (OSM Oberbayern,
-//! 1000 pairs: 4.26 s on lanes, 1.58 s per source).
+//! in which the lanes share nothing, and one single-source search per source is several times faster.
 //!
 //! The probe tells the two apart by how fast a search grows: breadth-first from a source, vertex by vertex through
 //! the row lookup of the partitions, until it has discovered VERTEX_BUDGET vertices (a quarter of the graph's

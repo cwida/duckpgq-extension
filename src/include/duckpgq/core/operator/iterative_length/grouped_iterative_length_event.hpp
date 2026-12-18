@@ -11,8 +11,8 @@ namespace duckdb {
 //! most `window` working sets are live. The window is min(batches, threads), bounded by the working-set cap; a
 //! group's phases run as `WorkersPerGroup()` tasks: its share of the threads (threads / window), each split into
 //! one task per `task_edges` edges of the graph, at most the threads in all, so the level tasks of all groups fill
-//! the executor on a large graph while a small graph (SF10, 1.8M edges) keeps one task per group and no barrier
-//! spin at its short levels (W31).
+//! the executor on a large graph while a small graph keeps one task per group and no barrier spin at its short
+//! levels.
 struct GroupedIterativeLengthBatches {
 	GroupedIterativeLengthBatches(vector<shared_ptr<IterativeLengthState>> states_p, ClientContext &context_p,
 	                              idx_t v_size_p, idx_t threads_p, idx_t partitions_p, idx_t graph_edges_p,

@@ -225,8 +225,8 @@ void FetchPathVertexKeys(ClientContext &context, PathVertexTable &side) {
 //! [catalog, schema, table, key column] and, like interleaved, a constant:
 //! a path of the build route or of the SQL translation names its vertices by their row ids in the vertex table; the
 //! index route names them by key. This returns the path with every vertex row id replaced by the vertex's key, so
-//! that vertices(p) and element_id(p) are the same on every route (10 Dec: keys 30, 10, 20, 40 in that row order
-//! gave [10, 20, 30, 40] over the index and [1, 2, 0, 3] without it). interleaved: the list is [v0, e0, v1, ...]
+//! that vertices(p) and element_id(p) are the same on every route (for keys 30, 10, 20, 40 in that row order
+//! the index gives [10, 20, 30, 40], and the row ids would be [1, 2, 0, 3]). interleaved: the list is [v0, e0, v1, ...]
 //! and only its even positions are vertices (element_id); otherwise every entry is a vertex. The first vertex is
 //! looked up in the source table, the others in the destination table. Edges stay row ids: an edge table has no
 //! key. Keys are integers that fit a BIGINT, as the CSR index requires; other key types are future work.

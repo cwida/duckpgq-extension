@@ -48,9 +48,8 @@ idx_t GroupedIterativeLengthBatches::WorkersPerGroup() const {
 	}
 	// A group's share of the threads, each split into one task per task_edges edges of the graph: on a large graph
 	// the level tasks of all groups pool in the executor, so a core waiting at one group's level barrier runs
-	// another group's task (SF100 and SF300: 65536 to 4M edges per task within 2% at 32 groups, the share alone
-	// 5-28% slower at SF300; at 8 and 4 groups 32 tasks beat 5-14 by 7-13%), while a small graph keeps its share
-	// (SF10, 1.8M edges: one task per group at 32 groups, 1.5-1.8x faster than 2-29 tasks). Measured 3 Nov.
+	// another group's task, while a small graph keeps its share: one task per group, without the spin at the
+	// barrier of its short levels.
 	idx_t share = std::max<idx_t>(1, threads / window);
 	idx_t splits = task_edges > 0 ? (graph_edges + task_edges - 1) / task_edges : 1;
 	// Not capped by the partition count: a batch with more tasks than partitions splits the partitions into
