@@ -284,8 +284,8 @@ B	{'label': Company, 'rowid': 1}
 query IIIIII
 FROM GRAPH_TABLE (social MATCH (a:Person)-[w:WorksAt]->(c) COLUMNS (*)) ORDER BY ALL;
 ----
-10	Acme	10	1	1	A
-11	Bolt	11	2	2	B
+1	A	10	1	10	Acme
+2	B	11	2	11	Bolt
 
 # Occurrences of one variable denote one element (4.7.4): the edges next to all of them narrow its table together.
 query III

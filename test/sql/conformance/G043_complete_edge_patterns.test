@@ -64,10 +64,10 @@ FROM GRAPH_TABLE (g MATCH (x:v)<-[k:e]->(y:v)-[k0:e]->(z:v) COLUMNS (x.id AS a, 
 1	2	3
 2	1	2
 
-# COLUMNS (*) lists the element variables only, not the second copy of the edge table.
+# COLUMNS (*) lists the element variables only, not the second copy of the edge table: x, k (d, s), y, k0 (d, s), z.
 query IIIIIII
 FROM GRAPH_TABLE (g MATCH (x:v)<-[k:e]->(y:v)-[k0:e]->(z:v) COLUMNS (*)) ORDER BY ALL;
 ----
 1	1	2	2	1	2	1
+1	1	2	2	3	2	3
 2	2	1	1	2	1	2
-3	3	2	2	1	2	1

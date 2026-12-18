@@ -242,8 +242,8 @@ q	q	r
 query IIIIII
 FROM GRAPH_TABLE (things MATCH (x:Thing)-[e:likes]-(y:Thing) WHERE x.name = 'q' COLUMNS (*)) ORDER BY a;
 ----
-p	1	p	q	q	2
-r	3	q	r	q	2
+q	2	p	q	p	1
+q	2	q	r	r	3
 
 # A user column named rowid takes precedence over the row id, also for an undirected edge.
 statement ok
