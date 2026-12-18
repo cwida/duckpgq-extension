@@ -25,13 +25,22 @@ void ParallelFor(idx_t count, idx_t thread_count, FUNC &&fn) {
 		if (begin >= end) {
 			break;
 		}
-		threads.emplace_back([&fn, &errors, thread_idx, begin, end]() {
-			try {
-				fn(begin, end, thread_idx);
-			} catch (...) {
-				errors[thread_idx] = std::current_exception();
+		try {
+			threads.emplace_back([&fn, &errors, thread_idx, begin, end]() {
+				try {
+					fn(begin, end, thread_idx);
+				} catch (...) {
+					errors[thread_idx] = std::current_exception();
+				}
+			});
+		} catch (...) {
+			// The thread could not be started: the ones that run are joined before the error leaves, since
+			// destroying a thread that is still joinable ends the process
+			for (auto &thread : threads) {
+				thread.join();
 			}
-		});
+			throw;
+		}
 	}
 	for (auto &thread : threads) {
 		thread.join();
