@@ -459,7 +459,7 @@ void IterativeLengthState::RunSparseCheck(idx_t worker_id, std::bitset<LANE_LIMI
 		if (begin >= frontier_size) {
 			break;
 		}
-		auto end = std::min(frontier_size, begin + CLEAR_MORSEL);
+		auto end = std::min<idx_t>(frontier_size, begin + CLEAR_MORSEL);
 		for (idx_t i = begin; i < end; i++) {
 			visit[frontier_list[i]].reset();
 		}
