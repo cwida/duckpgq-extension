@@ -257,3 +257,123 @@ query I
 SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
 ----
 true
+
+# ---- Keys at both ends of the BIGINT range: the number of keys between them is 2^64, which no 64-bit count holds
+# (it wrapped to 0, the dictionary took the bitmap of a compact key space with no words and wrote outside it)
+statement ok
+CREATE TABLE wide_person(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO wide_person VALUES (-9223372036854775808), (0), (9223372036854775807);
+
+statement ok
+CREATE TABLE wide_knows(src BIGINT REFERENCES wide_person(id), dst BIGINT REFERENCES wide_person(id));
+
+statement ok
+INSERT INTO wide_knows VALUES (-9223372036854775808, 0), (0, 9223372036854775807);
+
+statement ok
+CREATE PROPERTY GRAPH wg
+VERTEX TABLES (wide_person LABEL Person)
+EDGE TABLES (wide_knows SOURCE KEY (src) REFERENCES wide_person(id) DESTINATION KEY (dst) REFERENCES wide_person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX wide_knows_csr ON wide_knows USING CSR (src, dst);
+
+query II
+SELECT d, l
+FROM GRAPH_TABLE (wg MATCH p = ANY SHORTEST (a:Person WHERE a.id = -9223372036854775808)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l))
+ORDER BY d;
+----
+-9223372036854775808	0
+0	1
+9223372036854775807	2
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# Two keys far apart, not at the ends of the range: the sorted dictionary of a sparse key space
+statement ok
+CREATE TABLE far_person(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO far_person VALUES (0), (4611686018427387904);
+
+statement ok
+CREATE TABLE far_knows(src BIGINT REFERENCES far_person(id), dst BIGINT REFERENCES far_person(id));
+
+statement ok
+INSERT INTO far_knows VALUES (0, 4611686018427387904);
+
+statement ok
+CREATE PROPERTY GRAPH fg
+VERTEX TABLES (far_person LABEL Person)
+EDGE TABLES (far_knows SOURCE KEY (src) REFERENCES far_person(id) DESTINATION KEY (dst) REFERENCES far_person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX far_knows_csr ON far_knows USING CSR (src, dst);
+
+query II
+SELECT d, l
+FROM GRAPH_TABLE (fg MATCH p = ANY SHORTEST (a:Person WHERE a.id = 0)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l))
+ORDER BY d;
+----
+0	0
+4611686018427387904	1
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# ---- Names that contain the separator of the operator's index key, or its escape character: the key is split back
+# into the names (it was split at every '|', and the operator failed with an internal error)
+statement ok
+CREATE SCHEMA "s|1";
+
+statement ok
+CREATE TABLE "s|1".pipe_person(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO "s|1".pipe_person VALUES (100), (200), (300), (400), (500);
+
+statement ok
+CREATE TABLE "s|1"."kn|ows\"(src BIGINT REFERENCES "s|1".pipe_person(id), dst BIGINT REFERENCES "s|1".pipe_person(id));
+
+statement ok
+INSERT INTO "s|1"."kn|ows\" VALUES (100, 200), (200, 300), (300, 400), (400, 500);
+
+statement ok
+CREATE INDEX "csr|\|" ON "s|1"."kn|ows\" USING CSR (src, dst);
+
+statement ok
+CREATE PROPERTY GRAPH pipe_graph
+VERTEX TABLES ("s|1".pipe_person LABEL Person)
+EDGE TABLES ("s|1"."kn|ows\" SOURCE KEY (src) REFERENCES pipe_person(id) DESTINATION KEY (dst) REFERENCES pipe_person(id) LABEL Knows);
+
+query II
+SELECT d, l
+FROM GRAPH_TABLE (pipe_graph MATCH p = ANY SHORTEST (a:Person WHERE a.id = 100)-[k:Knows]->*(b:Person)
+                  COLUMNS (b.id AS d, path_length(p) AS l))
+ORDER BY d;
+----
+100	0
+200	1
+300	2
+400	3
+500	4
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# A key that does not split into four names is an error of the caller, not an internal one
+statement error
+SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows') FROM (SELECT 100::BIGINT AS src, 200::BIGINT AS dst);
+----
+does not name a CSR index

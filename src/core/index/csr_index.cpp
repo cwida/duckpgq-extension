@@ -221,14 +221,17 @@ shared_ptr<CSRIndexDictionary> BuildDictionary(const vector<CSRIndexEdgeList> &l
 	if (total_edges == 0) {
 		return dictionary;
 	}
-	auto range = static_cast<uint64_t>(max_key) - static_cast<uint64_t>(min_key) + 1;
+	// The largest key offset. The number of keys in [min_key, max_key] is one more, which is 2^64 and does not fit
+	// when the keys span the whole BIGINT range, so the choice is made on the offset.
+	auto span = static_cast<uint64_t>(max_key) - static_cast<uint64_t>(min_key);
 	// A bitmap costs range / 8 bytes; use it unless the keys are far sparser than the edges that reference them
-	bool dense = range <= 8 * static_cast<uint64_t>(total_edges) * 2 + 4096;
+	bool dense = span < 8 * static_cast<uint64_t>(total_edges) * 2 + 4096;
 	auto slices = MakeEdgeSlices(lists, 1);
 
 	if (dense) {
 		dictionary->dense = true;
 		dictionary->min_key = min_key;
+		auto range = span + 1;
 		auto word_count = (range + 63) / 64;
 		unique_ptr<std::atomic<uint64_t>[]> bits(new std::atomic<uint64_t>[word_count]());
 		ParallelFor(slices.size(), thread_count, [&](idx_t begin, idx_t end, idx_t) {
@@ -267,7 +270,7 @@ shared_ptr<CSRIndexDictionary> BuildDictionary(const vector<CSRIndexEdgeList> &l
 	constexpr idx_t KEY_BUCKET_BITS = 10;
 	constexpr idx_t KEY_BUCKETS = idx_t(1) << KEY_BUCKET_BITS;
 	idx_t range_bits = 1;
-	while (range_bits < 64 && (uint64_t(1) << range_bits) < range) {
+	while (range_bits < 64 && (uint64_t(1) << range_bits) <= span) {
 		range_bits++;
 	}
 	auto bucket_shift = range_bits > KEY_BUCKET_BITS ? range_bits - KEY_BUCKET_BITS : 0;
@@ -1050,7 +1053,9 @@ void CSRIndex::ResolveTombstonePositions(CSRIndexEpoch &epoch, idx_t tombstone_c
 	// The position of the edge src -> dst with row id `row`, or INVALID_INDEX when the epoch has no such edge. Both
 	// BuildEpoch and the loader lay the partitions out as consecutive ranges of `width` ids over every vertex, so the
 	// destination names its partition; anything else is a broken epoch.
-	auto locate = [&](idx_t src, idx_t dst, row_t row) -> idx_t {
+	// An undirected index holds a self-loop twice in the same row, with the same row id: `skip` matches are passed
+	// over, so that 1 finds the second copy.
+	auto locate = [&](idx_t src, idx_t dst, row_t row, idx_t skip) -> idx_t {
 		auto partition_idx = dst / width;
 		if (partition_idx >= epoch.csr->forward_partitions.size() || partition_idx >= partition_row_ids.size()) {
 			throw InternalException("CSR index: vertex %llu has no partition in an epoch of %llu partitions", dst,
@@ -1067,9 +1072,13 @@ void CSRIndex::ResolveTombstonePositions(CSRIndexEpoch &epoch, idx_t tombstone_c
 		}
 		auto &rows = *partition_row_ids[partition_idx];
 		for (idx_t o = forward.row_offsets[row_idx]; o < forward.row_offsets[row_idx + 1]; o++) {
-			if (rows[o] == row) {
+			if (rows[o] != row) {
+				continue;
+			}
+			if (skip == 0) {
 				return PackPosition(partition_idx, o);
 			}
+			skip--;
 		}
 		return DConstants::INVALID_INDEX;
 	};
@@ -1092,9 +1101,10 @@ void CSRIndex::ResolveTombstonePositions(CSRIndexEpoch &epoch, idx_t tombstone_c
 			auto dst = dictionary.Lookup(tombstone.dst_key);
 			// A vertex the epoch does not know means the row is not an epoch edge: the positions stay INVALID_INDEX
 			if (src != DConstants::INVALID_INDEX && dst != DConstants::INVALID_INDEX) {
-				positions[i] = locate(src, dst, tombstone.row);
-				if (undirected && src != dst) {
-					mirror_positions[i] = locate(dst, src, tombstone.row);
+				positions[i] = locate(src, dst, tombstone.row, 0);
+				if (undirected) {
+					// The mirrored edge dst -> src; of a self-loop, the second copy in the same row
+					mirror_positions[i] = locate(dst, src, tombstone.row, src == dst ? 1 : 0);
 				}
 			}
 		}
@@ -1485,8 +1495,9 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 			suppress(snapshot->suppressed, snapshot->partitions, tombstone_positions[i]);
 			snapshot->edge_count--;
 			if (i < mirror_tombstone_positions.size() && mirror_tombstone_positions[i] != DConstants::INVALID_INDEX) {
-				// Undirected: the mirrored edge of the same row goes too
+				// Undirected: the mirrored edge of the same row goes too. The epoch counts both directions.
 				suppress(snapshot->suppressed, snapshot->partitions, mirror_tombstone_positions[i]);
+				snapshot->edge_count--;
 			}
 			if (stored_reverse && i < reverse_tombstone_positions.size() &&
 			    reverse_tombstone_positions[i] != DConstants::INVALID_INDEX) {
@@ -2406,12 +2417,56 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::Resolve(ClientContext &context, const str
 	return scope.Index().Snapshot(context, transaction, table->GetStorage(), scope);
 }
 
-static constexpr const char *CSR_INDEX_KEY_PREFIX = "csr-index|";
+namespace {
+
+constexpr const char *CSR_INDEX_KEY_PREFIX = "csr-index|";
+constexpr char CSR_INDEX_KEY_SEPARATOR = '|';
+constexpr char CSR_INDEX_KEY_ESCAPE = '\\';
+//! Parts of a cache key behind the prefix: catalog, schema, table, index
+constexpr idx_t CSR_INDEX_KEY_PARTS = 4;
+
+//! A name as a part of the cache key: a separator or an escape character in the name is escaped, so that the key
+//! splits back into its names whatever they contain
+string EscapeCacheKeyPart(const string &name) {
+	string part;
+	for (auto character : name) {
+		if (character == CSR_INDEX_KEY_SEPARATOR || character == CSR_INDEX_KEY_ESCAPE) {
+			part += CSR_INDEX_KEY_ESCAPE;
+		}
+		part += character;
+	}
+	return part;
+}
+
+//! The names of a cache key, without the prefix
+vector<string> SplitCacheKey(const string &cache_key) {
+	vector<string> parts(1);
+	for (idx_t i = strlen(CSR_INDEX_KEY_PREFIX); i < cache_key.size(); i++) {
+		auto character = cache_key[i];
+		if (character == CSR_INDEX_KEY_SEPARATOR) {
+			parts.emplace_back();
+			continue;
+		}
+		if (character == CSR_INDEX_KEY_ESCAPE && i + 1 < cache_key.size()) {
+			character = cache_key[++i];
+		}
+		parts.back() += character;
+	}
+	return parts;
+}
+
+} // namespace
 
 string CSRIndex::CacheKey(const PropertyGraphTable &edge_table, const string &index_name) {
-	return string(CSR_INDEX_KEY_PREFIX) + edge_table.catalog_name.GetIdentifierName() + "|" +
-	       edge_table.schema_name.GetIdentifierName() + "|" + edge_table.table_name.GetIdentifierName() + "|" +
-	       index_name;
+	string key = CSR_INDEX_KEY_PREFIX;
+	key += EscapeCacheKeyPart(edge_table.catalog_name.GetIdentifierName());
+	key += CSR_INDEX_KEY_SEPARATOR;
+	key += EscapeCacheKeyPart(edge_table.schema_name.GetIdentifierName());
+	key += CSR_INDEX_KEY_SEPARATOR;
+	key += EscapeCacheKeyPart(edge_table.table_name.GetIdentifierName());
+	key += CSR_INDEX_KEY_SEPARATOR;
+	key += EscapeCacheKeyPart(index_name);
+	return key;
 }
 
 bool CSRIndex::IsCacheKey(const string &cache_key) {
@@ -2422,9 +2477,11 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::ResolveCacheKey(ClientContext &context, c
 	if (!IsCacheKey(cache_key)) {
 		return nullptr;
 	}
-	auto parts = StringUtil::Split(cache_key.substr(strlen(CSR_INDEX_KEY_PREFIX)), '|');
-	if (parts.size() != 4) {
-		throw InternalException("Malformed CSR index cache key '%s'", cache_key);
+	auto parts = SplitCacheKey(cache_key);
+	if (parts.size() != CSR_INDEX_KEY_PARTS) {
+		// The key is an argument of the operator's marker function, which SQL can call with any string
+		throw InvalidInputException("'%s' does not name a CSR index: expected %scatalog|schema|table|index", cache_key,
+		                            CSR_INDEX_KEY_PREFIX);
 	}
 	return Resolve(context, parts[0], parts[1], parts[2], parts[3]);
 }
