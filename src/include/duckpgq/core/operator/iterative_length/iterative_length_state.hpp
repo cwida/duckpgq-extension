@@ -147,7 +147,7 @@ public:
 	//! ---- PhasedKernel
 	bool Start() override;
 	idx_t WorkerCount() const override;
-	void RunPhase(idx_t worker_id) override;
+	void RunPhase(idx_t worker_id, InterruptChecker &interrupt) override;
 	bool AdvancePhase() override;
 	void Finished() override;
 
@@ -170,7 +170,7 @@ public:
 		return false;
 	}
 	//! The parallel part of the COLLECT phase on one worker
-	virtual void RunCollect(idx_t worker_id) {
+	virtual void RunCollect(idx_t worker_id, InterruptChecker &interrupt) {
 	}
 
 public:
@@ -233,7 +233,8 @@ private:
 	void BeginIteration();
 	void PrepareLevel(idx_t active_total);
 	//! The check phase of a sparse level on one worker (sparse_check)
-	void RunSparseCheck(idx_t worker_id, std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next);
+	void RunSparseCheck(idx_t worker_id, std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next,
+	                    InterruptChecker &interrupt);
 	void SubRange(const LocalCSR &local_csr, idx_t sub_idx, idx_t &begin, idx_t &end) const;
 
 	Phase phase = Phase::PREPARE;

@@ -289,25 +289,28 @@ public:
 		return worker_count;
 	}
 
-	void RunPhase(idx_t worker_id) override {
+	void RunPhase(idx_t worker_id, InterruptChecker &interrupt) override {
 		if (worker_count == 1) {
 			// A single worker runs the whole search in this task: with many groups in flight (one per source) the
-			// event per level would cost more than the level itself
+			// event per level would cost more than the level itself. The levels report to the task's checker, which
+			// counts across them, so a search of many short levels is interrupted as well
 			while (true) {
-				RunLevel(0);
-				if (!AdvanceLevel()) {
+				interrupt.Step();
+				RunLevel(0, interrupt);
+				if (!AdvanceLevel(interrupt)) {
 					return;
 				}
 			}
 		}
-		RunLevel(worker_id);
+		RunLevel(worker_id, interrupt);
 	}
 
 	bool AdvancePhase() override {
 		if (worker_count == 1) {
 			return false; // the levels were advanced inside RunPhase
 		}
-		return AdvanceLevel();
+		// A search from both ends runs its levels of one slice in this step, one after the other
+		return AdvanceLevel(serial_interrupt);
 	}
 
 	//! ---- Search from both ends
@@ -331,14 +334,15 @@ public:
 		return true;
 	}
 
-	//! The parallel part of one level on one worker
-	void RunLevel(idx_t worker_id) {
+	//! The parallel part of one level on one worker. It reports what it passes over to `interrupt`: the lookups of
+	//! every slice of the frontier, or the rows of every partition task of a sweep
+	void RunLevel(idx_t worker_id, InterruptChecker &interrupt) {
 		if (pair_search) {
-			pair_search->RunLevel(worker_id);
+			pair_search->RunLevel(worker_id, interrupt);
 			return;
 		}
 		if (sparse_expansion) {
-			ForEachFrontierSlice([&](uint32_t vertex) { ExpandVertex(vertex, worker_id); });
+			ForEachFrontierSlice(interrupt, [&](uint32_t vertex) { ExpandVertex(vertex, worker_id); });
 			return;
 		}
 		// Dense sweep tasks are (partition, row range): discovery is a compare-and-swap, so a partition's rows can be
@@ -351,6 +355,7 @@ public:
 			}
 			auto partition_idx = task_idx / static_cast<int64_t>(dense_sub_ranges);
 			auto sub_idx = static_cast<idx_t>(task_idx % static_cast<int64_t>(dense_sub_ranges));
+			interrupt.Step(local_csrs[partition_idx]->GetVertexSize() / dense_sub_ranges + 1);
 			ExplorePartition(*local_csrs[partition_idx], SuppressedOf(partition_idx), partition_idx, false, worker_id,
 			                 sub_idx, dense_sub_ranges);
 			if (partition_idx < static_cast<int64_t>(delta_csrs.size()) && delta_csrs[partition_idx]) {
@@ -361,9 +366,9 @@ public:
 	}
 
 	//! The serial step between levels: the next frontier is the union of what every worker discovered
-	bool AdvanceLevel() {
+	bool AdvanceLevel(InterruptChecker &interrupt) {
 		if (pair_search) {
-			if (pair_search->AdvanceLevel()) {
+			if (pair_search->AdvanceLevel(interrupt)) {
 				return true;
 			}
 			// This destination is answered: the next one of the group, if any
@@ -1067,15 +1072,18 @@ private:
 		}
 	}
 
-	//! Work over slices of the frontier list, shared between workers through the cursor
+	//! Work over slices of the frontier list, shared between workers through the cursor. A vertex costs a lookup in
+	//! each of its partitions by the directory, and in every partition without it
 	template <class FUNC>
-	void ForEachFrontierSlice(FUNC &&fn) {
+	void ForEachFrontierSlice(InterruptChecker &interrupt, FUNC &&fn) {
+		auto lookups = graph->directory ? 1 : local_csrs.size();
 		while (true) {
 			auto begin = frontier_cursor.fetch_add(FRONTIER_SLICE);
 			if (begin >= frontier_list.size()) {
 				break;
 			}
 			auto end = std::min<idx_t>(frontier_list.size(), begin + FRONTIER_SLICE);
+			interrupt.Step((end - begin) * (lookups + 1));
 			for (idx_t i = begin; i < end; i++) {
 				fn(frontier_list[i]);
 			}
@@ -1104,6 +1112,8 @@ private:
 	idx_t worker_count = 1;
 	//! duckpgq_path_finding_operator_threads_per_batch (0: not capped)
 	int64_t threads_per_batch = 0;
+	//! For the serial step between the levels of several workers (AdvancePhase), which no two threads run at once
+	InterruptChecker serial_interrupt {context};
 };
 
 namespace {
@@ -1668,10 +1678,11 @@ public:
 	}
 
 	//! Lanes worker_id, worker_id + workers, ...: the source at distance 0, then what the lane recorded
-	void RunCollect(idx_t worker_id) override {
+	void RunCollect(idx_t worker_id, InterruptChecker &interrupt) override {
 		auto workers = WorkerCount();
 		for (idx_t lane = worker_id; lane < groups.size() && lane < LANE_LIMIT; lane += workers) {
 			auto &group = *groups[lane];
+			interrupt.Step(reach_recorder->CountOf(lane) + 1);
 			bool in_range = IsVertexInRange(group.source);
 			group.SetReached(
 			    reach_recorder->Take(lane, in_range ? NumericCast<idx_t>(group.source) : 0, in_range, min_depth == 0));
@@ -1790,8 +1801,8 @@ public:
 	idx_t WorkerCount() const override {
 		return current ? current->WorkerCount() : 1;
 	}
-	void RunPhase(idx_t worker_id) override {
-		current->RunPhase(worker_id);
+	void RunPhase(idx_t worker_id, InterruptChecker &interrupt) override {
+		current->RunPhase(worker_id, interrupt);
 	}
 	bool AdvancePhase() override {
 		if (current->AdvancePhase()) {
@@ -2718,7 +2729,8 @@ static inline void StoreEntryRow(vector<row_t> &rows, idx_t position, const Endp
 //! a radix sort by source in cache, and the sparse rows emitted in one sweep. No per-vertex counter array.
 //! With row tracking the entries carry the edge row ids and the partition keeps them per edge position.
 template <class ENTRY>
-static idx_t BuildCSRFromEndpointPartitionEntries(PathFindingGlobalSinkState &gstate, idx_t partition_idx) {
+static idx_t BuildCSRFromEndpointPartitionEntries(PathFindingGlobalSinkState &gstate, idx_t partition_idx,
+                                                  InterruptChecker &interrupt) {
 	auto &endpoint_partitions = gstate.endpoint_partition_data->GetPartitions();
 	auto &endpoint_partition = endpoint_partitions[partition_idx];
 	auto start_vertex = partition_idx * gstate.endpoint_partition_width;
@@ -2733,6 +2745,7 @@ static idx_t BuildCSRFromEndpointPartitionEntries(PathFindingGlobalSinkState &gs
 		endpoint_partition->InitializeScan(scan);
 		endpoint_partition->InitializeScanChunk(scan, input);
 		while (endpoint_partition->Scan(scan, input)) {
+			interrupt.Step(input.size());
 			UnifiedVectorFormat endpoint_format;
 			input.data[0].ToUnifiedFormat(endpoint_format);
 			auto endpoint_data = UnifiedVectorFormat::GetData<hash_t>(endpoint_format);
@@ -2759,6 +2772,8 @@ static idx_t BuildCSRFromEndpointPartitionEntries(PathFindingGlobalSinkState &gs
 		}
 	}
 	auto endpoint_count = edges.size();
+	// The sort and the sweep that emits the rows pass over the edges again
+	interrupt.Step(endpoint_count);
 
 	vector<ENTRY> scratch;
 	vector<idx_t> histogram;
@@ -2777,11 +2792,12 @@ static idx_t BuildCSRFromEndpointPartitionEntries(PathFindingGlobalSinkState &gs
 	return endpoint_count;
 }
 
-static idx_t BuildCSRFromEndpointPartition(PathFindingGlobalSinkState &gstate, idx_t partition_idx) {
+static idx_t BuildCSRFromEndpointPartition(PathFindingGlobalSinkState &gstate, idx_t partition_idx,
+                                           InterruptChecker &interrupt) {
 	if (gstate.track_edge_rows) {
-		return BuildCSRFromEndpointPartitionEntries<EndpointBuildEntryWithRow>(gstate, partition_idx);
+		return BuildCSRFromEndpointPartitionEntries<EndpointBuildEntryWithRow>(gstate, partition_idx, interrupt);
 	}
-	return BuildCSRFromEndpointPartitionEntries<EndpointBuildEntry>(gstate, partition_idx);
+	return BuildCSRFromEndpointPartitionEntries<EndpointBuildEntry>(gstate, partition_idx, interrupt);
 }
 
 class PartitionedEndpointBuildTask : public ExecutorTask {
@@ -2793,13 +2809,15 @@ public:
 
 	TaskExecutionResult ExecuteTask(TaskExecutionMode mode) override {
 		idx_t built_count = 0;
+		InterruptChecker interrupt(executor.context);
+		interrupt.Check();
 		while (true) {
 			auto build_order_idx = gstate.next_endpoint_partition.fetch_add(1, std::memory_order_relaxed);
 			if (build_order_idx >= gstate.endpoint_partition_build_order.size()) {
 				break;
 			}
 			auto partition_idx = gstate.endpoint_partition_build_order[build_order_idx];
-			built_count += BuildCSRFromEndpointPartition(gstate, partition_idx);
+			built_count += BuildCSRFromEndpointPartition(gstate, partition_idx, interrupt);
 		}
 		gstate.built_endpoint_count.fetch_add(built_count, std::memory_order_relaxed);
 		event->FinishTask();

@@ -15,7 +15,10 @@ public:
 
 	TaskExecutionResult ExecuteTask(TaskExecutionMode mode) override {
 		if (kernel) {
-			kernel->RunPhase(worker_id);
+			// Once per phase: a search of many short levels never counts up to a check within one of them
+			InterruptChecker interrupt(executor.context);
+			interrupt.Check();
+			kernel->RunPhase(worker_id, interrupt);
 		}
 		event->FinishTask();
 		return TaskExecutionResult::TASK_FINISHED;

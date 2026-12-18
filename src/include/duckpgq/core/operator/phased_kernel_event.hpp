@@ -1,6 +1,7 @@
 #pragma once
 
 #include "duckpgq/common.hpp"
+#include "duckpgq/core/utils/interrupt_checker.hpp"
 #include "duckdb/parallel/base_pipeline_event.hpp"
 #include "duckdb/parallel/pipeline.hpp"
 
@@ -13,6 +14,10 @@ namespace duckdb {
 //! events, so no task ever waits for another task: the scheduler is free to interleave the tasks of concurrent queries,
 //! and it cannot deadlock on tasks that wait for peers it never schedules, which barriers across tasks did once the
 //! barrier groups of concurrent queries exceeded the thread count.
+//!
+//! Interrupts: the task of a phase checks for an interrupt (and the deadline of max_execution_time) before it runs the
+//! phase, and hands RunPhase an InterruptChecker of its own to report the work of its loops to, so a phase over a
+//! large graph is left in the middle. A kernel whose serial step loops (AdvancePhase) keeps a checker for it.
 class PhasedKernel {
 public:
 	virtual ~PhasedKernel() = default;
@@ -20,8 +25,8 @@ public:
 	virtual bool Start() = 0;
 	//! Tasks per phase, valid after Start()
 	virtual idx_t WorkerCount() const = 0;
-	//! The parallel part of the current phase, on each worker
-	virtual void RunPhase(idx_t worker_id) = 0;
+	//! The parallel part of the current phase, on each worker; `interrupt` is the worker's own for this phase
+	virtual void RunPhase(idx_t worker_id, InterruptChecker &interrupt) = 0;
 	//! Serial, after every worker of the phase has finished; true when another phase follows
 	virtual bool AdvancePhase() = 0;
 	//! Serial, once after the last phase

@@ -32,7 +32,7 @@ public:
 
 	bool Start() override;
 	idx_t WorkerCount() const override;
-	void RunPhase(idx_t worker_id) override;
+	void RunPhase(idx_t worker_id, InterruptChecker &interrupt) override;
 	bool AdvancePhase() override;
 	void Finished() override;
 	void Clear() override;

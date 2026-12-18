@@ -86,22 +86,22 @@ idx_t PushPullIterativeLengthState::WorkerCount() const {
 	return worker_count;
 }
 
-void PushPullIterativeLengthState::RunPhase(idx_t worker_id) {
+void PushPullIterativeLengthState::RunPhase(idx_t worker_id, InterruptChecker &interrupt) {
 	switch (phase) {
 	case Phase::INITIALIZE:
 		workers[worker_id]->InitializePhase();
 		break;
 	case Phase::PREPARE:
-		workers[worker_id]->PreparePhase();
+		workers[worker_id]->PreparePhase(interrupt);
 		break;
 	case Phase::PUSH_EXPLORE:
-		workers[worker_id]->PushExplore();
+		workers[worker_id]->PushExplore(interrupt);
 		break;
 	case Phase::PUSH_CHECK:
-		workers[worker_id]->PushCheck();
+		workers[worker_id]->PushCheck(interrupt);
 		break;
 	case Phase::PULL:
-		workers[worker_id]->Pull();
+		workers[worker_id]->Pull(interrupt);
 		break;
 	}
 }

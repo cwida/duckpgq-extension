@@ -28,7 +28,7 @@ void PushPullIterativeLengthWorker::InitializePhase() {
 
 //! PREPARE phase: counts the frontier of this worker's vertex range and clears `next` for the partitions it claims;
 //! the two touch different arrays, so they run as one phase
-void PushPullIterativeLengthWorker::PreparePhase() {
+void PushPullIterativeLengthWorker::PreparePhase(InterruptChecker &interrupt) {
 	auto &visit = state->iter & 1 ? state->visit1 : state->visit2;
 	auto &next = state->iter & 1 ? state->visit2 : state->visit1;
 
@@ -44,6 +44,7 @@ void PushPullIterativeLengthWorker::PreparePhase() {
 			break;
 		}
 		auto &local_csr = state->local_csrs[partition_idx];
+		interrupt.Step(local_csr->end_vertex - local_csr->start_vertex + 1);
 		for (auto i = local_csr->start_vertex; i < local_csr->end_vertex; i++) {
 			next[i] = 0;
 		}
@@ -101,7 +102,7 @@ void PushPullIterativeLengthWorker::Explore(const std::bitset<LANE_LIMIT> *visit
 	}
 }
 
-void PushPullIterativeLengthWorker::PushExplore() {
+void PushPullIterativeLengthWorker::PushExplore(InterruptChecker &interrupt) {
 	auto &visit = state->iter & 1 ? state->visit1 : state->visit2;
 	auto &next = state->iter & 1 ? state->visit2 : state->visit1;
 
@@ -114,22 +115,25 @@ void PushPullIterativeLengthWorker::PushExplore() {
 		if (!local_csr) {
 			throw InternalException("Tried to reference nullptr for LocalCSR");
 		}
+		interrupt.Step(local_csr->GetVertexSize() + local_csr->e.size() + 1);
 		Explore(visit, next, *local_csr);
 	}
 }
 
-void PushPullIterativeLengthWorker::PushCheck() {
+void PushPullIterativeLengthWorker::PushCheck(InterruptChecker &interrupt) {
 	auto &next = state->iter & 1 ? state->visit2 : state->visit1;
 	while (true) {
 		auto partition_idx = state->partition_counter.fetch_add(1);
 		if (partition_idx >= state->local_csrs.size()) {
 			break;
 		}
-		CheckChange(state->seen, next, state->local_csrs[partition_idx]);
+		auto &local_csr = state->local_csrs[partition_idx];
+		interrupt.Step(local_csr->end_vertex - local_csr->start_vertex + 1);
+		CheckChange(state->seen, next, local_csr);
 	}
 }
 
-void PushPullIterativeLengthWorker::Pull() {
+void PushPullIterativeLengthWorker::Pull(InterruptChecker &interrupt) {
 	if (state->pull_local_csrs.empty()) {
 		throw InternalException("Push/pull path finding requires pull CSR partitions.");
 	}
@@ -144,6 +148,7 @@ void PushPullIterativeLengthWorker::Pull() {
 			break;
 		}
 		auto &pull_block = state->pull_blocks[block_idx];
+		interrupt.Step(pull_block.local_end - pull_block.local_start);
 
 		auto pull_csr = state->pull_local_csrs[pull_block.partition_idx].get();
 		if (!pull_csr) {

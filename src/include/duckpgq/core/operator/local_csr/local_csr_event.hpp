@@ -17,17 +17,17 @@ public:
 
 	bool Start() override;
 	idx_t WorkerCount() const override;
-	void RunPhase(idx_t worker_id) override;
+	void RunPhase(idx_t worker_id, InterruptChecker &interrupt) override;
 	bool AdvancePhase() override;
 	void Finished() override;
 
 private:
 	struct Step {
 		std::function<void()> before;
-		std::function<void(LocalCSRWorker &)> parallel;
+		std::function<void(LocalCSRWorker &, InterruptChecker &)> parallel;
 		std::function<void()> after;
 	};
-	void AddStep(std::function<void()> before, std::function<void(LocalCSRWorker &)> parallel,
+	void AddStep(std::function<void()> before, std::function<void(LocalCSRWorker &, InterruptChecker &)> parallel,
 	             std::function<void()> after);
 	void PlanSparseReverseBuild();
 	void PlanSparseForwardBuild();

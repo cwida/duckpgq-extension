@@ -319,13 +319,17 @@ void IterativeLengthState::BeginWave() {
 	phase = Phase::PREPARE;
 }
 
-void IterativeLengthState::RunPhase(idx_t worker_id) {
+//! A worker reports to `interrupt` what each task it claims passes over: the rows of the partition (a sweep) or the
+//! frontier (a sparse level) in the explore phase, the vertices of its range or the vertices written in the check
+//! phase. The task of the phase has checked once before (PhasedKernelEvent), which is what a level of little work
+//! relies on.
+void IterativeLengthState::RunPhase(idx_t worker_id, InterruptChecker &interrupt) {
 	if (phase == Phase::PREPARE) {
 		PrepareWorkingSetSlice(worker_id, worker_count);
 		return;
 	}
 	if (phase == Phase::COLLECT) {
-		RunCollect(worker_id);
+		RunCollect(worker_id, interrupt);
 		return;
 	}
 	auto &visit = iter & 1 ? visit1 : visit2;
@@ -351,6 +355,9 @@ void IterativeLengthState::RunPhase(idx_t worker_id) {
 			                           ? suppressed[partition_idx]->data()
 			                           : nullptr;
 			auto touched = sparse_check ? &task_touched[NumericCast<idx_t>(task_idx)] : nullptr;
+			interrupt.Step((sparse_level ? frontier_list.size()
+			                             : (local_csr->GetVertexSize() + local_csr->e.size()) / sub_ranges) +
+			               1);
 			RunExplore(*this, visit, next, *local_csr, suppressed_bits, dst_begin, dst_end, whole, touched);
 			// Edges committed after the epoch, for the same destination range
 			if (partition_idx < static_cast<int64_t>(delta_csrs.size()) && delta_csrs[partition_idx]) {
@@ -360,7 +367,7 @@ void IterativeLengthState::RunPhase(idx_t worker_id) {
 		return;
 	}
 	if (sparse_check) {
-		RunSparseCheck(worker_id, visit, next);
+		RunSparseCheck(worker_id, visit, next, interrupt);
 		return;
 	}
 	bool local_change = false;
@@ -376,6 +383,7 @@ void IterativeLengthState::RunPhase(idx_t worker_id) {
 		idx_t range_end;
 		SubRange(*local_csrs[partition_idx], static_cast<idx_t>(task_idx % static_cast<int64_t>(sub_ranges)),
 		         range_begin, range_end);
+		interrupt.Step(range_end - range_begin + 1);
 		if (reach_recorder) {
 			// Reach lanes: every newly reached (vertex, lane) of this range goes to this worker's buffers at `iter`
 			auto level = NumericCast<int32_t>(iter);
@@ -398,7 +406,7 @@ void IterativeLengthState::RunPhase(idx_t worker_id) {
 //! Then the workers clear `visit` for that frontier in morsels: after any check phase the only non-empty words of
 //! the array a level reads are those of its frontier, so the array is all zero again when it becomes `next`.
 void IterativeLengthState::RunSparseCheck(idx_t worker_id, std::bitset<LANE_LIMIT> *visit,
-                                          std::bitset<LANE_LIMIT> *next) {
+                                          std::bitset<LANE_LIMIT> *next, InterruptChecker &interrupt) {
 	static constexpr idx_t CLEAR_MORSEL = 4096;
 	bool local_change = false;
 	idx_t active_count = 0;
@@ -415,6 +423,7 @@ void IterativeLengthState::RunSparseCheck(idx_t worker_id, std::bitset<LANE_LIMI
 		// every partition, and its rows and lane words are laid out by vertex (graph500-24, 1024 sources x all:
 		// 6% slower in discovery order)
 		auto &touched = task_touched[NumericCast<idx_t>(task_idx)];
+		interrupt.Step(touched.size() + 1);
 		std::sort(touched.begin(), touched.end());
 		for (auto vertex : touched) {
 			auto &line = next[vertex];
@@ -443,6 +452,7 @@ void IterativeLengthState::RunSparseCheck(idx_t worker_id, std::bitset<LANE_LIMI
 			break;
 		}
 		auto end = std::min<idx_t>(frontier_size, begin + CLEAR_MORSEL);
+		interrupt.Step(end - begin);
 		for (idx_t i = begin; i < end; i++) {
 			visit[frontier_list[i]].reset();
 		}

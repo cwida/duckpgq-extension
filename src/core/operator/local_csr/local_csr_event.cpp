@@ -8,7 +8,8 @@ namespace duckdb {
 LocalCSRBuildKernel::LocalCSRBuildKernel(shared_ptr<LocalCSRState> state_p) : state(std::move(state_p)) {
 }
 
-void LocalCSRBuildKernel::AddStep(std::function<void()> before, std::function<void(LocalCSRWorker &)> parallel,
+void LocalCSRBuildKernel::AddStep(std::function<void()> before,
+                                  std::function<void(LocalCSRWorker &, InterruptChecker &)> parallel,
                                   std::function<void()> after) {
 	steps.push_back({std::move(before), std::move(parallel), std::move(after)});
 }
@@ -23,7 +24,10 @@ void LocalCSRBuildKernel::PlanSparseReverseBuild() {
 		    st->reverse_build_buffers.clear();
 		    st->partition_index = 0;
 	    },
-	    [st](LocalCSRWorker &worker) { worker.CreateStatistics(true, st->reverse_statistics_chunks); }, nullptr);
+	    [st](LocalCSRWorker &worker, InterruptChecker &interrupt) {
+		    worker.CreateStatistics(true, st->reverse_statistics_chunks, interrupt);
+	    },
+	    nullptr);
 	AddStep(
 	    [this, st]() {
 		    workers[0]->DeterminePartitions(st->reverse_statistics_chunks, st->reverse_partition_csrs);
@@ -32,10 +36,15 @@ void LocalCSRBuildKernel::PlanSparseReverseBuild() {
 			    worker_buffers.resize(st->reverse_partition_csrs.size());
 		    }
 	    },
-	    [st](LocalCSRWorker &worker) { worker.BufferReverseEdges(st->reverse_partition_csrs); },
+	    [st](LocalCSRWorker &worker, InterruptChecker &interrupt) {
+		    worker.BufferReverseEdges(st->reverse_partition_csrs, interrupt);
+	    },
 	    [st]() { st->partition_index = 0; });
 	AddStep(
-	    nullptr, [st](LocalCSRWorker &worker) { worker.MergeReverseBuffers(st->reverse_partition_csrs); },
+	    nullptr,
+	    [st](LocalCSRWorker &worker, InterruptChecker &interrupt) {
+		    worker.MergeReverseBuffers(st->reverse_partition_csrs, interrupt);
+	    },
 	    [st]() { st->reverse_build_buffers.clear(); });
 }
 
@@ -49,7 +58,10 @@ void LocalCSRBuildKernel::PlanSparseForwardBuild() {
 		    st->forward_build_buffers.clear();
 		    st->partition_index = 0;
 	    },
-	    [st](LocalCSRWorker &worker) { worker.CreateStatistics(false, st->statistics_chunks); }, nullptr);
+	    [st](LocalCSRWorker &worker, InterruptChecker &interrupt) {
+		    worker.CreateStatistics(false, st->statistics_chunks, interrupt);
+	    },
+	    nullptr);
 	AddStep(
 	    [this, st]() {
 		    workers[0]->DeterminePartitions(st->statistics_chunks, st->partition_csrs);
@@ -58,10 +70,15 @@ void LocalCSRBuildKernel::PlanSparseForwardBuild() {
 			    worker_buffers.resize(st->partition_csrs.size());
 		    }
 	    },
-	    [st](LocalCSRWorker &worker) { worker.BufferForwardEdges(st->partition_csrs); },
+	    [st](LocalCSRWorker &worker, InterruptChecker &interrupt) {
+		    worker.BufferForwardEdges(st->partition_csrs, interrupt);
+	    },
 	    [st]() { st->partition_index = 0; });
 	AddStep(
-	    nullptr, [st](LocalCSRWorker &worker) { worker.MergeForwardBuffers(st->partition_csrs); },
+	    nullptr,
+	    [st](LocalCSRWorker &worker, InterruptChecker &interrupt) {
+		    worker.MergeForwardBuffers(st->partition_csrs, interrupt);
+	    },
 	    [st]() { st->forward_build_buffers.clear(); });
 }
 
@@ -73,12 +90,22 @@ void LocalCSRBuildKernel::PlanPullBuild() {
 		    st->partition_index = 0;
 		    workers[0]->DeterminePullPartitions(st->pull_partition_csrs);
 	    },
-	    [st](LocalCSRWorker &worker) { worker.CountIncomingEdgesPerPullPartition(st->pull_partition_csrs); },
+	    [st](LocalCSRWorker &worker, InterruptChecker &interrupt) {
+		    worker.CountIncomingEdgesPerPullPartition(st->pull_partition_csrs, interrupt);
+	    },
 	    [st]() { st->partition_index = 0; });
 	AddStep(
-	    nullptr, [st](LocalCSRWorker &worker) { worker.CreatePullRunningSum(st->pull_partition_csrs); }, nullptr);
+	    nullptr,
+	    [st](LocalCSRWorker &worker, InterruptChecker &interrupt) {
+		    worker.CreatePullRunningSum(st->pull_partition_csrs, interrupt);
+	    },
+	    nullptr);
 	AddStep(
-	    nullptr, [st](LocalCSRWorker &worker) { worker.DistributePullEdges(st->pull_partition_csrs); }, nullptr);
+	    nullptr,
+	    [st](LocalCSRWorker &worker, InterruptChecker &interrupt) {
+		    worker.DistributePullEdges(st->pull_partition_csrs, interrupt);
+	    },
+	    nullptr);
 }
 
 bool LocalCSRBuildKernel::Start() {
@@ -119,8 +146,8 @@ idx_t LocalCSRBuildKernel::WorkerCount() const {
 	return workers.size();
 }
 
-void LocalCSRBuildKernel::RunPhase(idx_t worker_id) {
-	steps[step].parallel(*workers[worker_id]);
+void LocalCSRBuildKernel::RunPhase(idx_t worker_id, InterruptChecker &interrupt) {
+	steps[step].parallel(*workers[worker_id], interrupt);
 }
 
 bool LocalCSRBuildKernel::AdvancePhase() {

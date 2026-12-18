@@ -10,12 +10,12 @@ class PushPullIterativeLengthWorker {
 public:
 	PushPullIterativeLengthWorker(shared_ptr<PushPullIterativeLengthState> state_p, idx_t worker_id_p);
 
-	//! Parallel phases
+	//! Parallel phases; a worker reports the vertices and rows of every partition or block it claims to `interrupt`
 	void InitializePhase();
-	void PreparePhase();
-	void PushExplore();
-	void PushCheck();
-	void Pull();
+	void PreparePhase(InterruptChecker &interrupt);
+	void PushExplore(InterruptChecker &interrupt);
+	void PushCheck(InterruptChecker &interrupt);
+	void Pull(InterruptChecker &interrupt);
 	//! Serial step, run through worker 0
 	void DecideMode();
 

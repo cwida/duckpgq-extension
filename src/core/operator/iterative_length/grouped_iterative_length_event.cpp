@@ -92,8 +92,8 @@ idx_t GroupedIterativeLengthKernel::WorkerCount() const {
 	return workers;
 }
 
-void GroupedIterativeLengthKernel::RunPhase(idx_t worker_id) {
-	current->RunPhase(worker_id);
+void GroupedIterativeLengthKernel::RunPhase(idx_t worker_id, InterruptChecker &interrupt) {
+	current->RunPhase(worker_id, interrupt);
 }
 
 bool GroupedIterativeLengthKernel::AdvancePhase() {

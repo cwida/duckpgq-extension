@@ -211,10 +211,10 @@ bool BidirectionalPairSearch::Start(int64_t source, int64_t target, idx_t worker
 	sides[1].MarkSeen(target_vertex);
 	sides[1].frontier.push_back(target_vertex);
 	// Start() runs in the scheduler: the first level always goes to the workers
-	return PrepareLevel(false);
+	return PrepareLevel(nullptr);
 }
 
-bool BidirectionalPairSearch::PrepareLevel(bool run_small_levels) {
+bool BidirectionalPairSearch::PrepareLevel(optional_ptr<InterruptChecker> interrupt) {
 	while (true) {
 		if (sides[0].frontier.empty() || sides[1].frontier.empty()) {
 			return false; // one side has explored everything it reaches
@@ -240,11 +240,11 @@ bool BidirectionalPairSearch::PrepareLevel(bool run_small_levels) {
 			sweeps++;
 			return true;
 		}
-		if (!run_small_levels || worker_count == 1 || side.frontier.size() > FRONTIER_SLICE) {
+		if (!interrupt || worker_count == 1 || side.frontier.size() > FRONTIER_SLICE) {
 			return true;
 		}
 		// One slice is one worker's work: cheaper here than as a phase of tasks
-		RunLevel(0);
+		RunLevel(0, *interrupt);
 		if (!FinishLevel()) {
 			return false;
 		}
@@ -268,8 +268,15 @@ struct LevelWork {
 };
 } // namespace
 
-void BidirectionalPairSearch::RunLevel(idx_t worker_id) {
+void BidirectionalPairSearch::RunLevel(idx_t worker_id, InterruptChecker &interrupt) {
 	LevelWork count(work);
+	// The level's work reported so far; one more per slice or task, so that a level of no work counts as well
+	idx_t reported = 0;
+	auto report = [&]() {
+		auto done = LevelWorkCount();
+		interrupt.Step(done - reported + 1);
+		reported = done;
+	};
 	auto &side = sides[expanding];
 	auto &other = sides[1 - expanding];
 	auto &frontier = side.frontier;
@@ -293,6 +300,7 @@ void BidirectionalPairSearch::RunLevel(idx_t worker_id) {
 			                      sweep_sub_ranges, next, log)) {
 				break;
 			}
+			report();
 			if (partition_idx < graph.delta_csrs.size() && graph.delta_csrs[partition_idx] &&
 			    !ExplorePartition(side, other, *graph.delta_csrs[partition_idx], nullptr, partition_idx, true, sub,
 			                      sweep_sub_ranges, next, log)) {
@@ -312,11 +320,12 @@ void BidirectionalPairSearch::RunLevel(idx_t worker_id) {
 				return;
 			}
 		}
+		report();
 	}
 }
 
-bool BidirectionalPairSearch::AdvanceLevel() {
-	return FinishLevel() && PrepareLevel(true);
+bool BidirectionalPairSearch::AdvanceLevel(InterruptChecker &interrupt) {
+	return FinishLevel() && PrepareLevel(&interrupt);
 }
 
 bool BidirectionalPairSearch::FinishLevel() {

@@ -2,6 +2,7 @@
 
 #include "duckpgq/common.hpp"
 #include "duckpgq/core/utils/compressed_sparse_row.hpp"
+#include "duckpgq/core/utils/interrupt_checker.hpp"
 
 namespace duckdb {
 
@@ -140,10 +141,12 @@ public:
 
 	//! Serial; false when the search is over at once (same vertex, or a vertex outside the graph)
 	bool Start(int64_t source, int64_t target, idx_t worker_count);
-	//! The parallel part of the current level on one worker
-	void RunLevel(idx_t worker_id);
-	//! Serial, after every worker has finished the level; true when another level needs the workers
-	bool AdvanceLevel();
+	//! The parallel part of the current level on one worker. It reports the work it counts (Work()) to `interrupt`
+	//! after every slice of the frontier and every task of a sweep
+	void RunLevel(idx_t worker_id, InterruptChecker &interrupt);
+	//! Serial, after every worker has finished the level; true when another level needs the workers. The levels of
+	//! one slice it runs itself report to `interrupt`
+	bool AdvanceLevel(InterruptChecker &interrupt);
 
 	//! Edges on the shortest path, -1 when the destination is unreachable (within max_depth)
 	int64_t Length() const {
@@ -224,8 +227,9 @@ private:
 		return (is_delta ? (uint64_t(1) << 63) : 0) | (static_cast<uint64_t>(partition_idx) << 32) | offset;
 	}
 
-	//! Chooses the side of the next level and runs levels of one slice in place; false when the search is over
-	bool PrepareLevel(bool run_small_levels);
+	//! Chooses the side of the next level and runs levels of one slice in place (when `interrupt` is given, to
+	//! which they report); false when the search is over
+	bool PrepareLevel(optional_ptr<InterruptChecker> interrupt);
 	//! Merges the discoveries of the level into the side's frontier; false when the sides met
 	bool FinishLevel();
 	//! False when the sides met at one of the vertex's edges
