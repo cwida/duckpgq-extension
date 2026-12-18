@@ -218,3 +218,62 @@ query I
 SELECT s LIKE '%mode=reach%' AND s LIKE '%csr=index%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
 ----
 true
+
+# ---- An optional segment keeps the pair mode: its conditions belong to its own join, and a reach would take the
+# destination's part of them out of it. The rows are those of the SQL translation.
+foreach setting false true
+
+statement ok
+SET duckpgq_path_finding_operator = {setting};
+
+# The destination is unbound, as in the first query of this file; 5 has no edge out and keeps its row
+query III
+SELECT src, dst, nxt FROM GRAPH_TABLE (g
+    MATCH ANY SHORTEST (a:PV WHERE a.id IN (0, 4))-[e:PE]->{1,4}(b:PV), (b:PV)-[f:PE]->?(c:PV)
+    COLUMNS (a.id AS src, b.id AS dst, c.id AS nxt))
+ORDER BY src, dst;
+----
+0	1	2
+0	2	3
+0	3	5
+0	4	3
+0	5	NULL
+4	3	5
+4	5	NULL
+
+# A condition inside the optional segment does not remove a destination
+query III
+SELECT src, dst, nxt FROM GRAPH_TABLE (g
+    MATCH ANY SHORTEST (a:PV WHERE a.id IN (0, 4))-[e:PE]->{1,4}(b:PV), (b:PV)-[f:PE]->?(c:PV WHERE c.city = 'A')
+    COLUMNS (a.id AS src, b.id AS dst, c.id AS nxt))
+ORDER BY src, dst;
+----
+0	1	2
+0	2	NULL
+0	3	NULL
+0	4	NULL
+0	5	NULL
+4	3	NULL
+4	5	NULL
+
+endloop
+
+query I
+SELECT s LIKE 'mode=iterativelength;%' AND s LIKE '%csr=index%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g
+    MATCH ANY SHORTEST (a:PV WHERE a.id IN (0, 4))-[e:PE]->{1,4}(b:PV), (b:PV)-[f:PE]->?(c:PV)
+    COLUMNS (a.id AS src, b.id AS dst, c.id AS nxt));
+----
+physical_plan	<REGEX>:.*Mode: iterativelength.*
+
+# Without the optional segment the same pattern is a reach
+query II
+EXPLAIN FROM GRAPH_TABLE (g
+    MATCH ANY SHORTEST (a:PV WHERE a.id IN (0, 4))-[e:PE]->{1,4}(b:PV)
+    COLUMNS (a.id AS src, b.id AS dst));
+----
+physical_plan	<REGEX>:.*Mode: reach.*
