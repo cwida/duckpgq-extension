@@ -377,3 +377,105 @@ SET duckpgq_csr_index_requires_foreign_key = false;
 
 statement ok
 CREATE INDEX ne_csr ON ne USING CSR (src, dst);
+
+# ---- Foreign keys that reference another table than the graph's vertex table hold nothing about its vertices: the
+# edges of oe reference rv, which has 9, and the graph's vertex table ov does not. The query builds its CSR, and
+# answers like the same table without an index (ob)
+statement ok
+SET duckpgq_csr_index_requires_foreign_key = true;
+
+statement ok
+CREATE TABLE rv(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO rv VALUES (1), (2), (3), (9);
+
+statement ok
+CREATE TABLE ov(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO ov VALUES (1), (2), (3);
+
+statement ok
+CREATE TABLE oe(src BIGINT REFERENCES rv(id), dst BIGINT REFERENCES rv(id));
+
+statement ok
+INSERT INTO oe VALUES (1, 3);
+
+# The index is created: each key column has a foreign key
+statement ok
+CREATE INDEX oe_csr ON oe USING CSR (src, dst);
+
+statement ok
+CREATE TABLE ob AS FROM oe;
+
+statement ok
+CREATE PROPERTY GRAPH g_o VERTEX TABLES (ov LABEL V)
+EDGE TABLES (oe SOURCE KEY (src) REFERENCES ov(id) DESTINATION KEY (dst) REFERENCES ov(id) LABEL E);
+
+statement ok
+CREATE PROPERTY GRAPH g_ob VERTEX TABLES (ov LABEL V)
+EDGE TABLES (ob SOURCE KEY (src) REFERENCES ov(id) DESTINATION KEY (dst) REFERENCES ov(id) LABEL E);
+
+# 1 -> 9 -> 2 goes through a vertex the graph does not have; rv has it, so the foreign keys accept the edges
+statement ok
+INSERT INTO oe VALUES (1, 9), (9, 2);
+
+statement ok
+INSERT INTO ob VALUES (1, 9), (9, 2);
+
+query I
+SELECT len FROM GRAPH_TABLE (g_o MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 2) COLUMNS (path_length(p) AS len));
+----
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=built%';
+----
+true
+
+query II rowsort
+SELECT src, dst FROM GRAPH_TABLE (g_o MATCH ANY SHORTEST (a:V)-[k:E]->+(b:V) COLUMNS (a.id AS src, b.id AS dst));
+----
+1	3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=built%';
+----
+true
+
+query II rowsort
+SELECT src, dst FROM GRAPH_TABLE (g_ob MATCH ANY SHORTEST (a:V)-[k:E]->+(b:V) COLUMNS (a.id AS src, b.id AS dst));
+----
+1	3
+
+# The same index under a graph whose vertex table is the referenced one is used
+statement ok
+CREATE PROPERTY GRAPH g_r VERTEX TABLES (rv LABEL V)
+EDGE TABLES (oe SOURCE KEY (src) REFERENCES rv(id) DESTINATION KEY (dst) REFERENCES rv(id) LABEL E);
+
+query I
+SELECT len FROM GRAPH_TABLE (g_r MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 2) COLUMNS (path_length(p) AS len));
+----
+2
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# Without the requirement the index is taken for the first graph too, and walks through 9
+statement ok
+SET duckpgq_csr_index_requires_foreign_key = false;
+
+query I
+SELECT len FROM GRAPH_TABLE (g_o MATCH p = ANY SHORTEST (a:V WHERE a.id = 1)-[k:E]->*(b:V WHERE b.id = 2) COLUMNS (path_length(p) AS len));
+----
+2
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+SET duckpgq_csr_index_requires_foreign_key = true;
