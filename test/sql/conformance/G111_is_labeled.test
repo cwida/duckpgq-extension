@@ -1,0 +1,138 @@
+# name: test/sql/conformance/G111_is_labeled.test
+# description: 8.3 <labeled predicate> (G111): x IS [NOT] LABELED <label expression>, with a label name or a disjunction
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE Person(id BIGINT, name VARCHAR); INSERT INTO Person VALUES (1, 'Daniel'), (2, 'Tavneet');
+
+# Organisations are universities (bit 1) or companies (bit 2); IBM is neither.
+statement ok
+CREATE TABLE Organisation(id BIGINT, name VARCHAR, mask BIGINT); INSERT INTO Organisation VALUES (10, 'VU', 1), (11, 'UvA', 1), (20, 'CWI', 2), (30, 'IBM', 0);
+
+# worksAt rows are employee (bit 1) or intern (bit 2) edges.
+statement ok
+CREATE TABLE worksAt(personId BIGINT, organisationId BIGINT, kind BIGINT); INSERT INTO worksAt VALUES (1, 20, 1), (2, 20, 2);
+
+statement ok
+CREATE PROPERTY GRAPH pg
+VERTEX TABLES (Person LABEL Person, Organisation LABEL Organisation IN mask (university, company))
+EDGE TABLES (
+    worksAt SOURCE KEY (personId) REFERENCES Person (id) DESTINATION KEY (organisationId) REFERENCES Organisation (id)
+            LABEL worksAt IN kind (employee, intern)
+);
+
+# The main label of a table holds for every row of it.
+query T
+FROM GRAPH_TABLE (pg MATCH (o:Organisation) WHERE o IS LABELED Organisation COLUMNS (o.name)) ORDER BY 1;
+----
+CWI
+IBM
+UvA
+VU
+
+# A COLUMNS entry without AS is named after the predicate as written.
+query TTT
+SELECT "o.name", "o IS LABELED company|university", "o IS NOT LABELED university" FROM GRAPH_TABLE (pg MATCH (o:Organisation) COLUMNS (o.name AS "o.name", o IS LABELED company|university, o IS NOT LABELED university)) ORDER BY 1;
+----
+CWI	true	true
+IBM	false	true
+UvA	true	false
+VU	true	false
+
+# A sublabel holds for the rows whose discriminator has its bit set.
+query T
+FROM GRAPH_TABLE (pg MATCH (o:Organisation) WHERE o IS LABELED university COLUMNS (o.name)) ORDER BY 1;
+----
+UvA
+VU
+
+query T
+FROM GRAPH_TABLE (pg MATCH (o:Organisation) WHERE o IS NOT LABELED university COLUMNS (o.name)) ORDER BY 1;
+----
+CWI
+IBM
+
+# A label disjunction holds when one of its labels does.
+query T
+FROM GRAPH_TABLE (pg MATCH (o:Organisation) WHERE o IS LABELED company|university COLUMNS (o.name)) ORDER BY 1;
+----
+CWI
+UvA
+VU
+
+query T
+FROM GRAPH_TABLE (pg MATCH (o:Organisation) WHERE o IS LABELED company|Organisation COLUMNS (o.name)) ORDER BY 1;
+----
+CWI
+IBM
+UvA
+VU
+
+# A label of another table holds for no row.
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (o:Organisation) WHERE o IS LABELED Person COLUMNS (o.name));
+----
+0
+
+# On edges, and as a value in COLUMNS.
+query TTT
+FROM GRAPH_TABLE (pg MATCH (p:Person)-[w:worksAt]->(o:Organisation) COLUMNS (p.name, w IS LABELED intern AS intern, w IS LABELED worksAt AS works)) ORDER BY 1;
+----
+Daniel	false	true
+Tavneet	true	true
+
+# With a label disjunction in the pattern over two tables, the predicate is decided for the table of each match.
+query T
+FROM GRAPH_TABLE (pg MATCH (x:Person|Organisation) WHERE x IS LABELED Person|company COLUMNS (x.name)) ORDER BY 1;
+----
+CWI
+Daniel
+Tavneet
+
+# An element that is not bound, on the unmatched side of ?, makes the predicate unknown.
+query TT
+FROM GRAPH_TABLE (pg MATCH (o:Organisation)<-[w:worksAt]-?(p:Person) COLUMNS (o.name, p IS LABELED Person AS person)) ORDER BY 1, 2;
+----
+CWI	true
+CWI	true
+IBM	NULL
+UvA	NULL
+VU	NULL
+
+# A label that the graph does not have is an error.
+statement error
+FROM GRAPH_TABLE (pg MATCH (o:Organisation) WHERE o IS LABELED school COLUMNS (o.name));
+----
+<REGEX>:Binder Error:.*the label school is not registered in property graph pg.*
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (o:Organisation) WHERE q IS LABELED Person COLUMNS (o.name));
+----
+<REGEX>:Binder Error:.*q is not an element variable of the MATCH.*
+
+# The internal function of the predicate can be called by name; its labels must be string constants.
+statement error
+FROM GRAPH_TABLE (pg MATCH (o:Organisation) WHERE __pgq_is_labeled(o, o.name) COLUMNS (o.name));
+----
+Binder Error: IS LABELED takes an element variable and at least one label
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (o:Organisation) WHERE __pgq_is_labeled(o, 1) COLUMNS (o.name));
+----
+Binder Error: IS LABELED takes an element variable and at least one label
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (o:Organisation) WHERE __pgq_is_labeled(o, 'university', NULL) COLUMNS (o.name));
+----
+Binder Error: IS LABELED takes an element variable and at least one label
+
+# The colon form x : <label expression> is not accepted in an expression.
+statement error
+FROM GRAPH_TABLE (pg MATCH (o:Organisation) WHERE o:university COLUMNS (o.name));
+----
+<REGEX>:Parser Error:.*syntax error.*

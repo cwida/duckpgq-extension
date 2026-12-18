@@ -1,0 +1,77 @@
+# name: test/sql/conformance/G115_property_exists.test
+# description: 8.8 <property_exists predicate> (G115): PROPERTY_EXISTS(x, <property name>)
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE Person(id BIGINT, name VARCHAR, age INT); INSERT INTO Person VALUES (1, 'Daniel', 30), (2, 'Tavneet', 25);
+
+statement ok
+CREATE TABLE Company(id BIGINT, name VARCHAR); INSERT INTO Company VALUES (10, 'CWI');
+
+statement ok
+CREATE TABLE worksAt(personId BIGINT, companyId BIGINT); INSERT INTO worksAt VALUES (1, 10);
+
+# Company exports its name as the property title; name is a column of it but not a property.
+statement ok
+CREATE PROPERTY GRAPH pg
+VERTEX TABLES (Person PROPERTIES (id, name, age), Company PROPERTIES (id, name AS title))
+EDGE TABLES (
+    worksAt SOURCE KEY (personId) REFERENCES Person (id) DESTINATION KEY (companyId) REFERENCES Company (id)
+            NO PROPERTIES LABEL worksAt
+);
+
+# The predicate holds when the table of the element exports a property of that name.
+query T
+FROM GRAPH_TABLE (pg MATCH (x:Person|Company) WHERE PROPERTY_EXISTS(x, age) COLUMNS (x.id)) ORDER BY 1;
+----
+1
+2
+
+query T
+FROM GRAPH_TABLE (pg MATCH (x:Person|Company) WHERE NOT PROPERTY_EXISTS(x, age) COLUMNS (x.id)) ORDER BY 1;
+----
+10
+
+# A property is named by its property name, not by the column behind it.
+query TTT
+FROM GRAPH_TABLE (pg MATCH (x:Person|Company) COLUMNS (x.id, PROPERTY_EXISTS(x, title) AS has_title, property_exists(x, NAME) AS has_name)) ORDER BY 1;
+----
+1	false	true
+2	false	true
+10	true	false
+
+# A COLUMNS entry without AS is named as written, also when the predicate is part of a larger expression.
+query TT
+SELECT "property_exists(x, age)", "(NOT property_exists(x, age))" FROM GRAPH_TABLE (pg MATCH (x:Person) COLUMNS (PROPERTY_EXISTS(x, age), NOT PROPERTY_EXISTS(x, age))) ORDER BY 1;
+----
+true	false
+true	false
+
+# An edge without properties.
+query T
+FROM GRAPH_TABLE (pg MATCH (p:Person)-[w:worksAt]->(c:Company) COLUMNS (PROPERTY_EXISTS(w, personId) AS has_person));
+----
+false
+
+# An element that is not bound, on the unmatched side of ?, makes the predicate unknown.
+query TT
+FROM GRAPH_TABLE (pg MATCH (p:Person)-[w:worksAt]->?(c:Company) COLUMNS (p.name, PROPERTY_EXISTS(c, title) AS has_title)) ORDER BY 1;
+----
+Daniel	true
+Tavneet	NULL
+
+# The second argument is a property name, not an expression.
+statement error
+FROM GRAPH_TABLE (pg MATCH (x:Person) WHERE PROPERTY_EXISTS(x, 'age') COLUMNS (x.id));
+----
+<REGEX>:Binder Error:.*PROPERTY_EXISTS takes an element variable and a property name.*
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (x:Person) WHERE PROPERTY_EXISTS(y, age) COLUMNS (x.id));
+----
+<REGEX>:Binder Error:.*y is not an element variable of the MATCH.*
