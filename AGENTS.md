@@ -117,7 +117,8 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   `match.hpp`). Entry: `MatchBindReplace`, then `TranslateMatch`. The labels of element patterns written without
   one are resolved in `match_element_labels.cpp` (`PGQResolveElementLabels`), the first stage split off;
   `ELEMENT_ID`, `MATCHNUM` and bare element variables are rewritten in `match_element_rewrite.cpp`
-  (`PGQRewriteMatchFunctions`). `match_zero_length.cpp` expands `{0,1}` edges into the branches that take the edge
+  (`PGQRewriteMatchFunctions`); the stars of `COLUMNS` are expanded in `match_column_stars.cpp`
+  (`PGQExpandColumnStars`). `match_zero_length.cpp` expands `{0,1}` edges into the branches that take the edge
   once and zero times (`PGQExpandZeroOrOneEdges`, after the label disjunctions) and binds the variable of a `{0,0}`
   edge to nulls (`PGQBindZeroLengthEdges`). The path functions of a path variable are translated in
   `match_path_functions.cpp` (`CheckNamedSubpath`). `match_path_finding_operator.cpp` holds what the path-finding
