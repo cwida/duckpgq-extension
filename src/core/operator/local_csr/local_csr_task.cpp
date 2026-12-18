@@ -232,8 +232,8 @@ void LocalCSRWorker::CreatePullRunningSum(std::vector<shared_ptr<PullCSR>> &pull
 			sum += current;
 		}
 		// The count of vertex v sits at offsets[v + 1] and the array has one slot per vertex plus one, so after the
-		// exclusive sum the last slot lacks the last vertex's count: the total is only known here (2 Nov: sizing the
-		// predecessors from the last slot overflowed the array by that count)
+		// exclusive sum the last slot lacks the last vertex's count: the total is only known here (the
+		// last slot would size the predecessors too small by that count)
 		pull_csr.ReservePredecessors(sum);
 	}
 }
@@ -283,12 +283,25 @@ void LocalCSRWorker::CountIncomingEdgesPerPullPartition(std::vector<shared_ptr<P
 	idx_t start_edge = worker_id * edges_per_worker;
 	idx_t end_edge = std::min(start_edge + edges_per_worker, total_edges);
 
-	for (idx_t src = 0; src + 1 < local_csr_state->global_csr->vsize; src++) {
+	// The sources with edges in this worker's range: the offsets ascend, so the first one is found by binary search
+	// and the walk ends with the range
+	const idx_t source_count = local_csr_state->global_csr->vsize - 1;
+	idx_t first_source = 0;
+	idx_t last_source = source_count;
+	while (first_source < last_source) {
+		const idx_t mid = first_source + (last_source - first_source) / 2;
+		if (static_cast<idx_t>(v[mid + 1]) <= start_edge) {
+			first_source = mid + 1;
+		} else {
+			last_source = mid;
+		}
+	}
+	for (idx_t src = first_source; src < source_count; src++) {
 		idx_t start = v[src];
 		idx_t end = v[src + 1];
 		interrupt.Step();
-		if (start >= end_edge || end <= start_edge) {
-			continue;
+		if (start >= end_edge) {
+			break;
 		}
 
 		idx_t local_start = std::max(start, start_edge);
@@ -392,12 +405,6 @@ void LocalCSRWorker::DeterminePullPartitions(std::vector<shared_ptr<PullCSR>> &p
 	}
 }
 
-//! Guards the histogram that the workers of a CSR build merge their counts into
-static mutex &StatisticsLock() {
-	static mutex lock;
-	return lock;
-}
-
 void LocalCSRWorker::CreateStatistics(bool reverse, std::vector<int64_t> &statistics_chunks,
                                       InterruptChecker &interrupt) const {
 	// References to CSR data
@@ -451,7 +458,7 @@ void LocalCSRWorker::CreateStatistics(bool reverse, std::vector<int64_t> &statis
 	}
 
 	// Merge the local histogram into the shared one, once per worker
-	lock_guard<mutex> guard(StatisticsLock());
+	lock_guard<mutex> guard(local_csr_state->statistics_lock);
 	for (idx_t i = 0; i < BUCKET_COUNT; i++) {
 		statistics_chunks[i] += local_chunks[i];
 	}

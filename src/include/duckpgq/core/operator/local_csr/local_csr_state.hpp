@@ -6,11 +6,6 @@
 
 namespace duckdb {
 
-struct Partition {
-	idx_t start_bucket;
-	idx_t end_bucket; // exclusive
-};
-
 struct LocalCSRBuildPartition {
 	vector<uint32_t> source_vertices;
 	vector<uint32_t> row_offsets;
@@ -65,8 +60,10 @@ public:
 	//! Workers of the build kernel (LocalCSRBuildKernel::Start caps it at one per thread)
 	idx_t num_threads;
 
+	//! The edge histograms the workers of this build merge their counts into, under statistics_lock
 	std::vector<int64_t> statistics_chunks;
 	std::vector<int64_t> reverse_statistics_chunks;
+	mutex statistics_lock;
 	std::vector<shared_ptr<LocalCSR>> partition_csrs;
 	//! Index snapshot overlay aligned with partition_csrs, see BFSState
 	std::vector<shared_ptr<LocalCSR>> partition_delta_csrs;
