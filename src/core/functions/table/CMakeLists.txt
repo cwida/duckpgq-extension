@@ -15,6 +15,7 @@ set(EXTENSION_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/match_column_stars.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_element_labels.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_element_rewrite.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/match_path_finding_operator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_path_functions.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_zero_length.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/pagerank.cpp

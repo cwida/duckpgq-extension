@@ -1,0 +1,117 @@
+# name: test/sql/path_finding/path_finding_operator_match.test
+# description: Test the physical path-finding operator through SQL/PGQ MATCH syntax
+# group: [path_finding]
+
+require duckpgq
+
+# The SQL/PGQ grammar is connection-local and must be activated explicitly.
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+set duckpgq_path_finding_operator=true;
+
+# These checks count pairs and batches of the pair mode; unbound destinations would otherwise take the reach mode.
+statement ok
+SET duckpgq_path_finding_debug = 'reach=false';
+
+statement ok
+CREATE TABLE match_person(id BIGINT);
+
+statement ok
+INSERT INTO match_person VALUES (100), (200), (300), (400), (500);
+
+statement ok
+CREATE TABLE match_knows(src BIGINT, dst BIGINT);
+
+statement ok
+INSERT INTO match_knows VALUES
+    (100, 200),
+    (100, 300),
+    (200, 300),
+    (200, 400),
+    (300, 400),
+    (300, 500);
+
+statement ok
+CREATE PROPERTY GRAPH operator_pg
+VERTEX TABLES (
+    match_person LABEL OperatorPerson
+)
+EDGE TABLES (
+    match_knows SOURCE KEY (src) REFERENCES match_person (id)
+                DESTINATION KEY (dst) REFERENCES match_person (id)
+                LABEL OperatorKnows
+);
+
+# The path is named but not projected. MATCH can use the distance operator.
+query II
+FROM GRAPH_TABLE(operator_pg
+    MATCH p = ANY SHORTEST
+        (a:OperatorPerson WHERE a.id = 100)-[k:OperatorKnows]->{1,2}(b:OperatorPerson)
+    COLUMNS (a.id AS src, b.id AS dst)
+)
+ORDER BY dst;
+----
+100	200
+100	300
+100	400
+100	500
+
+# An outer aggregate must not prune the operator marker from its projection.
+query I
+SELECT count(*)
+FROM GRAPH_TABLE(operator_pg
+    MATCH p = ANY SHORTEST
+        (a:OperatorPerson WHERE a.id = 100)-[k:OperatorKnows]->{1,2}(b:OperatorPerson)
+    COLUMNS (a.id AS src, b.id AS dst)
+);
+----
+4
+
+# Undirected syntax supplies both endpoint orientations to the same operator.
+query II
+FROM GRAPH_TABLE(operator_pg
+    MATCH p = ANY SHORTEST
+        (a:OperatorPerson WHERE a.id = 500)-[k:OperatorKnows]-{1,2}(b:OperatorPerson)
+    COLUMNS (a.id AS src, b.id AS dst)
+)
+ORDER BY dst;
+----
+500	100
+500	200
+500	300
+500	400
+
+# Projecting path length uses the BIGINT result from the physical operator.
+query III
+FROM GRAPH_TABLE(operator_pg
+    MATCH p = ANY SHORTEST
+        (a:OperatorPerson WHERE a.id = 100)-[k:OperatorKnows]->*(b:OperatorPerson WHERE b.id = 500)
+    COLUMNS (path_length(p), a.id AS src, b.id AS dst)
+);
+----
+2	100	500
+
+# Distance aggregates use the same optimized path-length result.
+query IIII
+SELECT count(*), sum(len), min(len), max(len)
+FROM GRAPH_TABLE(operator_pg
+    MATCH p = ANY SHORTEST
+        (a:OperatorPerson WHERE a.id = 100)-[k:OperatorKnows]->*(b:OperatorPerson)
+    COLUMNS (path_length(p) AS len)
+);
+----
+5	6	0	2
+
+# Multiple source values use the same path-length projection.
+query IIIII
+SELECT count(*), sum(len), min(len), max(len), count(DISTINCT src)
+FROM GRAPH_TABLE(operator_pg
+    MATCH p = ANY SHORTEST
+        (a:OperatorPerson WHERE a.id IN (100, 200))-[k:OperatorKnows]->*(b:OperatorPerson)
+    COLUMNS (a.id AS src, path_length(p) AS len)
+);
+----
+9	10	0	2	2
+

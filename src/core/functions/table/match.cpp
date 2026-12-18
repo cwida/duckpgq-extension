@@ -5,6 +5,7 @@
 #include "duckpgq/core/functions/table/match_element_labels.hpp"
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
 #include "duckpgq/core/functions/table/match_zero_length.hpp"
+#include "duckpgq/core/option/duckpgq_option.hpp"
 #include "duckpgq/core/parser/duckpgq_grammar.hpp"
 
 #include "duckpgq/core/utils/duckpgq_sql.hpp"
@@ -941,6 +942,9 @@ PathElement *PGQMatchFunction::HandleNestedSubPath(unique_ptr<PathReference> &pa
 unique_ptr<ParsedExpression> PGQMatchFunction::CreateWhereClause(vector<unique_ptr<ParsedExpression>> &conditions) {
 	unique_ptr<ParsedExpression> where_clause;
 	for (auto &condition : conditions) {
+		if (!condition) {
+			continue; // a clause already moved into another query
+		}
 		if (where_clause) {
 			where_clause = make_uniq<ConjunctionExpression>(ExpressionType::CONJUNCTION_AND, std::move(where_clause),
 			                                                std::move(condition));
@@ -1233,14 +1237,12 @@ unique_ptr<ParsedExpression> PGQMatchFunction::AddPathQuantifierCondition(
 	return DuckPGQSQL::ParseExpression(expression.str());
 }
 
-void PGQMatchFunction::AddPathFinding(unique_ptr<SelectNode> &select_node,
-                                      vector<unique_ptr<ParsedExpression>> &conditions, const string &prev_binding,
-                                      const string &edge_binding, const string &next_binding,
-                                      const shared_ptr<PropertyGraphTable> &prev_table,
-                                      const shared_ptr<PropertyGraphTable> &next_table,
-                                      const shared_ptr<PropertyGraphTable> &edge_table,
-                                      CreatePropertyGraphInfo &pg_table, SubPath *subpath, PGQMatchType edge_type,
-                                      VertexJoinMap &vertex_joins, PathFindingCSRs &csrs) {
+void PGQMatchFunction::AddPathFinding(
+    unique_ptr<SelectNode> &select_node, vector<unique_ptr<ParsedExpression>> &conditions, const string &prev_binding,
+    const string &edge_binding, const string &next_binding, const shared_ptr<PropertyGraphTable> &prev_table,
+    const shared_ptr<PropertyGraphTable> &next_table, const shared_ptr<PropertyGraphTable> &edge_table,
+    CreatePropertyGraphInfo &pg_table, SubPath *subpath, PGQMatchType edge_type, VertexJoinMap &vertex_joins,
+    PathFindingCSRs &csrs, PathFindingOperatorPlan &operator_plan) {
 	// Path-finding needs the endpoint tables for their row ids and the CSR; never eliminate them.
 	vertex_joins.MarkRequired(prev_binding);
 	vertex_joins.MarkRequired(next_binding);
@@ -1253,6 +1255,12 @@ void PGQMatchFunction::AddPathFinding(unique_ptr<SelectNode> &select_node,
 		    make_uniq<OperatorExpression>(ExpressionType::OPERATOR_IS_NOT_NULL,
 		                                  CheapestPathCost(csrs, select_node, edge_table, edge_type, prev_binding,
 		                                                   edge_binding, next_binding, *subpath)));
+		return;
+	}
+	// A shortest-path CTE of a named path already applies the quantifier to this edge; otherwise the path-finding
+	// operator takes the edge when it can.
+	if (csrs.shortest_path_ctes.find(edge_binding) == csrs.shortest_path_ctes.end() &&
+	    PlanPathFindingOperator(prev_binding, next_binding, edge_table, pg_table, *subpath, edge_type, operator_plan)) {
 		return;
 	}
 	// (prev)<-[e]-(next) is (next)-[e]->(prev): search the directed CSR from next to prev.
@@ -1293,7 +1301,8 @@ void PGQMatchFunction::ProcessPathList(vector<unique_ptr<PathReference>> &path_l
                                        case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map,
                                        CreatePropertyGraphInfo &pg_table, int32_t &extra_alias_counter,
                                        MatchExpression &original_ref, VertexJoinMap &vertex_joins,
-                                       PathFindingCSRs &csrs, OptionalMatches &optional_matches) {
+                                       PathFindingCSRs &csrs, OptionalMatches &optional_matches,
+                                       PathFindingOperatorPlan &operator_plan) {
 	PathElement *previous_vertex_element = GetPathElement(path_list[0]);
 	if (!previous_vertex_element) {
 		const auto previous_vertex_subpath = reinterpret_cast<SubPath *>(path_list[0].get());
@@ -1304,14 +1313,17 @@ void PGQMatchFunction::ProcessPathList(vector<unique_ptr<PathReference>> &path_l
 			if (PGQHasOptionalEdge(previous_vertex_subpath->path_list)) {
 				throw NotImplementedException("A path variable over an edge quantified with ? is not supported yet.");
 			}
-			CheckNamedSubpath(*previous_vertex_subpath, original_ref, pg_table, final_select_node, conditions, csrs);
+			CheckNamedSubpath(*previous_vertex_subpath, original_ref, pg_table, final_select_node, conditions, csrs,
+			                  operator_plan);
 		}
 		if (previous_vertex_subpath->path_list.size() == 1) {
 			previous_vertex_element = GetPathElement(previous_vertex_subpath->path_list[0]);
 		} else {
 			// Add the shortest path if the name is found in the column_list
+			operator_plan.path_variable = previous_vertex_subpath->path_variable;
 			ProcessPathList(previous_vertex_subpath->path_list, conditions, final_select_node, alias_map, pg_table,
-			                extra_alias_counter, original_ref, vertex_joins, csrs, optional_matches);
+			                extra_alias_counter, original_ref, vertex_joins, csrs, optional_matches, operator_plan);
+			operator_plan.path_variable.clear();
 			return;
 		}
 	}
@@ -1381,7 +1393,7 @@ void PGQMatchFunction::ProcessPathList(vector<unique_ptr<PathReference>> &path_l
 				AddPathFinding(final_select_node, conditions, previous_vertex_element->variable_binding,
 				               edge_element->variable_binding, next_vertex_element->variable_binding,
 				               previous_vertex_table, next_vertex_table, edge_table, pg_table, edge_subpath,
-				               edge_element->match_type, vertex_joins, csrs);
+				               edge_element->match_type, vertex_joins, csrs, operator_plan);
 			} else {
 				// {1,1}, or the branch of a {0,1} edge that takes the edge, see PGQExpandZeroOrOneEdges.
 				AddEdgeJoins(edge_table, previous_vertex_table, next_vertex_table, edge_element->match_type,
@@ -1827,7 +1839,7 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 	branches = PGQExpandZeroOrOneEdges(std::move(branches), *pg_table);
 	unique_ptr<QueryNode> node;
 	if (branches.size() == 1) {
-		node = TranslateMatch(context, *duckpgq_state, *branches[0], *pg_table, PGQMatchNumberSQL(0, 1));
+		node = TranslateMatch(context, *duckpgq_state, *branches[0], *pg_table, PGQMatchNumberSQL(0, 1), true);
 	} else {
 		// One translation per branch, matched rows are the union of their rows. BY NAME aligns the columns of element
 		// variables whose tables have different properties, filling in NULL.
@@ -1836,7 +1848,7 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 		union_node->setop_all = true;
 		for (idx_t branch_idx = 0; branch_idx < branches.size(); branch_idx++) {
 			auto branch_node = TranslateMatch(context, *duckpgq_state, *branches[branch_idx], *pg_table,
-			                                  PGQMatchNumberSQL(branch_idx, branches.size()));
+			                                  PGQMatchNumberSQL(branch_idx, branches.size()), false);
 			PGQMakeOutputNamesUnique(*branch_node);
 			union_node->children.push_back(std::move(branch_node));
 		}
@@ -1852,7 +1864,7 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, DuckPGQState &duckpgq_state,
                                                         MatchExpression &match_ref,
                                                         CreatePropertyGraphInfo &pg_table_ref,
-                                                        const string &matchnum_sql) {
+                                                        const string &matchnum_sql, bool allow_operator) {
 	auto *ref = &match_ref;
 	auto *pg_table = &pg_table_ref;
 	vector<unique_ptr<ParsedExpression>> conditions;
@@ -1864,6 +1876,9 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 	int32_t extra_alias_counter = 0;
 	PathFindingCSRs csrs(context, duckpgq_state);
 	OptionalMatches optional_matches;
+	// The path-finding operator serves a MATCH of one branch; the branches of a label disjunction or a {0,1} edge
+	// keep the SQL translation.
+	PathFindingOperatorPlan operator_plan(context, GetPathFindingOption(context), allow_operator);
 	for (auto &path_pattern : ref->path_patterns) {
 		for (auto &path_reference : path_pattern->path_elements) {
 			PGQCountBindings(*path_reference, optional_matches.binding_counts);
@@ -1911,13 +1926,15 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 		PGQApplyEdgeSublabelFilters(path_pattern->path_elements, *pg_table);
 	}
 
+	CollectPathProjections(*ref, operator_plan);
 	for (idx_t idx_i = 0; idx_i < ref->path_patterns.size(); idx_i++) {
 		auto &path_pattern = ref->path_patterns[idx_i];
 		// Check if the element is PathElement or a Subpath with potentially many
 		// items
 		ProcessPathList(path_pattern->path_elements, conditions, final_select_node, alias_map, *pg_table,
-		                extra_alias_counter, *ref, vertex_joins, csrs, optional_matches);
+		                extra_alias_counter, *ref, vertex_joins, csrs, optional_matches, operator_plan);
 	}
+	TranslateDeferredPathFunctions(*ref, *pg_table, final_select_node, conditions, csrs, operator_plan);
 
 	if (ref->where_clause) {
 		conditions.push_back(std::move(ref->where_clause));
@@ -1949,10 +1966,12 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 	}
 	conditions.erase(conditions.begin() + static_cast<int64_t>(mandatory_condition_count), conditions.end());
 	vertex_elimination.EmitJoinConditions(conditions);
+	PlanPathFindingReach(operator_plan, *ref, conditions, alias_map, optional_matches);
 
 	// Go through all aliases encountered
 	for (auto &table_alias_entry : alias_map) {
-		if (vertex_elimination.IsEliminated(table_alias_entry.first)) {
+		if (vertex_elimination.IsEliminated(table_alias_entry.first) ||
+		    operator_plan.IsReachDestination(table_alias_entry.first)) {
 			continue;
 		}
 		auto table_ref =
@@ -1964,7 +1983,7 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 		PGQAppendOptionalSegment(segment, final_select_node->from_table);
 	}
 
-	std::vector<unique_ptr<ParsedExpression>> final_column_list;
+	vector<unique_ptr<ParsedExpression>> final_column_list;
 
 	for (auto &expression : ref->column_list) {
 		unordered_set<string> named_subpaths;
@@ -1984,6 +2003,9 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 		// Handle FunctionExpression.
 		auto *function_ref = dynamic_cast<FunctionExpression *>(expression.get());
 		if (function_ref != nullptr) {
+			if (ProjectOperatorPathFunction(*function_ref, operator_plan, final_column_list)) {
+				continue;
+			}
 			if (function_ref->FunctionName() == "path_length") {
 				if (function_ref->GetArgumentsMutable().empty()) {
 					continue;
@@ -2011,6 +2033,10 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 		final_column_list.emplace_back(std::move(expression));
 	}
 
+	if (!operator_plan.results.empty()) {
+		return FinishPathFindingOperator(std::move(final_select_node), std::move(final_column_list), conditions,
+		                                 operator_plan);
+	}
 	final_select_node->where_clause = CreateWhereClause(conditions);
 	final_select_node->select_list = std::move(final_column_list);
 	return final_select_node;

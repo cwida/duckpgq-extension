@@ -1,0 +1,57 @@
+# name: test/sql/path_finding/path_finding_debug_setting.test
+# description: the settings of the path-finding operator and the CSR index: three for users, and duckpgq_path_finding_debug, which only tests use to override an internal threshold
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# The settings a user sees; the debug setting is registered as one and stays out of the list
+query I
+SELECT name FROM duckdb_settings()
+WHERE name LIKE 'duckpgq_path_finding%' OR name LIKE 'duckpgq_csr_index%' OR name LIKE 'experimental%'
+ORDER BY name;
+----
+duckpgq_csr_index_fold_ratio
+duckpgq_csr_index_requires_foreign_key
+duckpgq_path_finding_operator
+
+# An internal threshold is not a setting
+statement error
+SET duckpgq_path_finding_operator_few_sources_limit = 0;
+----
+unrecognized configuration parameter
+
+statement ok
+SET duckpgq_path_finding_debug = 'few_sources_limit=0, deep_graph_levels=0';
+
+statement error
+SET duckpgq_path_finding_debug = 'no_such_threshold=1';
+----
+Invalid Input Error: duckpgq_path_finding_debug: unknown parameter 'no_such_threshold'
+
+# The operator writes no files: the switches of the former benchmark output are not parameters
+statement error
+SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix=x';
+----
+Invalid Input Error: duckpgq_path_finding_debug: unknown parameter 'benchmark'
+
+statement error
+SET duckpgq_path_finding_debug = 'few_sources_limit=many';
+----
+Invalid Input Error: duckpgq_path_finding_debug: 'many' is not a value for few_sources_limit (INTEGER)
+
+statement error
+SET duckpgq_path_finding_debug = 'few_sources_limit';
+----
+Invalid Input Error: duckpgq_path_finding_debug: 'few_sources_limit' is not key=value
+
+# A public setting is not a key of the debug setting
+statement error
+SET duckpgq_path_finding_debug = 'csr_index_fold_ratio=0';
+----
+Invalid Input Error: duckpgq_path_finding_debug: unknown parameter 'csr_index_fold_ratio'
+
+statement ok
+RESET duckpgq_path_finding_debug;
