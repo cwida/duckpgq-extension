@@ -66,13 +66,6 @@ public:
 		delete[] v;
 	}
 
-	std::atomic<uint32_t> *GetVertexArray() {
-		return v;
-	}
-	ManagedArray<uint16_t> *GetEdgeVector() {
-		return &e;
-	}
-
 	size_t GetVertexSize() const {
 		return sparse_rows_initialized ? source_vertices.size() : v_array_size - 2;
 	}
@@ -127,7 +120,7 @@ public:
 		return sparse_rows_initialized;
 	}
 
-	//! Target rows per bucket of the row index (duckpgq_path_finding_operator_row_bucket_rows); 2 since 20 Oct,
+	//! Target rows per bucket of the row index (duckpgq_path_finding_operator_row_bucket_rows); 2 is
 	//! a default rather than a tuned value: a lookup reads one bucket entry and then the 4-byte source ids of the
 	//! bucket's rows, and a 64-byte line holds 16 of them, so 2 or 8 rows cost about the same memory access
 	static constexpr int32_t DEFAULT_ROWS_PER_BUCKET = 2;
@@ -200,10 +193,6 @@ public:
 		start_edges = v[source_vertex].load(std::memory_order_relaxed);
 		end_edges = v[source_vertex + 1].load(std::memory_order_relaxed);
 		return start_edges != end_edges;
-	}
-
-	bool PartitioningDone(size_t partition_size) const {
-		return GetEdgeSize() <= partition_size;
 	}
 
 	std::atomic<uint32_t> *v {};
@@ -297,7 +286,6 @@ struct PartitionedCSRIndex {
 	PartitionedCSRCapabilities capabilities = PartitionedCSRCapabilities::NONE;
 	std::vector<shared_ptr<LocalCSR>> forward_partitions;
 	std::vector<shared_ptr<LocalCSR>> reverse_partitions;
-	std::vector<shared_ptr<PullCSR>> pull_partitions;
 };
 
 class CSR {

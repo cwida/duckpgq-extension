@@ -175,14 +175,6 @@ public:
 		FreeStorage();
 		count = 0;
 	}
-	//! Whether the memory comes from the buffer manager
-	bool IsManaged() const {
-		return buffer_manager;
-	}
-	//! Bytes of the allocation (a managed buffer is rounded up to 4 KiB by the buffer manager on top of this)
-	idx_t AllocatedBytes() const {
-		return capacity_count * sizeof(T);
-	}
 
 private:
 	//! The capacity for an array that must hold `required` elements: exact for the first allocation (resize and

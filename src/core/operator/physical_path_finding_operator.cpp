@@ -101,7 +101,9 @@ const char *OrientationName(PathFindingSearchOrientation orientation) {
 
 void MarkTransientGlobalCSRForDeletion(PathFindingGlobalSinkState &gstate, ClientContext &context) {
 	if (gstate.route == PathFindingInputRoute::GLOBAL_CSR) {
-		GetDuckPGQState(context)->csr_to_delete.insert(NumericCast<int32_t>(gstate.csr_id));
+		auto duckpgq_state = GetDuckPGQState(context);
+		lock_guard<mutex> csr_delete_lock(duckpgq_state->csr_lock);
+		duckpgq_state->csr_to_delete.insert(NumericCast<int32_t>(gstate.csr_id));
 	}
 }
 
@@ -116,10 +118,8 @@ SinkFinalizeType FinishPathFindingChild(PathFindingGlobalSinkState &gstate, Clie
 } // namespace
 
 //! The distances of the destinations a source group found. Appended as they are found, sorted by destination once
-//! the search is over (Seal) and then looked up by binary search: one array per group. As a hash map this was a node
-//! per destination, allocated by the thread that ran the group's wave and freed when the query ended; a query of
-//! 2186 groups with 1040 destinations each (BI19 at SF300) spent a third of its time on those nodes, and more when
-//! the groups of a wave were not neighbours in the order they are destroyed in.
+//! the search is over (Seal) and then looked up by binary search: one array per group, where a hash map would hold a
+//! node per destination.
 class TargetDistances {
 public:
 	void Set(uint32_t target, int64_t distance) {
@@ -245,8 +245,8 @@ public:
 	//! lane_mode: the group is one lane of a LaneWaveState (an MS-BFS wave of up to LANE_LIMIT source groups); it
 	//! keeps only its destination list and their distances, none of the per-vertex arrays
 	//! graph_p: the partitions of the search direction with the snapshot's overlay, one object for all groups of the
-	//! query (a copy of the three lists per group, each entry a reference count shared by every thread building
-	//! groups, was 15% of the CPU time of 65,536 pairs on wiki-Talk; 3 Dec)
+	//! query (a copy of the three lists per group would be a reference count per entry, shared by every thread that
+	//! builds groups)
 	SourceGroupedIterativeLengthState(ClientContext &context_p, int64_t source_p, shared_ptr<SearchGraphSide> graph_p,
 	                                  idx_t num_threads_p, int64_t v_size_p, const PathFindingSettings &settings,
 	                                  bool lane_mode_p = false)
@@ -254,8 +254,7 @@ public:
 	      delta_csrs(graph->delta_csrs), suppressed(graph->suppressed), num_threads(num_threads_p), v_size(v_size_p),
 	      iter(1), change(false), lane_mode(lane_mode_p) {
 		// The per-vertex arrays are allocated in Start() and freed in Finished(), once the results of the group's
-		// pairs have been extracted (29 Oct: a many-source path query held every search's arrays from the scheduler's
-		// start to the result scatter, 72 GiB for BI19 at SF300)
+		// pairs have been extracted, so that only the searches in flight hold them
 		reach_dense_divisor = settings.reach_dense_divisor;
 		sparse_frontier_divisor = settings.sparse_frontier_divisor;
 		threads_per_batch = settings.threads_per_batch;
@@ -346,7 +345,7 @@ public:
 			return;
 		}
 		// Dense sweep tasks are (partition, row range): discovery is a compare-and-swap, so a partition's rows can be
-		// split between workers when there are fewer partitions than workers (coarse geometry, W32)
+		// split between workers when there are fewer partitions than workers (coarse partitions)
 		auto task_count = static_cast<int64_t>(local_csrs.size() * dense_sub_ranges);
 		while (true) {
 			auto task_idx = local_csr_counter.fetch_add(1);
@@ -458,9 +457,11 @@ public:
 			results_extracted = true;
 			return;
 		}
+		// The passes over the vertices and the walks along the paths report to the checker of the serial step
 		if (reach_mode) {
 			idx_t count = 0;
 			int64_t max_distance = 0;
+			serial_interrupt.Step(NumericCast<idx_t>(v_size));
 			for (int64_t v = 0; v < v_size; v++) {
 				count += distances[v] >= 0;
 				max_distance = std::max(max_distance, distances[v]);
@@ -476,6 +477,7 @@ public:
 					reached_charge = vertices;
 				}
 				reached.distances = ZeroedBytes(vertices);
+				serial_interrupt.Step(vertices);
 				for (int64_t v = 0; v < v_size; v++) {
 					if (distances[v] >= 0) {
 						reached.distances.data[v] = static_cast<uint8_t>(distances[v] + 1);
@@ -487,6 +489,7 @@ public:
 					reached_charge = count * sizeof(ReachedEntry);
 				}
 				reached.entries.reserve(count);
+				serial_interrupt.Step(vertices);
 				for (int64_t v = 0; v < v_size; v++) {
 					if (distances[v] >= 0) {
 						reached.entries.push_back({NumericCast<uint32_t>(v), NumericCast<int32_t>(distances[v])});
@@ -498,6 +501,7 @@ public:
 				return static_cast<int64_t>(id);
 			};
 			targets.ForEach([&](uint32_t target) {
+				serial_interrupt.Step();
 				auto distance = distances[target];
 				if (distance < 0) {
 					return;
@@ -508,15 +512,12 @@ public:
 					WalkPath(target, identity, path_values, path_valid);
 					path_index[target] = {offset, path_values.size() - offset};
 					CountPath(path_values.size() - offset);
+					serial_interrupt.Step(path_values.size() - offset);
 				}
 			});
 		}
 		targets.Release();
 		results_extracted = true;
-	}
-
-	bool ResultsExtracted() const {
-		return results_extracted;
 	}
 
 	static uint64_t PackEdge(idx_t partition_idx, uint32_t offset, bool is_delta) {
@@ -657,9 +658,6 @@ public:
 	}
 
 	//! ---- Lane mode
-	bool LaneMode() const {
-		return lane_mode;
-	}
 	vector<uint32_t> &PendingTargets() {
 		return pending_targets;
 	}
@@ -952,7 +950,7 @@ private:
 		static constexpr idx_t EDGES_PER_WORKER = 1 << 16;
 		idx_t workers = std::max<idx_t>(1, num_threads);
 		// Groups scheduled together share the threads: each gets its slice, down to one worker that runs the
-		// whole search without an event per level (1024 sources x all vertices at SF10: 13.6 s -> see plan)
+		// whole search without an event per level
 		workers = std::max<idx_t>(1, workers / std::max<idx_t>(1, concurrent_groups));
 		if (threads_per_batch > 0) {
 			workers = std::min<idx_t>(workers, static_cast<idx_t>(threads_per_batch));
@@ -1188,7 +1186,7 @@ PathFindingSearchOrientation ChooseSearchOrientation(const PathFindingPairStats 
 	                                                    : PathFindingSearchOrientation::FORWARD;
 }
 
-//! Only the legacy CSR inputs build reverse partitions; endpoint inputs and cached indexes are forward-only, so a
+//! Only the global CSR input builds reverse partitions; endpoint inputs and cached indexes are forward-only, so a
 //! reverse search would have nothing to traverse and the forward orientation is used instead. When the edge set is
 //! symmetric the forward partitions are the reverse partitions, and a search from the destination side is allowed
 //! (many sources to one destination then costs one traversal instead of one per source).
@@ -1480,11 +1478,10 @@ bool ShouldUseSourceGroupedIterativeLength(PathFindingGlobalSinkState &gstate, C
 	if (distinct_search_sources == 0) {
 		return false;
 	}
-	// Lengths always group by source (29 Oct): a few sources run the per-source frontier kernel, more run as MS-BFS
+	// Lengths always group by source: a few sources run the per-source frontier kernel, more run as MS-BFS
 	// waves of one lane per source with its destination list (SourceGroupedScheduleEvent). A pair whose source is
-	// unique is a lane with one destination, the same per-level work as the former lanes-per-pair batches. Those
-	// batches remain behind source_group_ratio <= 0 (the microbenchmark switch no_source_grouping) and for the
-	// push-pull variant.
+	// unique is a lane with one destination, the same per-level work as a batch of one lane per pair. Those
+	// batches remain behind source_group_ratio <= 0 and for the push-pull variant.
 	return true;
 }
 
@@ -1508,8 +1505,8 @@ bool TryGetExactSingleSearchSource(const PathFindingGlobalSinkState &gstate, int
 
 //! One MS-BFS wave whose lanes are source groups (Then et al.): lane i starts at group i's source and carries that
 //! group's destination list; after every check phase each lane records the level of the destinations it has newly
-//! reached and a lane with none left stops propagating. BI19 at SF300 (1.4K sources x 1.7K destinations each) is
-//! three waves instead of 1.4K single-source searches or 4.6K lane-per-pair waves.
+//! reached and a lane with none left stops propagating. Sources with many destinations each are then a few waves
+//! instead of one single-source search per source or one lane per pair.
 class LaneWaveState : public IterativeLengthState {
 public:
 	LaneWaveState(vector<shared_ptr<SourceGroupedIterativeLengthState>> groups_p,
@@ -1630,8 +1627,8 @@ protected:
 //! The reach mode (sources x all) as one lane wave: lane i is source group i with no destination list; it stays
 //! active until a level reaches nothing new or the depth bound is hit. The check phase records every newly reached
 //! (vertex, level) of every lane into the worker's buffers (IterativeLengthState::reach_recorder), and the COLLECT
-//! phase at the end of the wave hands every lane its entries in parallel: at SF300 1024 sources reach 530M vertices,
-//! so nothing per entry runs in the serial step. The result equals the per-source route's: the source itself at
+//! phase at the end of the wave hands every lane its entries in parallel, so nothing per entry runs in the serial
+//! step. The result equals the per-source route's: the source itself at
 //! distance 0 (under min_depth 1 at the length of the shortest cycle through it, if there is one), levels
 //! 1..max_depth, an out-of-range source reaching nothing.
 class ReachLaneWaveState : public LaneWaveState {
@@ -1726,21 +1723,20 @@ public:
 };
 
 //! Worker-group events (GroupedIterativeLengthKernel) over lane-kernel states: the MS-BFS batches of a pair list or
-//! the lane waves of a source-grouped query (29 Oct: waves used to start all at once as independent events, each
-//! with its own working set and a task per thread; through the controller their memory and tasks are bounded like
-//! the batches'). prefix names the strategy keys ("" for batches, "wave_" for waves).
+//! the lane waves of a source-grouped query, whose memory and tasks are bounded like the batches' (waves started
+//! all at once would each hold a working set and a task per thread). prefix names the strategy keys ("" for batches,
+//! "wave_" for waves).
 void AppendGroupedKernelEvents(PathFindingGlobalSinkState &gstate, vector<shared_ptr<IterativeLengthState>> states,
                                idx_t partitions, Pipeline &pipeline, const PhysicalPathFinding &op,
                                ClientContext &context, const string &prefix, vector<shared_ptr<Event>> &batch_events) {
-	// Grouped scheduling (W31): min(batches, threads) worker groups, each running one batch at a time on a reusable
+	// Grouped scheduling: min(batches, threads) worker groups, each running one batch at a time on a reusable
 	// working set; a group's level runs on its share of the threads, each split into one task per task_edges edges
 	// of the graph (at most the threads in all), so a large graph pools the tasks of all groups in the executor
-	// while a small graph keeps one task per group (fixed windows of 8, 16 and 32 groups were within 2% at SF100
-	// and SF300 and the former throughput ramp cost the remaining 5% against per-batch events, 27 Oct).
-	// max_concurrent_batches > 0 fixes the window, threads_per_batch > 0 the tasks per group (microbenchmarks).
+	// while a small graph keeps one task per group.
+	// max_concurrent_batches > 0 fixes the window, threads_per_batch > 0 the tasks per group.
 	auto threads = std::max<idx_t>(1, gstate.num_threads);
-	// The working-set cap (a quarter of memory_limit unless set) bounds the live groups: on graph500-24 one working
-	// set is 1.7 GB, so 32 groups would be 54 GB
+	// The working-set cap (a quarter of memory_limit unless set) bounds the live groups: a working set is 96 bytes
+	// per vertex
 	auto working_set_bytes = static_cast<double>(BFSWorkingSet::BytesFor(GetPathFindingVSize(gstate)));
 	auto max_groups =
 	    gstate.settings.CappedCount(working_set_bytes, std::max<idx_t>(1, std::min<idx_t>(states.size(), threads)));
@@ -1775,7 +1771,7 @@ void AppendGroupedKernelEvents(PathFindingGlobalSinkState &gstate, vector<shared
 //! Returns the batch events to register, or an empty vector when a single grouped event was inserted directly.
 vector<shared_ptr<Event>> CreatePathFindingBatchEvents(PathFindingGlobalSinkState &gstate,
                                                        vector<shared_ptr<PathFindingBatch>> &batches,
-                                                       Pipeline &pipeline, Event &event, const PhysicalPathFinding &op,
+                                                       Pipeline &pipeline, const PhysicalPathFinding &op,
                                                        ClientContext &context) {
 	vector<shared_ptr<Event>> batch_events;
 	RecordStrategy(context, "batches", std::to_string(batches.size()));
@@ -1809,7 +1805,7 @@ vector<shared_ptr<Event>> CreatePathFindingBatchEvents(PathFindingGlobalSinkStat
 	return batch_events;
 }
 
-//! The per-source searches of one query and how many run at once (29 Oct): a round kernel claims the next search
+//! The per-source searches of one query and how many run at once: a round kernel claims the next search
 //! when its current one ends, so at most `in_flight` searches hold their per-vertex arrays, chosen so that the
 //! arrays fit the working-set cap (at least one search, at most one per thread); the threads are divided
 //! over the searches in flight (SourceGroupedIterativeLengthState::concurrent_groups).
@@ -1885,6 +1881,9 @@ public:
 	void FinishEvent() override {
 		vector<shared_ptr<Event>> batch_events;
 		batch_events.reserve(gstate.source_group_sources.size());
+		// This step passes over every group and every pair before a search runs
+		InterruptChecker interrupt(context);
+		interrupt.Check();
 		auto &partition_csrs = gstate.search_orientation == PathFindingSearchOrientation::REVERSE
 		                           ? gstate.local_csr_state->reverse_partition_csrs
 		                           : gstate.local_csr_state->partition_csrs;
@@ -1923,9 +1922,8 @@ public:
 		bool lane_waves = lane_kernel && group_count > 1 &&
 		                  (few_sources_limit <= 0 || group_count > NumericCast<idx_t>(few_sources_limit));
 		// A lengths query with both kinds of source group, pairs (one destination, searched from both ends) and
-		// groups with several destinations, is split: each kind follows its own rule (ScheduleByGroupShape). Until
-		// 3 Dec one group with two destinations made the whole query a "lengths" query: dota-league, 65,536 random
-		// pairs over 61,170 sources, ran on the lanes in 2.15 s where the per-source kernel takes 0.31 s
+		// groups with several destinations, is split: each kind follows its own rule (ScheduleByGroupShape), so
+		// that one group with two destinations does not send a query of pairs to the lanes
 		bool by_group = false;
 		if (string(limit_shape) == "lengths" && lane_kernel && group_count > 1 &&
 		    gstate.mode == PathFindingOperatorMode::ITERATIVE_LENGTH && BothEndsAvailable()) {
@@ -1963,7 +1961,9 @@ public:
 		RecordStrategy(context, "source_search_directory", AttachDirectory(*pair_own_side) ? "index" : "none");
 		auto &group_side = pair_own_side;
 		ParallelFor(group_count, gstate.num_threads, [&](idx_t begin, idx_t end, idx_t) {
+			InterruptChecker build_interrupt(context);
 			for (idx_t group_idx = begin; group_idx < end; group_idx++) {
+				build_interrupt.Step();
 				auto state = make_shared_ptr<SourceGroupedIterativeLengthState>(
 				    context, gstate.source_group_sources[group_idx], group_side, gstate.num_threads,
 				    GetPathFindingVSize(gstate), gstate.settings, lane_waves);
@@ -1982,11 +1982,13 @@ public:
 		});
 		for (idx_t group_idx = 0; group_idx < group_count; group_idx++) {
 			auto state = std::move(states[group_idx]);
+			interrupt.Step();
 			state->output_chunks = std::move(gstate.source_group_output_chunks[group_idx]);
 			if (reach && !gstate.source_group_preserve_output_order) {
 				// Single group: every input row belongs to it
 				gstate.source_group_rows.resize(group_count);
 				for (auto &chunk : state->output_chunks) {
+					interrupt.Step(chunk->size());
 					for (idx_t row = 0; row < chunk->size(); row++) {
 						gstate.source_group_rows[group_idx].emplace_back(chunk.get(), row);
 					}
@@ -1994,7 +1996,7 @@ public:
 			} else if (!gstate.source_group_preserve_output_order) {
 				// Single group: every row of its chunks is a destination of this source
 				for (auto &chunk : state->output_chunks) {
-					RegisterTargets(*chunk, [&](idx_t) { return state.get(); });
+					RegisterTargets(*chunk, interrupt, [&](idx_t) { return state.get(); });
 				}
 			}
 			auto state_idx = gstate.source_group_states.size();
@@ -2015,12 +2017,13 @@ public:
 			// Several groups: the output rows stay in input order and are mapped to their group per row
 			for (idx_t chunk_idx = 0; chunk_idx < gstate.global_output_batches.size(); chunk_idx++) {
 				auto &row_groups = gstate.source_group_output_states[chunk_idx];
-				RegisterTargets(
-				    *gstate.global_output_batches[chunk_idx], [&](idx_t row) -> SourceGroupedIterativeLengthState * {
-					    auto group_idx = row_groups[row];
-					    return group_idx == DConstants::INVALID_INDEX ? nullptr
-					                                                  : gstate.source_group_states[group_idx].get();
-				    });
+				RegisterTargets(*gstate.global_output_batches[chunk_idx], interrupt,
+				                [&](idx_t row) -> SourceGroupedIterativeLengthState * {
+					                auto group_idx = row_groups[row];
+					                return group_idx == DConstants::INVALID_INDEX
+					                           ? nullptr
+					                           : gstate.source_group_states[group_idx].get();
+				                });
 				gstate.source_group_output_refs.emplace_back(DConstants::INVALID_INDEX, chunk_idx);
 			}
 		}
@@ -2128,8 +2131,7 @@ private:
 
 	//! Up to this many pairs run per source without asking. With the cost rule that is one less than the rule
 	//! needs, its sample and one full batch (287): below it the lanes could not fill a batch and there is nothing
-	//! to choose; from there the rule decides. Without the rule it is the setting _few_sources_limit_pairs (512,
-	//! read off measurements on LDBC: the limit before 8 Dec).
+	//! to choose; from there the rule decides. Without the rule it is the setting _few_sources_limit_pairs.
 	int32_t PairsLimit() const {
 		if (GetPathFindingPairsCostRule(context)) {
 			return NumericCast<int32_t>(PairsCostSample() + LANE_LIMIT - 1);
@@ -2203,23 +2205,21 @@ private:
 		shared_ptr<PairSampleCounts> counts;
 	};
 
-	//! The pairs cost rule for a query that has source groups with several destinations (8 Dec). Such a group was
-	//! one search from its source (a lane from two sources on). A search from both ends per destination is far
-	//! cheaper where the pairs cost rule chooses the per-source kernel: 16,384 pairs over 8192 sources on
-	//! graph500-24 take 0.21 s as pairs and 20.6 s as lanes; on LDBC the lanes win. The rule's sample is taken
+	//! The pairs cost rule for a query that has source groups with several destinations. Such a group is one
+	//! search from its source (a lane from two sources on), but a search from both ends per destination is far
+	//! cheaper where the pairs cost rule chooses the per-source kernel. The rule's sample is taken
 	//! over the destinations of the query (up to _pairs_cost_sample searches from both ends, spread over the
 	//! groups); a group with d > 1 destinations then runs as d searches from both ends when
 	//!     SPLIT_MARGIN x d x mean work x min(groups, LANE_LIMIT) <= (edges + vertices) x ratio
-	//! that is, when the groups of a batch would together read less than half of what the graph holds (the margin
-	//! is 2: at an equal count the split was twice as slow as the lanes on datagen-8_4-fb and dota-league, 256
-	//! sources x 200 destinations, and the choice flipped between repeats; at twice the count the two ways were
-	//! level on graph500-22 and kgs: a search from both ends reads by row lookup, a batch by a sweep). A batch reads
+	//! that is, when the groups of a batch would together read less than half of what the graph holds. The margin
+	//! is 2 because a search from both ends reads by row lookup and a batch by a sweep: at an equal count the
+	//! split is the slower way, and at twice the count the two are level. A batch reads
 	//! the graph at least once whatever its levels; with the levels in the comparison, as for pairs, a batch is
-	//! overrated several times on dense graphs, which decides wrongly where the margin is thin (256 sources x 200
-	//! destinations: up to 2.5 times slower than the lanes). The bound also covers one search from the source,
-	//! which reads at most the graph. The other groups run as before: a lane, or per source from the source on a
-	//! deep graph (the probe) or within _few_sources_limit_lengths. Groups with one destination follow the rule
-	//! of SchedulePairsCostRule (with the levels).
+	//! overrated several times on dense graphs, which decides wrongly where the margin is thin. The bound also
+	//! covers one search from the source,
+	//! which reads at most the graph. The other groups run without a split: a lane, or per source from the source
+	//! on a deep graph (the probe) or within _few_sources_limit_lengths. Groups with one destination follow the
+	//! rule of SchedulePairsCostRule (with the levels).
 	void ScheduleSplitRule(vector<shared_ptr<SourceGroupedIterativeLengthState>> ordered_groups) {
 		auto &wave_order = gstate.source_group_wave_order;
 		auto run = make_shared_ptr<SplitRun>();
@@ -2668,8 +2668,7 @@ private:
 		}
 		// Searches in flight per round: as many as fit the working-set cap, at most one per thread
 		auto in_flight = gstate.settings.CappedCount(bytes_per_search, std::min<idx_t>(threads, searches.size()));
-		// The threads divided over the searches in flight, rounded up so that every core has a task (18 searches of
-		// one worker each left 14 of 32 cores idle: BI19 paths at SF300 took 63 s instead of 38 s)
+		// The threads divided over the searches in flight, rounded up so that every core has a task
 		auto workers = (threads + in_flight - 1) / in_flight;
 		RecordStrategy(context, label + "source_search_rounds", std::to_string(in_flight));
 		RecordStrategy(context, label + "source_search_workers", std::to_string(workers));
@@ -2686,9 +2685,10 @@ private:
 	//! Registers the search endpoint of every row of an output chunk with the group state that searches it, so
 	//! that group can stop once all of its destinations are found
 	template <class GROUP_OF_ROW>
-	void RegisterTargets(DataChunk &chunk, GROUP_OF_ROW group_of_row) const {
+	void RegisterTargets(DataChunk &chunk, InterruptChecker &interrupt, GROUP_OF_ROW group_of_row) const {
 		auto &target_column = chunk.data[gstate.search_orientation == PathFindingSearchOrientation::REVERSE ? 0 : 1];
 		auto targets = target_column.Values<int64_t>();
+		interrupt.Step(chunk.size());
 		for (idx_t row = 0; row < chunk.size(); row++) {
 			auto target = targets[row];
 			auto group = target.IsValid() ? group_of_row(row) : nullptr;
@@ -2717,7 +2717,7 @@ public:
 	}
 
 	void FinishEvent() override {
-		auto batch_events = CreatePathFindingBatchEvents(gstate, batches, *pipeline, *this, op, context);
+		auto batch_events = CreatePathFindingBatchEvents(gstate, batches, *pipeline, op, context);
 		if (!batch_events.empty()) {
 			ScheduleBatchEvents(std::move(batch_events));
 		}
@@ -3030,8 +3030,11 @@ SinkFinalizeType FinalizeSourceGroupedPathFindingPhase(PathFindingGlobalSinkStat
 	std::unordered_map<int64_t, idx_t> source_to_group;
 	vector<SourceGroupBuildState> groups;
 	bool reach = gstate.mode == PathFindingOperatorMode::REACH;
+	// Every pair is assigned to the group of its source here, on one thread
+	InterruptChecker interrupt(context);
 
 	for (auto &chunk : gstate.global_output_batches) {
+		interrupt.Step(chunk->size());
 		vector<idx_t> output_states;
 		output_states.reserve(chunk->size());
 		auto src_values = chunk->data[0].Values<int64_t>();
@@ -3075,9 +3078,8 @@ SinkFinalizeType FinalizeSourceGroupedPathFindingPhase(PathFindingGlobalSinkStat
 
 	// The waves take the groups 256 at a time. Ordered by the id of their source, the sources of a wave are
 	// neighbours in the id space: where the ids follow the graph's structure their searches cover the same vertices
-	// and a level has fewer vertices with an active lane (LDBC knows, whose edges all point to the larger id: 65,536
-	// pairs at SF300 in 6.8 s instead of 10.2 s); where they do not, the order of the groups is free. The pairs'
-	// order of first appearance remains behind the switch (microbench configuration arrival_group_order).
+	// and a level has fewer vertices with an active lane; where they do not, the order of the groups is free. The
+	// pairs' order of first appearance remains behind the switch sort_source_groups.
 	bool sort_groups = GetPathFindingSortSourceGroups(context) && groups.size() > 1;
 	RecordStrategy(context, "source_group_order", sort_groups ? "source_id" : "arrival");
 	if (sort_groups && !std::is_sorted(groups.begin(), groups.end(),
@@ -3111,7 +3113,7 @@ SinkFinalizeType FinalizeCSRIdPhase(PathFindingGlobalSinkState &gstate) {
 	return SinkFinalizeType::READY;
 }
 
-SinkFinalizeType FinalizeEndpointPairPhase(PathFindingGlobalSinkState &gstate, ClientContext &context) {
+SinkFinalizeType FinalizeEndpointPairPhase(PathFindingGlobalSinkState &gstate) {
 	// The pairs are analysed once the edges are in (FinalizePathFindingPhase); endpoint inputs are forward-only,
 	// so nothing about the pairs has to be known before the CSR build
 	gstate.search_orientation = PathFindingSearchOrientation::FORWARD;
@@ -3342,8 +3344,7 @@ static void InitializePrecountedEndpointState(PathFindingGlobalSinkState &gstate
 	}
 	gstate.endpoint_partition_width =
 	    GetBufferedPartitionedCSRWidth(gstate.vertex_count, gstate.num_threads, gstate.context_);
-	auto partition_count =
-	    (gstate.vertex_count + 2 + gstate.endpoint_partition_width - 1) / gstate.endpoint_partition_width;
+	auto partition_count = GetPartitionedCSRRangeCount(gstate.vertex_count, gstate.endpoint_partition_width);
 	gstate.endpoint_partition_csrs.reserve(partition_count);
 	for (idx_t partition_idx = 0; partition_idx < partition_count; partition_idx++) {
 		auto start_vertex = partition_idx * gstate.endpoint_partition_width;
@@ -3536,7 +3537,12 @@ void PathFindingGlobalSinkState::Sink(DataChunk &input, PathFindingLocalSinkStat
 	case PathFindingInputRoute::GLOBAL_CSR:
 		if (child == 0) {
 			csr_id = input.GetValue(0, 0).GetValue<int64_t>();
-			csr = GetDuckPGQState(context_)->GetCSR(NumericCast<int32_t>(csr_id));
+			// Looked up under the lock of the CSR list, which other pipelines of the query add to
+			auto found = GetDuckPGQState(context_)->TryGetCSR(NumericCast<int32_t>(csr_id));
+			if (!found) {
+				throw ConstraintException("CSR not found with ID %d", NumericCast<int32_t>(csr_id));
+			}
+			csr = found.get();
 		} else {
 			lstate.SinkPairs(input);
 		}
@@ -3692,13 +3698,13 @@ SinkFinalizeType PhysicalPathFinding::Finalize(Pipeline &pipeline, Event &event,
 		return FinalizePathFindingPhase(gstate, pipeline, event, *this, context);
 	case PathFindingInputRoute::BUFFERED_ENDPOINTS:
 		if (gstate.child == 0) {
-			return FinalizeEndpointPairPhase(gstate, context);
+			return FinalizeEndpointPairPhase(gstate);
 		}
 		FinalizePartitionedEndpointInput(gstate);
 		return FinalizePathFindingPhase(gstate, pipeline, event, *this, context);
 	case PathFindingInputRoute::PRECOUNTED_ENDPOINTS:
 		if (gstate.child == 0) {
-			return FinalizeEndpointPairPhase(gstate, context);
+			return FinalizeEndpointPairPhase(gstate);
 		}
 		if (gstate.child == 1) {
 			return FinalizePrecountedEndpointCounts(gstate);

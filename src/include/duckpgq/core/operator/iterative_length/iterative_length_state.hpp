@@ -7,8 +7,7 @@ namespace duckdb {
 
 class PhysicalPathFinding; // Forward declaration
 
-//! One vertex a source reached and its distance: the unit of the reach mode's result (sources x all), 8 bytes so that
-//! 1024 sources x all at SF300 (530M entries) hold in 4.2 GB
+//! One vertex a source reached and its distance: the unit of the reach mode's result (sources x all), 8 bytes each
 struct ReachedEntry {
 	uint32_t vertex;
 	int32_t distance;
@@ -33,10 +32,9 @@ struct ZeroedBytes {
 
 //! The reached set of one source, held until the scatter emits it (REACH mode). Sparse: (vertex, distance) entries in
 //! unspecified order. Dense: one byte per vertex holding distance + 1 (0 = not reached), 1 byte per vertex instead of
-//! 8 per entry when a source reaches most of the graph (graph500-24, 1024 sources x all: 9.1 B entries, 73 GB as
-//! entries, 9 GB as bytes). A lane switches to the dense form between rounds once its entries pass 1/divisor of the
-//! vertices (PathFindingSettings::reach_dense_divisor); distances above MAX_DENSE_DISTANCE turn a dense lane back
-//! into entries.
+//! 8 per entry when a source reaches most of the graph. A lane switches to the dense form between rounds once its
+//! entries pass 1/divisor of the vertices (PathFindingSettings::reach_dense_divisor); distances above
+//! MAX_DENSE_DISTANCE turn a dense lane back into entries.
 struct ReachResult {
 	vector<ReachedEntry> entries;
 	ZeroedBytes distances;
@@ -62,8 +60,7 @@ struct ReachResult {
 
 //! REACH mode materializes every source's reached set until the scatter emits it. The results are charged against this
 //! budget as they are recorded, so a result that does not fit fails the query with an out-of-memory error instead of
-//! growing the process past memory_limit (4 Nov: graph500-24, 1024 sources x all, 9.1 B entries = 73 GB of entries
-//! alone; the kernel killed the process). What is charged is reserved with the buffer manager, so it counts against
+//! growing the process past memory_limit. What is charged is reserved with the buffer manager, so it counts against
 //! memory_limit with everything else the database holds and shows in duckdb_memory() under EXTENSION; the cap
 //! (memory_limit minus the working-set cap, 0: none) is a second bound on the reach result alone. Entries are charged
 //! at twice their size while they sit in the recorder's growing vectors (capacity up to twice the entries), at their
@@ -81,9 +78,6 @@ public:
 	//! or the bytes do not fit under memory_limit
 	void Charge(idx_t bytes);
 	void Release(idx_t bytes);
-	idx_t ChargedBytes() const {
-		return charged_bytes.load();
-	}
 
 private:
 	//! Kept alive so that the buffer manager outlives the budget
@@ -183,11 +177,11 @@ public:
 public:
 	vector<uint8_t> worker_changed;
 	//! Test the frontier summary bitmap per source on dense levels: on when one working set no longer stays cache
-	//! resident (SF100 1.2-1.6x faster), off when it does (SF10: 10% overhead) unless the option fixes it
+	//! resident, off when it does (the test is then overhead) unless the option fixes it
 	bool bitmap_filter = false;
 	//! Applies the option: -1 decides from the size of one working set (on when it exceeds
-	//! bitmap_filter_working_set, 32 MiB by default: SF10's 14 MB stays off, SF100's 41 MB goes on; measured 27 Oct:
-	//! the test also pays for a single SF100 batch, so the total of the working sets is not the right measure)
+	//! bitmap_filter_working_set, 32 MiB by default). The size of one working set decides, not the total of the
+	//! working sets: the test pays for a single batch as well
 	void SetBitmapFilter(const PathFindingSettings &settings) {
 		if (settings.frontier_bitmap_filter >= 0) {
 			bitmap_filter = settings.frontier_bitmap_filter > 0;
@@ -195,9 +189,9 @@ public:
 		}
 		bitmap_filter = BFSWorkingSet::BytesFor(static_cast<idx_t>(v_size)) > settings.bitmap_filter_working_set;
 	}
-	//! Sparse levels (W31 step 3): when few vertices have any lane active (count x divisor < V), the explore phase
+	//! Sparse levels: when few vertices have any lane active (count x divisor < V), the explore phase
 	//! expands the active vertices by row lookup in each partition instead of sweeping the partition's source list;
-	//! the tail of a wave, kept alive by a few long-distance lanes, runs ten or more such levels on LDBC knows
+	//! the tail of a wave, kept alive by a few long-distance lanes, can run ten or more such levels
 	idx_t sparse_level_divisor = 16;
 	//! Reach lanes: dense result past 1/divisor of the vertices (0 never)
 	idx_t reach_dense_divisor = 0;
