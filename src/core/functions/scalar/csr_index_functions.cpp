@@ -1,7 +1,14 @@
 #include "duckpgq/core/functions/scalar.hpp"
 #include "duckpgq/core/index/csr_index.hpp"
 
+#include "duckpgq/core/utils/duckpgq_utils.hpp"
+
 #include "duckdb/catalog/catalog_entry/duck_table_entry.hpp"
+#include "duckdb/common/vector/vector_iterator.hpp"
+#include "duckdb/common/vector/vector_writer.hpp"
+#include "duckdb/common/vector_operations/binary_executor.hpp"
+#include "duckdb/common/vector_operations/vector_operations.hpp"
+#include "duckdb/planner/expression/bound_function_expression.hpp"
 #include "duckdb/common/vector/flat_vector.hpp"
 #include "duckdb/common/vector/list_vector.hpp"
 #include "duckdb/storage/data_table.hpp"
@@ -30,86 +37,133 @@ ResolvedCSRIndex ResolveCSRIndex(ClientContext &context, const string &table_nam
 	return {table, entry};
 }
 
+//! Runs fn(context, index) for the table and index name of every row and writes what it returns; a row with a NULL
+//! name is NULL
+template <class RESULT_TYPE, class FN>
+void ExecutePerCSRIndex(DataChunk &args, ExpressionState &state, Vector &result, FN &&fn) {
+	auto &context = state.GetContext();
+	BinaryExecutor::Execute<string_t, string_t, RESULT_TYPE>(
+	    args.data[0], args.data[1], result, args.size(), [&](string_t table_name, string_t index_name) {
+		    return fn(context, ResolveCSRIndex(context, table_name.GetString(), index_name.GetString()));
+	    });
+}
+
+//! ExecutePerCSRIndex for the functions that describe the index in a string
+template <class FN>
+void DescribePerCSRIndex(DataChunk &args, ExpressionState &state, Vector &result, FN &&fn) {
+	ExecutePerCSRIndex<string_t>(args, state, result, [&](ClientContext &, const ResolvedCSRIndex &resolved) {
+		auto handle = resolved.entry->GetReadHandle<CSRIndex>();
+		return StringVector::AddString(result, fn(*handle.operator->()));
+	});
+}
+
 //! duckpgq_csr_index_fold(table, index): builds a new epoch now and compacts the change log
 void CSRIndexFoldFunction(DataChunk &args, ExpressionState &state, Vector &result) {
-	auto &context = state.GetContext();
-	auto table_name = args.data[0].GetValue(0).GetValue<string>();
-	auto index_name = args.data[1].GetValue(0).GetValue<string>();
-	auto resolved = ResolveCSRIndex(context, table_name, index_name);
-	CSRIndex::RunFold(context, resolved.entry, *resolved.table, 0);
-	result.SetVectorType(VectorType::CONSTANT_VECTOR);
-	result.SetValue(0, Value::BOOLEAN(true));
+	ExecutePerCSRIndex<bool>(args, state, result, [](ClientContext &context, ResolvedCSRIndex resolved) {
+		CSRIndex::RunFold(context, resolved.entry, *resolved.table, 0);
+		return true;
+	});
 }
 
 //! duckpgq_csr_index_size(table, index): 'edges=..;bytes=..' (edges of the newest epoch, bytes held in memory by
 //! the retained epochs and the change log; the fixed-costs table reports bytes per edge from it)
 void CSRIndexSizeFunction(DataChunk &args, ExpressionState &state, Vector &result) {
-	auto &context = state.GetContext();
-	auto table_name = args.data[0].GetValue(0).GetValue<string>();
-	auto index_name = args.data[1].GetValue(0).GetValue<string>();
-	auto resolved = ResolveCSRIndex(context, table_name, index_name);
-	auto handle = resolved.entry->GetReadHandle<CSRIndex>();
-	auto size = StringUtil::Format("edges=%llu;bytes=%llu", handle->EpochEdgeCount(), handle->InMemoryBytes());
-	result.SetVectorType(VectorType::CONSTANT_VECTOR);
-	result.SetValue(0, Value(size));
+	DescribePerCSRIndex(args, state, result, [](const CSRIndex &index) {
+		return StringUtil::Format("edges=%llu;bytes=%llu", index.EpochEdgeCount(), index.InMemoryBytes());
+	});
 }
 
 //! duckpgq_csr_index_stats(table, index): 'epochs=..;delta=..;tombstones=..'
 void CSRIndexStatsFunction(DataChunk &args, ExpressionState &state, Vector &result) {
-	auto &context = state.GetContext();
-	auto table_name = args.data[0].GetValue(0).GetValue<string>();
-	auto index_name = args.data[1].GetValue(0).GetValue<string>();
-	auto resolved = ResolveCSRIndex(context, table_name, index_name);
-	auto handle = resolved.entry->GetReadHandle<CSRIndex>();
-	auto stats = StringUtil::Format("epochs=%llu;delta=%llu;tombstones=%llu", handle->EpochCount(), handle->DeltaSize(),
-	                                handle->TombstoneCount());
-	result.SetVectorType(VectorType::CONSTANT_VECTOR);
-	result.SetValue(0, Value(stats));
+	DescribePerCSRIndex(args, state, result, [](const CSRIndex &index) {
+		return StringUtil::Format("epochs=%llu;delta=%llu;tombstones=%llu", index.EpochCount(), index.DeltaSize(),
+		                          index.TombstoneCount());
+	});
 }
 
 //! duckpgq_csr_index_fold_stats(table, index): 'folds=..;last_fold_ms=..;last_fold_scan_ms=..;fold_ms=..' (folds run
 //! since the index was bound and the table-scan part of the last; the update experiments report the fold latency a
 //! reader pays)
 void CSRIndexFoldStatsFunction(DataChunk &args, ExpressionState &state, Vector &result) {
-	auto &context = state.GetContext();
-	auto table_name = args.data[0].GetValue(0).GetValue<string>();
-	auto index_name = args.data[1].GetValue(0).GetValue<string>();
-	auto resolved = ResolveCSRIndex(context, table_name, index_name);
-	auto handle = resolved.entry->GetReadHandle<CSRIndex>();
-	result.SetVectorType(VectorType::CONSTANT_VECTOR);
-	result.SetValue(0, Value(handle->FoldStats()));
+	DescribePerCSRIndex(args, state, result, [](const CSRIndex &index) { return index.FoldStats(); });
 }
 
 //! duckpgq_csr_index_snapshot_stats(table, index): where the last snapshot a reader built spent its time (see
 //! CSRIndex::SnapshotStats)
 void CSRIndexSnapshotStatsFunction(DataChunk &args, ExpressionState &state, Vector &result) {
-	auto &context = state.GetContext();
-	auto table_name = args.data[0].GetValue(0).GetValue<string>();
-	auto index_name = args.data[1].GetValue(0).GetValue<string>();
-	auto resolved = ResolveCSRIndex(context, table_name, index_name);
-	auto handle = resolved.entry->GetReadHandle<CSRIndex>();
-	result.SetVectorType(VectorType::CONSTANT_VECTOR);
-	result.SetValue(0, Value(handle->SnapshotStats()));
+	DescribePerCSRIndex(args, state, result, [](const CSRIndex &index) { return index.SnapshotStats(); });
+}
+
+//! What duckpgq_path_vertex_keys binds: its constant arguments. A vertex table is [catalog, schema, table, key
+//! column], the first two empty when the graph did not name them
+struct PathVertexKeysFunctionData final : FunctionData {
+	PathVertexKeysFunctionData(vector<string> source_p, vector<string> destination_p, bool interleaved_p)
+	    : source(std::move(source_p)), destination(std::move(destination_p)), interleaved(interleaved_p) {
+	}
+	unique_ptr<FunctionData> Copy() const override {
+		return make_uniq<PathVertexKeysFunctionData>(source, destination, interleaved);
+	}
+	bool Equals(const FunctionData &other_p) const override {
+		auto &other = other_p.Cast<PathVertexKeysFunctionData>();
+		return source == other.source && destination == other.destination && interleaved == other.interleaved;
+	}
+
+	vector<string> source;
+	vector<string> destination;
+	bool interleaved;
+};
+
+constexpr const char *PATH_VERTEX_KEYS_NAME = "duckpgq_path_vertex_keys";
+//! Parts of a vertex table argument: catalog, schema, table, key column
+constexpr idx_t PATH_VERTEX_TABLE_PARTS = 4;
+
+vector<string> BindPathVertexTable(BindScalarFunctionInput &input, idx_t index, const string &argument_name) {
+	auto name = BindConstantArgument(input, index, PATH_VERTEX_KEYS_NAME, argument_name);
+	vector<string> parts;
+	if (!name.IsNull()) {
+		for (auto &part : ListValue::GetChildren(name)) {
+			if (!part.IsNull()) {
+				parts.push_back(part.GetValue<string>());
+			}
+		}
+	}
+	if (parts.size() != PATH_VERTEX_TABLE_PARTS) {
+		throw InvalidInputException("duckpgq_path_vertex_keys: a vertex table is [catalog, schema, table, key column]");
+	}
+	return parts;
+}
+
+unique_ptr<FunctionData> PathVertexKeysBind(BindScalarFunctionInput &input) {
+	auto source = BindPathVertexTable(input, 1, "source vertex table");
+	auto destination = BindPathVertexTable(input, 2, "destination vertex table");
+	auto interleaved = BindConstantArgument(input, 3, PATH_VERTEX_KEYS_NAME, "interleaved flag");
+	if (interleaved.IsNull()) {
+		throw InvalidInputException("duckpgq_path_vertex_keys: the interleaved flag is true or false");
+	}
+	return make_uniq<PathVertexKeysFunctionData>(std::move(source), std::move(destination),
+	                                             interleaved.GetValue<bool>());
 }
 
 //! One end of an edge table for PathVertexKeysFunction: the vertex table and its key column
 struct PathVertexTable {
 	optional_ptr<DuckTableEntry> table;
 	vector<StorageIndex> column;
+	//! Row ids of the path vertices looked up in this table, in the order they appear in the input
+	vector<row_t> rows;
+	//! The key of each of `rows` once fetched, and whether it is not NULL
+	vector<int64_t> keys;
+	vector<bool> valid;
+	//! The next of `rows` the output takes
+	idx_t next = 0;
 };
 
 //! name: [catalog, schema, table, key column], the first two empty when the graph did not name them
-PathVertexTable ResolvePathVertexTable(ClientContext &context, const Value &name) {
-	if (name.IsNull() || ListValue::GetChildren(name).size() != 4) {
-		throw InvalidInputException("duckpgq_path_vertex_keys: a vertex table is [catalog, schema, table, key column]");
-	}
-	auto &parts = ListValue::GetChildren(name);
-	auto table_name = parts[2].GetValue<string>();
-	auto column_name = parts[3].GetValue<string>();
+PathVertexTable ResolvePathVertexTable(ClientContext &context, const vector<string> &parts) {
+	auto &table_name = parts[2];
+	auto &column_name = parts[3];
 	PathVertexTable side;
 	side.table =
-	    CSRIndex::FindTable(context, QualifiedName(Identifier(parts[0].GetValue<string>()),
-	                                               Identifier(parts[1].GetValue<string>()), Identifier(table_name)));
+	    CSRIndex::FindTable(context, QualifiedName(Identifier(parts[0]), Identifier(parts[1]), Identifier(table_name)));
 	if (!side.table) {
 		throw CatalogException("Table '%s' does not exist", table_name);
 	}
@@ -122,8 +176,53 @@ PathVertexTable ResolvePathVertexTable(ClientContext &context, const Value &name
 	return side;
 }
 
+//! Fetches the key of every row id in side.rows. A key that a BIGINT list cannot hold is not fetched: the row ids
+//! stand in for the keys
+void FetchPathVertexKeys(ClientContext &context, PathVertexTable &side) {
+	auto key_type = side.table->GetColumns().GetColumn(PhysicalIndex(side.column[0].GetPrimaryIndex())).GetType();
+	auto physical = key_type.InternalType();
+	if (!key_type.IsIntegral() || physical == PhysicalType::UINT64 || physical == PhysicalType::INT128 ||
+	    physical == PhysicalType::UINT128) {
+		side.keys.assign(side.rows.begin(), side.rows.end());
+		side.valid.assign(side.rows.size(), true);
+		return;
+	}
+	auto &storage = side.table->GetStorage();
+	auto &transaction = DuckTransaction::Get(context, side.table->ParentCatalog());
+	side.keys.reserve(side.rows.size());
+	side.valid.reserve(side.rows.size());
+	Vector row_ids(LogicalType::ROW_TYPE, STANDARD_VECTOR_SIZE);
+	DataChunk fetched;
+	fetched.Initialize(Allocator::Get(context), {key_type});
+	Vector keys(LogicalType::BIGINT, STANDARD_VECTOR_SIZE);
+	for (idx_t begin = 0; begin < side.rows.size(); begin += STANDARD_VECTOR_SIZE) {
+		auto batch = MinValue<idx_t>(STANDARD_VECTOR_SIZE, side.rows.size() - begin);
+		{
+			auto row_writer = FlatVector::Writer<row_t>(row_ids, batch);
+			for (idx_t i = 0; i < batch; i++) {
+				row_writer.WriteValue(side.rows[begin + i]);
+			}
+		}
+		fetched.Reset();
+		ColumnFetchState fetch_state;
+		storage.Fetch(transaction, fetched, side.column, row_ids, batch, fetch_state);
+		if (fetched.size() != batch) {
+			throw InvalidInputException(
+			    "duckpgq_path_vertex_keys: %llu of %llu path vertices have no visible row in %s",
+			    batch - fetched.size(), batch, side.table->name);
+		}
+		VectorOperations::Cast(context, fetched.data[0], keys, batch);
+		auto key_values = keys.Values<int64_t>();
+		for (idx_t i = 0; i < batch; i++) {
+			auto key = key_values[i];
+			side.valid.push_back(key.IsValid());
+			side.keys.push_back(key.IsValid() ? key.GetValue() : 0);
+		}
+	}
+}
+
 //! duckpgq_path_vertex_keys(path, source vertex table, destination vertex table, interleaved), each table as
-//! [catalog, schema, table, key column]:
+//! [catalog, schema, table, key column] and, like interleaved, a constant:
 //! a path of the build route or of the SQL translation names its vertices by their row ids in the vertex table; the
 //! index route names them by key. This returns the path with every vertex row id replaced by the vertex's key, so
 //! that vertices(p) and element_id(p) are the same on every route (10 Dec: keys 30, 10, 20, 40 in that row order
@@ -133,97 +232,62 @@ PathVertexTable ResolvePathVertexTable(ClientContext &context, const Value &name
 //! key. Keys are integers that fit a BIGINT, as the CSR index requires; other key types are future work.
 void PathVertexKeysFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &context = state.GetContext();
+	auto &info = state.expr.Cast<BoundFunctionExpression>().BindInfo()->Cast<PathVertexKeysFunctionData>();
 	auto count = args.size();
-	auto source = ResolvePathVertexTable(context, args.data[1].GetValue(0));
-	auto destination = ResolvePathVertexTable(context, args.data[2].GetValue(0));
-	auto interleaved = args.data[3].GetValue(0).GetValue<bool>();
+	auto source = ResolvePathVertexTable(context, info.source);
+	auto destination = ResolvePathVertexTable(context, info.destination);
+	auto is_vertex = [&](idx_t position) {
+		return !info.interleaved || position % 2 == 0;
+	};
 
-	UnifiedVectorFormat list_format;
-	args.data[0].ToUnifiedFormat(list_format);
-	auto entries = UnifiedVectorFormat::GetData<list_entry_t>(list_format);
-	auto &child = ListVector::GetChildMutable(args.data[0]);
-	UnifiedVectorFormat child_format;
-	child.ToUnifiedFormat(child_format);
-	auto child_data = UnifiedVectorFormat::GetData<int64_t>(child_format);
-
-	idx_t total = 0;
-	for (idx_t row = 0; row < count; row++) {
-		auto idx = list_format.sel->get_index(row);
-		if (list_format.validity.RowIsValid(idx)) {
-			total += entries[idx].length;
-		}
+	// The vertex row ids of the paths, per vertex table. The list iterator reads flat and constant lists; a
+	// dictionary vector it requires flattened (vector_iterator.hpp).
+	if (args.data[0].GetVectorType() == VectorType::DICTIONARY_VECTOR) {
+		args.data[0].Flatten();
 	}
-	result.SetVectorType(VectorType::FLAT_VECTOR);
-	ListVector::Reserve(result, total);
-	auto result_entries = FlatVector::GetDataMutable<list_entry_t>(result);
-	auto &result_child = ListVector::GetChildMutable(result);
-	auto result_data = FlatVector::GetDataMutable<int64_t>(result_child);
-	auto &result_child_validity = FlatVector::ValidityMutable(result_child);
-	//! Positions in the result that hold a vertex row id, per vertex table
-	vector<idx_t> source_positions;
-	vector<idx_t> destination_positions;
-	idx_t offset = 0;
+	auto paths = args.data[0].Values<VectorListType<int64_t>>();
 	for (idx_t row = 0; row < count; row++) {
-		auto idx = list_format.sel->get_index(row);
-		if (!list_format.validity.RowIsValid(idx)) {
-			FlatVector::SetNull(result, row, true);
+		auto path = paths[row];
+		if (!path.IsValid()) {
 			continue;
 		}
-		result_entries[row].offset = offset;
-		result_entries[row].length = entries[idx].length;
-		for (idx_t k = 0; k < entries[idx].length; k++) {
-			auto child_idx = child_format.sel->get_index(entries[idx].offset + k);
-			if (!child_format.validity.RowIsValid(child_idx)) {
-				result_child_validity.SetInvalid(offset);
-			} else {
-				result_data[offset] = child_data[child_idx];
-				if (!interleaved || k % 2 == 0) {
-					(k == 0 ? source_positions : destination_positions).push_back(offset);
-				}
+		for (idx_t position = 0; position < path.GetListLength(); position++) {
+			auto element = path.GetChildValue(position);
+			if (element.IsValid() && is_vertex(position)) {
+				(position == 0 ? source : destination).rows.push_back(element.GetValue());
 			}
-			offset++;
 		}
 	}
-	ListVector::SetListSize(result, offset);
+	FetchPathVertexKeys(context, source);
+	FetchPathVertexKeys(context, destination);
 
-	auto replace = [&](PathVertexTable &side, vector<idx_t> &positions) {
-		auto &storage = side.table->GetStorage();
-		auto &transaction = DuckTransaction::Get(context, side.table->ParentCatalog());
-		auto key_type = side.table->GetColumns().GetColumn(PhysicalIndex(side.column[0].GetPrimaryIndex())).GetType();
-		auto physical = key_type.InternalType();
-		if (!key_type.IsIntegral() || physical == PhysicalType::UINT64 || physical == PhysicalType::INT128 ||
-		    physical == PhysicalType::UINT128) {
-			return; // not a key a BIGINT list can hold: the row ids stay
+	// The paths again, with the fetched key in place of every vertex row id
+	auto writer = FlatVector::Writer<VectorListType<int64_t>>(result, count);
+	for (idx_t row = 0; row < count; row++) {
+		auto path = paths[row];
+		if (!path.IsValid()) {
+			writer.WriteNull();
+			continue;
 		}
-		Vector row_ids(LogicalType::ROW_TYPE, STANDARD_VECTOR_SIZE);
-		auto row_data = FlatVector::GetDataMutable<row_t>(row_ids);
-		DataChunk keys;
-		keys.Initialize(Allocator::Get(context), {key_type});
-		for (idx_t begin = 0; begin < positions.size(); begin += STANDARD_VECTOR_SIZE) {
-			auto batch = std::min<idx_t>(STANDARD_VECTOR_SIZE, positions.size() - begin);
-			for (idx_t i = 0; i < batch; i++) {
-				row_data[i] = result_data[positions[begin + i]];
-			}
-			keys.Reset();
-			ColumnFetchState fetch_state;
-			storage.Fetch(transaction, keys, side.column, row_ids, batch, fetch_state);
-			if (keys.size() != batch) {
-				throw InvalidInputException(
-				    "duckpgq_path_vertex_keys: %llu of %llu path vertices have no visible row in %s",
-				    batch - keys.size(), batch, side.table->name);
-			}
-			for (idx_t i = 0; i < batch; i++) {
-				auto key = keys.data[0].GetValue(i);
-				if (key.IsNull()) {
-					result_child_validity.SetInvalid(positions[begin + i]);
+		idx_t position = 0;
+		for (auto &element_writer : writer.WriteList(path.GetListLength())) {
+			auto element = path.GetChildValue(position);
+			if (!element.IsValid()) {
+				element_writer.WriteNull();
+			} else if (!is_vertex(position)) {
+				element_writer.WriteValue(element.GetValue());
+			} else {
+				auto &side = position == 0 ? source : destination;
+				if (side.valid[side.next]) {
+					element_writer.WriteValue(side.keys[side.next]);
 				} else {
-					result_data[positions[begin + i]] = key.GetValue<int64_t>();
+					element_writer.WriteNull();
 				}
+				side.next++;
 			}
+			position++;
 		}
-	};
-	replace(source, source_positions);
-	replace(destination, destination_positions);
+	}
 	if (args.AllConstant()) {
 		result.SetVectorType(VectorType::CONSTANT_VECTOR);
 	}
@@ -236,7 +300,7 @@ void CoreScalarFunctions::RegisterCSRIndexScalarFunctions(ExtensionLoader &loade
 	    ScalarFunction("duckpgq_path_vertex_keys",
 	                   {LogicalType::LIST(LogicalType::BIGINT), LogicalType::LIST(LogicalType::VARCHAR),
 	                    LogicalType::LIST(LogicalType::VARCHAR), LogicalType::BOOLEAN},
-	                   LogicalType::LIST(LogicalType::BIGINT), PathVertexKeysFunction);
+	                   LogicalType::LIST(LogicalType::BIGINT), PathVertexKeysFunction, PathVertexKeysBind);
 	path_vertex_keys.SetStability(FunctionStability::VOLATILE);
 	path_vertex_keys.SetFallible();
 	loader.RegisterFunction(path_vertex_keys);

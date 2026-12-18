@@ -143,3 +143,30 @@ statement error
 SELECT duckpgq_path_vertex_keys([99], ['', '', 'v', 'id'], ['', '', 'v', 'id'], false);
 ----
 <REGEX>:.*path vertices have no visible row.*
+
+# The vertex tables and the flag are constants: the function read them from its first row and used them for every row
+statement error
+SELECT duckpgq_path_vertex_keys([1], t, ['', '', 'v', 'id'], false) FROM (VALUES (['', '', 'v', 'id'])) x(t);
+----
+The source vertex table of duckpgq_path_vertex_keys must be constant
+
+statement error
+SELECT duckpgq_path_vertex_keys([1], ['', '', 'v', 'id'], ['', '', 'v', 'id'], f) FROM (VALUES (false)) x(f);
+----
+The interleaved flag of duckpgq_path_vertex_keys must be constant
+
+statement error
+SELECT duckpgq_path_vertex_keys([1], ['', 'v', 'id'], ['', '', 'v', 'id'], false);
+----
+a vertex table is [catalog, schema, table, key column]
+
+# Several paths in one call, with a NULL path and a NULL entry between them
+query IT
+SELECT n, duckpgq_path_vertex_keys(p, ['', '', 'v', 'id'], ['', '', 'v', 'id'], false)
+FROM (VALUES (1, [1, 2]), (2, NULL), (3, [0, NULL, 3]), (4, []), (5, [3])) paths(n, p) ORDER BY n;
+----
+1	[10, 20]
+2	NULL
+3	[30, NULL, 40]
+4	[]
+5	[40]

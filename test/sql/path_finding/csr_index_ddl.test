@@ -89,3 +89,85 @@ query I
 SELECT count(*) FROM duckdb_indexes() WHERE index_name = 'knows_csr';
 ----
 0
+
+# ---- The functions that describe or fold an index answer for the table and index of every row (they read the names
+# of the first row and gave its answer for all rows), and a NULL name gives NULL
+statement ok
+SET duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+CREATE TABLE fn_person AS SELECT range AS id FROM range(1, 6);
+
+statement ok
+ALTER TABLE fn_person ADD PRIMARY KEY (id);
+
+statement ok
+CREATE TABLE fn_one(src BIGINT REFERENCES fn_person(id), dst BIGINT REFERENCES fn_person(id));
+
+statement ok
+CREATE TABLE fn_three(src BIGINT REFERENCES fn_person(id), dst BIGINT REFERENCES fn_person(id));
+
+statement ok
+INSERT INTO fn_one VALUES (1, 2);
+
+statement ok
+INSERT INTO fn_three VALUES (1, 2), (2, 3), (3, 4);
+
+statement ok
+CREATE INDEX fn_one_csr ON fn_one USING CSR (src, dst);
+
+statement ok
+CREATE INDEX fn_three_csr ON fn_three USING CSR (src, dst);
+
+statement ok
+INSERT INTO fn_three VALUES (4, 5);
+
+statement ok
+CREATE TABLE fn_names AS
+SELECT * FROM (VALUES (1, 'fn_one', 'fn_one_csr'), (2, 'fn_three', 'fn_three_csr'), (3, NULL, 'fn_one_csr'), (4, 'fn_three', NULL)) names(n, t, i);
+
+query ITT
+SELECT n, split_part(duckpgq_csr_index_size(t, i), ';', 1), duckpgq_csr_index_stats(t, i) FROM fn_names ORDER BY n;
+----
+1	edges=1	epochs=1;delta=0;tombstones=0
+2	edges=3	epochs=1;delta=1;tombstones=0
+3	NULL	NULL
+4	NULL	NULL
+
+query IT
+SELECT n, split_part(duckpgq_csr_index_fold_stats(t, i), ';', 1) FROM fn_names ORDER BY n;
+----
+1	folds=0
+2	folds=0
+3	NULL
+4	NULL
+
+query IT
+SELECT n, split_part(duckpgq_csr_index_snapshot_stats(t, i), ';', 1) FROM fn_names ORDER BY n;
+----
+1	snapshots=0
+2	snapshots=0
+3	NULL
+4	NULL
+
+# One fold per row: both indexes fold
+query IT
+SELECT n, duckpgq_csr_index_fold(t, i) FROM fn_names ORDER BY n;
+----
+1	true
+2	true
+3	NULL
+4	NULL
+
+query ITT
+SELECT n, split_part(duckpgq_csr_index_fold_stats(t, i), ';', 1), split_part(duckpgq_csr_index_size(t, i), ';', 1) FROM fn_names ORDER BY n;
+----
+1	folds=1	edges=1
+2	folds=1	edges=4
+3	NULL	NULL
+4	NULL	NULL
+
+statement error
+SELECT duckpgq_csr_index_stats(t, 'no_such_index') FROM fn_names WHERE n = 1;
+----
+has no CSR index named 'no_such_index'
