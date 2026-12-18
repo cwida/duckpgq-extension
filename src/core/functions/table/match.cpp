@@ -1966,7 +1966,7 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 	}
 	conditions.erase(conditions.begin() + static_cast<int64_t>(mandatory_condition_count), conditions.end());
 	vertex_elimination.EmitJoinConditions(conditions);
-	PlanPathFindingReach(operator_plan, conditions, alias_map, optional_matches);
+	PlanPathFindingReach(operator_plan, *ref, conditions, alias_map, optional_matches);
 
 	// Go through all aliases encountered
 	for (auto &table_alias_entry : alias_map) {

@@ -73,6 +73,30 @@ static unique_ptr<SubqueryRef> CreatePathFindingEndpointSubquery(const PropertyG
 }
 
 //! Whether an expression refers to a column of the pattern element `binding` (as binding.column)
+//! Whether [expression] contains a subquery. The expression iterator does not enter one, so what a subquery
+//! references is not known to the translation.
+static bool PGQContainsSubquery(const ParsedExpression &expression) {
+	if (expression.GetExpressionClass() == ExpressionClass::SUBQUERY) {
+		return true;
+	}
+	bool found = false;
+	ParsedExpressionIterator::EnumerateChildren(
+	    expression, [&](const ParsedExpression &child) { found = found || PGQContainsSubquery(child); });
+	return found;
+}
+
+//! Whether [expression] has a column reference that is not a column of [binding].
+static bool PGQReferencesOtherThan(const ParsedExpression &expression, const string &binding) {
+	if (expression.GetExpressionClass() == ExpressionClass::COLUMN_REF) {
+		auto &names = expression.Cast<ColumnRefExpression>().ColumnNames();
+		return names.size() < 2 || !StringUtil::CIEquals(names[0].GetIdentifierName(), binding);
+	}
+	bool found = false;
+	ParsedExpressionIterator::EnumerateChildren(
+	    expression, [&](const ParsedExpression &child) { found = found || PGQReferencesOtherThan(child, binding); });
+	return found;
+}
+
 static bool PGQReferencesBinding(const ParsedExpression &expression, const string &binding) {
 	if (expression.GetExpressionClass() == ExpressionClass::COLUMN_REF) {
 		auto &names = expression.Cast<ColumnRefExpression>().ColumnNames();
@@ -280,6 +304,12 @@ bool PGQMatchFunction::DeferPathFunctions(SubPath &subpath, const MatchExpressio
 	if (!plan.defer_path_functions || PGQIsCheapestPath(subpath.path_list)) {
 		return false;
 	}
+	// The operator searches one quantified edge, so it answers the path functions of a path that is that edge
+	// between its two vertices. A longer path keeps the SQL translation, which concatenates every segment.
+	const idx_t single_edge_path_elements = 3;
+	if (subpath.path_list.size() != single_edge_path_elements) {
+		return false;
+	}
 	const case_insensitive_set_t path_variables {subpath.path_variable};
 	bool has_path_function = false;
 	for (auto &column : ref.column_list) {
@@ -322,7 +352,7 @@ void PGQMatchFunction::TranslateDeferredPathFunctions(MatchExpression &ref, Crea
 	}
 }
 
-void PGQMatchFunction::PlanPathFindingReach(PathFindingOperatorPlan &plan,
+void PGQMatchFunction::PlanPathFindingReach(PathFindingOperatorPlan &plan, const MatchExpression &ref,
                                             const vector<unique_ptr<ParsedExpression>> &conditions,
                                             const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map,
                                             const OptionalMatches &optional_matches) {
@@ -340,7 +370,17 @@ void PGQMatchFunction::PlanPathFindingReach(PathFindingOperatorPlan &plan,
 	// destinations each search stops early in pair mode, while a reach runs to exhaustion and filters afterwards
 	bool pinned = false;
 	for (auto &condition : conditions) {
-		if (condition && PGQReferencesBinding(*condition, result.destination_binding)) {
+		if (condition &&
+		    (PGQReferencesBinding(*condition, result.destination_binding) || PGQContainsSubquery(*condition))) {
+			pinned = true;
+		}
+	}
+	// In reach mode a column is computed either before the operator, without the destination table, or after it,
+	// with nothing but the destination table. A column that needs both sides, or a subquery, whose references are
+	// not known here, keeps the pair mode.
+	for (auto &column : ref.column_list) {
+		if (PGQContainsSubquery(*column) || (PGQReferencesBinding(*column, result.destination_binding) &&
+		                                     PGQReferencesOtherThan(*column, result.destination_binding))) {
 			pinned = true;
 		}
 	}

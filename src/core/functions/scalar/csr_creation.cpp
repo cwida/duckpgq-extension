@@ -42,21 +42,19 @@ static void CsrInitializeVertex(ClientContext &client, DuckPGQState &context, in
 	}
 }
 
-static void CsrInitializeEdge(ClientContext &client, DuckPGQState &context, int32_t id, int64_t v_size, int64_t e_size,
-                              bool store_edge_ids = true) {
+static void CsrInitializeEdge(ClientContext &client, DuckPGQState &context, int32_t id, int64_t v_size,
+                              int64_t e_size) {
 	const lock_guard<mutex> csr_init_lock(context.csr_lock);
 
 	auto csr_entry = context.csr_list.find(id);
 	if (csr_entry->second->initialized_e) {
 		return;
 	}
-	// e and, unless the caller needs no edge ids (create_compact_csr_edge), edge_ids
-	csr_entry->second->memory.Reserve<int64_t>((store_edge_ids ? 2 : 1) * e_size);
+	// e and edge_ids
+	csr_entry->second->memory.Reserve<int64_t>(2 * e_size);
 	try {
 		csr_entry->second->e.resize(e_size, 0);
-		if (store_edge_ids) {
-			csr_entry->second->edge_ids.resize(e_size, 0);
-		}
+		csr_entry->second->edge_ids.resize(e_size, 0);
 	} catch (std::bad_alloc const &) {
 		throw Exception(ExceptionType::INTERNAL, "Unable to initialize vector of size for csr edge table "
 		                                         "representation");
@@ -209,43 +207,6 @@ static void CreateCsrEdgeFunction(DataChunk &args, ExpressionState &state, Vecto
 	InsertWeightedEdges<double>(args, csr, csr.w_double, result);
 }
 
-//! create_csr_edge without edge ids and weights: the CSR of a length-only search (arguments 1 to 4 as
-//! create_csr_edge, then source and destination row id). Returns the CSR id.
-static void CreateCompactCsrEdgeFunction(DataChunk &args, ExpressionState &state, Vector &result) {
-	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
-	auto &info = func_expr.BindInfo()->Cast<CSRFunctionData>();
-	auto duckpgq_state = GetDuckPGQState(info.context, true);
-
-	const auto vertex_size = args.data[1].GetValue(0).GetValue<int64_t>();
-	const auto edge_size = args.data[2].GetValue(0).GetValue<int64_t>();
-	const auto edge_size_count = args.data[3].GetValue(0).GetValue<int64_t>();
-	if (edge_size != edge_size_count) {
-		DeleteCSRAtQueryEnd(*duckpgq_state, info.id);
-		throw ConstraintException("Non-existent/non-unique vertices detected. Make sure all "
-		                          "vertices referred by edge tables exist and are unique for path-finding queries.");
-	}
-
-	auto csr_entry = duckpgq_state->csr_list.find(info.id);
-	if (!csr_entry->second->initialized_e) {
-		try {
-			CsrInitializeEdge(state.GetContext(), *duckpgq_state, info.id, vertex_size, edge_size, false);
-		} catch (OutOfMemoryException &) {
-			DeleteCSRAtQueryEnd(*duckpgq_state, info.id);
-			throw;
-		} catch (InterruptException &) {
-			DeleteCSRAtQueryEnd(*duckpgq_state, info.id);
-			throw;
-		}
-	}
-	auto &csr = *csr_entry->second;
-	BinaryExecutor::Execute<int64_t, int64_t, int32_t>(args.data[4], args.data[5], result, args.size(),
-	                                                   [&](int64_t src, int64_t dst) {
-		                                                   auto pos = static_cast<int64_t>(++csr.v[src + 1]) - 1;
-		                                                   csr.e[pos] = dst;
-		                                                   return info.id;
-	                                                   });
-}
-
 ScalarFunctionSet GetCSRVertexFunction() {
 	ScalarFunctionSet set("create_csr_vertex");
 
@@ -286,21 +247,11 @@ ScalarFunctionSet GetCSREdgeFunction() {
 	return set;
 }
 
-ScalarFunctionSet GetCompactCSREdgeFunction() {
-	ScalarFunctionSet set("create_compact_csr_edge");
-	set.AddFunction(ScalarFunction("create_compact_csr_edge",
-	                               {LogicalType::INTEGER, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT,
-	                                LogicalType::BIGINT, LogicalType::BIGINT},
-	                               LogicalType::INTEGER, CreateCompactCsrEdgeFunction, CSRFunctionData::CSREdgeBind));
-	return set;
-}
-
 //------------------------------------------------------------------------------
 // Register functions
 //------------------------------------------------------------------------------
 void CoreScalarFunctions::RegisterCSRCreationScalarFunctions(ExtensionLoader &loader) {
 	loader.RegisterFunction(GetCSREdgeFunction());
-	loader.RegisterFunction(GetCompactCSREdgeFunction());
 	loader.RegisterFunction(GetCSRVertexFunction());
 }
 

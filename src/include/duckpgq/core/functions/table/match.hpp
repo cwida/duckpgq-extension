@@ -425,7 +425,7 @@ public:
 	                                           vector<unique_ptr<ParsedExpression>> &conditions, PathFindingCSRs &csrs,
 	                                           PathFindingOperatorPlan &plan);
 	//! Chooses the reach mode when the destination of the operator's edge is unbound or only filtered
-	static void PlanPathFindingReach(PathFindingOperatorPlan &plan,
+	static void PlanPathFindingReach(PathFindingOperatorPlan &plan, const MatchExpression &ref,
 	                                 const vector<unique_ptr<ParsedExpression>> &conditions,
 	                                 const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map,
 	                                 const OptionalMatches &optional_matches);
