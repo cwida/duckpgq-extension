@@ -1161,10 +1161,9 @@ shared_ptr<PathFindingBatch> CreatePathFindingBatch(const shared_ptr<DataChunk> 
 shared_ptr<DataChunk> CreateReversedSearchPairs(ClientContext &context, DataChunk &output_pairs) {
 	auto search_pairs = make_shared_ptr<DataChunk>();
 	search_pairs->Initialize(context, output_pairs.GetTypes());
-	for (idx_t row = 0; row < output_pairs.size(); row++) {
-		search_pairs->data[0].SetValue(row, output_pairs.GetValue(1, row));
-		search_pairs->data[1].SetValue(row, output_pairs.GetValue(0, row));
-	}
+	// The two endpoint columns have one type, so each is copied whole into the place of the other
+	VectorOperations::Copy(output_pairs.data[1], search_pairs->data[0], output_pairs.size(), 0, 0);
+	VectorOperations::Copy(output_pairs.data[0], search_pairs->data[1], output_pairs.size(), 0, 0);
 	search_pairs->SetChildCardinality(output_pairs.size());
 	return search_pairs;
 }
@@ -1270,25 +1269,19 @@ shared_ptr<PathFindingBatch> CreateOrientedPathFindingBatch(ClientContext &conte
 
 void AccumulatePairStats(DataChunk &chunk, PathFindingPairStats &stats, HyperLogLog &distinct_srcs,
                          HyperLogLog &distinct_dsts) {
-	UnifiedVectorFormat src_format;
-	UnifiedVectorFormat dst_format;
-	chunk.data[0].ToUnifiedFormat(src_format);
-	chunk.data[1].ToUnifiedFormat(dst_format);
-	auto src_data = UnifiedVectorFormat::GetData<int64_t>(src_format);
-	auto dst_data = UnifiedVectorFormat::GetData<int64_t>(dst_format);
+	auto src_values = chunk.data[0].Values<int64_t>();
+	auto dst_values = chunk.data[1].Values<int64_t>();
 
 	for (idx_t row = 0; row < chunk.size(); row++) {
-		auto src_idx = src_format.sel->get_index(row);
-		auto dst_idx = dst_format.sel->get_index(row);
-		bool src_valid = src_format.validity.RowIsValid(src_idx);
-		bool dst_valid = dst_format.validity.RowIsValid(dst_idx);
+		auto src_entry = src_values[row];
+		auto dst_entry = dst_values[row];
 		stats.pair_count++;
-		if (!src_valid || !dst_valid) {
+		if (!src_entry.IsValid() || !dst_entry.IsValid()) {
 			stats.null_pair_count++;
 			continue;
 		}
-		auto src = src_data[src_idx];
-		auto dst = dst_data[dst_idx];
+		auto src = src_entry.GetValue();
+		auto dst = dst_entry.GetValue();
 		if (!stats.src_value_initialized) {
 			stats.src_value_initialized = true;
 			stats.single_src = src;
@@ -2695,14 +2688,12 @@ private:
 	template <class GROUP_OF_ROW>
 	void RegisterTargets(DataChunk &chunk, GROUP_OF_ROW group_of_row) const {
 		auto &target_column = chunk.data[gstate.search_orientation == PathFindingSearchOrientation::REVERSE ? 0 : 1];
-		UnifiedVectorFormat target_format;
-		target_column.ToUnifiedFormat(target_format);
-		auto target_data = UnifiedVectorFormat::GetData<int64_t>(target_format);
+		auto targets = target_column.Values<int64_t>();
 		for (idx_t row = 0; row < chunk.size(); row++) {
-			auto target_idx = target_format.sel->get_index(row);
-			auto group = target_format.validity.RowIsValid(target_idx) ? group_of_row(row) : nullptr;
+			auto target = targets[row];
+			auto group = target.IsValid() ? group_of_row(row) : nullptr;
 			if (group) {
-				group->AddTarget(target_data[target_idx]);
+				group->AddTarget(target.GetValue());
 			}
 		}
 	}
@@ -2799,17 +2790,10 @@ static idx_t BuildCSRFromEndpointPartitionEntries(PathFindingGlobalSinkState &gs
 		endpoint_partition->InitializeScanChunk(scan, input);
 		while (endpoint_partition->Scan(scan, input)) {
 			interrupt.Step(input.size());
-			UnifiedVectorFormat endpoint_format;
-			input.data[0].ToUnifiedFormat(endpoint_format);
-			auto endpoint_data = UnifiedVectorFormat::GetData<hash_t>(endpoint_format);
-			UnifiedVectorFormat row_format;
-			const int64_t *row_data = nullptr;
-			if (with_rows) {
-				input.data[1].ToUnifiedFormat(row_format);
-				row_data = UnifiedVectorFormat::GetData<int64_t>(row_format);
-			}
-			for (idx_t row_idx = 0; row_idx < input.size(); row_idx++) {
-				auto endpoint = endpoint_data[endpoint_format.sel->get_index(row_idx)];
+			// The packed endpoints and the row ids are written by the sink and are never NULL
+			auto endpoints = input.data[0].Values<hash_t>();
+			auto add_edge = [&](idx_t row_idx, row_t row) {
+				auto endpoint = endpoints.GetValueUnsafe(row_idx);
 				auto source = UnpackPartitionedEndpointSource(endpoint, gstate.endpoint_radix_bits);
 				auto local_destination = endpoint & UINT16_MAX;
 				if (static_cast<idx_t>(source) >= gstate.vertex_count ||
@@ -2818,9 +2802,18 @@ static idx_t BuildCSRFromEndpointPartitionEntries(PathFindingGlobalSinkState &gs
 					throw InternalException(
 					    "Packed partitioned endpoint does not match its source or destination partition");
 				}
-				row_t row = with_rows ? row_data[row_format.sel->get_index(row_idx)] : 0;
 				edges.push_back(MakeEndpointEntry(source, NumericCast<uint16_t>(local_destination), row,
 				                                  static_cast<ENTRY *>(nullptr)));
+			};
+			if (with_rows) {
+				auto edge_rows = input.data[1].Values<int64_t>();
+				for (idx_t row_idx = 0; row_idx < input.size(); row_idx++) {
+					add_edge(row_idx, edge_rows.GetValueUnsafe(row_idx));
+				}
+			} else {
+				for (idx_t row_idx = 0; row_idx < input.size(); row_idx++) {
+					add_edge(row_idx, 0);
+				}
 			}
 		}
 	}
@@ -3041,31 +3034,26 @@ SinkFinalizeType FinalizeSourceGroupedPathFindingPhase(PathFindingGlobalSinkStat
 	for (auto &chunk : gstate.global_output_batches) {
 		vector<idx_t> output_states;
 		output_states.reserve(chunk->size());
-		UnifiedVectorFormat src_format;
-		UnifiedVectorFormat dst_format;
-		chunk->data[0].ToUnifiedFormat(src_format);
-		chunk->data[1].ToUnifiedFormat(dst_format);
-		auto src_data = UnifiedVectorFormat::GetData<int64_t>(src_format);
-		auto dst_data = UnifiedVectorFormat::GetData<int64_t>(dst_format);
+		auto src_values = chunk->data[0].Values<int64_t>();
+		auto dst_values = chunk->data[1].Values<int64_t>();
 		// The source as the query gave it (column 0 is its vertex id, NULL also for a key the index does not know)
-		UnifiedVectorFormat source_keys;
-		chunk->data[PhysicalPathFinding::SOURCE_KEY_COLUMN].ToUnifiedFormat(source_keys);
+		VectorValidityIterator source_keys(chunk->data[PhysicalPathFinding::SOURCE_KEY_COLUMN]);
 
 		for (idx_t row = 0; row < chunk->size(); row++) {
-			auto src_idx = src_format.sel->get_index(row);
-			auto dst_idx = dst_format.sel->get_index(row);
-			if (!src_format.validity.RowIsValid(src_idx) || !dst_format.validity.RowIsValid(dst_idx)) {
+			auto src_entry = src_values[row];
+			auto dst_entry = dst_values[row];
+			if (!src_entry.IsValid() || !dst_entry.IsValid()) {
 				// No group searches this row; the scatter emits NULL for it. Reach: a source whose key the index
 				// does not know reaches only itself; a source whose key is NULL has no row, as a pair of it with
 				// itself has none in pair mode
 				output_states.push_back(DConstants::INVALID_INDEX);
-				if (reach && source_keys.validity.RowIsValid(source_keys.sel->get_index(row))) {
+				if (reach && source_keys.IsValid(row)) {
 					gstate.reach_ungrouped_rows.emplace_back(chunk.get(), row);
 				}
 				continue;
 			}
-			auto source = gstate.search_orientation == PathFindingSearchOrientation::REVERSE ? dst_data[dst_idx]
-			                                                                                 : src_data[src_idx];
+			auto source = gstate.search_orientation == PathFindingSearchOrientation::REVERSE ? dst_entry.GetValue()
+			                                                                                 : src_entry.GetValue();
 			auto entry = source_to_group.find(source);
 			if (entry == source_to_group.end()) {
 				auto group_idx = groups.size();
@@ -3290,27 +3278,22 @@ static void EmitPathFindingOutput(DataChunk &result, DataChunk &pairs, Vector &r
 	results.Flatten();
 	auto &result_validity = FlatVector::ValidityMutable(results);
 	{
-		UnifiedVectorFormat src_format;
-		UnifiedVectorFormat dst_format;
-		pairs.data[2].ToUnifiedFormat(src_format);
-		pairs.data[3].ToUnifiedFormat(dst_format);
-		auto src_keys = UnifiedVectorFormat::GetData<int64_t>(src_format);
-		auto dst_keys = UnifiedVectorFormat::GetData<int64_t>(dst_format);
+		auto src_keys = pairs.data[2].Values<int64_t>();
+		auto dst_keys = pairs.data[3].Values<int64_t>();
 		bool return_paths = results.GetType().id() == LogicalTypeId::LIST;
 		for (idx_t row = 0; answer_self_pairs && row < count; row++) {
 			if (result_validity.RowIsValid(row)) {
 				continue;
 			}
-			auto src_idx = src_format.sel->get_index(row);
-			auto dst_idx = dst_format.sel->get_index(row);
-			if (!src_format.validity.RowIsValid(src_idx) || !dst_format.validity.RowIsValid(dst_idx) ||
-			    src_keys[src_idx] != dst_keys[dst_idx]) {
+			auto src_key = src_keys[row];
+			auto dst_key = dst_keys[row];
+			if (!src_key.IsValid() || !dst_key.IsValid() || src_key.GetValue() != dst_key.GetValue()) {
 				continue;
 			}
 			result_validity.SetValid(row);
 			if (return_paths) {
 				auto offset = ListVector::GetListSize(results);
-				ListVector::PushBack(results, Value::BIGINT(src_keys[src_idx]));
+				ListVector::PushBack(results, Value::BIGINT(src_key.GetValue()));
 				FlatVector::GetDataMutable<list_entry_t>(results)[row] = list_entry_t(offset, 1);
 			} else {
 				FlatVector::GetDataMutable<int64_t>(results)[row] = 0;
@@ -3382,20 +3365,16 @@ static void SinkPrecountEndpoints(PathFindingGlobalSinkState &gstate, PathFindin
 		throw InternalException("Pre-counted endpoint scan expected src and dst columns");
 	}
 	InitializePrecountedEndpointState(gstate);
-	UnifiedVectorFormat src_format;
-	UnifiedVectorFormat dst_format;
-	input.data[0].ToUnifiedFormat(src_format);
-	input.data[1].ToUnifiedFormat(dst_format);
-	auto src_data = UnifiedVectorFormat::GetData<int64_t>(src_format);
-	auto dst_data = UnifiedVectorFormat::GetData<int64_t>(dst_format);
+	auto src_values = input.data[0].Values<int64_t>();
+	auto dst_values = input.data[1].Values<int64_t>();
 	for (idx_t row = 0; row < input.size(); row++) {
-		auto src_idx = src_format.sel->get_index(row);
-		auto dst_idx = dst_format.sel->get_index(row);
-		if (!src_format.validity.RowIsValid(src_idx) || !dst_format.validity.RowIsValid(dst_idx)) {
+		auto src_entry = src_values[row];
+		auto dst_entry = dst_values[row];
+		if (!src_entry.IsValid() || !dst_entry.IsValid()) {
 			throw ConstraintException("Path-finding graph endpoints cannot be NULL");
 		}
-		auto src = src_data[src_idx];
-		auto dst = dst_data[dst_idx];
+		auto src = src_entry.GetValue();
+		auto dst = dst_entry.GetValue();
 		if (src < 0 || dst < 0 || static_cast<idx_t>(src) >= gstate.vertex_count ||
 		    static_cast<idx_t>(dst) >= gstate.vertex_count) {
 			throw ConstraintException("Path-finding graph endpoint is outside the vertex rowid range");
@@ -3429,38 +3408,30 @@ void PathFindingLocalSinkState::SinkBufferedEndpoints(PathFindingGlobalSinkState
 		endpoint_partition_chunk.Initialize(context, endpoint_types);
 	}
 
-	UnifiedVectorFormat src_format;
-	UnifiedVectorFormat dst_format;
-	UnifiedVectorFormat id_format;
-	input.data[0].ToUnifiedFormat(src_format);
-	input.data[1].ToUnifiedFormat(dst_format);
-	auto src_data = UnifiedVectorFormat::GetData<int64_t>(src_format);
-	auto dst_data = UnifiedVectorFormat::GetData<int64_t>(dst_format);
-	const int64_t *id_data = nullptr;
-	if (gstate.track_edge_rows) {
-		input.data[2].ToUnifiedFormat(id_format);
-		id_data = UnifiedVectorFormat::GetData<int64_t>(id_format);
-	}
+	auto src_values = input.data[0].Values<int64_t>();
+	auto dst_values = input.data[1].Values<int64_t>();
 	endpoint_partition_chunk.Reset();
 	endpoint_partition_chunk.SetChildCardinality(input.size());
-	auto output_endpoint = FlatVector::Writer<hash_t>(endpoint_partition_chunk.data[0], input.size());
-	auto output_rows =
-	    gstate.track_edge_rows ? FlatVector::GetDataMutable<int64_t>(endpoint_partition_chunk.data[1]) : nullptr;
-	for (idx_t row = 0; row < input.size(); row++) {
-		auto src_idx = src_format.sel->get_index(row);
-		auto dst_idx = dst_format.sel->get_index(row);
-		if (!src_format.validity.RowIsValid(src_idx) || !dst_format.validity.RowIsValid(dst_idx)) {
-			throw ConstraintException("Path-finding graph endpoints cannot be NULL");
-		}
-		if (output_rows) {
-			auto id_idx = id_format.sel->get_index(row);
-			if (!id_format.validity.RowIsValid(id_idx)) {
+	if (gstate.track_edge_rows) {
+		auto ids = input.data[2].Values<int64_t>();
+		auto output_rows = FlatVector::Writer<int64_t>(endpoint_partition_chunk.data[1], input.size());
+		for (idx_t row = 0; row < input.size(); row++) {
+			auto id = ids[row];
+			if (!id.IsValid()) {
 				throw ConstraintException("Path-finding edge row ids cannot be NULL");
 			}
-			output_rows[row] = id_data[id_idx];
+			output_rows.WriteValue(id.GetValue());
 		}
-		auto src = src_data[src_idx];
-		auto dst = dst_data[dst_idx];
+	}
+	auto output_endpoint = FlatVector::Writer<hash_t>(endpoint_partition_chunk.data[0], input.size());
+	for (idx_t row = 0; row < input.size(); row++) {
+		auto src_entry = src_values[row];
+		auto dst_entry = dst_values[row];
+		if (!src_entry.IsValid() || !dst_entry.IsValid()) {
+			throw ConstraintException("Path-finding graph endpoints cannot be NULL");
+		}
+		auto src = src_entry.GetValue();
+		auto dst = dst_entry.GetValue();
 		if (src < 0 || dst < 0 || static_cast<idx_t>(src) >= gstate.vertex_count ||
 		    static_cast<idx_t>(dst) >= gstate.vertex_count) {
 			throw ConstraintException("Path-finding graph endpoint is outside the vertex rowid range");
@@ -3488,20 +3459,16 @@ static void SinkPreallocatedEndpoints(PathFindingGlobalSinkState &gstate, PathFi
 	if (!gstate.endpoint_counts_initialized || !gstate.endpoint_counts_finalized) {
 		throw InternalException("Endpoint fill started before count finalization");
 	}
-	UnifiedVectorFormat src_format;
-	UnifiedVectorFormat dst_format;
-	input.data[0].ToUnifiedFormat(src_format);
-	input.data[1].ToUnifiedFormat(dst_format);
-	auto src_data = UnifiedVectorFormat::GetData<int64_t>(src_format);
-	auto dst_data = UnifiedVectorFormat::GetData<int64_t>(dst_format);
+	auto src_values = input.data[0].Values<int64_t>();
+	auto dst_values = input.data[1].Values<int64_t>();
 	for (idx_t row = 0; row < input.size(); row++) {
-		auto src_idx = src_format.sel->get_index(row);
-		auto dst_idx = dst_format.sel->get_index(row);
-		if (!src_format.validity.RowIsValid(src_idx) || !dst_format.validity.RowIsValid(dst_idx)) {
+		auto src_entry = src_values[row];
+		auto dst_entry = dst_values[row];
+		if (!src_entry.IsValid() || !dst_entry.IsValid()) {
 			throw ConstraintException("Path-finding graph endpoints cannot be NULL");
 		}
-		auto src = src_data[src_idx];
-		auto dst = dst_data[dst_idx];
+		auto src = src_entry.GetValue();
+		auto dst = dst_entry.GetValue();
 		if (src < 0 || dst < 0 || static_cast<idx_t>(src) >= gstate.vertex_count ||
 		    static_cast<idx_t>(dst) >= gstate.vertex_count) {
 			throw ConstraintException("Path-finding graph endpoint is outside the vertex rowid range");
@@ -3906,13 +3873,14 @@ static SourceResultType GetReachData(ExecutionContext &context, DataChunk &resul
 		for (idx_t idx = begin; idx < end; idx++) {
 			auto &row = ungrouped[idx];
 			for (idx_t column = 0; column < pass_through; column++) {
-				result.data[column].SetValue(
-				    out, row.first->GetValue(PhysicalPathFinding::PAIR_PREFIX_COLUMNS + column, row.second));
+				// Row row.second of the pairs to row `out` of the result
+				VectorOperations::Copy(row.first->data[PhysicalPathFinding::PAIR_PREFIX_COLUMNS + column],
+				                       result.data[column], row.second + 1, row.second, out);
 			}
 			list_entries[out] = list_entry_t(2 * out, 2);
 			// Not NULL: FinalizeSourceGroupedPathFindingPhase lists only rows with a source key
 			list_child[2 * out] =
-			    row.first->GetValue(PhysicalPathFinding::SOURCE_KEY_COLUMN, row.second).GetValue<int64_t>();
+			    row.first->data[PhysicalPathFinding::SOURCE_KEY_COLUMN].Values<int64_t>().GetValueUnsafe(row.second);
 			list_child[2 * out + 1] = 0;
 			out++;
 		}
@@ -3970,18 +3938,13 @@ static SourceResultType GetSourceGroupedData(ExecutionContext &context, DataChun
 		return snapshot ? snapshot->KeyOf(id) : static_cast<int64_t>(id);
 	};
 
-	UnifiedVectorFormat src_format;
-	UnifiedVectorFormat dst_format;
-	output_pairs->data[0].ToUnifiedFormat(src_format);
-	output_pairs->data[1].ToUnifiedFormat(dst_format);
-	auto src_data = UnifiedVectorFormat::GetData<int64_t>(src_format);
-	auto dst_data = UnifiedVectorFormat::GetData<int64_t>(dst_format);
+	// The endpoint the search looked for: the destination, or the source when the search ran from the destinations.
+	// A row with a NULL endpoint has no group, so its value is not used
+	auto targets = output_pairs->data[pf_sink.search_orientation == PathFindingSearchOrientation::REVERSE ? 0 : 1]
+	                   .Values<int64_t>();
 
 	for (idx_t row = 0; row < output_size; row++) {
-		auto src_idx = src_format.sel->get_index(row);
-		auto dst_idx = dst_format.sel->get_index(row);
-		auto target =
-		    pf_sink.search_orientation == PathFindingSearchOrientation::REVERSE ? src_data[src_idx] : dst_data[dst_idx];
+		auto target = targets.GetValueUnsafe(row);
 		optional_ptr<SourceGroupedIterativeLengthState> source_group = single_source_group;
 		if (pf_sink.source_group_preserve_output_order) {
 			auto group_idx = (*output_states)[row];

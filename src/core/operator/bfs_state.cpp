@@ -12,7 +12,7 @@ namespace duckdb {
 BFSState::BFSState(const shared_ptr<PathFindingBatch> &batch_, std::vector<shared_ptr<LocalCSR>> &local_csrs_,
                    idx_t num_threads_, PathFindingOperatorMode mode_, ClientContext &context_, int64_t vsize_)
     : batch(batch_), pairs(batch->search_pairs), local_csrs(local_csrs_), context(context_), num_threads(num_threads_),
-      mode(mode_), v_size(vsize_), src_data(pairs->data[0]), dst_data(pairs->data[1]) {
+      mode(mode_), v_size(vsize_), src_values(pairs->data[0]), dst_values(pairs->data[1]) {
 	bfs_type = PathFindingResultType(mode);
 	started_searches = 0;
 	active = 0;
@@ -23,12 +23,6 @@ BFSState::BFSState(const shared_ptr<PathFindingBatch> &batch_, std::vector<share
 
 	local_csr_counter = 0;
 	partition_counter = 0;
-
-	// Initialize source and destination vectors
-	src_data.ToUnifiedFormat(vdata_src);
-	dst_data.ToUnifiedFormat(vdata_dst);
-	src = FlatVector::GetData<int64_t>(src_data);
-	dst = FlatVector::GetData<int64_t>(dst_data);
 }
 
 BFSState::~BFSState() = default; // Define the virtual destructor
@@ -108,14 +102,14 @@ void BFSState::AssignLanes() {
 		lane_to_num[lane] = -1;
 		while (started_searches < pairs->size()) {
 			auto search_num = started_searches++;
-			auto src_pos = vdata_src.sel->get_index(search_num);
-			auto dst_pos = vdata_dst.sel->get_index(search_num);
-			if (!vdata_src.validity.RowIsValid(src_pos) || !vdata_dst.validity.RowIsValid(dst_pos)) {
+			auto src = src_values[search_num];
+			auto dst = dst_values[search_num];
+			if (!src.IsValid() || !dst.IsValid()) {
 				result_validity.SetInvalid(search_num);
-			} else if (!IsVertexInRange(src[src_pos]) || !IsVertexInRange(dst[dst_pos])) {
+			} else if (!IsVertexInRange(src.GetValue()) || !IsVertexInRange(dst.GetValue())) {
 				// A pair endpoint outside the CSR cannot be reached; never index the lane arrays with it
 				result_validity.SetInvalid(search_num);
-			} else if (src[src_pos] == dst[dst_pos] && min_depth == 0) {
+			} else if (src.GetValue() == dst.GetValue() && min_depth == 0) {
 				pf_results->data[0].SetValue(search_num, 0);
 			} else {
 				lane_to_num[lane] = NumericCast<int64_t>(search_num); // active lane
@@ -141,7 +135,7 @@ void BFSState::MarkLaneSources() {
 		if (search_num < 0) {
 			continue;
 		}
-		auto source = src[vdata_src.sel->get_index(search_num)];
+		auto source = src_values.GetValueUnsafe(NumericCast<idx_t>(search_num));
 		visit1[source][lane] = true;
 		if (active_bitmap) {
 			active_bitmap[source >> 6] |= uint64_t(1) << (source & 63);
@@ -154,8 +148,7 @@ void BFSState::ReachDetect() {
 	for (idx_t lane = 0; lane < LANE_LIMIT; lane++) {
 		int64_t search_num = lane_to_num[lane];
 		if (search_num >= 0) {
-			auto dst_pos = vdata_dst.sel->get_index(NumericCast<idx_t>(search_num));
-			if (seen[dst[dst_pos]][lane]) {
+			if (seen[dst_values.GetValueUnsafe(NumericCast<idx_t>(search_num))][lane]) {
 				result_data[search_num] = iter;
 				lane_to_num[lane] = -1;
 				active--;

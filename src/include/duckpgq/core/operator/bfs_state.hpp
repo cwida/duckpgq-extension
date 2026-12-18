@@ -6,6 +6,7 @@
 #include "duckpgq/core/operator/path_finding_settings.hpp"
 #include "duckpgq/core/utils/compressed_sparse_row.hpp"
 
+#include "duckdb/common/vector/vector_iterator.hpp"
 #include "duckdb/storage/buffer/buffer_handle.hpp"
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
 
@@ -119,17 +120,14 @@ public:
 	int64_t v_size;
 	bool change;
 	idx_t started_searches;
-	const int64_t *src;
-	Vector &src_data;
-	Vector &dst_data;
-	const int64_t *dst;
+	//! The source and the destination of every pair of the batch, by search number
+	VectorIterator<int64_t> src_values;
+	VectorIterator<int64_t> dst_values;
 	int64_t lane_to_num[LANE_LIMIT];
 	bitset<LANE_LIMIT> lane_active;
 	//! The seen line of every vertex at the start of the wave: set for the lanes without a search
 	bitset<LANE_LIMIT> seen_mask;
 
-	UnifiedVectorFormat vdata_src;
-	UnifiedVectorFormat vdata_dst;
 	idx_t active = 0;
 	ClientContext &context;
 	idx_t num_threads;
