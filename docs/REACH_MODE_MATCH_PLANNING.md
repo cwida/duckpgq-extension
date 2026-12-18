@@ -21,7 +21,8 @@ Reach mode is only considered for an edge the operator takes. `PlanPathFindingOp
 
 - the `MATCH` has one branch (the branches of a label disjunction or of a `{0,1}` edge keep the SQL translation) and
   no other edge of it went to the operator;
-- the edge points right (`->`) or is undirected (`-`), and has no `WHERE` of its own;
+- the edge points right (`->`) or is undirected (`-`), and has no `WHERE` of its own and no sublabel (a sublabel
+  of a quantified edge is translated to such a `WHERE`);
 - the quantifier's lower bound is 0 or 1 (`*`, `+`, `{0,n}`, `{1,n}`);
 - both ends of the edge table are the same vertex table.
 
@@ -33,7 +34,10 @@ the SQL translation (`iterativelengthbounded`, `shortestpathbounded`).
 
 It then reads a CSR index on the edge table when there is a usable one (`docs/CSR_INDEX_DESIGN.md`, section 8), and
 otherwise builds a CSR for the query from an endpoint subquery. The two routes number vertices differently: over an
-index a vertex is its key, in a CSR built for the query it is its row id in the vertex table.
+index a vertex is its key, in a CSR built for the query it is its row id in the vertex table. A vertex row that
+the open transaction inserted has a row id outside the range of the table until it is committed, so the build route
+raises a `NotImplementedException` while the vertex table has such rows (the SQL translation numbers vertices by
+row id as well); the index route answers the query.
 
 ## 2. The rule
 

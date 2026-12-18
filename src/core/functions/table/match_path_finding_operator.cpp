@@ -189,8 +189,9 @@ bool PGQMatchFunction::PlanPathFindingOperator(const string &prev_binding, const
                                                const shared_ptr<PropertyGraphTable> &edge_table,
                                                CreatePropertyGraphInfo &pg_table, SubPath &subpath_ref,
                                                PGQMatchType edge_type, PathFindingOperatorPlan &plan) {
-	// One operator per MATCH. A left-pointing edge keeps the SQL translation, and so does an edge with a WHERE or a
-	// sublabel filter, which the SQL translation applies to the edges of its CSR.
+	// One operator per MATCH. A left-pointing edge keeps the SQL translation, and so does an edge with a WHERE, which
+	// the SQL translation applies to the edges of its CSR. A sublabel of the edge arrives here as such a WHERE
+	// (PGQApplyEdgeSublabelFilters), so it keeps the SQL translation as well.
 	if (!plan.enabled || !plan.results.empty() || subpath_ref.where_clause ||
 	    (edge_type != PGQMatchType::MATCH_EDGE_RIGHT && edge_type != PGQMatchType::MATCH_EDGE_ANY)) {
 		return false;
