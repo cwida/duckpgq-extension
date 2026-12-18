@@ -7,20 +7,6 @@
 
 namespace duckdb {
 
-namespace {
-
-static void RecordLocalCSRSubphase(LocalCSRState &state, bool reverse, const string &phase,
-                                   std::chrono::steady_clock::time_point start,
-                                   std::chrono::steady_clock::time_point end) {
-	if (!state.benchmark_enabled) {
-		return;
-	}
-	auto time_ms = std::chrono::duration<double, std::milli>(end - start).count();
-	state.subphase_timings.push_back({reverse, phase, time_ms});
-}
-
-} // namespace
-
 LocalCSRWorker::LocalCSRWorker(shared_ptr<LocalCSRState> state_p, idx_t worker_id_p)
     : local_csr_state(std::move(state_p)), worker_id(worker_id_p) {
 }

@@ -1,8 +1,6 @@
 #include "duckpgq/core/operator/local_csr/local_csr_state.hpp"
 
-#include <duckpgq/core/operator/bfs_benchmark.hpp>
 #include <duckpgq/core/operator/local_csr/local_csr_event.hpp>
-#include <duckpgq/core/option/duckpgq_option.hpp>
 
 namespace duckdb {
 
@@ -16,9 +14,6 @@ LocalCSRState::LocalCSRState(ClientContext &context_p, CSR *csr_p, idx_t num_thr
 	build_forward_csr = true;
 	build_reverse_csr = false;
 	build_pull_csr = false;
-	benchmark_enabled = GetPathFindingBenchmarkOption(context);
-	benchmark_output_prefix = GetPathFindingBenchmarkPrefix(context);
-	benchmark_run_id = CreateBenchmarkRunId();
 }
 
 LocalCSRState::LocalCSRState(ClientContext &context_p,
@@ -32,9 +27,6 @@ LocalCSRState::LocalCSRState(ClientContext &context_p,
 	build_forward_csr = true;
 	build_reverse_csr = false;
 	build_pull_csr = false;
-	benchmark_enabled = GetPathFindingBenchmarkOption(context);
-	benchmark_output_prefix = GetPathFindingBenchmarkPrefix(context);
-	benchmark_run_id = CreateBenchmarkRunId();
 }
 
 } // namespace duckdb

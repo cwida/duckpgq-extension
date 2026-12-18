@@ -1,7 +1,6 @@
 #pragma once
 
 #include "duckpgq/common.hpp"
-#include "duckpgq/core/operator/bfs_benchmark.hpp"
 #include "duckpgq/core/operator/path_finding_batch.hpp"
 #include "duckpgq/core/operator/path_finding_mode.hpp"
 #include "duckpgq/core/operator/path_finding_settings.hpp"
@@ -9,7 +8,6 @@
 
 #include "duckdb/storage/buffer/buffer_handle.hpp"
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
-#include <chrono>
 
 namespace duckdb {
 class PhysicalPathFinding; // Forward declaration
@@ -55,12 +53,11 @@ private:
 };
 
 //! The state of one MS-BFS batch (a chunk of up to STANDARD_VECTOR_SIZE pairs searched in waves of LANE_LIMIT lanes),
-//! shared by the lane kernels: the lane bookkeeping, the result chunk, the working set and the benchmark settings.
+//! shared by the lane kernels: the lane bookkeeping, the result chunk and the working set.
 class BFSState : public enable_shared_from_this<BFSState> {
 public:
 	BFSState(const shared_ptr<PathFindingBatch> &batch_, std::vector<shared_ptr<LocalCSR>> &local_csrs_,
-	         idx_t num_threads_, PathFindingOperatorMode mode_, ClientContext &context_, int64_t vsize_,
-	         const PathFindingSettings &settings);
+	         idx_t num_threads_, PathFindingOperatorMode mode_, ClientContext &context_, int64_t vsize_);
 
 	virtual ~BFSState();
 
@@ -100,9 +97,6 @@ public:
 	//! Drops the working set when the batch is done: a private set is freed, a shared one stays with its group
 	void ReleaseWorkingSet();
 
-	//! Appends the batch's row (label, pairs, graph size, time) to the phase timing file
-	void AppendBatchPhaseTiming(const string &label, double time_ms) const;
-
 	// Common members
 	shared_ptr<PathFindingBatch> batch;
 	shared_ptr<DataChunk> pairs;
@@ -129,15 +123,6 @@ public:
 	bitset<LANE_LIMIT> lane_active;
 	//! The seen line of every vertex at the start of the wave: set for the lanes without a search
 	bitset<LANE_LIMIT> seen_mask;
-
-	//! Explore samples of the batch (benchmark only), appended under log_mutex
-	mutex log_mutex;
-	vector<ExploreTiming> timing_data;
-	//! The query's benchmark settings (PathFindingSettings), copied so the kernels read them without the operator
-	bool benchmark_enabled;
-	string benchmark_output_prefix;
-	string benchmark_run_id;
-	std::chrono::steady_clock::time_point phase_start_time;
 
 	UnifiedVectorFormat vdata_src;
 	UnifiedVectorFormat vdata_dst;

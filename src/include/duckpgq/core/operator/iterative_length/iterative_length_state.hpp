@@ -163,8 +163,6 @@ public:
 
 	//! Whether pairs are left for another wave of this batch; false lets the finished batch skip the clear
 	virtual bool HasNextWave();
-	//! Label of the batch timing row ("bfs_batch" or "bfs_batch_grouped")
-	void SetTimingLabel(const string &label);
 	//! After the last wave: whether a COLLECT phase follows (reach lanes gather the recorded entries per lane in
 	//! parallel there, not in the serial completion step: the output is the whole reached set)
 	virtual bool StartCollect() {
@@ -218,11 +216,6 @@ public:
 	bool frontier_lists_valid = false;
 	//! Morsels of frontier_list whose `visit` words the sparse check clears
 	atomic<idx_t> frontier_clear_counter {0};
-	//! Levels of all waves of this state: every level, those expanded by row lookup, those checked sparsely
-	//! (benchmark switch: one row per batch in <prefix>_level_counts.csv)
-	idx_t level_count = 0;
-	idx_t sparse_level_count = 0;
-	idx_t sparse_check_count = 0;
 	vector<idx_t> worker_active_counts;
 	//! Destination sub-ranges per partition in the parallel phases (1 = one task per partition); chosen in Start()
 	idx_t sub_ranges = 1;
@@ -244,7 +237,6 @@ private:
 
 	Phase phase = Phase::PREPARE;
 	idx_t worker_count = 1;
-	string timing_label = "bfs_batch";
 };
 
 } // namespace duckdb

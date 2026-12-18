@@ -12,8 +12,6 @@ struct CorePGQOptions {
 bool GetPathFindingOption(ClientContext &context);
 int32_t GetLightPartitionMultiplier(ClientContext &context);
 double_t GetHeavyPartitionFraction(ClientContext &context);
-bool GetPathFindingBenchmarkOption(ClientContext &context);
-string GetPathFindingBenchmarkPrefix(ClientContext &context);
 int32_t GetPathFindingPushPullFrontierGate(ClientContext &context);
 bool GetPathFindingReachOption(ClientContext &context);
 int32_t GetPathFindingThreadsPerBatch(ClientContext &context);

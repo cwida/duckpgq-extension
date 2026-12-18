@@ -39,7 +39,6 @@
 #include <atomic>
 #include <chrono>
 #include <unordered_set>
-#include <fstream>
 #include <mutex>
 #include <numeric>
 #include <unordered_map>
@@ -47,22 +46,6 @@
 namespace duckdb {
 
 namespace {
-
-static void UpdatePeak(std::atomic<idx_t> &peak, idx_t value) {
-	auto previous = peak.load(std::memory_order_relaxed);
-	while (previous < value &&
-	       !peak.compare_exchange_weak(previous, value, std::memory_order_relaxed, std::memory_order_relaxed)) {
-	}
-}
-
-static void SampleCSRBuildMemory(PathFindingGlobalSinkState &gstate) {
-	if (!GetPathFindingBenchmarkOption(gstate.context_)) {
-		return;
-	}
-	auto &buffer_manager = BufferManager::GetBufferManager(gstate.context_);
-	UpdatePeak(gstate.csr_build_buffer_peak_bytes, buffer_manager.GetUsedMemory());
-	UpdatePeak(gstate.csr_build_swap_peak_bytes, buffer_manager.GetUsedSwap());
-}
 
 static uint32_t UnpackPartitionedEndpointSource(hash_t endpoint, idx_t radix_bits);
 
@@ -91,20 +74,6 @@ static uint32_t UnpackPartitionedEndpointSource(hash_t endpoint, idx_t radix_bit
 	}
 	return source;
 }
-
-} // namespace
-
-void AppendOperatorPhaseTiming(ClientContext &context, const string &phase, idx_t thread_count, idx_t pair_count,
-                               idx_t unique_count, idx_t duplicate_count, double time_ms, idx_t memory_bytes) {
-	if (!GetPathFindingBenchmarkOption(context)) {
-		return;
-	}
-	// The operator's rows reuse the EdgeCount and PartitionCount columns for the unique and duplicate counts
-	AppendPhaseTimingRow(GetPathFindingBenchmarkPrefix(context), phase, "operator", thread_count, pair_count, 0,
-	                     unique_count, duplicate_count, time_ms, memory_bytes);
-}
-
-namespace {
 
 //! Vertices of the CSR the kernels index, including the two padding vertices
 idx_t GetPathFindingVSize(const PathFindingGlobalSinkState &gstate) {
@@ -287,9 +256,7 @@ public:
 		// The per-vertex arrays are allocated in Start() and freed in Finished(), once the results of the group's
 		// pairs have been extracted (29 Oct: a many-source path query held every search's arrays from the scheduler's
 		// start to the result scatter, 72 GiB for BI19 at SF300)
-		benchmark_enabled = settings.benchmark_enabled;
 		reach_dense_divisor = settings.reach_dense_divisor;
-		benchmark_output_prefix = settings.benchmark_output_prefix;
 		sparse_frontier_divisor = settings.sparse_frontier_divisor;
 		threads_per_batch = settings.threads_per_batch;
 	}
@@ -301,7 +268,6 @@ public:
 	}
 
 	bool Start() override {
-		phase_start_time = std::chrono::steady_clock::now();
 		worker_count = ChooseWorkerCount();
 		if (bidirectional) {
 			if (split_targets.empty()) {
@@ -424,18 +390,6 @@ public:
 			ExtractResults();
 			ReleaseWorkingSets();
 		}
-		auto phase_end_time = std::chrono::steady_clock::now();
-		auto time_ms = std::chrono::duration<double, std::milli>(phase_end_time - phase_start_time).count();
-		if (!benchmark_enabled) {
-			return;
-		}
-		idx_t output_count = 0;
-		for (auto &chunk : output_chunks) {
-			output_count += chunk->size();
-		}
-		// Report the workers that actually ran: small graphs have fewer partitions than configured threads
-		AppendOperatorPhaseTiming(context, "source_group_bfs", worker_count, output_count, v_size - 2,
-		                          local_csrs.size(), time_ms, 0);
 	}
 
 	//! ---- Results
@@ -1132,11 +1086,8 @@ private:
 	int64_t iter;
 	bool change;
 	idx_t worker_count = 1;
-	bool benchmark_enabled;
-	string benchmark_output_prefix;
 	//! duckpgq_path_finding_operator_threads_per_batch (0: not capped)
 	int64_t threads_per_batch = 0;
-	std::chrono::steady_clock::time_point phase_start_time;
 };
 
 namespace {
@@ -1355,28 +1306,11 @@ bool TryLoadPartitionedCSR(PathFindingGlobalSinkState &gstate, LocalCSRState &lo
 			local_csr_state.reverse_partition_delta_csrs = local_csr_state.partition_delta_csrs;
 			local_csr_state.reverse_partition_suppressed = local_csr_state.partition_suppressed;
 		}
-		local_csr_state.loaded_from_cache = true;
 		RecordStrategy(context, "csr", "index");
 		return true;
 	}
-	local_csr_state.build_timing_started = true;
-	local_csr_state.build_start_time = std::chrono::steady_clock::now();
 	RecordStrategy(context, "csr", "built");
 	return false;
-}
-
-//! Records how long this query spent building its CSR, once the build events have finished
-void RecordPartitionedCSRBuild(PathFindingGlobalSinkState &gstate, ClientContext &context) {
-	auto &local_csr_state = *gstate.local_csr_state;
-	if (local_csr_state.loaded_from_cache || !local_csr_state.build_timing_started) {
-		return;
-	}
-	local_csr_state.build_timing_started = false;
-	auto build_end_time = std::chrono::steady_clock::now();
-	auto build_ms =
-	    std::chrono::duration<double, std::milli>(build_end_time - local_csr_state.build_start_time).count();
-	AppendOperatorPhaseTiming(context, "partitioned_csr_build", gstate.num_threads, gstate.pair_stats.pair_count,
-	                          GetPathFindingEdgeCount(gstate), local_csr_state.partition_csrs.size(), build_ms, 0);
 }
 
 shared_ptr<BFSState> CreateBFSStateForMode(const PathFindingGlobalSinkState &gstate,
@@ -1534,7 +1468,6 @@ public:
 	    : IterativeLengthState(MakeLaneBatch(groups_p, context_p), local_csrs_p, num_threads_p, context_p, vsize_p,
 	                           settings),
 	      groups(std::move(groups_p)) {
-		SetTimingLabel("bfs_lane_wave");
 	}
 
 	void AssignLanes() override {
@@ -1657,7 +1590,6 @@ public:
 	    : LaneWaveState(std::move(groups_p), local_csrs_p, num_threads_p, context_p, vsize_p, settings) {
 		reach_recorder = make_uniq<LaneReachRecorder>();
 		reach_recorder->budget = std::move(budget_p);
-		SetTimingLabel("bfs_reach_wave");
 	}
 
 	void AssignLanes() override {
@@ -1882,7 +1814,6 @@ public:
 	}
 
 	void FinishEvent() override {
-		RecordPartitionedCSRBuild(gstate, context);
 		vector<shared_ptr<Event>> batch_events;
 		batch_events.reserve(gstate.source_group_sources.size());
 		auto &partition_csrs = gstate.search_orientation == PathFindingSearchOrientation::REVERSE
@@ -2717,7 +2648,6 @@ public:
 	}
 
 	void FinishEvent() override {
-		RecordPartitionedCSRBuild(gstate, context);
 		auto batch_events = CreatePathFindingBatchEvents(gstate, batches, *pipeline, *this, op, context);
 		if (!batch_events.empty()) {
 			ScheduleBatchEvents(std::move(batch_events));
@@ -2804,7 +2734,6 @@ static idx_t BuildCSRFromEndpointPartitionEntries(PathFindingGlobalSinkState &gs
 		}
 	}
 	auto endpoint_count = edges.size();
-	SampleCSRBuildMemory(gstate);
 
 	vector<ENTRY> scratch;
 	vector<idx_t> histogram;
@@ -2820,7 +2749,6 @@ static idx_t BuildCSRFromEndpointPartitionEntries(PathFindingGlobalSinkState &gs
 	}
 	gstate.endpoint_partition_csrs[partition_idx] = std::move(partition);
 	endpoint_partition.reset();
-	SampleCSRBuildMemory(gstate);
 	return endpoint_count;
 }
 
@@ -2887,53 +2815,16 @@ public:
 			                          gstate.expected_edge_count, built_count);
 		}
 		gstate.endpoint_count = built_count;
-		idx_t memory_bytes = 0;
 		for (auto &partition : gstate.endpoint_partition_csrs) {
 			if (!partition) {
 				throw InternalException("Partitioned endpoint build did not create all CSR partitions");
 			}
-			memory_bytes += partition->source_vertices.capacity() * sizeof(uint32_t);
-			memory_bytes += partition->row_offsets.capacity() * sizeof(uint32_t);
-			memory_bytes += partition->e.capacity() * sizeof(uint16_t);
 		}
-		auto end_time = std::chrono::steady_clock::now();
-		AppendOperatorPhaseTiming(
-		    gstate.context_, "endpoint_partition_build", gstate.num_threads, gstate.pair_stats.pair_count,
-		    gstate.endpoint_count, gstate.endpoint_partition_csrs.size(),
-		    std::chrono::duration<double, std::milli>(end_time - gstate.endpoint_fill_start).count(), memory_bytes);
-		AppendOperatorPhaseTiming(
-		    gstate.context_, "local_csr_forward", gstate.num_threads, gstate.pair_stats.pair_count,
-		    gstate.endpoint_count, gstate.endpoint_partition_csrs.size(),
-		    std::chrono::duration<double, std::milli>(end_time - gstate.endpoint_build_start).count(), memory_bytes);
 		gstate.local_csr_state->partition_csrs = gstate.endpoint_partition_csrs;
 		if (gstate.symmetric_edges) {
 			gstate.local_csr_state->reverse_partition_csrs = gstate.local_csr_state->partition_csrs;
 		}
 		gstate.endpoint_partition_data.reset();
-		SampleCSRBuildMemory(gstate);
-		auto buffer_peak = gstate.csr_build_buffer_peak_bytes.load(std::memory_order_relaxed);
-		auto swap_peak = gstate.csr_build_swap_peak_bytes.load(std::memory_order_relaxed);
-		AppendOperatorPhaseTiming(gstate.context_, "csr_build_buffer_manager_baseline", gstate.num_threads,
-		                          gstate.pair_stats.pair_count, gstate.endpoint_count,
-		                          gstate.endpoint_partition_csrs.size(), 0, gstate.csr_build_buffer_baseline_bytes);
-		AppendOperatorPhaseTiming(gstate.context_, "csr_build_buffer_manager_peak", gstate.num_threads,
-		                          gstate.pair_stats.pair_count, gstate.endpoint_count,
-		                          gstate.endpoint_partition_csrs.size(), 0, buffer_peak);
-		AppendOperatorPhaseTiming(
-		    gstate.context_, "csr_build_buffer_manager_peak_delta", gstate.num_threads, gstate.pair_stats.pair_count,
-		    gstate.endpoint_count, gstate.endpoint_partition_csrs.size(), 0,
-		    buffer_peak > gstate.csr_build_buffer_baseline_bytes ? buffer_peak - gstate.csr_build_buffer_baseline_bytes
-		                                                         : 0);
-		AppendOperatorPhaseTiming(gstate.context_, "csr_build_buffer_manager_swap_peak", gstate.num_threads,
-		                          gstate.pair_stats.pair_count, gstate.endpoint_count,
-		                          gstate.endpoint_partition_csrs.size(), 0, swap_peak);
-		AppendOperatorPhaseTiming(gstate.context_, "csr_build_buffer_manager_swap_baseline", gstate.num_threads,
-		                          gstate.pair_stats.pair_count, gstate.endpoint_count,
-		                          gstate.endpoint_partition_csrs.size(), 0, gstate.csr_build_swap_baseline_bytes);
-		AppendOperatorPhaseTiming(
-		    gstate.context_, "csr_build_buffer_manager_swap_peak_delta", gstate.num_threads,
-		    gstate.pair_stats.pair_count, gstate.endpoint_count, gstate.endpoint_partition_csrs.size(), 0,
-		    swap_peak > gstate.csr_build_swap_baseline_bytes ? swap_peak - gstate.csr_build_swap_baseline_bytes : 0);
 	}
 
 private:
@@ -3032,19 +2923,12 @@ struct SourceGroupBuildState {
 SinkFinalizeType FinalizeSourceGroupedPathFindingPhase(PathFindingGlobalSinkState &gstate, Pipeline &pipeline,
                                                        Event &event, const PhysicalPathFinding &op,
                                                        ClientContext &context, optional_idx single_source) {
-	auto start_time = std::chrono::steady_clock::now();
 	RecordStrategy(context, "scheduling", "source_grouped");
 	if (single_source.IsValid()) {
-		auto output_chunk_count = gstate.global_output_batches.size();
 		gstate.source_group_sources.push_back(NumericCast<int64_t>(single_source.GetIndex()));
 		gstate.source_group_row_counts.push_back(gstate.pair_stats.pair_count);
 		gstate.source_group_output_chunks.push_back(std::move(gstate.global_output_batches));
-		gstate.source_group_zero_copy = true;
 		gstate.use_source_grouping = true;
-		auto end_time = std::chrono::steady_clock::now();
-		auto build_ms = std::chrono::duration<double, std::milli>(end_time - start_time).count();
-		AppendOperatorPhaseTiming(context, "source_group_zero_copy", gstate.num_threads, gstate.pair_stats.pair_count,
-		                          1, output_chunk_count, build_ms, 0);
 		ScheduleLocalCSRBuildThenSourceGrouped(gstate, pipeline, event, op, context);
 		return FinishPathFindingChild(gstate, context);
 	}
@@ -3116,17 +3000,11 @@ SinkFinalizeType FinalizeSourceGroupedPathFindingPhase(PathFindingGlobalSinkStat
 		          [&](idx_t left, idx_t right) { return groups[left].source < groups[right].source; });
 	}
 
-	idx_t output_chunk_count = gstate.global_output_batches.size();
 	for (auto &group : groups) {
 		gstate.source_group_sources.push_back(group.source);
 		gstate.source_group_row_counts.push_back(group.row_count);
 		gstate.source_group_output_chunks.emplace_back();
 	}
-
-	auto end_time = std::chrono::steady_clock::now();
-	auto build_ms = std::chrono::duration<double, std::milli>(end_time - start_time).count();
-	AppendOperatorPhaseTiming(context, "source_group_build", gstate.num_threads, gstate.pair_stats.pair_count,
-	                          groups.size(), output_chunk_count, build_ms, 0);
 
 	gstate.source_group_preserve_output_order = true;
 	gstate.use_source_grouping = true;
@@ -3153,7 +3031,6 @@ SinkFinalizeType FinalizePathFindingPhase(PathFindingGlobalSinkState &gstate, Pi
 		return SinkFinalizeType::READY;
 	}
 
-	auto analysis_start = std::chrono::steady_clock::now();
 	// The pairs are materialised into the output chunks by several threads sharing one scan (the order of the
 	// chunks is free), each translating keys and accumulating statistics for its chunks; the statistics are
 	// merged below. The chunks remain live until BFS finishes and cannot reference the scan state's buffer
@@ -3195,10 +3072,6 @@ SinkFinalizeType FinalizePathFindingPhase(PathFindingGlobalSinkState &gstate, Pi
 		}
 	}
 	FinalizePairStats(gstate, pair_stats, distinct_srcs, distinct_dsts);
-	auto analysis_end = std::chrono::steady_clock::now();
-	AppendOperatorPhaseTiming(context, "pair_analysis", gstate.num_threads, gstate.pair_stats.pair_count,
-	                          gstate.pair_stats.distinct_src_count, gstate.pair_stats.distinct_dst_count,
-	                          std::chrono::duration<double, std::milli>(analysis_end - analysis_start).count(), 0);
 	gstate.search_orientation = ChooseSupportedSearchOrientation(gstate, context);
 	RecordStrategy(context, "mode", PathFindingModeName(gstate.mode));
 	RecordStrategy(context, "pairs", std::to_string(gstate.pair_stats.pair_count));
@@ -3381,8 +3254,6 @@ static void InitializePrecountedEndpointState(PathFindingGlobalSinkState &gstate
 	if (gstate.endpoint_counts_initialized) {
 		return;
 	}
-	gstate.endpoint_build_start = std::chrono::steady_clock::now();
-	gstate.endpoint_build_started = true;
 	gstate.endpoint_partition_width =
 	    GetBufferedPartitionedCSRWidth(gstate.vertex_count, gstate.num_threads, gstate.context_);
 	auto partition_count =
@@ -3441,13 +3312,6 @@ void PathFindingLocalSinkState::SinkBufferedEndpoints(PathFindingGlobalSinkState
 	if (gstate.track_edge_rows && input.data.size() != 3) {
 		throw InvalidInputException("shortestpathoperator over an endpoint input needs the edge row id: "
 		                            "struct_pack(src := ..., dst := ..., id := <edge rowid>)");
-	}
-	if (!gstate.endpoint_build_started) {
-		lock_guard<mutex> initialize_lock(gstate.endpoint_init_lock);
-		if (!gstate.endpoint_build_started) {
-			gstate.endpoint_build_start = std::chrono::steady_clock::now();
-			gstate.endpoint_build_started = true;
-		}
 	}
 	if (!local_endpoint_partition_data) {
 		local_endpoint_partition_data = gstate.endpoint_partition_data->CreateShared();
@@ -3586,13 +3450,6 @@ PathFindingGlobalSinkState::PathFindingGlobalSinkState(ClientContext &context, c
 		// Ensure that an empty graph also has all destination partitions.
 		auto empty_partitions = endpoint_partition_data->CreateShared();
 		endpoint_partition_data->Combine(*empty_partitions);
-		if (settings.benchmark_enabled) {
-			auto &buffer_manager = BufferManager::GetBufferManager(context);
-			csr_build_buffer_baseline_bytes = buffer_manager.GetUsedMemory();
-			csr_build_swap_baseline_bytes = buffer_manager.GetUsedSwap();
-			csr_build_buffer_peak_bytes.store(csr_build_buffer_baseline_bytes, std::memory_order_relaxed);
-			csr_build_swap_peak_bytes.store(csr_build_swap_baseline_bytes, std::memory_order_relaxed);
-		}
 	}
 }
 
@@ -3678,7 +3535,6 @@ SinkCombineResultType PhysicalPathFinding::Combine(ExecutionContext &context, Op
 			lstate.local_endpoint_partition_data.reset();
 			lstate.endpoint_partition_append_state.reset();
 		}
-		SampleCSRBuildMemory(gstate);
 		return SinkCombineResultType::FINISHED;
 	}
 	default:
@@ -3691,18 +3547,13 @@ SinkCombineResultType PhysicalPathFinding::Combine(ExecutionContext &context, Op
 // Finalize
 //===--------------------------------------------------------------------===//
 
-static SinkFinalizeType FinalizePrecountedEndpointCounts(PathFindingGlobalSinkState &gstate, ClientContext &context) {
+static SinkFinalizeType FinalizePrecountedEndpointCounts(PathFindingGlobalSinkState &gstate) {
 	InitializePrecountedEndpointState(gstate);
 	if (gstate.counted_endpoint_count != gstate.expected_edge_count) {
 		throw ConstraintException("Endpoint count scan expected %llu graph edges but received %llu",
 		                          gstate.expected_edge_count, gstate.counted_endpoint_count);
 	}
 
-	auto start_time = std::chrono::steady_clock::now();
-	AppendOperatorPhaseTiming(
-	    context, "precount_scan", gstate.num_threads, gstate.pair_stats.pair_count, gstate.counted_endpoint_count,
-	    gstate.endpoint_partition_csrs.size(),
-	    std::chrono::duration<double, std::milli>(start_time - gstate.endpoint_build_start).count(), 0);
 	for (auto &partition_ptr : gstate.endpoint_partition_csrs) {
 		auto &partition = *partition_ptr;
 		uint64_t running_sum = 0;
@@ -3718,33 +3569,20 @@ static SinkFinalizeType FinalizePrecountedEndpointCounts(PathFindingGlobalSinkSt
 		partition.initialized_e = true;
 	}
 	gstate.endpoint_counts_finalized = true;
-	auto end_time = std::chrono::steady_clock::now();
-	AppendOperatorPhaseTiming(context, "precount_allocate", gstate.num_threads, gstate.pair_stats.pair_count,
-	                          gstate.counted_endpoint_count, gstate.endpoint_partition_csrs.size(),
-	                          std::chrono::duration<double, std::milli>(end_time - start_time).count(), 0);
-	gstate.endpoint_fill_start = end_time;
 	++gstate.child;
 	return SinkFinalizeType::READY;
 }
 
-static void FinalizePartitionedEndpointInput(PathFindingGlobalSinkState &gstate, ClientContext &context) {
+static void FinalizePartitionedEndpointInput(PathFindingGlobalSinkState &gstate) {
 	if (gstate.counted_endpoint_count > gstate.expected_edge_count) {
 		throw ConstraintException("Partitioned endpoint input expected at most %llu graph edges but received %llu; "
 		                          "check vertex uniqueness",
 		                          gstate.expected_edge_count, gstate.counted_endpoint_count);
 	}
-	if (!gstate.endpoint_build_started) {
-		gstate.endpoint_build_start = std::chrono::steady_clock::now();
-		gstate.endpoint_build_started = true;
-	}
-	auto partition_end = std::chrono::steady_clock::now();
 	auto &endpoint_partitions = gstate.endpoint_partition_data->GetPartitions();
 	if (endpoint_partitions.size() < gstate.endpoint_logical_partition_count) {
 		throw InternalException("Radix endpoint input has fewer buckets than logical CSR partitions");
 	}
-	// ColumnDataCollection::SizeInBytes counts a shared allocator once per segment.
-	// Report the logical endpoint payload so the metric does not multiply shared DuckDB blocks.
-	gstate.endpoint_partition_bytes = gstate.counted_endpoint_count * sizeof(hash_t);
 	gstate.endpoint_partition_csrs.clear();
 	gstate.endpoint_partition_csrs.resize(gstate.endpoint_logical_partition_count);
 	gstate.endpoint_partition_build_order.resize(gstate.endpoint_logical_partition_count);
@@ -3757,38 +3595,11 @@ static void FinalizePartitionedEndpointInput(PathFindingGlobalSinkState &gstate,
 	                 });
 	gstate.next_endpoint_partition.store(0, std::memory_order_relaxed);
 	gstate.endpoint_count = gstate.counted_endpoint_count;
-	SampleCSRBuildMemory(gstate);
-	AppendOperatorPhaseTiming(
-	    context, "endpoint_radix_partition", gstate.num_threads, gstate.pair_stats.pair_count, gstate.endpoint_count,
-	    gstate.endpoint_logical_partition_count,
-	    std::chrono::duration<double, std::milli>(partition_end - gstate.endpoint_build_start).count(),
-	    gstate.endpoint_partition_bytes);
-	gstate.endpoint_fill_start = partition_end;
 }
 
 static void FinalizePrecountedEndpointRows(PathFindingGlobalSinkState &gstate) {
-	auto finalize_start = std::chrono::steady_clock::now();
-	AppendOperatorPhaseTiming(
-	    gstate.context_, "precount_fill", gstate.num_threads, gstate.pair_stats.pair_count, gstate.endpoint_count,
-	    gstate.endpoint_partition_csrs.size(),
-	    std::chrono::duration<double, std::milli>(finalize_start - gstate.endpoint_fill_start).count(), 0);
-	idx_t memory_bytes = 0;
 	for (auto &partition : gstate.endpoint_partition_csrs) {
 		partition->FinalizeSparseRows();
-		memory_bytes += partition->source_vertices.capacity() * sizeof(uint32_t);
-		memory_bytes += partition->row_offsets.capacity() * sizeof(uint32_t);
-		memory_bytes += partition->e.capacity() * sizeof(uint16_t);
-	}
-	if (gstate.endpoint_build_started) {
-		auto end_time = std::chrono::steady_clock::now();
-		AppendOperatorPhaseTiming(
-		    gstate.context_, "precount_sparse_finalize", gstate.num_threads, gstate.pair_stats.pair_count,
-		    gstate.endpoint_count, gstate.endpoint_partition_csrs.size(),
-		    std::chrono::duration<double, std::milli>(end_time - finalize_start).count(), memory_bytes);
-		AppendOperatorPhaseTiming(
-		    gstate.context_, "local_csr_forward", gstate.num_threads, gstate.pair_stats.pair_count,
-		    gstate.endpoint_count, gstate.endpoint_partition_csrs.size(),
-		    std::chrono::duration<double, std::milli>(end_time - gstate.endpoint_build_start).count(), memory_bytes);
 	}
 }
 
@@ -3810,14 +3621,14 @@ SinkFinalizeType PhysicalPathFinding::Finalize(Pipeline &pipeline, Event &event,
 		if (gstate.child == 0) {
 			return FinalizeEndpointPairPhase(gstate, context);
 		}
-		FinalizePartitionedEndpointInput(gstate, context);
+		FinalizePartitionedEndpointInput(gstate);
 		return FinalizePathFindingPhase(gstate, pipeline, event, *this, context);
 	case PathFindingInputRoute::PRECOUNTED_ENDPOINTS:
 		if (gstate.child == 0) {
 			return FinalizeEndpointPairPhase(gstate, context);
 		}
 		if (gstate.child == 1) {
-			return FinalizePrecountedEndpointCounts(gstate, context);
+			return FinalizePrecountedEndpointCounts(gstate);
 		}
 		if (gstate.endpoint_count != gstate.expected_edge_count) {
 			throw ConstraintException("Pre-counted endpoint fill expected %llu graph edges but received %llu; check "
@@ -4015,7 +3826,6 @@ static SourceResultType GetReachData(ExecutionContext &context, DataChunk &resul
 //! otherwise every chunk belongs to one group.
 static SourceResultType GetSourceGroupedData(ExecutionContext &context, DataChunk &result,
                                              PathFindingGlobalSinkState &pf_sink) {
-	PhaseTimer scatter_timer(pf_sink.settings.benchmark_enabled);
 	auto scan_idx = pf_sink.result_scan_idx.fetch_add(1);
 	if (scan_idx >= pf_sink.source_group_output_refs.size()) {
 		return SourceResultType::FINISHED;
@@ -4101,18 +3911,6 @@ static SourceResultType GetSourceGroupedData(ExecutionContext &context, DataChun
 	}
 
 	EmitPathFindingOutput(result, *output_pairs, output_results->data[0]);
-	if (pf_sink.settings.benchmark_enabled) {
-		lock_guard<mutex> guard(pf_sink.scatter_lock);
-		pf_sink.source_group_scatter_ms += scatter_timer.ElapsedMs();
-		pf_sink.source_group_scatter_rows += output_size;
-		pf_sink.source_group_scatter_chunks++;
-		if (pf_sink.source_group_scatter_chunks == pf_sink.source_group_output_refs.size()) {
-			// Summed over the threads (CPU time of the scatter, not its wall time)
-			AppendOperatorPhaseTiming(context.client, "source_group_scatter", pf_sink.num_threads,
-			                          pf_sink.source_group_scatter_rows, pf_sink.source_group_scatter_chunks,
-			                          pf_sink.source_group_zero_copy ? 1 : 0, pf_sink.source_group_scatter_ms, 0);
-		}
-	}
 	return SourceResultType::HAVE_MORE_OUTPUT;
 }
 

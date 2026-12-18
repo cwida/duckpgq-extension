@@ -74,7 +74,6 @@ bool GroupedIterativeLengthKernel::StartNextBatch() {
 		workers = batches->WorkersPerGroup();
 		current->AttachWorkingSet(working_set);
 		current->SetWorkerCount(workers);
-		current->SetTimingLabel("bfs_batch_grouped");
 		current->sub_range_hint = batches->SubRangeHint();
 		if (current->Start()) {
 			// The batch may have fewer tasks than the group's workers (partitions x sub-ranges)

@@ -10,8 +10,7 @@
 namespace duckdb {
 
 BFSState::BFSState(const shared_ptr<PathFindingBatch> &batch_, std::vector<shared_ptr<LocalCSR>> &local_csrs_,
-                   idx_t num_threads_, PathFindingOperatorMode mode_, ClientContext &context_, int64_t vsize_,
-                   const PathFindingSettings &settings)
+                   idx_t num_threads_, PathFindingOperatorMode mode_, ClientContext &context_, int64_t vsize_)
     : batch(batch_), pairs(batch->search_pairs), local_csrs(local_csrs_), context(context_), num_threads(num_threads_),
       mode(mode_), v_size(vsize_), src_data(pairs->data[0]), dst_data(pairs->data[1]) {
 	bfs_type = PathFindingResultType(mode);
@@ -30,10 +29,6 @@ BFSState::BFSState(const shared_ptr<PathFindingBatch> &batch_, std::vector<share
 	dst_data.ToUnifiedFormat(vdata_dst);
 	src = FlatVector::GetData<int64_t>(src_data);
 	dst = FlatVector::GetData<int64_t>(dst_data);
-
-	benchmark_enabled = settings.benchmark_enabled;
-	benchmark_output_prefix = settings.benchmark_output_prefix;
-	benchmark_run_id = CreateBenchmarkRunId();
 }
 
 BFSState::~BFSState() = default; // Define the virtual destructor
@@ -187,11 +182,6 @@ void BFSState::UnReachableSet() {
 			lane_active[lane] = false;
 		}
 	}
-}
-
-void BFSState::AppendBatchPhaseTiming(const string &label, double time_ms) const {
-	AppendPhaseTimingRow(benchmark_output_prefix, label, benchmark_run_id, num_threads, pairs->size(), v_size - 2,
-	                     GetLocalCSREdgeCount(local_csrs), local_csrs.size(), time_ms, 0);
 }
 
 } // namespace duckdb

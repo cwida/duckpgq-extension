@@ -203,21 +203,11 @@ void RunExplore(IterativeLengthState &state, const std::bitset<LANE_LIMIT> *visi
 		}
 		return;
 	}
-	auto explore = [&]() {
-		if (whole_partition) {
-			Explore<false>(visit, next, local_csr, suppressed, active, dst_begin, dst_end);
-		} else {
-			Explore<true>(visit, next, local_csr, suppressed, active, dst_begin, dst_end);
-		}
-	};
-	PhaseTimer timer(state.benchmark_enabled);
-	explore();
-	if (!state.benchmark_enabled) {
-		return;
+	if (whole_partition) {
+		Explore<false>(visit, next, local_csr, suppressed, active, dst_begin, dst_end);
+	} else {
+		Explore<true>(visit, next, local_csr, suppressed, active, dst_begin, dst_end);
 	}
-	std::lock_guard<std::mutex> guard(state.log_mutex);
-	RecordExploreTiming(state.timing_data, timer.ElapsedMs(), state.num_threads, local_csr.GetVertexSize(),
-	                    local_csr.GetEdgeSize(), state.local_csrs.size(), state.iter);
 }
 
 } // namespace
@@ -227,10 +217,6 @@ void RunExplore(IterativeLengthState &state, const std::bitset<LANE_LIMIT> *visi
 //===--------------------------------------------------------------------===//
 void IterativeLengthState::SetWorkerCount(idx_t workers) {
 	worker_count = std::max<idx_t>(1, workers);
-}
-
-void IterativeLengthState::SetTimingLabel(const string &label) {
-	timing_label = label;
 }
 
 idx_t IterativeLengthState::WorkerCount() const {
@@ -254,13 +240,11 @@ void IterativeLengthState::PrepareLevel(idx_t active_total) {
 	// The lists of the last sparse check are the coming frontier; a dense check leaves it in the bitmap only
 	bool from_lists = frontier_lists_valid;
 	frontier_lists_valid = false;
-	level_count++;
 	sparse_level = row_lookup_available && active_bitmap && sparse_level_divisor > 0 &&
 	               active_total * sparse_level_divisor < static_cast<idx_t>(v_size);
 	if (!sparse_level) {
 		return;
 	}
-	sparse_level_count++;
 	sparse_check = sparse_check_enabled;
 	if (sparse_check) {
 		auto tasks = local_csrs.size() * sub_ranges;
@@ -306,7 +290,6 @@ void IterativeLengthState::SubRange(const LocalCSR &local_csr, idx_t sub_idx, id
 }
 
 bool IterativeLengthState::Start() {
-	phase_start_time = std::chrono::steady_clock::now();
 	// Fewer partitions than workers: split every partition's destination range so each worker has a task per phase
 	// (W32: coarse partitions cost a single batch its parallelism otherwise)
 	auto partitions = std::max<idx_t>(1, local_csrs.size());
@@ -497,7 +480,6 @@ bool IterativeLengthState::AdvancePhase() {
 			}
 		}
 		if (sparse_check) {
-			sparse_check_count++;
 			// The summary bits of the frontier just expanded go before the check phase sets those of the coming
 			// one (a vertex may be in both, for different lanes); the frontier is a small part of the vertices
 			for (auto vertex : frontier_list) {
@@ -552,19 +534,6 @@ void IterativeLengthState::MarkUnreachable() {
 
 void IterativeLengthState::Finished() {
 	ReleaseWorkingSet();
-	if (!benchmark_enabled) {
-		return;
-	}
-	AppendBatchPhaseTiming(timing_label, ElapsedMs(phase_start_time));
-	AppendLevelCountRow(benchmark_output_prefix, timing_label, benchmark_run_id, pairs->size(),
-	                    NumericCast<idx_t>(v_size), local_csrs.size(), level_count, sparse_level_count,
-	                    sparse_check_count);
-	auto heavy_partition_fraction = std::to_string(GetHeavyPartitionFraction(context));
-	auto light_partition_multiplier = std::to_string(GetLightPartitionMultiplier(context));
-	auto file_name = benchmark_output_prefix + "_explore_timing_" + benchmark_run_id + "_threads_" +
-	                 std::to_string(num_threads) + "_" + heavy_partition_fraction + "_" + light_partition_multiplier +
-	                 ".csv";
-	WriteExploreTimings(file_name, timing_data);
 }
 
 } // namespace duckdb

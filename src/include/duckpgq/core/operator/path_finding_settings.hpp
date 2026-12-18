@@ -10,9 +10,7 @@ namespace duckdb {
 //! one MS-BFS batch per 2048 pairs; 65536 groups would otherwise cost about 300,000 setting lookups)
 struct PathFindingSettings {
 	explicit PathFindingSettings(ClientContext &context)
-	    : benchmark_enabled(GetPathFindingBenchmarkOption(context)),
-	      benchmark_output_prefix(GetPathFindingBenchmarkPrefix(context)),
-	      bidirectional_pair(GetPathFindingBidirectionalPair(context)),
+	    : bidirectional_pair(GetPathFindingBidirectionalPair(context)),
 	      threads_per_batch(GetPathFindingThreadsPerBatch(context)),
 	      sparse_frontier_divisor(NonNegative(GetPathFindingSparseFrontierDivisor(context))),
 	      frontier_bitmap_filter(GetPathFindingFrontierBitmapFilter(context)),
@@ -25,9 +23,6 @@ struct PathFindingSettings {
 	      reach_dense_divisor(NonNegative(GetPathFindingReachDenseDivisor(context))) {
 	}
 
-	//! duckpgq_path_finding_operator_benchmark, _benchmark_prefix
-	bool benchmark_enabled;
-	string benchmark_output_prefix;
 	//! Source-grouped kernel: _bidirectional_pair (a group with one destination is searched from both ends),
 	//! _threads_per_batch, _sparse_frontier_divisor (0 sweeps)
 	bool bidirectional_pair;

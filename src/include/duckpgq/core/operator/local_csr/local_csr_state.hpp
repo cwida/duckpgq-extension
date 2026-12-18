@@ -4,19 +4,11 @@
 #include "duckpgq/core/utils/compressed_sparse_row.hpp"
 #include "duckpgq/core/utils/duckpgq_utils.hpp"
 
-#include <chrono>
-
 namespace duckdb {
 
 struct Partition {
 	idx_t start_bucket;
 	idx_t end_bucket; // exclusive
-};
-
-struct LocalCSRSubphaseTiming {
-	bool reverse;
-	string phase;
-	double time_ms;
 };
 
 struct LocalCSRBuildPartition {
@@ -69,24 +61,10 @@ public:
 	std::vector<shared_ptr<vector<uint64_t>>> reverse_partition_suppressed;
 	std::vector<shared_ptr<PullCSR>> pull_partition_csrs;
 	std::vector<std::vector<LocalCSRBuildPartition>> forward_build_buffers;
-	std::vector<LocalCSRSubphaseTiming> subphase_timings;
 	std::atomic<idx_t> partition_index;
 	bool build_forward_csr;
 	bool build_reverse_csr;
 	bool build_pull_csr;
-	bool benchmark_enabled;
-	//! Set when the partitions come from a CSR index snapshot instead of a build for this query
-	bool loaded_from_cache = false;
-	bool build_timing_started = false;
-	string benchmark_output_prefix;
-	string benchmark_run_id;
-	std::chrono::steady_clock::time_point forward_start_time;
-	std::chrono::steady_clock::time_point forward_end_time;
-	std::chrono::steady_clock::time_point reverse_start_time;
-	std::chrono::steady_clock::time_point reverse_end_time;
-	std::chrono::steady_clock::time_point pull_start_time;
-	std::chrono::steady_clock::time_point pull_end_time;
-	std::chrono::steady_clock::time_point build_start_time;
 };
 
 } // namespace duckdb

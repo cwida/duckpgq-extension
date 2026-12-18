@@ -23,7 +23,6 @@
 #include "local_csr/local_csr_state.hpp"
 
 #include <duckpgq/core/utils/compressed_sparse_row.hpp>
-#include <chrono>
 
 namespace duckdb {
 class BFSState;      // Forward declaration
@@ -31,11 +30,6 @@ class LocalCSRState; // Forward declaration
 class SourceGroupedIterativeLengthState;
 class PathFindingGlobalSinkState;
 class ReachResultBudget;
-
-//! Appends one row of the operator (RunID "operator") to the optional path-finding phase timing file; the
-//! unique and duplicate counts of the pair analysis go in the EdgeCount and PartitionCount columns
-void AppendOperatorPhaseTiming(ClientContext &context, const string &phase, idx_t thread_count, idx_t pair_count,
-                               idx_t unique_count, idx_t duplicate_count, double time_ms, idx_t memory_bytes);
 
 enum class PathFindingSearchOrientation { FORWARD, REVERSE };
 
@@ -150,7 +144,6 @@ public:
 	//! Next output chunk to scatter; the source threads claim chunks with fetch_add (29 Oct: the pair modes read their
 	//! results on one thread, 406 ms of the 1.3 s of BI19 at SF300 were the 2.56M map lookups of the scatter)
 	atomic<idx_t> result_scan_idx {0};
-	mutex scatter_lock;
 	idx_t next_batch_index = 0;
 	vector<shared_ptr<BFSState>> bfs_states;
 	vector<shared_ptr<SourceGroupedIterativeLengthState>> source_group_states;
@@ -180,14 +173,9 @@ public:
 	std::atomic<idx_t> reach_next_ungrouped {0};
 	vector<shared_ptr<DataChunk>> global_output_batches;
 	bool use_source_grouping = false;
-	bool source_group_zero_copy = false;
 	bool source_group_preserve_output_order = false;
 	//! The settings the kernels read, looked up once per query
 	PathFindingSettings settings;
-	//! Scatter time of the source-grouped output summed over the threads (benchmark only), under scatter_lock
-	double source_group_scatter_ms = 0;
-	idx_t source_group_scatter_rows = 0;
-	idx_t source_group_scatter_chunks = 0;
 	PathFindingInputRoute route;
 	//! Longest path length the query needs; 0 means unbounded
 	idx_t max_depth = 0;
@@ -210,16 +198,8 @@ public:
 	idx_t endpoint_radix_bits = 0;
 	//! The endpoint input carries edge row ids (third struct field) that the built partitions keep for paths
 	bool track_edge_rows = false;
-	idx_t endpoint_partition_bytes = 0;
-	idx_t csr_build_buffer_baseline_bytes = 0;
-	idx_t csr_build_swap_baseline_bytes = 0;
-	std::atomic<idx_t> csr_build_buffer_peak_bytes {0};
-	std::atomic<idx_t> csr_build_swap_peak_bytes {0};
 	bool endpoint_counts_initialized = false;
 	bool endpoint_counts_finalized = false;
-	bool endpoint_build_started = false;
-	std::chrono::steady_clock::time_point endpoint_build_start;
-	std::chrono::steady_clock::time_point endpoint_fill_start;
 	//! The global CSR of a csr-id query (the first child's output), null for the endpoint and index inputs
 	CSR *csr = nullptr;
 	int64_t csr_id = 0;

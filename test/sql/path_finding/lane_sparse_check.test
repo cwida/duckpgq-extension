@@ -212,26 +212,12 @@ SELECT (SELECT count(*) FROM (SELECT * FROM r_len_true EXCEPT ALL SELECT * FROM 
 statement ok
 SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0,sparse_check=false';
 
-# ---- The sparse check ran: with the benchmark switch every lane wave writes its level counts
+# ---- The lengths with the sparse check on, over the CSR index
 statement ok
 SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0,sparse_check=true';
 
 statement ok
-SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0,sparse_check=true,benchmark_prefix={TEST_DIR}/lane_sparse_check';
-
-statement ok
-SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0,sparse_check=true,benchmark_prefix={TEST_DIR}/lane_sparse_check,benchmark=true';
-
-statement ok
 CREATE OR REPLACE TABLE b_len AS SELECT src, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|ce|ce_csr') AS len FROM cpairs;
-
-statement ok
-SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0,sparse_check=true,benchmark_prefix={TEST_DIR}/lane_sparse_check,benchmark=false';
-
-query III
-SELECT sum(Levels) > 100, sum(SparseLevels) > 100, sum(SparseChecks) = sum(SparseLevels) FROM read_csv('{TEST_DIR}/lane_sparse_check_level_counts.csv');
-----
-true	true	true
 
 query II
 SELECT (SELECT count(*) FROM (SELECT * FROM b_len EXCEPT ALL SELECT * FROM p_len_true)),

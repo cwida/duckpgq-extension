@@ -2,7 +2,6 @@ add_subdirectory(iterative_length)
 add_subdirectory(local_csr)
 
 set(EXTENSION_SOURCES
-    ${CMAKE_CURRENT_SOURCE_DIR}/bfs_benchmark.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/bfs_state.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/bidirectional_pair_search.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/graph_shape_probe.cpp

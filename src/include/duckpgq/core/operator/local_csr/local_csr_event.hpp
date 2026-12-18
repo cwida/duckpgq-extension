@@ -5,7 +5,6 @@
 #include "duckpgq/core/operator/local_csr/local_csr_task.hpp"
 #include "duckpgq/core/operator/phased_kernel_event.hpp"
 
-#include <chrono>
 #include <functional>
 
 namespace duckdb {
@@ -38,7 +37,6 @@ private:
 	vector<unique_ptr<LocalCSRWorker>> workers;
 	vector<Step> steps;
 	idx_t step = 0;
-	std::chrono::steady_clock::time_point subphase_start;
 };
 
 } // namespace duckdb

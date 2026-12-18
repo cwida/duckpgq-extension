@@ -13,20 +13,17 @@ public:
 	//! Parallel phases
 	void InitializePhase();
 	void PreparePhase();
-	void PushExplore(idx_t iteration);
-	void PushCheck(idx_t iteration);
-	void Pull(idx_t iteration);
+	void PushExplore();
+	void PushCheck();
+	void Pull();
 	//! Serial step, run through worker 0
 	void DecideMode();
-	void RecordPhaseTiming(const char *phase, const char *mode, idx_t iteration, idx_t partition_count, idx_t vertices,
-	                       idx_t edges, idx_t candidates, idx_t changed_vertices, double time_ms) const;
 
 private:
-	idx_t CheckChange(std::bitset<LANE_LIMIT> *seen, std::bitset<LANE_LIMIT> *next, shared_ptr<LocalCSR> &local_csr,
-	                  idx_t &candidate_vertices) const;
+	void CheckChange(std::bitset<LANE_LIMIT> *seen, std::bitset<LANE_LIMIT> *next,
+	                 shared_ptr<LocalCSR> &local_csr) const;
 	idx_t CountFrontierVertices(const std::bitset<LANE_LIMIT> *visit, idx_t start_vertex, idx_t end_vertex) const;
-	idx_t Explore(const std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next, const LocalCSR &local_csr);
-	idx_t RunExplore(const std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next, const LocalCSR &local_csr);
+	void Explore(const std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next, const LocalCSR &local_csr);
 
 	shared_ptr<PushPullIterativeLengthState> state;
 	idx_t worker_id;

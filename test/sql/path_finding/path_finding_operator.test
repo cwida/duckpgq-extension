@@ -73,13 +73,6 @@ SELECT src, dst, iterativelengthoperator(src, dst, csr_id) AS len FROM pairs, cs
 3	8	3
 4	9	3
 
-# The benchmark CSV records one CSR build per query.
-statement ok
-SET duckpgq_path_finding_debug = 'benchmark=true';
-
-statement ok
-SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_benchmark';
-
 statement ok
 CREATE TEMP VIEW cached_path_lengths AS
 SELECT src, dst, iterativelengthoperator(
@@ -112,14 +105,6 @@ SELECT src, dst, len FROM cached_path_lengths ORDER BY src, dst;
 3	8	3
 4	9	3
 
-# Every query builds its own CSR; the key only names the graph. Both runs of the view built one.
-query I
-SELECT count(*)
-FROM read_csv_auto('{TEST_DIR}/path_finding_operator_benchmark_phase_timing.csv')
-WHERE Phase = 'partitioned_csr_build';
-----
-2
-
 # One exact source keeps the original pair chunks. It must preserve duplicate rows and input order.
 statement ok
 CREATE TABLE single_source_pairs(src BIGINT, dst BIGINT);
@@ -133,10 +118,7 @@ INSERT INTO single_source_pairs VALUES
 (0, 3);
 
 statement ok
-SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_single_source';
-
-statement ok
-SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_single_source,source_group_ratio=1';
+SET duckpgq_path_finding_debug = 'source_group_ratio=1';
 
 query III
 SELECT src, dst, iterativelengthoperator(
@@ -157,41 +139,8 @@ FROM single_source_pairs,
 0	0	0
 0	3	2
 
-query I
-SELECT count(*) > 0
-FROM read_csv_auto('{TEST_DIR}/path_finding_operator_single_source_phase_timing.csv')
-WHERE Phase = 'source_group_zero_copy'
-  AND PairCount = 5
-  AND EdgeCount = 1;
-----
-true
-
-query I
-SELECT count(*) > 0
-FROM read_csv_auto('{TEST_DIR}/path_finding_operator_single_source_phase_timing.csv')
-WHERE Phase = 'pair_analysis'
-  AND PairCount = 5;
-----
-true
-
-query I
-SELECT count(*) > 0
-FROM read_csv_auto('{TEST_DIR}/path_finding_operator_single_source_phase_timing.csv')
-WHERE Phase = 'source_group_bfs'
-  AND PairCount = 5;
-----
-true
-
-query I
-SELECT count(*) > 0
-FROM read_csv_auto('{TEST_DIR}/path_finding_operator_single_source_phase_timing.csv')
-WHERE Phase = 'source_group_scatter'
-  AND PairCount = 5;
-----
-true
-
 statement ok
-SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_single_source,source_group_ratio=4';
+SET duckpgq_path_finding_debug = 'source_group_ratio=4';
 
 statement ok
 CREATE TABLE single_destination_pairs AS
@@ -217,9 +166,6 @@ FROM (
 );
 ----
 9
-
-statement ok
-SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_benchmark,source_group_ratio=4';
 
 statement error
 SELECT sum(len)
@@ -249,9 +195,6 @@ FROM (
 );
 ----
 5	0
-
-statement ok
-SET duckpgq_path_finding_debug = 'benchmark=false,benchmark_prefix={TEST_DIR}/path_finding_operator_benchmark,source_group_ratio=4';
 
 query III
 with csr_cte as (
@@ -320,15 +263,6 @@ INSERT INTO directed_pairs(src, dst) VALUES
 (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3),
 (0, 3), (0, 3), (0, 3), (0, 3);
 
-statement ok
-SET duckpgq_path_finding_debug = 'benchmark=false,benchmark_prefix={TEST_DIR}/path_finding_operator_benchmark,source_group_ratio=4';
-
-statement ok
-SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_benchmark,source_group_ratio=4';
-
-statement ok
-SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_benchmark,source_group_ratio=4';
-
 query IIIII
 with csr_cte as (
 SELECT cast(min(create_csr_edge(
@@ -362,9 +296,6 @@ FROM (
 ----
 71	69	204	0	3
 
-statement ok
-SET duckpgq_path_finding_debug = 'benchmark=false,benchmark_prefix={TEST_DIR}/path_finding_operator_benchmark,source_group_ratio=4';
-
 query IIIII
 with csr_cte as (
 SELECT cast(min(create_csr_edge(
@@ -397,12 +328,6 @@ FROM (
 );
 ----
 71	69	204	0	3
-
-statement ok
-SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_benchmark,source_group_ratio=4';
-
-statement ok
-SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_benchmark,source_group_ratio=4';
 
 query III
 with csr_cte as (

@@ -31,6 +31,12 @@ SET duckpgq_path_finding_debug = 'no_such_threshold=1';
 ----
 Invalid Input Error: duckpgq_path_finding_debug: unknown parameter 'no_such_threshold'
 
+# The operator writes no files: the switches of the former benchmark output are not parameters
+statement error
+SET duckpgq_path_finding_debug = 'benchmark=true,benchmark_prefix=x';
+----
+Invalid Input Error: duckpgq_path_finding_debug: unknown parameter 'benchmark'
+
 statement error
 SET duckpgq_path_finding_debug = 'few_sources_limit=many';
 ----

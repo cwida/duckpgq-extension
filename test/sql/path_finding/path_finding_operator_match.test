@@ -16,12 +16,6 @@ statement ok
 SET duckpgq_path_finding_debug = 'reach=false';
 
 statement ok
-SET duckpgq_path_finding_debug = 'reach=false,benchmark=true';
-
-statement ok
-SET duckpgq_path_finding_debug = 'reach=false,benchmark=true,benchmark_prefix={TEST_DIR}/path_finding_operator_match_syntax';
-
-statement ok
 CREATE TABLE match_person(id BIGINT);
 
 statement ok
@@ -75,53 +69,6 @@ FROM GRAPH_TABLE(operator_pg
 ----
 4
 
-# Without a CSR index every query partitions the endpoints and builds its own CSR.
-query I
-SELECT count(*)
-FROM read_csv_auto('{TEST_DIR}/path_finding_operator_match_syntax_phase_timing.csv')
-WHERE Phase = 'endpoint_radix_partition';
-----
-2
-
-query I
-SELECT count(*)
-FROM read_csv_auto('{TEST_DIR}/path_finding_operator_match_syntax_phase_timing.csv')
-WHERE Phase = 'endpoint_partition_build';
-----
-2
-
-# The direct builder retains one packed 64-bit endpoint per graph edge and
-# creates only the logical destination partitions needed by this graph: the default geometry (65535 vertices per
-# partition, at least eight partitions) gives this small graph a width that covers it in seven ranges.
-query II
-SELECT DISTINCT MemoryBytes, PartitionCount
-FROM read_csv_auto('{TEST_DIR}/path_finding_operator_match_syntax_phase_timing.csv')
-WHERE Phase = 'endpoint_radix_partition';
-----
-48	7
-
-# Diagnostic runs record DuckDB buffer-manager and temporary-file peaks.
-query I
-SELECT count(*)
-FROM read_csv_auto('{TEST_DIR}/path_finding_operator_match_syntax_phase_timing.csv')
-WHERE Phase IN (
-    'csr_build_buffer_manager_baseline',
-    'csr_build_buffer_manager_peak',
-    'csr_build_buffer_manager_peak_delta',
-	'csr_build_buffer_manager_swap_baseline',
-	'csr_build_buffer_manager_swap_peak',
-	'csr_build_buffer_manager_swap_peak_delta'
-);
-----
-12
-
-query I
-SELECT count(*)
-FROM read_csv_auto('{TEST_DIR}/path_finding_operator_match_syntax_phase_timing.csv')
-WHERE Phase = 'partitioned_csr_build';
-----
-2
-
 # Undirected syntax supplies both endpoint orientations to the same operator.
 query II
 FROM GRAPH_TABLE(operator_pg
@@ -168,19 +115,3 @@ FROM GRAPH_TABLE(operator_pg
 ----
 9	10	0	2	2
 
-# The projected path length must still use the operator; every query builds its own CSR.
-query I
-SELECT count(*)
-FROM read_csv_auto('{TEST_DIR}/path_finding_operator_match_syntax_phase_timing.csv')
-WHERE Phase = 'partitioned_csr_build';
-----
-6
-
-# This phase is only written by the physical operator.
-query I
-SELECT count(*) >= 2
-FROM read_csv_auto('{TEST_DIR}/path_finding_operator_match_syntax_phase_timing.csv')
-WHERE Phase = 'pair_analysis'
-  AND PairCount = 5;
-----
-true

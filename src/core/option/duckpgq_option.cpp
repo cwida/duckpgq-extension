@@ -25,11 +25,6 @@ const vector<DuckPGQSetting> &Settings() {
 	    {"duckpgq_path_finding_operator_heavy_partition_fraction",
 	     "Fraction of edges part of the heavy partitions for the local CSR partitioning", LogicalType::DOUBLE,
 	     Value(0.75)},
-	    {"duckpgq_path_finding_operator_benchmark", "Write experimental path-finding operator benchmark CSV files",
-	     LogicalType::BOOLEAN, Value(false)},
-	    {"duckpgq_path_finding_operator_benchmark_prefix",
-	     "Prefix for experimental path-finding operator benchmark CSV files", LogicalType::VARCHAR,
-	     Value("path_finding_operator")},
 	    {"duckpgq_path_finding_operator_push_pull_frontier_gate",
 	     "Use pull in push/pull MS-BFS when frontier_vertices * gate is at least the vertex count",
 	     LogicalType::INTEGER, Value(2)},
@@ -359,14 +354,6 @@ int32_t GetLightPartitionMultiplier(ClientContext &context) {
 
 double_t GetHeavyPartitionFraction(ClientContext &context) {
 	return GetSetting<double_t>(context, "duckpgq_path_finding_operator_heavy_partition_fraction");
-}
-
-bool GetPathFindingBenchmarkOption(ClientContext &context) {
-	return GetSetting<bool>(context, "duckpgq_path_finding_operator_benchmark");
-}
-
-string GetPathFindingBenchmarkPrefix(ClientContext &context) {
-	return GetSetting<string>(context, "duckpgq_path_finding_operator_benchmark_prefix");
 }
 
 int32_t GetPathFindingPushPullFrontierGate(ClientContext &context) {
