@@ -2033,7 +2033,7 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 		final_column_list.emplace_back(std::move(expression));
 	}
 
-	if (!operator_plan.results.empty()) {
+	if (operator_plan.result) {
 		return FinishPathFindingOperator(std::move(final_select_node), std::move(final_column_list), conditions,
 		                                 operator_plan);
 	}

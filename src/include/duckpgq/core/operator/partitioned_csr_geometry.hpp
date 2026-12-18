@@ -4,7 +4,7 @@
 // duckpgq/core/operator/partitioned_csr_geometry.hpp
 //
 // Geometry of the partitioned CSR the path-finding operator builds on the fly and the CSR index freezes at CREATE
-// INDEX: the vertex and edge counts of an edge table, the endpoint-join SQL, and the partition width / count /
+// INDEX: the vertex and edge counts of an edge table, and the partition width / count /
 // radix bits for a vertex count and thread count.
 //
 //===----------------------------------------------------------------------===//
@@ -23,9 +23,8 @@ class PropertyGraphTable;
 bool GetDirectedPathFindingStorageCounts(ClientContext &context, const PropertyGraphTable &edge_table,
                                          idx_t &vertex_count, idx_t &edge_count);
 
-//! Row ids of the endpoints of every edge as pathfinding_edge_src, pathfinding_edge_dst and, with_edge_ids, the
-//! edge row id as pathfinding_edge_id (paths report edges by row id)
-string GetDirectedPathFindingEndpointsSQL(const PropertyGraphTable &edge_table, bool with_edge_ids = false);
+//! Destination ranges of [partition_width] vertices that cover the vertices of a CSR and its two padding vertices
+idx_t GetPartitionedCSRRangeCount(idx_t vertex_count, idx_t partition_width);
 
 idx_t GetBufferedPartitionedCSRWidth(idx_t vertex_count, idx_t thread_count, ClientContext &context);
 

@@ -395,7 +395,7 @@ unique_ptr<IndexBuildBindData> CSRBuildBind(IndexBuildBindInput &input) {
 			                      expr->GetReturnType().ToString());
 		}
 	}
-	// duckpgq_csr_index_requires_foreign_key (probe, 9 Dec): the index holds every edge row, also one whose vertex row
+	// duckpgq_csr_index_requires_foreign_key: the index holds every edge row, also one whose vertex row
 	// is missing; a foreign key on each key column lets DuckDB refuse such rows. CREATE INDEX names the edge table
 	// and its key columns but no vertex table, so here every key column needs a foreign key of its own; that the keys
 	// reference the vertex tables of the graph is checked when a query chooses its route (match.cpp).
@@ -662,7 +662,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpoch(ClientContext &context, vector<CS
 	// The same destination-range partitioning the on-the-fly build uses
 	idx_t directions = undirected ? 2 : 1;
 	auto width = GetBufferedPartitionedCSRWidth(vertex_count, thread_count, context);
-	auto partition_count = std::max<idx_t>(1, (vertex_count + 2 + width - 1) / width);
+	auto partition_count = GetPartitionedCSRRangeCount(vertex_count, width);
 	epoch->partition_width = width;
 
 	// Pass 1: map every edge (both directions when undirected) to dense ids and bucket it by destination partition.
@@ -853,8 +853,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpochFromTable(ClientContext &context, 
 	// The row groups are claimed by the threads one at a time (DataTable::NextParallelScan, the mechanism of the
 	// table scan operator) and every thread collects into its own edge list; the version checks of a row group are
 	// made against the transaction's start time and need no shared scan state, which is how CREATE INDEX's parallel
-	// sink reads the same table. BuildEpoch slices the lists in parallel as it does for the sink's lists. (Until 4 Nov
-	// the fold scanned on one thread.)
+	// sink reads the same table. BuildEpoch slices the lists in parallel as it does for the sink's lists.
 	auto thread_count = std::max<idx_t>(
 	    1, std::min<idx_t>(TaskScheduler::GetScheduler(context).NumberOfThreads(), table.MaxThreads(context)));
 	vector<ColumnIndex> column_indexes;
@@ -975,8 +974,8 @@ void CSRIndex::InstallEpochAndCompact(DuckTransaction &transaction, DataTable &t
 			// The row is an edge of the new epoch and is deleted by a commit the folding transaction did not see: the
 			// delete came before this install, when the row was only in the log, and stamped the entry. Readers of
 			// the new epoch skip the entry (the epoch accounts for it), so the delete needs a tombstone to reach
-			// them, as a delete after the install gets one in TryDelete. (18 Nov: without it the row stayed in the
-			// epoch for readers that see the delete, until the next fold scanned the table.)
+			// them, as a delete after the install gets one in TryDelete. Without it the row would stay in the
+			// epoch for readers that see the delete, until the next fold scanned the table.
 			tombstones.push_back({delta[i].row, NumericLimits<uint32_t>::Maximum(), delta[i].deleted_group, true,
 			                      delta[i].src_key, delta[i].dst_key});
 		}
@@ -1107,8 +1106,8 @@ void CSRIndex::ResolveTombstonePositions(ClientContext &context, CSRIndexEpoch &
 		}
 	}
 	// Positions per pending tombstone, by its index in `pending_entries`: the forward position, and for undirected
-	// indexes the position of the mirrored edge. (Until 18 Nov these were two hash maps keyed by row id, filled and
-	// read one tombstone at a time on one thread; a bulk delete of 2.8M rows at SF300 spent seconds here.)
+	// indexes the position of the mirrored edge. Arrays, so that the tombstones of a bulk delete are
+	// resolved in parallel.
 	auto pending_count = pending_entries.size();
 	vector<idx_t> positions(pending_count, DConstants::INVALID_INDEX);
 	vector<idx_t> mirror_positions(pending_count, DConstants::INVALID_INDEX);
@@ -1254,8 +1253,8 @@ void CSRIndex::ResolveTombstonePositions(ClientContext &context, CSRIndexEpoch &
 	if (epoch.tombstone_positions.size() != known || log_compactions != compactions) {
 		// Another reader resolved them meanwhile, or the log was compacted. The compaction count is compared as well
 		// as the length: a compaction empties the positions and rewrites the tombstone list, and a reader that
-		// started on an empty list found the length unchanged and stored the old list's positions against the new
-		// one (18 Nov). The caller looks again.
+		// started on an empty list would find the length unchanged and store the old list's positions against the
+		// new one. The caller looks again.
 		return;
 	}
 	epoch.tombstone_positions.insert(epoch.tombstone_positions.end(), positions.begin(), positions.end());
@@ -1468,8 +1467,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	}
 
 	// Two readers share a snapshot only when they see the same visible groups and made the same per-row decisions (a
-	// fully deleted change group is decided per row, so the newest visible group alone does not identify the view;
-	// 28 Oct audit).
+	// fully deleted change group is decided per row, so the newest visible group alone does not identify the view).
 	auto visibility_us = phase_us();
 	uint64_t visibility_hash = VISIBILITY_HASH_SEED;
 	auto mix = [&](uint64_t value) {
@@ -1614,7 +1612,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 		auto &edge = delta_edges[i];
 		if (edge.covered_epoch <= epoch.generation) {
 			// Already an edge of this epoch (the entry stays in the log for readers of an older retained epoch);
-			// adding it again would traverse it twice (28 Oct audit)
+			// adding it again would traverse it twice
 			continue;
 		}
 		bool ids_valid = edge.id_generation == epoch.generation;
@@ -1632,7 +1630,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 	// Every destination range up to the snapshot's vertex count must have a partition, because the kernel clears and
 	// checks the frontier per partition range. Ranges beyond the epoch get empty cover partitions; the part of the
 	// epoch's last range above the epoch's vertex count gets one too.
-	auto total_ranges = std::max<idx_t>(1, (snapshot->vertex_count + 2 + width - 1) / width);
+	auto total_ranges = GetPartitionedCSRRangeCount(snapshot->vertex_count, width);
 	auto epoch_end = epoch_vertex_count + 2;
 	auto snapshot_end = snapshot->vertex_count + 2;
 	// Ranges beyond the epoch get empty cover partitions (same ranges on both sides, so one range -> list mapping)
@@ -1829,7 +1827,7 @@ bool CSRIndex::FoldDue(DuckTransaction &transaction, double ratio) const {
 	}
 	// Folds install epochs in visibility order. An older transaction that folds after a newer one would install an
 	// older epoch as the newest, and compaction would then drop the log entries only the newer epoch covered, hiding
-	// committed edges from new transactions (28 Oct audit).
+	// committed edges from new transactions.
 	auto &newest = epochs.back()->bound;
 	auto mine = transaction.view.visibility_bound;
 	if (VisibilityBound::Min(newest, mine) == mine) {
@@ -1839,8 +1837,8 @@ bool CSRIndex::FoldDue(DuckTransaction &transaction, double ratio) const {
 		return true;
 	}
 	// An automatic fold is due when the log the newest epoch does not account for has grown past the ratio. The
-	// raw log also keeps the entries the retained older epoch still needs, so a trigger on its size stayed over the
-	// ratio until a second fold dropped that epoch (two folds per crossing, 2 Nov).
+	// raw log also keeps the entries the retained older epoch still needs, so a trigger on its size would stay over the
+	// ratio until a second fold dropped that epoch (two folds per crossing).
 	auto pending = PendingLogLocked();
 	bool over_ratio =
 	    static_cast<double>(pending) > ratio * static_cast<double>(std::max<idx_t>(1, epochs.back()->edge_count));
@@ -1944,7 +1942,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::MergeEpoch(ClientContext &context, const CSR
 	// ranges above the epoch; a cover that starts on a range boundary is that range's entry (the cover of the tail
 	// of the epoch's last range starts inside the range). The reverse side has the same ranges and the same list.
 	auto old_ranges = old_epoch.csr->forward_partitions.size();
-	auto partition_count = std::max<idx_t>(1, (vertex_count + 2 + width - 1) / width);
+	auto partition_count = GetPartitionedCSRRangeCount(vertex_count, width);
 	vector<idx_t> range_to_list(partition_count, DConstants::INVALID_INDEX);
 	for (idx_t range = 0; range < old_ranges && range < partition_count; range++) {
 		range_to_list[range] = range;
@@ -2164,11 +2162,11 @@ bool CSRIndex::RunFold(ClientContext &context, const shared_ptr<IndexEntry> &ent
 		}
 		throw InvalidInputException("A CSR index cannot be folded by a transaction with uncommitted changes");
 	}
-	// The table rebuild (3 s at SF300) runs without the entry's read handle. DuckDB's StorageLock lets a writer that
-	// is waiting for the exclusive lock (the next commit's Append) block every later shared lock until the handle is
-	// released, so a fold under the handle stalled the writer and every other reader for its whole duration (2 Nov).
-	// The fold mutex is shared so that it outlives a dropped index; the index object itself is only touched under
-	// a handle, and the install is skipped when the entry was rebound meanwhile.
+	// The table rebuild, seconds on a large table, runs without the entry's read handle. DuckDB's StorageLock lets a
+	// writer that is waiting for the exclusive lock (the next commit's Append) block every later shared lock until the
+	// handle is released, so a fold under the handle would stall the writer and every other reader for its whole
+	// duration. The fold mutex is shared so that it outlives a dropped index; the index object itself is only touched
+	// under a handle, and the install is skipped when the entry was rebound meanwhile.
 	shared_ptr<mutex> fold_mutex;
 	unique_lock<mutex> fold_guard;
 	vector<column_t> columns;
@@ -2726,8 +2724,8 @@ ErrorData CSRIndex::Append(IndexLock &l, DataChunk &chunk, Vector &row_ids) {
 	};
 	// A row the newest epoch holds is not a new edge: DuckDB reverts a delete of a commit that failed late by
 	// appending the row again (IndexRemovalType::REVERT_MAIN_INDEX). Row ids of committed rows are not reused, so
-	// such an append can only be that revert. Logged as an edge, the row was in the overlay twice, a merge fold
-	// wrote both into the next epoch, and a later delete of the row removed one of them (9 Dec). Rows above the
+	// such an append can only be that revert. Logged as an edge, the row would be in the overlay twice, a merge fold
+	// would write both into the next epoch, and a later delete of the row would remove one of them. Rows above the
 	// epoch's largest row id are new without a look-up.
 	auto newest_epoch = epochs.empty() ? nullptr : epochs.back().get();
 	auto epoch_max_row = NewestEpochMaxRowLocked();
@@ -2757,7 +2755,7 @@ ErrorData CSRIndex::Append(IndexLock &l, DataChunk &chunk, Vector &row_ids) {
 		if (previous != delta_row_index.end()) {
 			// The row id is reused: its previous append was reverted (a commit that failed after the index logged it)
 			// and the revert reached the index as a delete. That entry must never become visible, which it would once
-			// this row commits and its row id fetches again (28 Oct audit); mark it dead.
+			// this row commits and its row id fetches again; mark it dead.
 			delta[previous->second].group = CSRIndexDeltaEdge::DEAD_GROUP;
 		}
 		delta_row_index[row_id] = delta.size();
@@ -2815,8 +2813,7 @@ idx_t CSRIndex::TryDelete(IndexLock &l, DataChunk &entries, Vector &row_identifi
 		if (delta_entry != delta_row_index.end()) {
 			// A delta row: readers drop it once they see this deleting commit. When a fold has already pulled the row
 			// into a retained epoch, readers on that epoch need a tombstone as well (the entry only stays in the log
-			// for the older epoch); the tombstone resolves to no position in epochs without the row (2 Nov: a deleted
-			// shortcut edge stayed visible after one fold, hidden before by a second fold that always followed)
+			// for the older epoch); the tombstone resolves to no position in epochs without the row
 			auto &entry = delta[delta_entry->second];
 			entry.deleted_group = group;
 			epoch_row = entry.covered_epoch != NumericLimits<uint32_t>::Maximum();
@@ -3314,8 +3311,7 @@ void CSRIndex::LoadFromStorageLocked(IndexLock &l, const IndexStorageInfo &info)
 		// On-disk state: each block is pinned, copied and unpinned (bounded memory, in parallel). No FixedSizeBuffer
 		// is created for it: a FixedSizeBuffer marks its block as modified when destroyed, which frees the block at
 		// the next checkpoint, and this index keeps the blocks: SerializeToDisk hands the same storage info back
-		// while nothing changed, instead of rewriting the whole index at every checkpoint (SF100: 3 s and 600 MB
-		// per checkpoint before 2 Nov)
+		// while nothing changed, instead of rewriting the whole index at every checkpoint
 		auto data_offset = FixedSizeSegmentDataOffset(block_manager.GetBlockSize(), segment_size);
 		auto &buffer_manager = block_manager.buffer_manager;
 		ParallelFor(packed_segments.size(), thread_count, [&](idx_t begin, idx_t end, idx_t) {
@@ -3405,7 +3401,7 @@ void CSRIndex::LoadFromStorageLocked(IndexLock &l, const IndexStorageInfo &info)
 	vector<row_t> loaded_tombstones;
 	reader.ReadVector<row_t>(loaded_tombstones);
 	// The staging buffer is returned to the system here; the blocks' pages went back to jemalloc, which keeps them
-	// dirty for its decay period (SF300: 1.2 GiB of RSS over the index for seconds to minutes) unless purged
+	// dirty for its decay period (resident memory the size of the index, for seconds to minutes) unless purged
 	bytes_buffer.reset();
 	Allocator::FlushAll();
 
@@ -3435,8 +3431,8 @@ void CSRIndex::LoadFromStorageLocked(IndexLock &l, const IndexStorageInfo &info)
 
 IndexStorageInfo CSRIndex::SerializeToDisk(QueryContext context, const case_insensitive_map_t<Value> &) {
 	// DuckDB serializes every bound index at every checkpoint. While nothing changed since the on-disk state was
-	// written or loaded, hand that state back: its blocks are untouched and stay referenced by the new metadata
-	// (SF100 before 2 Nov: every checkpoint loaded and rewrote 600 MB of indexes in 3 s)
+	// written or loaded, hand that state back: its blocks are untouched and stay referenced by the new metadata,
+	// and a checkpoint does not load and rewrite the index
 	uint64_t serialized_changes;
 	{
 		IndexLock l(*this);

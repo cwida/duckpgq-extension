@@ -4,7 +4,6 @@
 #include "duckdb/common/radix_partitioning.hpp"
 #include "duckpgq/core/index/csr_index.hpp"
 #include "duckpgq/core/option/duckpgq_option.hpp"
-#include "duckpgq/core/utils/duckpgq_sql.hpp"
 #include "duckpgq/parser/property_graph_table.hpp"
 #include "duckdb/storage/data_table.hpp"
 #include "duckdb/storage/table/row_group.hpp"
@@ -12,8 +11,6 @@
 #include "duckdb/storage/table/row_group_segment_tree.hpp"
 #include "duckdb/transaction/duck_transaction.hpp"
 #include "duckdb/transaction/local_storage.hpp"
-
-#include <sstream>
 
 namespace duckdb {
 
@@ -59,42 +56,8 @@ bool GetDirectedPathFindingStorageCounts(ClientContext &context, const PropertyG
 	return true;
 }
 
-static string PathFindingEndpointJoin(const string &edge_alias, const PropertyGraphTable &vertex_table,
-                                      const string &vertex_alias, const vector<Identifier> &foreign_keys,
-                                      const vector<Identifier> &primary_keys) {
-	if (foreign_keys.size() != primary_keys.size()) {
-		throw BinderException("Vertex columns and edge columns size mismatch");
-	}
-	std::ostringstream result;
-	result << DuckPGQSQL::TableRef(vertex_table, vertex_alias) << " ON ";
-	for (idx_t key_idx = 0; key_idx < foreign_keys.size(); key_idx++) {
-		if (key_idx > 0) {
-			result << " AND ";
-		}
-		result << DuckPGQSQL::Column(foreign_keys[key_idx], edge_alias) << " = "
-		       << DuckPGQSQL::Column(primary_keys[key_idx], vertex_alias);
-	}
-	return result.str();
-}
-
-string GetDirectedPathFindingEndpointsSQL(const PropertyGraphTable &edge_table, bool with_edge_ids) {
-	const string edge_alias = "__duckpgq_edge";
-	const string source_alias = "__duckpgq_source";
-	const string destination_alias = "__duckpgq_destination";
-	std::ostringstream query;
-	query << "SELECT CAST(" << DuckPGQSQL::Column(string("rowid"), source_alias)
-	      << " AS BIGINT) AS pathfinding_edge_src, CAST(" << DuckPGQSQL::Column(string("rowid"), destination_alias)
-	      << " AS BIGINT) AS pathfinding_edge_dst";
-	if (with_edge_ids) {
-		query << ", CAST(" << DuckPGQSQL::Column(string("rowid"), edge_alias) << " AS BIGINT) AS pathfinding_edge_id";
-	}
-	query << " FROM " << DuckPGQSQL::TableRef(edge_table, edge_alias) << " INNER JOIN "
-	      << PathFindingEndpointJoin(edge_alias, *edge_table.source_pg_table, source_alias, edge_table.source_fk,
-	                                 edge_table.source_pk)
-	      << " INNER JOIN "
-	      << PathFindingEndpointJoin(edge_alias, *edge_table.destination_pg_table, destination_alias,
-	                                 edge_table.destination_fk, edge_table.destination_pk);
-	return query.str();
+idx_t GetPartitionedCSRRangeCount(idx_t vertex_count, idx_t partition_width) {
+	return std::max<idx_t>(1, (vertex_count + 2 + partition_width - 1) / partition_width);
 }
 
 static idx_t GetBufferedPartitionedCSRRequiredPartitionCount(idx_t vertex_count, idx_t thread_count,
@@ -105,12 +68,13 @@ static idx_t GetBufferedPartitionedCSRRequiredPartitionCount(idx_t vertex_count,
 	    std::max<idx_t>(1, thread_count) * (1 + std::max<int32_t>(1, GetLightPartitionMultiplier(context)));
 	auto partition_vertices = GetPathFindingPartitionVertices(context);
 	if (partition_vertices > 0) {
-		// Geometry from the vertex count rather than the thread count (the index freezes it at CREATE INDEX); at
-		// least eight partitions so small graphs keep some build and sweep parallelism (SF10: 8 instead of 2)
-		target_partition_count = std::max<idx_t>(8, (vertex_count + 2 + NumericCast<idx_t>(partition_vertices) - 1) /
-		                                                NumericCast<idx_t>(partition_vertices));
+		// Geometry from the vertex count rather than the thread count (the index freezes it at CREATE INDEX), with a
+		// minimum so that a small graph keeps some parallelism in its build and its sweeps
+		target_partition_count =
+		    std::max<idx_t>(NumericCast<idx_t>(std::max<int32_t>(0, GetPathFindingMinimumPartitions(context))),
+		                    GetPartitionedCSRRangeCount(vertex_count, NumericCast<idx_t>(partition_vertices)));
 	}
-	auto minimum_partition_count = std::max<idx_t>(1, (vertex_count + 2 + UINT16_MAX - 1) / UINT16_MAX);
+	auto minimum_partition_count = GetPartitionedCSRRangeCount(vertex_count, UINT16_MAX);
 	auto maximum_partition_count = RadixPartitioning::NumberOfPartitions(RadixPartitioning::MAX_RADIX_BITS);
 	if (minimum_partition_count > maximum_partition_count) {
 		throw OutOfRangeException(
@@ -138,8 +102,8 @@ idx_t GetBufferedPartitionedCSRWidth(idx_t vertex_count, idx_t thread_count, Cli
 }
 
 idx_t GetBufferedPartitionedCSRLogicalPartitionCount(idx_t vertex_count, idx_t thread_count, ClientContext &context) {
-	auto partition_width = GetBufferedPartitionedCSRWidth(vertex_count, thread_count, context);
-	return std::max<idx_t>(1, (vertex_count + 2 + partition_width - 1) / partition_width);
+	return GetPartitionedCSRRangeCount(vertex_count,
+	                                   GetBufferedPartitionedCSRWidth(vertex_count, thread_count, context));
 }
 
 } // namespace duckdb

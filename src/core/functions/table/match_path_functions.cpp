@@ -97,7 +97,7 @@ void PGQMatchFunction::CheckNamedSubpath(SubPath &subpath, MatchExpression &orig
                                          CreatePropertyGraphInfo &pg_table, unique_ptr<SelectNode> &final_select_node,
                                          vector<unique_ptr<ParsedExpression>> &conditions, PathFindingCSRs &csrs,
                                          PathFindingOperatorPlan &operator_plan) {
-	if (DeferPathFunctions(subpath, original_ref, operator_plan)) {
+	if (DeferPathFunctions(subpath, original_ref, pg_table, operator_plan)) {
 		return;
 	}
 	// With duckpgq_path_finding_operator, vertices(p) and element_id(p) name a vertex by its key, also for a path

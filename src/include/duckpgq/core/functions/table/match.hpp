@@ -229,9 +229,10 @@ struct PathFindingOperatorResult {
 	string destination_binding;
 	shared_ptr<PropertyGraphTable> destination_table;
 	string destination_join_column;
-	//! Build route: the arguments of duckpgq_path_vertex_keys that turn the path's vertex row ids into keys (empty
-	//! when the path keeps them: over an index the operator returns keys already)
-	string vertex_key_arguments;
+	//! Build route: the values of duckpgq_path_vertex_keys that turn the path's vertex row ids into keys, see
+	//! PGQMatchFunction::PathWithVertexKeys (empty when the path keeps them: over an index the operator returns keys
+	//! already)
+	vector<string> vertex_key_values;
 	//! Reach mode: the destination is unbound or only filtered, so the operator emits [dst, len] for every
 	//! vertex each source reaches and the destination table is joined back in the outer query
 	bool reach = false;
@@ -249,7 +250,8 @@ struct PathFindingOperatorPlan {
 	//! Whether the path functions of a named subpath wait until the pattern is processed, when it is known whether
 	//! the operator serves the subpath
 	bool defer_path_functions;
-	vector<PathFindingOperatorResult> results;
+	//! The quantified edge the operator searches, once the translation has met one it takes; at most one per MATCH
+	unique_ptr<PathFindingOperatorResult> result;
 	//! Named subpaths whose path functions wait, see defer_path_functions
 	vector<SubPath *> deferred_subpaths;
 	//! Path variables whose elements are projected (element_id, vertices, edges); their operator returns paths
@@ -418,7 +420,8 @@ public:
 	//! Records the path variables whose elements the COLUMNS clause projects
 	static void CollectPathProjections(const MatchExpression &ref, PathFindingOperatorPlan &plan);
 	//! Whether the path functions of [subpath] wait for the end of the pattern; records the subpath if so
-	static bool DeferPathFunctions(SubPath &subpath, const MatchExpression &ref, PathFindingOperatorPlan &plan);
+	static bool DeferPathFunctions(SubPath &subpath, const MatchExpression &ref, CreatePropertyGraphInfo &pg_table,
+	                               PathFindingOperatorPlan &plan);
 	//! Translates the deferred path functions of the subpaths that the operator does not serve
 	static void TranslateDeferredPathFunctions(MatchExpression &ref, CreatePropertyGraphInfo &pg_table,
 	                                           unique_ptr<SelectNode> &final_select_node,

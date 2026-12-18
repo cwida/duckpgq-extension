@@ -13,11 +13,9 @@ class TableCatalogEntry;
 class BindScalarFunctionInput;
 struct TableFunctionBindInput;
 
-// MS-BFS lanes per wave: 256 (3 Nov; 96 B per vertex per working set, one 256-bit or per edge on an AVX2 build).
-// Measured on one commit at SF100 and SF300 against 128 and 512: 256 is fastest on random pairs (11-21% ahead of 512 at
-// SF300) and halves 512's peak memory; 128 is fastest on reach and leanest but 5-10% behind on pairs; 512 is slowest
-// on the lane kernel (the sweep is memory bound, so bytes per vertex are the lever). A build may override it
-// (cmake -DDUCKPGQ_LANE_LIMIT=128|512) for the lane-width microbenchmark
+// MS-BFS lanes per wave. A working set holds three bitmaps of this width per vertex (96 bytes at 256), and the sweep
+// of a level is memory bound, so a wider wave serves more sources per pass at more bytes per vertex. A build may
+// override the width (cmake -DDUCKPGQ_LANE_LIMIT=128|512)
 #ifndef LANE_LIMIT
 #define LANE_LIMIT 256
 #endif

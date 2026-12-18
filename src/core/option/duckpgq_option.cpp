@@ -13,11 +13,11 @@ struct DuckPGQSetting {
 	Value default_value;
 };
 
-//! Every setting and internal parameter of the extension: name, description, type and default. The defaults are the
-//! behaviour the paper measures; a switch forces a choice the defaults make for some inputs, a number is a threshold.
+//! Every setting and internal parameter of the path-finding operator and the CSR index: name, description, type and
+//! default. A switch forces a choice the defaults make for some inputs, a number is a threshold.
 const vector<DuckPGQSetting> &Settings() {
 	static const vector<DuckPGQSetting> settings = {
-	    {"duckpgq_path_finding_operator",
+	    {CorePGQOptions::PATH_FINDING_OPERATOR_SETTING_NAME,
 	     "Search the quantified edges of GRAPH_TABLE with the path-finding operator (experimental)",
 	     LogicalType::BOOLEAN, Value(false)},
 	    {"duckpgq_path_finding_operator_light_partition_multiplier",
@@ -33,13 +33,13 @@ const vector<DuckPGQSetting> &Settings() {
 	     "the operator emits every vertex each source reaches instead of matching a pair list",
 	     LogicalType::BOOLEAN, Value(true)},
 	    {"duckpgq_path_finding_operator_threads_per_batch",
-	     "Tasks per phase of one MS-BFS worker group (a microbenchmark switch); values <= 0 derive them: the "
+	     "Tasks per phase of one MS-BFS worker group; values <= 0 derive them: the "
 	     "group's share of the threads (threads / groups), each split into one task per task_edges edges of the "
 	     "graph, at most the threads",
 	     LogicalType::INTEGER, Value(0)},
 	    {"duckpgq_path_finding_operator_max_concurrent_batches",
-	     "Worker groups of the MS-BFS batch scheduler, each running one batch at a time on its own working set (a "
-	     "microbenchmark switch); values <= 0 derive min(batches, threads), bounded by working_set_cap",
+	     "Worker groups of the MS-BFS batch scheduler, each running one batch at a time on its own working set; "
+	     "values <= 0 derive min(batches, threads), bounded by working_set_cap",
 	     LogicalType::INTEGER, Value(0)},
 	    {"duckpgq_path_finding_operator_reverse_orientation_ratio",
 	     "Use reverse MS-BFS for regular path-finding when estimated distinct_src >= ratio * estimated distinct_dst; "
@@ -47,31 +47,30 @@ const vector<DuckPGQSetting> &Settings() {
 	     LogicalType::INTEGER, Value(4)},
 	    {"duckpgq_path_finding_operator_source_group_ratio",
 	     "Group length queries by source (a few sources run the per-source frontier kernel, more run as MS-BFS waves "
-	     "of "
-	     "one lane per source); values <= 0 switch grouping off and run the former MS-BFS batches of one lane per pair",
+	     "of one lane per source); values <= 0 switch grouping off and run MS-BFS batches of one lane per pair",
 	     LogicalType::INTEGER, Value(4)},
-	    {"duckpgq_csr_index_fold_ratio",
+	    {CorePGQOptions::CSR_INDEX_FOLD_RATIO_SETTING_NAME,
 	     "A CSR index folds its change log into a new epoch when the log exceeds this fraction of "
 	     "the epoch's edges; 0 disables automatic folding. A fold costs a copy of the epoch, and a lower "
 	     "fraction keeps the log that every reader applies short",
 	     LogicalType::DOUBLE, Value(0.001)},
 	    {"duckpgq_csr_index_merge_fold",
 	     "A CSR index folds by merging its newest epoch with the folding transaction's overlay, sharing "
-	     "the partitions that did not change, instead of scanning the table; vertex ids are not renumbered. Indexes "
-	     "with a stored reverse side always scan",
+	     "the partitions that did not change, instead of scanning the table; vertex ids are not renumbered. A "
+	     "stored reverse side is merged the same way",
 	     LogicalType::BOOLEAN, Value(true)},
 	    {"duckpgq_csr_index_renumber_ratio",
 	     "With duckpgq_csr_index_merge_fold, a fold scans the table instead of merging once the vertices that are "
 	     "numbered out of key order exceed this fraction of the vertices in key order; 0 never scans for that",
 	     LogicalType::DOUBLE, Value(0.1)},
-	    {"duckpgq_csr_index_requires_foreign_key",
+	    {CorePGQOptions::CSR_INDEX_REQUIRES_FOREIGN_KEY_SETTING_NAME,
 	     "CREATE INDEX ... USING CSR fails unless each key column of the edge table has a FOREIGN KEY, and a path "
 	     "query uses a CSR index only when FOREIGN KEY constraints hold both ends of the edge table (source keys "
 	     "-> source vertex table, destination keys -> destination vertex table); without them the query builds "
 	     "its CSR, whose join with the vertex table drops an edge that has no vertex row. With the keys DuckDB "
 	     "refuses an edge without its vertex row and the delete of a vertex row that edges reference, so every "
-	     "edge in the index has both of its vertices. false: the index is created and used without the keys, as "
-	     "up to 10 Dec (an edge whose vertex row is missing is then a hop on the index route only)",
+	     "edge in the index has both of its vertices. false: the index is created and used without the keys (an "
+	     "edge whose vertex row is missing is then a hop on the index route only)",
 	     LogicalType::BOOLEAN, Value(true)},
 	    {"duckpgq_csr_index_merge_fold_verify",
 	     "Test switch: after a merge fold, also build the epoch from the table and fail unless both hold the same "
@@ -90,7 +89,7 @@ const vector<DuckPGQSetting> &Settings() {
 	     "Queries with at most this many distinct sources use the per-source frontier kernel instead "
 	     "of MS-BFS lanes, whatever their shape; 0 always runs the lanes. -1 (default) leaves the limit "
 	     "to the query's shape: _few_sources_limit_pairs, _few_sources_limit_lengths or "
-	     "_few_sources_limit_reach (16 for every shape up to rc14)",
+	     "_few_sources_limit_reach",
 	     LogicalType::INTEGER, Value(-1)},
 	    {"duckpgq_path_finding_operator_few_sources_limit_pairs",
 	     "Used when _pairs_cost_rule is off (with the rule, pairs run per source until there are enough "
@@ -98,8 +97,7 @@ const vector<DuckPGQSetting> &Settings() {
 	     "The few-sources limit of a lengths query whose source groups can all be searched from both "
 	     "ends (one destination per source, the other direction of the graph at hand): a search from "
 	     "both ends stops where the two meet, so the per-source kernel stays ahead of the lanes to "
-	     "far more sources than for the other shapes (measurement A of 1 Dec: lanes faster from 256 "
-	     "to 1024 pairs on LDBC, at no count on the dense graphs). Applies when _few_sources_limit is -1",
+	     "far more sources than for the other shapes. Applies when _few_sources_limit is -1",
 	     LogicalType::INTEGER, Value(512)},
 	    {"duckpgq_path_finding_operator_pairs_cost_rule",
 	     "The source groups of a lengths query that have one destination and can be searched from both "
@@ -113,14 +111,14 @@ const vector<DuckPGQSetting> &Settings() {
 	     "stops once it says lanes (its unfinished pairs join them). The remaining pairs run on the "
 	     "cheaper kernel. No wave is run to decide and no time is measured. Replaces "
 	     "the deep-graph probe for the pairs. false: lanes above the limit unless the probe finds a "
-	     "deep graph, as up to 3 Dec (microbenchmark no_pairs_cost_rule)",
+	     "deep graph",
 	     LogicalType::BOOLEAN, Value(true)},
 	    {"duckpgq_path_finding_operator_pair_search_directory",
 	     "A search from both ends, and a search from its source in its sparse levels, looks a vertex up "
 	     "only in the partitions that hold edges of it, by the "
 	     "directory of the CSR index (two bytes per vertex and partition with a row, four per vertex; "
 	     "built with every epoch of the index, in memory). false: every partition is asked for the "
-	     "vertex's row, as up to 8 Dec (the directory is still built)",
+	     "vertex's row (the directory is still built)",
 	     LogicalType::BOOLEAN, Value(true)},
 	    {"duckpgq_path_finding_operator_pairs_cost_sample", "Source groups of the sample of _pairs_cost_rule",
 	     LogicalType::INTEGER, Value(32)},
@@ -131,9 +129,8 @@ const vector<DuckPGQSetting> &Settings() {
 	    {"duckpgq_path_finding_operator_few_sources_limit_lengths",
 	     "The few-sources limit of the other lengths queries (several destinations per source, or no "
 	     "search from both ends). Applies when _few_sources_limit is -1. 1: two or more sources run on "
-	     "the lanes (unless the probe finds a deep graph). It was 8 up to 8 Dec; on 13 graphs the lanes "
-	     "are the faster kernel, or within 1.8 times of it at a few milliseconds, from two sources of "
-	     "200 destinations on, and the per-source kernel at 8 sources was up to 4.3 times slower",
+	     "the lanes (unless the probe finds a deep graph): from two sources with many destinations each "
+	     "on, the lanes are the faster kernel or close to it",
 	     LogicalType::INTEGER, Value(1)},
 	    {"duckpgq_path_finding_operator_few_sources_limit_reach",
 	     "The few-sources limit of reach queries (sources x all). Applies when _few_sources_limit is -1",
@@ -147,9 +144,8 @@ const vector<DuckPGQSetting> &Settings() {
 	    {"duckpgq_path_finding_operator_deep_graph_partitions",
 	     "The deep-graph rule applies to graphs of at most this many CSR partitions. A single-source "
 	     "search looks every frontier vertex up in every partition, so its cost grows with the "
-	     "partition count while a lane wave's does not: on a deep graph of 121 partitions the lanes "
-	     "are 3.7 times faster again (OSM Oberbayern cut into partitions of 4096 vertices; Germany "
-	     "with 150 partitions: 1.4 times). 0 removes the limit",
+	     "partition count while a lane wave's does not, and on a deep graph of many partitions the "
+	     "lanes are the faster kernel again. 0 removes the limit",
 	     LogicalType::INTEGER, Value(32)},
 	    {"duckpgq_path_finding_operator_working_set_cap",
 	     "Bytes of path-finding working state that may be live at once: bounds the MS-BFS worker "
@@ -161,46 +157,49 @@ const vector<DuckPGQSetting> &Settings() {
 	     "Edges of the graph per level task of an MS-BFS worker group: the group's share of the "
 	     "threads (threads / groups) is split into ceil(edges / task_edges) tasks each, at most the "
 	     "threads in all, so the level tasks of all groups fill the executor on a large graph while a "
-	     "small graph (SF10, 1.8M edges) keeps one task per thread of its share and no barrier spin at "
-	     "its short levels; 0 never splits (the share only). 4 Mi measured 3 Nov",
+	     "small graph keeps one task per thread of its share and no barrier spin at its short levels; "
+	     "0 never splits (the share only)",
 	     LogicalType::BIGINT, Value::BIGINT(4LL * 1024 * 1024)},
 	    {"duckpgq_path_finding_operator_bitmap_filter_working_set",
 	     "Bytes of one MS-BFS working set (3 x lanes / 8 per vertex) above which one source's "
 	     "visit line no longer stays cache resident, so frontier_bitmap_filter = -1 turns the "
-	     "per-source bitmap test on (SF10's 14 MB stays off, SF100's 41 MB goes on)",
+	     "per-source bitmap test on",
 	     LogicalType::BIGINT, Value::BIGINT(32LL * 1024 * 1024)},
 	    {"duckpgq_path_finding_operator_frontier_bitmap_filter",
 	     "On dense MS-BFS levels test the frontier bitmap per source before reading its visit "
 	     "line: 1 on, 0 off, -1 (default) on when one working set exceeds bitmap_filter_working_set "
-	     "(SF100: 1.2-1.6x faster) and off when it is cache resident (SF10: 10% overhead)",
+	     "and off when it is cache resident, where the test is overhead",
 	     LogicalType::INTEGER, Value(-1)},
 	    {"duckpgq_path_finding_operator_sparse_level_divisor",
 	     "An MS-BFS level whose active vertices x divisor < V expands the active vertices by row "
 	     "lookup in each partition instead of sweeping the partition's rows (the first two and "
-	     "the tail levels of a wave); 0 sweeps every level. 16 measured best (27 Oct)",
+	     "the tail levels of a wave); 0 sweeps every level",
 	     LogicalType::INTEGER, Value(16)},
 	    {"duckpgq_path_finding_operator_sparse_check",
 	     "On an MS-BFS level that was expanded by row lookup (a sparse level), the check phase visits "
 	     "only the vertices the expansion wrote, clears the frontier's lane words only, updates the "
 	     "summary bitmap for those vertices only and hands the next level its frontier as a list; "
-	     "false passes over every vertex after every level, as up to rc14 (microbenchmark "
-	     "no_sparse_check)",
+	     "false passes over every vertex after every level",
 	     LogicalType::BOOLEAN, Value(true)},
 	    {"duckpgq_path_finding_operator_partition_vertices",
 	     "Vertices per CSR partition (destination range) for the per-query build and for CREATE "
 	     "INDEX ... USING CSR; 65535 (default, the widest a uint16 destination allows) gives the "
 	     "fewest partitions: every frontier vertex costs one row lookup per partition and every "
-	     "source's visit line is read once per partition, so coarse partitions are 1.5x faster "
-	     "on many-batch pair lists and 2x on sources x all (W32, 27 Oct); a single batch keeps "
-	     "its parallelism through destination sub-range tasks and pays 1.3-1.5x. <= 0 derives "
-	     "the count from the thread count (threads x (1 + light_partition_multiplier))",
+	     "source's visit line is read once per partition, so coarse partitions are faster on "
+	     "many-batch pair lists and on sources x all; a single batch keeps its parallelism through "
+	     "destination sub-range tasks. <= 0 derives the count from the thread count (threads x (1 + "
+	     "light_partition_multiplier))",
 	     LogicalType::INTEGER, Value(65535)},
+	    {"duckpgq_path_finding_operator_minimum_partitions",
+	     "With partition_vertices > 0, the fewest CSR partitions a graph is cut into, so that a small "
+	     "graph keeps some parallelism in its build and its sweeps (the partition width shrinks "
+	     "accordingly); a graph that needs more partitions for its vertex count has them",
+	     LogicalType::INTEGER, Value(8)},
 	    {"duckpgq_path_finding_operator_row_bucket_rows",
 	     "Target sparse rows per bucket of a partition's row index (a bucket covers 2^k source ids, "
 	     "k chosen so a bucket holds about this many rows; a lookup reads one bucket entry and scans "
-	     "its rows). 2 since 20 Oct, a default rather than a tuned value; 0 builds no index and "
-	     "looks rows up by binary search. Read when a CSR is built (per-query build, CREATE INDEX, "
-	     "fold); a persisted index loads with the global value (microbenchmark row_buckets)",
+	     "its rows). 0 builds no index and looks rows up by binary search. Read when a CSR is built "
+	     "(per-query build, CREATE INDEX, fold); a persisted index loads with the global value",
 	     LogicalType::INTEGER, Value(2)},
 	    {"duckpgq_path_finding_operator_lane_waves",
 	     "Source groups beyond the few-sources limit run as MS-BFS waves of one lane per source "
@@ -230,13 +229,12 @@ const vector<DuckPGQSetting> &Settings() {
 //! The settings a user sets. Every other entry of Settings() is an internal parameter: fixed at its default and
 //! overridden only through DEBUG_SETTING_NAME.
 bool IsPublicSetting(const string &name) {
-	return name == "duckpgq_path_finding_operator" || name == "duckpgq_csr_index_requires_foreign_key" ||
-	       name == "duckpgq_csr_index_fold_ratio";
+	return name == CorePGQOptions::PATH_FINDING_OPERATOR_SETTING_NAME ||
+	       name == CorePGQOptions::CSR_INDEX_REQUIRES_FOREIGN_KEY_SETTING_NAME ||
+	       name == CorePGQOptions::CSR_INDEX_FOLD_RATIO_SETTING_NAME;
 }
 
-//! For tests only: 'key=value,key=value' overrides of internal parameters, so that a small graph reaches the code
-//! a threshold reserves for a large one
-constexpr const char *DEBUG_SETTING_NAME = "duckpgq_path_finding_debug";
+constexpr const char *DEBUG_SETTING_NAME = CorePGQOptions::DEBUG_SETTING_NAME;
 
 //! The key of an internal parameter in DEBUG_SETTING_NAME: its name in Settings() without the prefix
 string InternalParameterKey(const string &name) {
@@ -375,7 +373,7 @@ void CorePGQOptions::Register(ExtensionLoader &loader) {
 }
 
 bool GetPathFindingOption(ClientContext &context) {
-	return GetSetting<bool>(context, "duckpgq_path_finding_operator");
+	return GetSetting<bool>(context, CorePGQOptions::PATH_FINDING_OPERATOR_SETTING_NAME);
 }
 
 int32_t GetLightPartitionMultiplier(ClientContext &context) {
@@ -411,7 +409,7 @@ int32_t GetPathFindingSourceGroupRatio(ClientContext &context) {
 }
 
 double_t GetCSRIndexFoldRatio(ClientContext &context) {
-	return GetSetting<double_t>(context, "duckpgq_csr_index_fold_ratio");
+	return GetSetting<double_t>(context, CorePGQOptions::CSR_INDEX_FOLD_RATIO_SETTING_NAME);
 }
 
 bool GetCSRIndexMergeFold(ClientContext &context) {
@@ -423,7 +421,7 @@ double_t GetCSRIndexRenumberRatio(ClientContext &context) {
 }
 
 bool GetCSRIndexRequiresForeignKey(ClientContext &context) {
-	return GetSetting<bool>(context, "duckpgq_csr_index_requires_foreign_key");
+	return GetSetting<bool>(context, CorePGQOptions::CSR_INDEX_REQUIRES_FOREIGN_KEY_SETTING_NAME);
 }
 
 bool GetCSRIndexMergeFoldVerify(ClientContext &context) {
@@ -504,6 +502,10 @@ bool GetPathFindingSparseCheck(ClientContext &context) {
 
 int32_t GetPathFindingPartitionVertices(ClientContext &context) {
 	return GetSetting<int32_t>(context, "duckpgq_path_finding_operator_partition_vertices");
+}
+
+int32_t GetPathFindingMinimumPartitions(ClientContext &context) {
+	return GetSetting<int32_t>(context, "duckpgq_path_finding_operator_minimum_partitions");
 }
 
 int32_t GetPathFindingRowBucketRows(ClientContext &context) {

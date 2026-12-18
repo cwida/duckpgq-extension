@@ -5,6 +5,7 @@
 #include "duckpgq/core/index/csr_index.hpp"
 #include "duckpgq/core/operator/partitioned_csr_geometry.hpp"
 #include "duckpgq/core/option/duckpgq_option.hpp"
+#include "duckpgq/core/utils/compressed_sparse_row.hpp"
 #include "duckpgq/core/utils/duckpgq_sql.hpp"
 #include "duckpgq/core/utils/foreign_key.hpp"
 #include "duckpgq/parser/subpath_element.hpp"
@@ -30,7 +31,11 @@ namespace duckdb {
 static constexpr const char *PATH_FINDING_EDGE_SRC = "pathfinding_edge_src";
 static constexpr const char *PATH_FINDING_EDGE_DST = "pathfinding_edge_dst";
 static constexpr const char *PATH_FINDING_EDGE_ID = "pathfinding_edge_id";
-static constexpr const char *PATH_FINDING_RESULT_PREFIX = "__duckpgq_path_length_";
+//! The operator's result column, and the two endpoints of a candidate pair that its marker function reads
+static constexpr const char *PATH_FINDING_RESULT_ALIAS = "__duckpgq_path_length";
+static constexpr const char *PATH_FINDING_PAIR_SRC = "__duckpgq_pair_src";
+static constexpr const char *PATH_FINDING_PAIR_DST = "__duckpgq_pair_dst";
+static constexpr const char *PATH_FINDING_ENDPOINTS_ALIAS = "__duckpgq_path_edges";
 static constexpr const char *PATH_FINDING_PAIRS_ALIAS = "__duckpgq_path_pairs";
 //! The largest lower bound of a quantifier the operator answers
 static constexpr int64_t PATH_FINDING_OPERATOR_MAX_LOWER_BOUND = 1;
@@ -47,6 +52,24 @@ static bool GetPathFindingStorageCounts(ClientContext &context, const PropertyGr
 		edge_count *= 2;
 	}
 	return true;
+}
+
+//! Row ids of the endpoints of every edge as pathfinding_edge_src, pathfinding_edge_dst and, with_edge_ids, the
+//! edge row id as pathfinding_edge_id (paths report edges by row id)
+static string GetDirectedPathFindingEndpointsSQL(const PropertyGraphTable &edge_table, bool with_edge_ids) {
+	const string edge_alias = "__duckpgq_edge";
+	const string source_alias = "__duckpgq_source";
+	const string destination_alias = "__duckpgq_destination";
+	std::ostringstream query;
+	query << "SELECT CAST(" << DuckPGQSQL::Column(string("rowid"), source_alias) << " AS BIGINT) AS "
+	      << PATH_FINDING_EDGE_SRC << ", CAST(" << DuckPGQSQL::Column(string("rowid"), destination_alias)
+	      << " AS BIGINT) AS " << PATH_FINDING_EDGE_DST;
+	if (with_edge_ids) {
+		query << ", CAST(" << DuckPGQSQL::Column(string("rowid"), edge_alias) << " AS BIGINT) AS "
+		      << PATH_FINDING_EDGE_ID;
+	}
+	query << " FROM " << EdgeEndpointsJoinSQL(edge_table, "", edge_alias, source_alias, destination_alias);
+	return query.str();
 }
 
 //! The endpoint input of the build-per-query route: (src row id, dst row id) per edge, both directions for an
@@ -134,16 +157,6 @@ static vector<string> EdgeTableVertexKeyValues(const PropertyGraphTable &edge_ta
 	        destination.table_name.GetIdentifierName(),   edge_table.destination_pk[0].GetIdentifierName()};
 }
 
-static string PathVertexKeyArguments(const PropertyGraphTable &edge_table) {
-	auto values = EdgeTableVertexKeyValues(edge_table);
-	string arguments;
-	for (idx_t i = 0; i < values.size(); i++) {
-		arguments += (i % 4 == 0 ? ", [" : ", ") + string("'") + StringUtil::Replace(values[i], "'", "''") + "'" +
-		             (i % 4 == 3 ? "]" : "");
-	}
-	return arguments;
-}
-
 //! The SQL translation's path (a list of row ids) with its vertices as keys, when the path runs over one edge table
 //! whose two ends are the same vertex table; otherwise the path as it is
 unique_ptr<ParsedExpression> PGQMatchFunction::PathWithVertexKeys(unique_ptr<ParsedExpression> path,
@@ -185,39 +198,44 @@ vector<string> PGQMatchFunction::PathVertexKeyValues(SubPath &subpath, CreatePro
 	return EdgeTableVertexKeyValues(*path_edge_table);
 }
 
-bool PGQMatchFunction::PlanPathFindingOperator(const string &prev_binding, const string &next_binding,
-                                               const shared_ptr<PropertyGraphTable> &edge_table,
-                                               CreatePropertyGraphInfo &pg_table, SubPath &subpath_ref,
-                                               PGQMatchType edge_type, PathFindingOperatorPlan &plan) {
-	// One operator per MATCH. A left-pointing edge keeps the SQL translation, and so does an edge with a WHERE, which
-	// the SQL translation applies to the edges of its CSR. A sublabel of the edge arrives here as such a WHERE
-	// (PGQApplyEdgeSublabelFilters), so it keeps the SQL translation as well.
-	if (!plan.enabled || !plan.results.empty() || subpath_ref.where_clause ||
+//! Whether the operator takes a quantified edge, as far as the pattern decides it. One operator per MATCH. A
+//! left-pointing edge keeps the SQL translation, and so does an edge with a WHERE, which the SQL translation applies
+//! to the edges of its CSR. A sublabel of the edge arrives here as such a WHERE (PGQApplyEdgeSublabelFilters), so it
+//! keeps the SQL translation as well.
+static bool PGQOperatorTakesEdge(const PathFindingOperatorPlan &plan, const SubPath &edge_subpath,
+                                 PGQMatchType edge_type, const PropertyGraphTable &edge_table) {
+	if (!plan.enabled || plan.result || edge_subpath.where_clause ||
 	    (edge_type != PGQMatchType::MATCH_EDGE_RIGHT && edge_type != PGQMatchType::MATCH_EDGE_ANY)) {
 		return false;
 	}
 	// A lower bound is met by the shortest walk at least that long. For {1,n} that is the shortest path, and for a
 	// vertex and itself the shortest cycle, which the operator searches (PathFindingInput::min_depth). From 2 on the
 	// walk may repeat vertices, which no shortest-path search finds: the SQL translation keeps the edge.
-	if (subpath_ref.lower > PATH_FINDING_OPERATOR_MAX_LOWER_BOUND) {
+	if (edge_subpath.lower > PATH_FINDING_OPERATOR_MAX_LOWER_BOUND) {
 		return false;
 	}
 	// The operator numbers the vertices of one table: over an index by key, in a CSR built for the query by row id.
 	// The keys and row ids of two vertex tables overlap, so an edge table between two of them keeps the SQL
 	// translation, which numbers both tables together.
-	if (!edge_table->source_pg_table || !edge_table->destination_pg_table ||
-	    !edge_table->source_pg_table->SameTableIdentity(*edge_table->destination_pg_table)) {
+	return edge_table.source_pg_table && edge_table.destination_pg_table &&
+	       edge_table.source_pg_table->SameTableIdentity(*edge_table.destination_pg_table);
+}
+
+bool PGQMatchFunction::PlanPathFindingOperator(const string &prev_binding, const string &next_binding,
+                                               const shared_ptr<PropertyGraphTable> &edge_table,
+                                               CreatePropertyGraphInfo &pg_table, SubPath &subpath_ref,
+                                               PGQMatchType edge_type, PathFindingOperatorPlan &plan) {
+	if (!PGQOperatorTakesEdge(plan, subpath_ref, edge_type, *edge_table)) {
 		return false;
 	}
 	auto &context = plan.context;
-	auto &operator_results = plan.results;
 	const auto &path_variable = plan.path_variable;
 	auto *subpath = &subpath_ref;
 	// element_id(p), vertices(p) or edges(p) are projected: the operator must return the path, not the length
 	bool return_path = !path_variable.empty() && plan.path_projections.count(path_variable) > 0;
 
 	auto index_name = CSRIndex::FindForEdgeTable(context, *edge_table, edge_type == PGQMatchType::MATCH_EDGE_ANY);
-	// duckpgq_csr_index_requires_foreign_key (probe, 9 Dec): the index holds every edge row, also one whose
+	// duckpgq_csr_index_requires_foreign_key: the index holds every edge row, also one whose
 	// vertex row is missing, which the build route's join with the vertex table drops. With the setting the
 	// index is taken only when foreign keys hold both ends of the edge table; otherwise the query builds its CSR.
 	if (!index_name.empty() && GetCSRIndexRequiresForeignKey(context)) {
@@ -228,43 +246,39 @@ bool PGQMatchFunction::PlanPathFindingOperator(const string &prev_binding, const
 	}
 	if (!index_name.empty() && edge_table->source_pk.size() == 1 && edge_table->destination_pk.size() == 1) {
 		// The index identifies vertices by key, so the pairs are the endpoint keys rather than row ids
-		auto result_index = operator_results.size();
-		auto result_alias = string(PATH_FINDING_RESULT_PREFIX) + std::to_string(result_index);
 		auto source_expression = DuckPGQSQL::ParseExpression(
-		    "CAST(" + DuckPGQSQL::Column(edge_table->source_pk[0], prev_binding) + " AS BIGINT)",
-		    "__duckpgq_pair_src_" + std::to_string(result_index), "DuckPGQ path-finding source key");
+		    "CAST(" + DuckPGQSQL::Column(edge_table->source_pk[0], prev_binding) + " AS BIGINT)", PATH_FINDING_PAIR_SRC,
+		    "DuckPGQ path-finding source key");
 		auto destination_expression = DuckPGQSQL::ParseExpression(
 		    "CAST(" + DuckPGQSQL::Column(edge_table->destination_pk[0], next_binding) + " AS BIGINT)",
-		    "__duckpgq_pair_dst_" + std::to_string(result_index), "DuckPGQ path-finding destination key");
-		operator_results.push_back({std::move(source_expression), std::move(destination_expression), nullptr, string(),
-		                            std::move(result_alias), path_variable, vector<std::pair<string, string>>(),
-		                            CSRIndex::CacheKey(*edge_table, index_name), 0, 0, subpath->lower, subpath->upper,
-		                            return_path, next_binding, edge_table->destination_pg_table,
-		                            edge_table->destination_pk[0].GetIdentifierName()});
+		    PATH_FINDING_PAIR_DST, "DuckPGQ path-finding destination key");
+		plan.result = make_uniq<PathFindingOperatorResult>(PathFindingOperatorResult {
+		    std::move(source_expression), std::move(destination_expression), nullptr, string(),
+		    string(PATH_FINDING_RESULT_ALIAS), path_variable, vector<std::pair<string, string>>(),
+		    CSRIndex::CacheKey(*edge_table, index_name), 0, 0, subpath->lower, subpath->upper, return_path,
+		    next_binding, edge_table->destination_pg_table, edge_table->destination_pk[0].GetIdentifierName()});
 		return true;
 	}
 	idx_t vertex_count;
 	idx_t edge_count;
 	if (GetPathFindingStorageCounts(context, *edge_table, edge_type, vertex_count, edge_count)) {
 		// Without an index the CSR is built for the query; paths carry the edge row ids through the build
-		auto result_index = operator_results.size();
-		auto endpoint_alias = "__duckpgq_path_edges_" + std::to_string(result_index);
-		auto result_alias = string(PATH_FINDING_RESULT_PREFIX) + std::to_string(result_index);
+		auto endpoint_alias = string(PATH_FINDING_ENDPOINTS_ALIAS);
 		auto endpoints = CreatePathFindingEndpointSubquery(*edge_table, edge_type, endpoint_alias, return_path);
 		auto cache_key = pg_table.property_graph_name + "|" + edge_table->FullTableName() + "|" +
 		                 (edge_type == PGQMatchType::MATCH_EDGE_ANY ? "undirected" : "directed");
-		auto source_expression = DuckPGQSQL::ParseExpression(
-		    "CAST(" + DuckPGQSQL::Column(string("rowid"), prev_binding) + " AS BIGINT)",
-		    "__duckpgq_pair_src_" + std::to_string(result_index), "DuckPGQ path-finding source row ID");
-		auto destination_expression = DuckPGQSQL::ParseExpression(
-		    "CAST(" + DuckPGQSQL::Column(string("rowid"), next_binding) + " AS BIGINT)",
-		    "__duckpgq_pair_dst_" + std::to_string(result_index), "DuckPGQ path-finding destination row ID");
-		operator_results.push_back({std::move(source_expression), std::move(destination_expression),
-		                            std::move(endpoints), std::move(endpoint_alias), std::move(result_alias),
-		                            path_variable, vector<std::pair<string, string>>(), std::move(cache_key),
-		                            vertex_count, edge_count, subpath->lower, subpath->upper, return_path, next_binding,
-		                            edge_table->destination_pg_table, string("rowid")});
-		operator_results.back().vertex_key_arguments = PathVertexKeyArguments(*edge_table);
+		auto source_expression =
+		    DuckPGQSQL::ParseExpression("CAST(" + DuckPGQSQL::Column(string("rowid"), prev_binding) + " AS BIGINT)",
+		                                PATH_FINDING_PAIR_SRC, "DuckPGQ path-finding source row ID");
+		auto destination_expression =
+		    DuckPGQSQL::ParseExpression("CAST(" + DuckPGQSQL::Column(string("rowid"), next_binding) + " AS BIGINT)",
+		                                PATH_FINDING_PAIR_DST, "DuckPGQ path-finding destination row ID");
+		plan.result = make_uniq<PathFindingOperatorResult>(PathFindingOperatorResult {
+		    std::move(source_expression), std::move(destination_expression), std::move(endpoints),
+		    std::move(endpoint_alias), string(PATH_FINDING_RESULT_ALIAS), path_variable,
+		    vector<std::pair<string, string>>(), std::move(cache_key), vertex_count, edge_count, subpath->lower,
+		    subpath->upper, return_path, next_binding, edge_table->destination_pg_table, string("rowid")});
+		plan.result->vertex_key_values = EdgeTableVertexKeyValues(*edge_table);
 		return true;
 	}
 	return false;
@@ -308,7 +322,8 @@ static bool PGQContainsPathFunction(const ParsedExpression &expression, const ca
 	return found;
 }
 
-bool PGQMatchFunction::DeferPathFunctions(SubPath &subpath, const MatchExpression &ref, PathFindingOperatorPlan &plan) {
+bool PGQMatchFunction::DeferPathFunctions(SubPath &subpath, const MatchExpression &ref,
+                                          CreatePropertyGraphInfo &pg_table, PathFindingOperatorPlan &plan) {
 	// An ANY CHEAPEST path is searched by the SQL translation, which also rejects path_cost(p) of any other path.
 	if (!plan.defer_path_functions || PGQIsCheapestPath(subpath.path_list)) {
 		return false;
@@ -318,6 +333,18 @@ bool PGQMatchFunction::DeferPathFunctions(SubPath &subpath, const MatchExpressio
 	const idx_t single_edge_path_elements = 3;
 	if (subpath.path_list.size() != single_edge_path_elements) {
 		return false;
+	}
+	// A quantified edge the operator declines is searched by the SQL translation alone: its path functions are
+	// translated now, so that the shortest-path CTE applies the quantifier and no second search is added for it.
+	const idx_t path_edge_position = 1;
+	auto quantified_edge = GetSubPath(subpath.path_list[path_edge_position]);
+	if (quantified_edge && quantified_edge->upper > 1 && quantified_edge->path_list.size() == 1) {
+		auto edge_element = GetPathElement(quantified_edge->path_list[0]);
+		auto edge_table = edge_element ? pg_table.label_map.find(edge_element->label) : pg_table.label_map.end();
+		if (edge_table != pg_table.label_map.end() &&
+		    !PGQOperatorTakesEdge(plan, *quantified_edge, edge_element->match_type, *edge_table->second)) {
+			return false;
+		}
 	}
 	const case_insensitive_set_t path_variables {subpath.path_variable};
 	bool has_path_function = false;
@@ -352,9 +379,7 @@ void PGQMatchFunction::TranslateDeferredPathFunctions(MatchExpression &ref, Crea
                                                       PathFindingCSRs &csrs, PathFindingOperatorPlan &plan) {
 	plan.defer_path_functions = false;
 	for (auto *subpath : plan.deferred_subpaths) {
-		auto uses_operator = std::any_of(plan.results.begin(), plan.results.end(), [&](const auto &result) {
-			return StringUtil::CIEquals(result.path_variable, subpath->path_variable);
-		});
+		auto uses_operator = plan.result && StringUtil::CIEquals(plan.result->path_variable, subpath->path_variable);
 		if (!uses_operator) {
 			CheckNamedSubpath(*subpath, ref, pg_table, final_select_node, conditions, csrs, plan);
 		}
@@ -370,11 +395,10 @@ void PGQMatchFunction::PlanPathFindingReach(PathFindingOperatorPlan &plan, const
 	// The operator then emits [dst, len] per reached vertex and the destination table joins back in the outer query.
 	// The conditions of an optional segment are not among [conditions], so a MATCH with one keeps the pair mode.
 	auto &context = plan.context;
-	auto &operator_results = plan.results;
-	if (operator_results.empty() || !optional_matches.segments.empty() || !GetPathFindingReachOption(context)) {
+	if (!plan.result || !optional_matches.segments.empty() || !GetPathFindingReachOption(context)) {
 		return;
 	}
-	auto &result = operator_results[0];
+	auto &result = *plan.result;
 	// A predicate on the destination (a key lookup or any other) keeps the pair mode: with few selected
 	// destinations each search stops early in pair mode, while a reach runs to exhaustion and filters afterwards
 	bool pinned = false;
@@ -401,45 +425,37 @@ void PGQMatchFunction::PlanPathFindingReach(PathFindingOperatorPlan &plan, const
 		plan.reach_binding = result.destination_binding;
 		// The marker keeps its two endpoint arguments; the second repeats the source and is ignored
 		result.destination_expression = result.source_expression->Copy();
-		result.destination_expression->SetAlias(Identifier("__duckpgq_pair_dst_0"));
+		result.destination_expression->SetAlias(Identifier(PATH_FINDING_PAIR_DST));
 	}
 }
 
 bool PGQMatchFunction::ProjectOperatorPathFunction(FunctionExpression &function, PathFindingOperatorPlan &plan,
                                                    vector<unique_ptr<ParsedExpression>> &final_column_list) {
-	if (plan.results.empty()) {
+	if (!plan.result) {
 		return false;
 	}
-	case_insensitive_set_t path_variables;
-	for (auto &operator_result : plan.results) {
-		path_variables.insert(operator_result.path_variable);
-	}
+	auto &operator_result = *plan.result;
+	const case_insensitive_set_t path_variables {operator_result.path_variable};
 	auto call = PGQGetPathFunctionCall(function, path_variables);
 	if (call.function_name.empty()) {
 		return false;
 	}
-	for (auto &operator_result : plan.results) {
-		if (!StringUtil::CIEquals(operator_result.path_variable, call.path_variable)) {
-			continue;
-		}
-		// The operator runs once; the outer query derives the column from its result under this alias
-		auto projection_alias = function.GetAlias().GetIdentifierName();
-		if (projection_alias.empty()) {
-			projection_alias = call.function_name + "(" + call.path_variable + ")";
-		}
-		operator_result.projected_aliases.emplace_back(projection_alias, call.function_name);
-		final_column_list.push_back(
-		    DuckPGQSQL::ParseExpression(call.function_name == "path_length" ? "NULL::BIGINT" : "NULL::BIGINT[]",
-		                                projection_alias, "DuckPGQ MATCH path function placeholder"));
-		return true;
+	// The operator runs once; the outer query derives the column from its result under this alias
+	auto projection_alias = function.GetAlias().GetIdentifierName();
+	if (projection_alias.empty()) {
+		projection_alias = call.function_name + "(" + call.path_variable + ")";
 	}
-	return false;
+	operator_result.projected_aliases.emplace_back(projection_alias, call.function_name);
+	final_column_list.push_back(
+	    DuckPGQSQL::ParseExpression(call.function_name == "path_length" ? "NULL::BIGINT" : "NULL::BIGINT[]",
+	                                projection_alias, "DuckPGQ MATCH path function placeholder"));
+	return true;
 }
 
 unique_ptr<SelectNode> PGQMatchFunction::FinishPathFindingOperator(
     unique_ptr<SelectNode> final_select_node, vector<unique_ptr<ParsedExpression>> final_column_list,
     vector<unique_ptr<ParsedExpression>> &conditions, PathFindingOperatorPlan &plan) {
-	auto &operator_results = plan.results;
+	auto &operator_result = *plan.result;
 	const auto &reach_binding = plan.reach_binding;
 	// Reach mode: predicates and projections on the destination move to the outer query, where the destination
 	// table is joined on the reached vertex; every other projection gets a fixed alias so the outer query can
@@ -483,10 +499,8 @@ unique_ptr<SelectNode> PGQMatchFunction::FinishPathFindingOperator(
 
 	final_select_node->where_clause = CreateWhereClause(conditions);
 	vector<unique_ptr<ParsedExpression>> candidate_columns;
-	for (auto &operator_result : operator_results) {
-		candidate_columns.push_back(std::move(operator_result.source_expression));
-		candidate_columns.push_back(std::move(operator_result.destination_expression));
-	}
+	candidate_columns.push_back(std::move(operator_result.source_expression));
+	candidate_columns.push_back(std::move(operator_result.destination_expression));
 	for (auto &column : final_column_list) {
 		candidate_columns.push_back(std::move(column));
 	}
@@ -495,9 +509,8 @@ unique_ptr<SelectNode> PGQMatchFunction::FinishPathFindingOperator(
 	auto candidate_query = make_uniq<SelectStatement>();
 	candidate_query->node = std::move(final_select_node);
 	const string candidate_alias = "__duckpgq_candidate_pairs";
-	auto &operator_result = operator_results[0];
-	const string pair_source_alias = "__duckpgq_pair_src_0";
-	const string pair_destination_alias = "__duckpgq_pair_dst_0";
+	const string pair_source_alias = PATH_FINDING_PAIR_SRC;
+	const string pair_destination_alias = PATH_FINDING_PAIR_DST;
 
 	// With a CSR index the marker has no endpoint input: the operator reads the index for its transaction
 	bool use_index = !operator_result.endpoint_input;
@@ -614,55 +627,41 @@ unique_ptr<SelectNode> PGQMatchFunction::FinishPathFindingOperator(
 
 	std::ostringstream outer_query_sql;
 	outer_query_sql << "SELECT * EXCLUDE (" << DuckPGQSQL::Identifier(pair_source_alias) << ", "
-	                << DuckPGQSQL::Identifier(pair_destination_alias);
-	for (idx_t result_idx = 0; result_idx < operator_results.size(); result_idx++) {
-		outer_query_sql << ", " << DuckPGQSQL::Identifier(operator_results[result_idx].alias);
-	}
-	outer_query_sql << ")";
+	                << DuckPGQSQL::Identifier(pair_destination_alias) << ", "
+	                << DuckPGQSQL::Identifier(operator_result.alias) << ")";
 	// With a path result, the length is len(path) // 2 and vertices/edges are the even/odd positions
-	auto result_column = [&](const PathFindingOperatorResult &result) {
-		return DuckPGQSQL::Column(result.alias, string(PATH_FINDING_PAIRS_ALIAS));
-	};
-	auto length_expression = [&](const PathFindingOperatorResult &result) {
-		return result.return_path ? "(len(" + result_column(result) + ") // 2)" : result_column(result);
+	const auto result_column = DuckPGQSQL::Column(operator_result.alias, string(PATH_FINDING_PAIRS_ALIAS));
+	const auto length_expression = operator_result.return_path ? "(len(" + result_column + ") // 2)" : result_column;
+	// The build route's path lists vertices by row id; duckpgq_path_vertex_keys turns them into keys
+	auto with_vertex_keys = [&](const string &path, bool interleaved) {
+		return PathWithVertexKeys(DuckPGQSQL::ParseExpression(path), operator_result.vertex_key_values, interleaved)
+		    ->ToString();
 	};
 	bool has_projected_alias = false;
-	for (idx_t result_idx = 0; result_idx < operator_results.size(); result_idx++) {
-		auto &result = operator_results[result_idx];
-		for (auto &projected : result.projected_aliases) {
-			string expression = result_column(result);
-			if (projected.second == "path_length") {
-				expression = length_expression(result);
-			} else if (projected.second == "vertices") {
-				expression = "list_slice(" + result_column(result) + ", 1, -1, 2)";
-				if (!result.vertex_key_arguments.empty()) {
-					expression = "duckpgq_path_vertex_keys(" + expression + result.vertex_key_arguments + ", false)";
-				}
-			} else if (projected.second == "element_id" && !result.vertex_key_arguments.empty()) {
-				expression = "duckpgq_path_vertex_keys(" + expression + result.vertex_key_arguments + ", true)";
-			} else if (projected.second == "edges") {
-				expression = "list_slice(" + result_column(result) + ", 2, -1, 2)";
-			}
-			outer_query_sql << (has_projected_alias ? ", " : " REPLACE (") << expression << " AS "
-			                << DuckPGQSQL::Identifier(projected.first);
-			has_projected_alias = true;
+	for (auto &projected : operator_result.projected_aliases) {
+		string expression = result_column;
+		if (projected.second == "path_length") {
+			expression = length_expression;
+		} else if (projected.second == "vertices") {
+			expression = with_vertex_keys("list_slice(" + result_column + ", 1, -1, 2)", false);
+		} else if (projected.second == "element_id") {
+			expression = with_vertex_keys(expression, true);
+		} else if (projected.second == "edges") {
+			expression = "list_slice(" + result_column + ", 2, -1, 2)";
 		}
+		outer_query_sql << (has_projected_alias ? ", " : " REPLACE (") << expression << " AS "
+		                << DuckPGQSQL::Identifier(projected.first);
+		has_projected_alias = true;
 	}
 	if (has_projected_alias) {
 		outer_query_sql << ")";
 	}
-	outer_query_sql << " FROM " << DuckPGQSQL::Identifier(string(PATH_FINDING_PAIRS_ALIAS)) << " WHERE ";
-	for (idx_t result_idx = 0; result_idx < operator_results.size(); result_idx++) {
-		if (result_idx > 0) {
-			outer_query_sql << " AND ";
-		}
-		auto &operator_result = operator_results[result_idx];
-		outer_query_sql << length_expression(operator_result);
-		if (operator_result.upper == NumericLimits<int64_t>::Maximum()) {
-			outer_query_sql << " >= " << operator_result.lower;
-		} else {
-			outer_query_sql << " BETWEEN " << operator_result.lower << " AND " << operator_result.upper;
-		}
+	outer_query_sql << " FROM " << DuckPGQSQL::Identifier(string(PATH_FINDING_PAIRS_ALIAS)) << " WHERE "
+	                << length_expression;
+	if (operator_result.upper == NumericLimits<int64_t>::Maximum()) {
+		outer_query_sql << " >= " << operator_result.lower;
+	} else {
+		outer_query_sql << " BETWEEN " << operator_result.lower << " AND " << operator_result.upper;
 	}
 	auto outer_query = DuckPGQSQL::ParseSelect(outer_query_sql.str(), "DuckPGQ path-finding result filter");
 	auto &outer_select_node = outer_query->node->Cast<SelectNode>();

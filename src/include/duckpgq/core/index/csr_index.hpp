@@ -86,7 +86,7 @@ struct CSRIndexDictionary {
 
 	//! Keys of ascending ids: walks the dense dictionary's bitmap forward from the last id and re-seeks only when the
 	//! ids jump by a word or more, where KeyOf does a binary search over the word ranks and a bit scan per id (the
-	//! reach scatter emits a dense result in vertex order: 9.1 B rows on graph500-24 for 1024 sources)
+	//! reach scatter emits a dense result in vertex order)
 	struct KeyCursor {
 		explicit KeyCursor(const CSRIndexDictionary &dictionary_p)
 		    : outer(dictionary_p), dictionary(dictionary_p.Ordered()) {
@@ -157,7 +157,7 @@ struct CSRIndexEpoch {
 	//! The same rows' positions in the reverse partitions (indexes with a stored reverse side), aligned
 	vector<idx_t> reverse_tombstone_positions;
 	//! Undirected indexes: the position of the mirrored edge (dst -> src, same row id) in the forward partitions,
-	//! aligned; INVALID_INDEX when absent (29 Oct: a deleted undirected edge stayed traversable in one direction)
+	//! aligned; INVALID_INDEX when absent. Without it a deleted undirected edge stays traversable in one direction
 	vector<idx_t> mirror_tombstone_positions;
 	//! The three position lists' bytes in the buffer pool; updated under the index lock when they change
 	MemoryReservation position_memory;
@@ -233,9 +233,8 @@ struct CSRIndexTombstone {
 	//! never applied, dropped by the next compaction, never persisted
 	static constexpr uint32_t DEAD_GROUP = NumericLimits<uint32_t>::Maximum();
 	//! The deleted edge's keys when the delete carried them: its epoch position is then found in the source's row of
-	//! the destination's partition (29 Oct; before, every reader scanned all of the epoch's row ids after a commit
-	//! with deletes, 46% of the CPU of 16 readers at SF300). Entries loaded from storage have no keys and keep the
-	//! scan.
+	//! the destination's partition, without a scan of all of the epoch's row ids. Entries loaded from storage have no
+	//! keys and keep the scan.
 	bool has_keys = false;
 	int64_t src_key = 0;
 	int64_t dst_key = 0;
@@ -308,7 +307,8 @@ struct CSRIndexReadScope {
 //! Memory: everything the index holds in use is in DuckDB's buffer pool under MemoryTag::EXTENSION, so it counts
 //! against memory_limit and shows in duckdb_memory(); none of it is evictable. An epoch's arrays are pinned buffers
 //! (an epoch that does not fit fails its build with an out-of-memory error); the change log and a snapshot's overlay
-//! are heap memory the pool accounts for without failing the commit or the read query (design document, section 4).
+//! are heap memory the pool accounts for without failing the commit or the read query (docs/CSR_INDEX_DESIGN.md,
+//! section 10).
 class CSRIndex : public BoundIndex {
 public:
 	static constexpr const char *TYPE_NAME = "CSR";
@@ -478,7 +478,7 @@ private:
 	};
 	LogState LogStateFor(VisibilityBound bound) const;
 	//! Log entries not accounted for by the newest epoch: the raw log also keeps entries only the retained older
-	//! epoch needs, so a trigger on the raw size would fold twice per crossing (2 Nov)
+	//! epoch needs, so a trigger on the raw size would fold twice per crossing
 	idx_t PendingLogLocked() const;
 	//! Resolves the epoch positions of tombstoned rows [known_count, tombstone_count), plus the mirrored position of an
 	//! undirected edge and the reverse-side position when the index stores one. A tombstone that carries its keys is

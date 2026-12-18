@@ -4,8 +4,20 @@
 
 namespace duckdb {
 
-//! The extension's settings, registered from one table (duckpgq_option.cpp) and read through the typed getters
+//! The settings of the path-finding operator and the CSR index. The translation of MATCH, the optimizer rule, the
+//! operator and the index all depend on them, so this one component registers them and is the only code that reads
+//! them from the context; the others call the typed getters below.
 struct CorePGQOptions {
+	//! Search the quantified edges of GRAPH_TABLE with the path-finding operator
+	static constexpr const char *PATH_FINDING_OPERATOR_SETTING_NAME = "duckpgq_path_finding_operator";
+	//! A CSR index is created and used only when foreign keys hold both ends of its edge table
+	static constexpr const char *CSR_INDEX_REQUIRES_FOREIGN_KEY_SETTING_NAME = "duckpgq_csr_index_requires_foreign_key";
+	//! The fraction of an epoch's edges at which a CSR index folds its change log
+	static constexpr const char *CSR_INDEX_FOLD_RATIO_SETTING_NAME = "duckpgq_csr_index_fold_ratio";
+	//! For tests only: 'key=value,key=value' overrides of the internal parameters, so that a small graph reaches the
+	//! code a threshold reserves for a large one
+	static constexpr const char *DEBUG_SETTING_NAME = "duckpgq_path_finding_debug";
+
 	static void Register(ExtensionLoader &loader);
 };
 
@@ -48,6 +60,8 @@ int32_t GetPathFindingFrontierBitmapFilter(ClientContext &context);
 int32_t GetPathFindingSparseLevelDivisor(ClientContext &context);
 bool GetPathFindingSparseCheck(ClientContext &context);
 int32_t GetPathFindingPartitionVertices(ClientContext &context);
+//! Fewest CSR partitions of a graph when the partition width follows from partition_vertices
+int32_t GetPathFindingMinimumPartitions(ClientContext &context);
 int32_t GetPathFindingRowBucketRows(ClientContext &context);
 bool GetPathFindingLaneWaves(ClientContext &context);
 bool GetPathFindingSortSourceGroups(ClientContext &context);
