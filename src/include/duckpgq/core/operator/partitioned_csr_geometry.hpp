@@ -18,7 +18,8 @@ namespace duckdb {
 class PropertyGraphTable;
 
 //! The CSR range (next row id of the vertex table) and the transaction-visible edge count; false when the edge
-//! table's endpoints are not one DuckDB table
+//! table's endpoints are not one DuckDB table. Throws when the vertex table has rows of the current transaction,
+//! whose row ids are outside that range
 bool GetDirectedPathFindingStorageCounts(ClientContext &context, const PropertyGraphTable &edge_table,
                                          idx_t &vertex_count, idx_t &edge_count);
 

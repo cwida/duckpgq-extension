@@ -41,8 +41,18 @@ bool GetDirectedPathFindingStorageCounts(ClientContext &context, const PropertyG
 	if (!vertex_entry || !edge_entry) {
 		return false;
 	}
+	// A vertex row the transaction inserted has a row id from MAX_ROW_ID on until it is committed, outside any CSR
+	// range. The SQL translation numbers vertices by row id as well, so it is no alternative.
+	auto &vertex_storage = vertex_entry->GetStorage();
+	auto &transaction = DuckTransaction::Get(context, vertex_storage.GetRowGroupCollection()->GetAttached());
+	if (transaction.GetLocalStorage().AddedRows(vertex_storage) > 0) {
+		throw NotImplementedException("Path finding over vertex table \"%s\" is not supported while it has rows "
+		                              "inserted in the current transaction, unless the edge table has a CSR index: "
+		                              "commit the rows first",
+		                              vertex_entry->name.GetIdentifierName());
+	}
 	// Row IDs can contain gaps after deletes. The next row ID is the required CSR range.
-	vertex_count = vertex_entry->GetStorage().GetNextRowId();
+	vertex_count = vertex_storage.GetNextRowId();
 	// GetTotalRows includes committed delete slots. The operator sizes its edge arrays from the exact
 	// transaction-visible edge count, which differs after DELETE and in older read snapshots.
 	edge_count = GetVisibleRowCount(context, *edge_entry);
