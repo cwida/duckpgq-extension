@@ -1,4 +1,4 @@
-# name: test/sql/path_finding/csr_index_bidirectional.test
+# name: test/sql/path_finding/csr_index_undirected.test
 # description: iterativelengthoperator over an undirected CSR index (cache-only marker form) follows edges in both directions
 # group: [path_finding]
 
