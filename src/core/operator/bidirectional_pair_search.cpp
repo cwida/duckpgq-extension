@@ -120,6 +120,8 @@ unique_ptr<PairSearchScratch> PairSearchScratchPool::Acquire(idx_t words) {
 		}
 	}
 	auto scratch = make_uniq<PairSearchScratch>();
+	scratch->memory = DuckPGQMemoryReservation(context);
+	scratch->memory.Reserve(2 * words * sizeof(uint64_t));
 	for (auto &seen : scratch->seen) {
 		vector<atomic<uint64_t>>(words).swap(seen);
 	}
@@ -131,13 +133,13 @@ void PairSearchScratchPool::Release(unique_ptr<PairSearchScratch> scratch) {
 	free.push_back(std::move(scratch));
 }
 
-BidirectionalPairSearch::BidirectionalPairSearch(shared_ptr<SearchGraphSide> forward,
+BidirectionalPairSearch::BidirectionalPairSearch(ClientContext &context_p, shared_ptr<SearchGraphSide> forward,
                                                  shared_ptr<SearchGraphSide> backward, idx_t v_size_p,
                                                  bool track_parents_p, idx_t max_depth_p,
                                                  idx_t sparse_frontier_divisor_p,
                                                  shared_ptr<PairSearchScratchPool> pool_p)
-    : pool(std::move(pool_p)), v_size(v_size_p), track_parents(track_parents_p), max_depth(max_depth_p),
-      sparse_frontier_divisor(sparse_frontier_divisor_p) {
+    : context(context_p), list_memory(context_p), pool(std::move(pool_p)), v_size(v_size_p),
+      track_parents(track_parents_p), max_depth(max_depth_p), sparse_frontier_divisor(sparse_frontier_divisor_p) {
 	graphs[0] = std::move(forward);
 	graphs[1] = std::move(backward);
 	sides[0].graph = graphs[0].get();
@@ -146,6 +148,14 @@ BidirectionalPairSearch::BidirectionalPairSearch(shared_ptr<SearchGraphSide> for
 
 BidirectionalPairSearch::~BidirectionalPairSearch() {
 	ReleaseScratch();
+}
+
+void BidirectionalPairSearch::ReserveBitmap(idx_t bytes) {
+	if (!bitmap_memory_bound) {
+		bitmap_memory = DuckPGQMemoryReservation(context);
+		bitmap_memory_bound = true;
+	}
+	bitmap_memory.Reserve(bytes);
 }
 
 void BidirectionalPairSearch::ReleaseScratch() {
@@ -198,6 +208,7 @@ bool BidirectionalPairSearch::Start(int64_t source, int64_t target, idx_t worker
 		if (scratch) {
 			side.seen = scratch->seen[side_idx].data();
 		} else {
+			ReserveBitmap((v_size + 63) / 64 * sizeof(uint64_t));
 			vector<atomic<uint64_t>>((v_size + 63) / 64).swap(side.own_seen);
 			side.seen = side.own_seen.data();
 		}
@@ -228,6 +239,9 @@ bool BidirectionalPairSearch::PrepareLevel(optional_ptr<InterruptChecker> interr
 		sweep = sparse_frontier_divisor == 0 || side.frontier.size() * sparse_frontier_divisor >= v_size;
 		if (sweep) {
 			// The frontier as a bitmap (v_size / 8 bytes: it stays in the cache while the rows are scanned)
+			if (side.in_frontier.empty()) {
+				ReserveBitmap((v_size + 63) / 64 * sizeof(uint64_t));
+			}
 			side.in_frontier.assign((v_size + 63) / 64, 0);
 			for (auto vertex : side.frontier) {
 				side.in_frontier[vertex >> 6] |= uint64_t(1) << (vertex & 63);
@@ -332,7 +346,12 @@ bool BidirectionalPairSearch::FinishLevel() {
 	auto &side = sides[expanding];
 	side.depth++;
 	side.frontier.clear();
+	// A discovered vertex is listed by its worker and in the frontier, among the vertices to clear in the pool's
+	// bitmaps, and with its parent and edge when the search returns a path
+	idx_t bytes_per_discovery =
+	    2 * sizeof(uint32_t) + (scratch ? sizeof(uint32_t) : 0) + (track_parents ? sizeof(Discovery) : 0);
 	for (auto &next : side.next_lists) {
+		list_memory.Add(next.size() * bytes_per_discovery);
 		discovered += next.size();
 		if (scratch) {
 			side.touched.insert(side.touched.end(), next.begin(), next.end());

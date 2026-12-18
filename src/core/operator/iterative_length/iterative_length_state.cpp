@@ -3,6 +3,9 @@
 
 #include <duckpgq/core/operator/physical_path_finding_operator.hpp>
 
+#include "duckdb/main/database.hpp"
+#include "duckdb/storage/buffer_manager.hpp"
+
 #include <cstdlib>
 #include <cstring>
 
@@ -82,14 +85,43 @@ void ReachResult::Release() {
 //===--------------------------------------------------------------------===//
 // ReachResultBudget
 //===--------------------------------------------------------------------===//
+ReachResultBudget::ReachResultBudget(ClientContext &context, idx_t cap_bytes_p)
+    : db(context.db), cap_bytes(cap_bytes_p) {
+}
+
+ReachResultBudget::~ReachResultBudget() {
+	auto charged = charged_bytes.load();
+	if (charged > 0) {
+		BufferManager::GetBufferManager(*db).FreeReservedMemory(charged);
+	}
+}
+
+void ReachResultBudget::Release(idx_t bytes) {
+	if (bytes == 0) {
+		return;
+	}
+	BufferManager::GetBufferManager(*db).FreeReservedMemory(bytes);
+	charged_bytes.fetch_sub(bytes);
+}
+
 void ReachResultBudget::Charge(idx_t bytes) {
+	if (bytes == 0) {
+		return;
+	}
 	auto total = charged_bytes.fetch_add(bytes) + bytes;
 	if (cap_bytes != 0 && total > cap_bytes) {
+		charged_bytes.fetch_sub(bytes);
 		throw OutOfMemoryException(
 		    "the reach result exceeds %s: the sources' reached sets hold more than %s (DuckDB's memory_limit minus "
 		    "the path-finding working-set cap). Run fewer sources per query, list the destinations, or raise "
 		    "memory_limit",
 		    StringUtil::BytesToHumanReadableString(cap_bytes), StringUtil::BytesToHumanReadableString(total));
+	}
+	try {
+		BufferManager::GetBufferManager(*db).ReserveMemory(bytes);
+	} catch (...) {
+		charged_bytes.fetch_sub(bytes);
+		throw;
 	}
 }
 

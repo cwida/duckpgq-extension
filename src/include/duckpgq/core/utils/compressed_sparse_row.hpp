@@ -42,14 +42,21 @@ struct LocalCSRSegment {
 
 class LocalCSR {
 public:
-	//! With a buffer manager (the partitions of a CSR index epoch) the edge, row and bucket arrays are buffers of that
-	//! manager; without one they live on the heap (see ManagedArray)
+	//! With a buffer manager (the partitions of a CSR index epoch, and those the path-finding operator builds for a
+	//! query) the edge, row and bucket arrays are buffers of that manager, counted against memory_limit; without one
+	//! they live on the heap (see ManagedArray). The vertex array is a heap array: `context` reserves its bytes with
+	//! the buffer manager before it is allocated (v_memory).
 	explicit LocalCSR(idx_t start_vertex_p, idx_t end_vertex_p, size_t number_of_vertices,
-	                  bool initialize_vertex_array = true, optional_ptr<BufferManager> buffer_manager = nullptr)
+	                  bool initialize_vertex_array = true, optional_ptr<BufferManager> buffer_manager = nullptr,
+	                  optional_ptr<ClientContext> context = nullptr)
 	    : v_array_size(number_of_vertices + 2), e(buffer_manager), source_vertices(buffer_manager),
 	      row_offsets(buffer_manager), row_buckets(buffer_manager), start_vertex(start_vertex_p),
 	      end_vertex(end_vertex_p) {
 		if (initialize_vertex_array) {
+			if (context) {
+				v_memory = DuckPGQMemoryReservation(*context);
+				v_memory.Reserve(v_array_size * sizeof(std::atomic<uint32_t>));
+			}
 			v = new std::atomic<uint32_t>[v_array_size]();
 			initialized_v = true;
 		}
@@ -110,6 +117,7 @@ public:
 
 		delete[] v;
 		v = nullptr;
+		v_memory.Release();
 		v_array_size = 0;
 		sparse_rows_initialized = true;
 		BuildRowBuckets(source_count);
@@ -210,6 +218,10 @@ public:
 	//! storage of a CSR index epoch, which outlives every partition built from it.
 	std::vector<row_t> owned_row_ids;
 	const row_t *row_ids = nullptr;
+	//! The bytes of `v` and of owned_row_ids when the build that allocated them counts them against memory_limit
+	//! (the path-finding operator's builds); released with the arrays
+	DuckPGQMemoryReservation v_memory;
+	DuckPGQMemoryReservation row_memory;
 	bool HasRowIds() const {
 		return row_ids != nullptr;
 	}
@@ -223,10 +235,14 @@ public:
 	bool sparse_rows_initialized = false;
 };
 
+//! The incoming edges of a destination range for the push-pull search, built per query. Its arrays are counted
+//! against memory_limit before they are allocated: the offsets here, the predecessors by ReservePredecessors.
 class PullCSR {
 public:
-	explicit PullCSR(idx_t start_vertex_p, idx_t end_vertex_p)
-	    : start_vertex(start_vertex_p), end_vertex(end_vertex_p), offsets_size(end_vertex_p - start_vertex_p + 1) {
+	explicit PullCSR(ClientContext &context, idx_t start_vertex_p, idx_t end_vertex_p)
+	    : memory(context), offsets_size(end_vertex_p - start_vertex_p + 1), start_vertex(start_vertex_p),
+	      end_vertex(end_vertex_p) {
+		memory.Reserve(offsets_size * sizeof(std::atomic<uint32_t>));
 		offsets = new std::atomic<uint32_t>[offsets_size]();
 	}
 
@@ -243,7 +259,13 @@ public:
 	size_t GetEdgeSize() const {
 		return predecessors.size();
 	}
+	//! Allocates the predecessors once the edges of the range are counted
+	void ReservePredecessors(idx_t count) {
+		memory.Reserve(count * sizeof(uint32_t));
+		predecessors.resize(count);
+	}
 
+	DuckPGQMemoryReservation memory;
 	std::atomic<uint32_t> *offsets {};
 	size_t offsets_size;
 	std::vector<uint32_t> predecessors;

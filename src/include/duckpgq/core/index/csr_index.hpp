@@ -63,6 +63,10 @@ struct CSRIndexDictionary {
 	//! previous epoch keep those ids, id = count + position, out of key order, until a full fold renumbers
 	vector<int64_t> extra_keys;
 	std::unordered_map<int64_t, uint32_t> extra_ids;
+	//! The bytes of the two in the buffer pool (heap memory: a hash map cannot live in a buffer), set once they are
+	//! filled (AccountExtraKeys)
+	MemoryReservation extra_memory;
+	void AccountExtraKeys(BufferManager &buffers);
 	//! Set in a dictionary that a merge fold extended: the key-ordered part (the arrays above) is the one of the
 	//! epoch it was merged from, shared and not copied; this dictionary then holds the scalars and the extra keys
 	shared_ptr<CSRIndexDictionary> ordered_part;
@@ -102,17 +106,25 @@ struct CSRIndexDictionary {
 	};
 };
 
-//! Edges collected by one build thread, keys already cast to BIGINT
+//! Edges collected by one build thread, keys already cast to BIGINT. The three arrays are counted against
+//! memory_limit: Reserve() makes room for a chunk of edges and reserves the capacity it adds with the buffer manager
+//! before it is allocated; the reservation goes with the list.
 struct CSRIndexEdgeList {
 	vector<int64_t> src_keys;
 	vector<int64_t> dst_keys;
 	vector<row_t> row_ids;
 	int64_t min_key = NumericLimits<int64_t>::Maximum();
 	int64_t max_key = NumericLimits<int64_t>::Minimum();
+	DuckPGQMemoryReservation memory;
+	bool memory_bound = false;
+
+	static constexpr idx_t BYTES_PER_EDGE = 2 * sizeof(int64_t) + sizeof(row_t);
 
 	idx_t Size() const {
 		return row_ids.size();
 	}
+	//! Room for `additional` more edges
+	void Reserve(ClientContext &context, idx_t additional);
 };
 
 //! One immutable adjacency snapshot: the edges visible at `bound`, packed into the partitioned CSR layout the

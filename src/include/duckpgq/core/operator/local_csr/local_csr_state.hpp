@@ -16,12 +16,19 @@ struct LocalCSRBuildPartition {
 	vector<uint32_t> row_offsets;
 	vector<uint16_t> destinations;
 
-	void Append(idx_t source, idx_t destination) {
-		if (source_vertices.empty() || source_vertices.back() != source) {
+	//! Bytes an edge adds, and those of the row it starts (source and offset)
+	static constexpr idx_t EDGE_BYTES = sizeof(uint16_t);
+	static constexpr idx_t ROW_BYTES = 2 * sizeof(uint32_t);
+
+	//! Whether the edge started a row
+	bool Append(idx_t source, idx_t destination) {
+		bool new_row = source_vertices.empty() || source_vertices.back() != source;
+		if (new_row) {
 			source_vertices.push_back(NumericCast<uint32_t>(source));
 			row_offsets.push_back(NumericCast<uint32_t>(destinations.size()));
 		}
 		destinations.push_back(NumericCast<uint16_t>(destination));
+		return new_row;
 	}
 
 	void Finalize() {
@@ -31,12 +38,21 @@ struct LocalCSRBuildPartition {
 	}
 };
 
+//! Memory: the partitions' arrays are buffers of the database's buffer manager (PartitionBuffers), so the CSR a query
+//! builds counts against memory_limit like the partitions of a CSR index; the workers' edge buffers of the build are
+//! counted per worker as they grow (build_buffer_memory), and the pull partitions count their own arrays.
 class LocalCSRState {
 public:
 	LocalCSRState(ClientContext &context_p, CSR *csr, idx_t num_threads_p);
 	LocalCSRState(ClientContext &context_p,
 	              std::vector<std::vector<LocalCSRBuildPartition>> &&streaming_build_buffers_p, idx_t vertex_count_p,
 	              idx_t edge_count_p, idx_t partition_width_p, idx_t num_threads_p);
+
+	//! The buffer manager of the partitions this state builds
+	BufferManager &PartitionBuffers() const;
+	//! Per-worker reservations for the edge buffers of a build step; Clear drops them with the buffers
+	void InitializeBuildBufferMemory();
+	void ClearBuildBufferMemory();
 
 public:
 	CSR *global_csr;
@@ -63,6 +79,8 @@ public:
 	std::vector<std::vector<LocalCSRBuildPartition>> forward_build_buffers;
 	//! The reverse build's edges per worker and partition, packed (LocalCSRWorker::BufferReverseEdges)
 	std::vector<std::vector<vector<uint64_t>>> reverse_build_buffers;
+	//! The bytes each worker appended to its buffers of the running build step
+	vector<DuckPGQSteppedMemoryReservation> build_buffer_memory;
 	std::atomic<idx_t> partition_index;
 	bool build_forward_csr;
 	bool build_reverse_csr;

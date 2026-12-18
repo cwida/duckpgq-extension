@@ -286,7 +286,8 @@ shows in `duckdb_memory()`. None of it is evictable or spilled to disk.
 | Structure | How | When it does not fit |
 |---|---|---|
 | epoch: dictionary arrays, partitions of both sides, row ids | one pinned buffer per array (`ManagedArray`) | the build fails with an out-of-memory error |
-| epoch: directories, tombstone position lists | heap, accounted (`MemoryReservation`) | accounted regardless |
+| epoch: directories, tombstone position lists, the keys a merge fold appended | heap, accounted (`MemoryReservation`) | accounted regardless |
+| epoch build: edge lists, buckets, sort and merge arrays, dictionary bitmap | heap, reserved first (`DuckPGQMemoryReservation`) | the build fails with an out-of-memory error |
 | change log: `delta`, `tombstones`, `delta_row_index`, the group bounds | heap, accounted | accounted regardless |
 | snapshot overlay: delta partitions, suppression bitmaps, extra keys | heap, accounted | accounted regardless |
 
@@ -305,9 +306,15 @@ shows in `duckdb_memory()`. None of it is evictable or spilled to disk.
   copy of the index next to the epoch. An index that is logged to the WAL is written from pinned buffers, a copy of
   the serialized index that stays in the pool until the next checkpoint.
 - `SET memory_limit` below the pinned epochs fails.
-- Not in the pool: the transient memory of an epoch build (the edge lists, the buckets, the sort scratch), the
-  staging buffer of a load, the byte stream a checkpoint serializes from, and the keys a merge fold appends to a
-  dictionary.
+- The transient memory of an epoch build is reserved with the buffer manager before it is allocated
+  (`DuckPGQMemoryReservation`): the edge lists of the scan as they double, the buckets, the sort arrays of a
+  partition (per thread, the size of its largest partition), the bitmap or the key buckets of the dictionary build,
+  and the merge arrays of a merge fold. A build that does not fit fails with an out-of-memory error and returns
+  what it reserved. The keys a merge fold appends to a dictionary (`extra_keys`, `extra_ids`) are accounted like
+  the directories.
+- Not in the pool: the staging buffer of a load, the byte stream a checkpoint serializes from, the temporaries
+  with which one partition is emitted (a few arrays of the partition's vertex count per thread), and the capacity
+  a growing `vector` holds beyond its size.
 - `duckpgq_csr_index_size` reports what is in use, by element counts, each shared array once. The pool holds what is
   allocated, which is slightly more: each buffer is rounded up by the buffer manager, and the vectors of the change
   log are counted at their capacity.

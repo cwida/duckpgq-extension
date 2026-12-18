@@ -11,8 +11,10 @@ SET active_grammar_extensions = ['duckpgq'];
 statement ok
 SET threads = 4;
 
+# The lowest limit in steps of 8 MB under which the query completes, now that the operator's working arrays, its
+# build buffers and the paths it returns are counted against the limit.
 statement ok
-SET memory_limit = '72MB';
+SET memory_limit = '96MB';
 
 statement ok
 SET duckpgq_path_finding_operator = true;

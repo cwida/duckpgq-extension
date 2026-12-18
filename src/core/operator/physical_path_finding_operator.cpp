@@ -385,6 +385,8 @@ public:
 			}
 		}
 		iter++;
+		// A discovered vertex is listed once by the worker that found it and once in the frontier
+		list_memory.Add(frontier_list.size() * 2 * sizeof(uint32_t));
 		change = !frontier_list.empty() && !Exhausted();
 		if (change) {
 			PrepareLevel();
@@ -423,6 +425,9 @@ public:
 		if (lane_mode || arrays_allocated) {
 			return;
 		}
+		// Counted against memory_limit before they are allocated; the frontier lists follow as they grow
+		working_memory = DuckPGQMemoryReservation(context);
+		working_memory.Reserve(NumericCast<idx_t>(v_size) * BytesPerVertex(track_parents));
 		distances.assign(v_size, -1);
 		vector<atomic<uint8_t>>(v_size).swap(seen);
 		frontier_stamp.assign(v_size, 0);
@@ -468,6 +473,7 @@ public:
 				// A byte per vertex (distance + 1): the per-source form of the lanes' dense result
 				if (reach_budget) {
 					reach_budget->Charge(vertices);
+					reached_charge = vertices;
 				}
 				reached.distances = ZeroedBytes(vertices);
 				for (int64_t v = 0; v < v_size; v++) {
@@ -478,6 +484,7 @@ public:
 			} else {
 				if (reach_budget) {
 					reach_budget->Charge(count * sizeof(ReachedEntry));
+					reached_charge = count * sizeof(ReachedEntry);
 				}
 				reached.entries.reserve(count);
 				for (int64_t v = 0; v < v_size; v++) {
@@ -500,6 +507,7 @@ public:
 					auto offset = path_values.size();
 					WalkPath(target, identity, path_values, path_valid);
 					path_index[target] = {offset, path_values.size() - offset};
+					CountPath(path_values.size() - offset);
 				}
 			});
 		}
@@ -593,6 +601,8 @@ public:
 		vector<uint64_t>().swap(parent_edge);
 		vector<uint32_t>().swap(frontier_list);
 		vector<vector<uint32_t>>().swap(next_lists);
+		working_memory.Release();
+		list_memory.Release();
 		arrays_allocated = false;
 	}
 
@@ -605,14 +615,20 @@ public:
 	}
 
 	//! REACH on the lane kernel: the wave hands the lane's result over when it ends (the group has no arrays)
-	void SetReached(ReachResult result) {
+	//! charge: the bytes the query's reach budget holds for the result
+	void SetReached(ReachResult result, idx_t charge) {
 		reached = std::move(result);
+		reached_charge = charge;
 		results_extracted = true;
 	}
 
 	//! Frees the extracted results once the scatter has emitted them (REACH mode)
 	void ReleaseResults() {
 		reached.Release();
+		if (reach_budget) {
+			reach_budget->Release(reached_charge);
+		}
+		reached_charge = 0;
 	}
 
 	//! Sizes the destination set before the destinations are registered
@@ -797,6 +813,8 @@ public:
 	vector<bool> path_valid;
 	std::unordered_map<uint32_t, std::pair<idx_t, idx_t>> path_index;
 	ReachResult reached;
+	//! Bytes the query's reach budget holds for `reached`, returned to it by ReleaseResults()
+	idx_t reached_charge = 0;
 
 private:
 	//! A frontier this small is cheaper to expand by vertex lookups than by a sweep over the partitions.
@@ -806,9 +824,9 @@ private:
 	bool StartNextPair() {
 		auto limit = split_limit > 0 ? std::min<idx_t>(split_limit, split_targets.size()) : split_targets.size();
 		while (split_next < limit) {
-			pair_search =
-			    make_uniq<BidirectionalPairSearch>(own_side, opposite_side, NumericCast<idx_t>(v_size), track_parents,
-			                                       max_depth, sparse_frontier_divisor, pair_scratch_pool);
+			pair_search = make_uniq<BidirectionalPairSearch>(context, own_side, opposite_side,
+			                                                 NumericCast<idx_t>(v_size), track_parents, max_depth,
+			                                                 sparse_frontier_divisor, pair_scratch_pool);
 			if (sample_counts) {
 				pair_search->SetSampleCounts(sample_counts);
 			}
@@ -847,11 +865,19 @@ private:
 				auto offset = path_values.size();
 				pair_search->AppendPath(path_values, path_valid);
 				path_index[target] = {offset, path_values.size() - offset};
+				CountPath(path_values.size() - offset);
 			}
 		}
 		pair_search.reset();
 		split_next++;
 		return true;
+	}
+
+	//! Counts an extracted path of `values` vertices and edges against memory_limit: its values, and its entry in
+	//! the index of the group's paths
+	void CountPath(idx_t values) {
+		static constexpr idx_t PATH_INDEX_ENTRY_BYTES = 64;
+		path_memory.Add(values * (sizeof(int64_t) + 1) + PATH_INDEX_ENTRY_BYTES);
 	}
 
 	//! Whether the source is one of the group's destinations and must be reached over a cycle (min_depth 1)
@@ -1097,6 +1123,11 @@ private:
 	static constexpr idx_t FRONTIER_SLICE = 256;
 
 	bool row_lookup_available = true;
+	//! The per-vertex arrays below (BytesPerVertex), reserved by AllocateArrays and released with them; the frontier
+	//! and the workers' next lists, counted per level as the search discovers vertices; the extracted paths
+	DuckPGQMemoryReservation working_memory;
+	DuckPGQSteppedMemoryReservation list_memory {context};
+	DuckPGQSteppedMemoryReservation path_memory {context};
 	//! Visited flags; set with compare-and-swap at discovery
 	vector<atomic<uint8_t>> seen;
 	//! Level at which a vertex was last in the frontier; only maintained while the dense sweep is used
@@ -1682,10 +1713,21 @@ public:
 		auto workers = WorkerCount();
 		for (idx_t lane = worker_id; lane < groups.size() && lane < LANE_LIMIT; lane += workers) {
 			auto &group = *groups[lane];
-			interrupt.Step(reach_recorder->CountOf(lane) + 1);
+			auto recorded = reach_recorder->CountOf(lane);
+			interrupt.Step(recorded + 1);
 			bool in_range = IsVertexInRange(group.source);
-			group.SetReached(
-			    reach_recorder->Take(lane, in_range ? NumericCast<idx_t>(group.source) : 0, in_range, min_depth == 0));
+			auto result =
+			    reach_recorder->Take(lane, in_range ? NumericCast<idx_t>(group.source) : 0, in_range, min_depth == 0);
+			// The lane's entries were charged at twice their size while they grew; the result holds them at their
+			// size, and a dense lane was charged its array
+			idx_t charge = 0;
+			if (reach_recorder->budget) {
+				charge = result.IsDense() ? result.distances.size : recorded * sizeof(ReachedEntry);
+				if (!result.IsDense()) {
+					reach_recorder->budget->Release(recorded * ReachResultBudget::ENTRY_GROWTH_BYTES - charge);
+				}
+			}
+			group.SetReached(std::move(result), charge);
 		}
 	}
 };
@@ -1914,7 +1956,7 @@ public:
 		                        : (cost_rule ? "pairs_cost_rule" : (lane_waves ? "lane_waves" : "per_source")));
 		if (reach) {
 			// The materialized reach result is bounded by memory_limit minus the working-set cap (ReachResultBudget)
-			gstate.reach_budget = make_shared_ptr<ReachResultBudget>(gstate.settings.reach_result_cap);
+			gstate.reach_budget = make_shared_ptr<ReachResultBudget>(context, gstate.settings.reach_result_cap);
 			RecordStrategy(context, "reach_result_cap_mb",
 			               std::to_string(gstate.settings.reach_result_cap / (1024ULL * 1024ULL)));
 		}
@@ -2573,7 +2615,7 @@ private:
 			pair_own_side->FillDeltaIndices();
 			pair_opposite_side->FillDeltaIndices();
 			AttachDirectories();
-			pair_scratch_pool = make_shared_ptr<PairSearchScratchPool>();
+			pair_scratch_pool = make_shared_ptr<PairSearchScratchPool>(context);
 			pair_sides_usable = !pair_opposite_side->csrs.empty() && pair_opposite_side->HasRowLookup() &&
 			                    pair_own_side->HasRowLookup();
 		}
@@ -2737,9 +2779,20 @@ static idx_t BuildCSRFromEndpointPartitionEntries(PathFindingGlobalSinkState &gs
 	auto end_vertex = std::min(start_vertex + gstate.endpoint_partition_width, gstate.vertex_count + 2);
 	bool with_rows = gstate.track_edge_rows;
 
+	// What the build of this partition holds besides the partition: the edges and the scratch array of the sort,
+	// and the rows collected by the sweep (a source and an offset each, at most one per edge and per vertex)
+	auto partition_edges = endpoint_partition ? endpoint_partition->Count() : 0;
+	DuckPGQMemoryReservation build_memory(gstate.context_);
+	build_memory.Reserve(2 * partition_edges * sizeof(ENTRY) +
+	                     std::min<idx_t>(partition_edges, gstate.vertex_count) * 2 * sizeof(uint32_t));
+	DuckPGQMemoryReservation row_memory(gstate.context_);
+	if (with_rows) {
+		row_memory.Reserve(partition_edges * sizeof(row_t));
+	}
+
 	vector<ENTRY> edges;
 	if (endpoint_partition) {
-		edges.reserve(endpoint_partition->Count());
+		edges.reserve(partition_edges);
 		ColumnDataScanState scan;
 		DataChunk input;
 		endpoint_partition->InitializeScan(scan);
@@ -2782,10 +2835,12 @@ static idx_t BuildCSRFromEndpointPartitionEntries(PathFindingGlobalSinkState &gs
 	auto partition = CSREmitSparsePartition(
 	    start_vertex, end_vertex, gstate.vertex_count, edges,
 	    [&](idx_t position, const ENTRY &entry) { StoreEntryRow(rows, position, entry); },
-	    gstate.settings.row_bucket_rows);
+	    gstate.settings.row_bucket_rows,
+	    &BufferManager::GetBufferManager(DatabaseInstance::GetDatabase(gstate.context_)));
 	if (with_rows) {
 		partition->owned_row_ids = std::move(rows);
 		partition->row_ids = partition->owned_row_ids.data();
+		partition->row_memory = std::move(row_memory);
 	}
 	gstate.endpoint_partition_csrs[partition_idx] = std::move(partition);
 	endpoint_partition.reset();
@@ -3310,8 +3365,10 @@ static void InitializePrecountedEndpointState(PathFindingGlobalSinkState &gstate
 	for (idx_t partition_idx = 0; partition_idx < partition_count; partition_idx++) {
 		auto start_vertex = partition_idx * gstate.endpoint_partition_width;
 		auto end_vertex = std::min(start_vertex + gstate.endpoint_partition_width, gstate.vertex_count + 2);
-		gstate.endpoint_partition_csrs.push_back(
-		    make_shared_ptr<LocalCSR>(start_vertex, end_vertex, gstate.vertex_count, true));
+		// The arrays are buffers of the database's buffer manager and the vertex array is reserved with it
+		gstate.endpoint_partition_csrs.push_back(make_shared_ptr<LocalCSR>(
+		    start_vertex, end_vertex, gstate.vertex_count, true,
+		    &BufferManager::GetBufferManager(DatabaseInstance::GetDatabase(gstate.context_)), &gstate.context_));
 	}
 	gstate.endpoint_counts_initialized = true;
 }

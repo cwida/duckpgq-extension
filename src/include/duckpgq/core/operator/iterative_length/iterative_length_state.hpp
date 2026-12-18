@@ -62,25 +62,32 @@ struct ReachResult {
 
 //! REACH mode materializes every source's reached set until the scatter emits it. The results are charged against this
 //! budget as they are recorded, so a result that does not fit fails the query with an out-of-memory error instead of
-//! growing the process past memory_limit, which no buffer-manager accounting covers (4 Nov: graph500-24, 1024 sources
-//! x all, 9.1 B entries = 73 GB of entries alone; the kernel killed the process). Entries are charged at twice their
-//! size while they sit in the recorder's growing vectors (capacity up to twice the entries); dense arrays at their
-//! size. Shared by the waves and per-source searches of one query.
+//! growing the process past memory_limit (4 Nov: graph500-24, 1024 sources x all, 9.1 B entries = 73 GB of entries
+//! alone; the kernel killed the process). What is charged is reserved with the buffer manager, so it counts against
+//! memory_limit with everything else the database holds and shows in duckdb_memory() under EXTENSION; the cap
+//! (memory_limit minus the working-set cap, 0: none) is a second bound on the reach result alone. Entries are charged
+//! at twice their size while they sit in the recorder's growing vectors (capacity up to twice the entries), at their
+//! size once a lane's result is collected; dense arrays at their size. A result's charge is returned when the scatter
+//! has emitted it. Shared by the waves and per-source searches of one query, and by their workers.
 class ReachResultBudget {
 public:
-	explicit ReachResultBudget(idx_t cap_bytes_p) : cap_bytes(cap_bytes_p) {
-	}
+	ReachResultBudget(ClientContext &context, idx_t cap_bytes_p);
+	~ReachResultBudget();
+	ReachResultBudget(const ReachResultBudget &) = delete;
+	ReachResultBudget &operator=(const ReachResultBudget &) = delete;
+
 	static constexpr idx_t ENTRY_GROWTH_BYTES = 2 * sizeof(ReachedEntry);
-	//! Charges `bytes` more; throws OutOfMemoryException when the total exceeds the cap (cap 0: none)
+	//! Charges `bytes` more, before they are allocated; throws OutOfMemoryException when the total exceeds the cap
+	//! or the bytes do not fit under memory_limit
 	void Charge(idx_t bytes);
-	void Release(idx_t bytes) {
-		charged_bytes.fetch_sub(bytes);
-	}
+	void Release(idx_t bytes);
 	idx_t ChargedBytes() const {
 		return charged_bytes.load();
 	}
 
 private:
+	//! Kept alive so that the buffer manager outlives the budget
+	shared_ptr<DatabaseInstance> db;
 	idx_t cap_bytes;
 	atomic<idx_t> charged_bytes {0};
 };
@@ -236,6 +243,13 @@ private:
 	void RunSparseCheck(idx_t worker_id, std::bitset<LANE_LIMIT> *visit, std::bitset<LANE_LIMIT> *next,
 	                    InterruptChecker &interrupt);
 	void SubRange(const LocalCSR &local_csr, idx_t sub_idx, idx_t &begin, idx_t &end) const;
+	//! Counts the lists of the sparse levels (frontier_list, task_touched, task_frontier) for a level of `entries`
+	//! vertices against memory_limit; called from the serial steps
+	void ReserveLists(idx_t entries);
+
+	//! The lists of the sparse levels at the largest level so far, released when the batch is done
+	DuckPGQMemoryReservation list_memory;
+	idx_t list_entries = 0;
 
 	Phase phase = Phase::PREPARE;
 	idx_t worker_count = 1;

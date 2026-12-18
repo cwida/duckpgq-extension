@@ -61,16 +61,22 @@ struct SearchGraphSide {
 //! zeroing, and a third of the query's time the kernel's work for the fresh pages; 3 Dec).
 struct PairSearchScratch {
 	vector<atomic<uint64_t>> seen[2];
+	//! The bytes of both bitmaps, counted against memory_limit for as long as the pool keeps them
+	DuckPGQMemoryReservation memory;
 };
 
 class PairSearchScratchPool {
 public:
-	//! Bitmaps of `words` words each, all zero
+	explicit PairSearchScratchPool(ClientContext &context_p) : context(context_p) {
+	}
+
+	//! Bitmaps of `words` words each, all zero; new ones are reserved before they are allocated
 	unique_ptr<PairSearchScratch> Acquire(idx_t words);
 	//! The bitmaps must be all zero again
 	void Release(unique_ptr<PairSearchScratch> scratch);
 
 private:
+	ClientContext &context;
 	mutex lock;
 	vector<unique_ptr<PairSearchScratch>> free;
 };
@@ -126,6 +132,11 @@ struct PairSampleCounts {
 //! fault per discovery on a graph of a million vertices). Discovery is an atomic test-and-set of the seen bit, so the
 //! workers of a level expand slices of the frontier concurrently; a level whose frontier fits one slice runs in the
 //! serial step between two phases instead of as tasks.
+//!
+//! Memory: the seen bitmaps are reserved with the buffer manager by the pool (or by the search that owns them), the
+//! frontier bitmap of a side when its first sweep allocates it, and the lists (frontier, discoveries, the vertices to
+//! clear in the pool's bitmaps) per level as the search discovers vertices, in steps
+//! (DuckPGQSteppedMemoryReservation).
 class BidirectionalPairSearch {
 public:
 	static constexpr uint64_t INVALID_EDGE = NumericLimits<uint64_t>::Maximum();
@@ -134,9 +145,9 @@ public:
 	//! The graph sides are shared by the searches of a query (a copy per search was a fifth of the CPU time on
 	//! wiki-Talk: two lists of partitions with their overlays, a reference count each). pool: null, the search owns
 	//! its bitmaps
-	BidirectionalPairSearch(shared_ptr<SearchGraphSide> forward, shared_ptr<SearchGraphSide> backward, idx_t v_size,
-	                        bool track_parents, idx_t max_depth, idx_t sparse_frontier_divisor,
-	                        shared_ptr<PairSearchScratchPool> pool = nullptr);
+	BidirectionalPairSearch(ClientContext &context, shared_ptr<SearchGraphSide> forward,
+	                        shared_ptr<SearchGraphSide> backward, idx_t v_size, bool track_parents, idx_t max_depth,
+	                        idx_t sparse_frontier_divisor, shared_ptr<PairSearchScratchPool> pool = nullptr);
 	~BidirectionalPairSearch();
 
 	//! Serial; false when the search is over at once (same vertex, or a vertex outside the graph)
@@ -251,6 +262,14 @@ private:
 	//! Clears the bits this search set in the pool's bitmaps and hands them back
 	void ReleaseScratch();
 
+	//! Reserves `bytes` for a bitmap over the vertices that this search owns
+	void ReserveBitmap(idx_t bytes);
+
+	ClientContext &context;
+	//! The search's own seen bitmaps and the frontier bitmaps of its sweeps; the lists of both sides
+	DuckPGQMemoryReservation bitmap_memory;
+	bool bitmap_memory_bound = false;
+	DuckPGQSteppedMemoryReservation list_memory;
 	Side sides[2];
 	shared_ptr<SearchGraphSide> graphs[2];
 	shared_ptr<PairSearchScratchPool> pool;

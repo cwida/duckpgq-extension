@@ -2,6 +2,9 @@
 
 #include <duckpgq/core/operator/local_csr/local_csr_event.hpp>
 
+#include "duckdb/main/database.hpp"
+#include "duckdb/storage/buffer_manager.hpp"
+
 namespace duckdb {
 
 LocalCSRState::LocalCSRState(ClientContext &context_p, CSR *csr_p, idx_t num_threads_p)
@@ -27,6 +30,22 @@ LocalCSRState::LocalCSRState(ClientContext &context_p,
 	build_forward_csr = true;
 	build_reverse_csr = false;
 	build_pull_csr = false;
+}
+
+BufferManager &LocalCSRState::PartitionBuffers() const {
+	// The database's manager: the one a ClientContext hands out is a wrapper owned by the connection
+	return BufferManager::GetBufferManager(DatabaseInstance::GetDatabase(context));
+}
+
+void LocalCSRState::InitializeBuildBufferMemory() {
+	build_buffer_memory.clear();
+	for (idx_t worker = 0; worker < num_threads; worker++) {
+		build_buffer_memory.emplace_back(context);
+	}
+}
+
+void LocalCSRState::ClearBuildBufferMemory() {
+	build_buffer_memory.clear();
 }
 
 } // namespace duckdb

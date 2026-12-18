@@ -64,10 +64,12 @@ SET memory_limit = '64MiB';
 statement ok
 SET duckpgq_path_finding_debug = 'reach_dense_divisor=0';
 
+# The entries are reserved with the buffer manager as they are charged, so with the index and the working set
+# already counted the limit itself is reached before the cap of 48 MiB on the result alone
 statement error
 SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM lane_sources);
 ----
-the reach result exceeds 48.0 MiB
+Out of Memory Error
 
 statement ok
 SET duckpgq_path_finding_debug = 'reach_dense_divisor=64';

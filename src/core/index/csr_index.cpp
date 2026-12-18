@@ -143,6 +143,7 @@ void CollectEdges(ClientContext &context, DataChunk &key_chunk, Vector &row_id_v
 	auto src_values = src_cast.Values<int64_t>();
 	auto dst_values = dst_cast.Values<int64_t>();
 	auto row_values = row_id_vector.Values<row_t>();
+	list.Reserve(context, count);
 	for (idx_t row = 0; row < count; row++) {
 		auto src_entry = src_values[row];
 		auto dst_entry = dst_values[row];
@@ -158,6 +159,28 @@ void CollectEdges(ClientContext &context, DataChunk &key_chunk, Vector &row_id_v
 		list.max_key = std::max(list.max_key, std::max(src, dst));
 	}
 }
+
+} // namespace
+
+void CSRIndexEdgeList::Reserve(ClientContext &context, idx_t additional) {
+	auto capacity = row_ids.capacity();
+	auto required = row_ids.size() + additional;
+	if (required <= capacity) {
+		return;
+	}
+	if (!memory_bound) {
+		memory = DuckPGQMemoryReservation(context);
+		memory_bound = true;
+	}
+	// Doubling, as the vectors would grow by themselves, so that a list is not copied once per chunk
+	auto new_capacity = std::max<idx_t>(required, 2 * capacity);
+	memory.Reserve((new_capacity - capacity) * BYTES_PER_EDGE);
+	src_keys.reserve(new_capacity);
+	dst_keys.reserve(new_capacity);
+	row_ids.reserve(new_capacity);
+}
+
+namespace {
 
 inline idx_t PopCount(uint64_t word) {
 	return std::bitset<64>(word).count();
@@ -231,6 +254,9 @@ shared_ptr<CSRIndexDictionary> BuildDictionary(ClientContext &context, const vec
 		dictionary->min_key = min_key;
 		auto range = span + 1;
 		auto word_count = (range + 63) / 64;
+		// The bitmap the threads set bits in, copied into the dictionary's buffers below
+		DuckPGQMemoryReservation bits_memory(context);
+		bits_memory.Reserve(word_count * sizeof(std::atomic<uint64_t>));
 		unique_ptr<std::atomic<uint64_t>[]> bits(new std::atomic<uint64_t>[word_count]());
 		ParallelFor(slices.size(), thread_count, [&](idx_t begin, idx_t end, idx_t) {
 			InterruptChecker interrupt(context);
@@ -276,6 +302,10 @@ shared_ptr<CSRIndexDictionary> BuildDictionary(ClientContext &context, const vec
 		range_bits++;
 	}
 	auto bucket_shift = range_bits > KEY_BUCKET_BITS ? range_bits - KEY_BUCKET_BITS : 0;
+	// Both keys of every edge go into a bucket; the buckets are emptied as their keys are gathered, sorted and
+	// deduplicated, so the keys are held once
+	DuckPGQMemoryReservation bucket_memory(context);
+	bucket_memory.Reserve(2 * total_edges * sizeof(int64_t));
 	vector<vector<vector<int64_t>>> thread_buckets(thread_count, vector<vector<int64_t>>(KEY_BUCKETS));
 	ParallelFor(slices.size(), thread_count, [&](idx_t begin, idx_t end, idx_t thread_idx) {
 		auto &buckets = thread_buckets[thread_idx];
@@ -444,6 +474,10 @@ unique_ptr<BoundIndex> CSRBuildFinalize(IndexBuildFinalizeInput &input) {
 //----------------------------------------------------------------------------------------------------------------------
 // CSRIndexDictionary
 //----------------------------------------------------------------------------------------------------------------------
+void CSRIndexDictionary::AccountExtraKeys(BufferManager &buffers) {
+	extra_memory.Set(buffers, extra_keys.capacity() * sizeof(int64_t) + HashMapBytes(extra_ids));
+}
+
 idx_t CSRIndexDictionary::Lookup(int64_t key) const {
 	auto id = LookupOrdered(key);
 	if (id != DConstants::INVALID_INDEX || extra_ids.empty()) {
@@ -639,6 +673,10 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpoch(ClientContext &context, vector<CS
 		row_t row;
 	};
 	auto slices = MakeEdgeSlices(lists, directions);
+	// The buckets hold every edge once per direction until pass 2 has emptied them; they are reserved here, before
+	// the edges are pushed, and returned when the epoch is built
+	DuckPGQMemoryReservation bucket_memory(context);
+	bucket_memory.Reserve(total_edges * (directions + (reverse ? 1 : 0)) * sizeof(BuildEdge));
 	vector<vector<vector<BuildEdge>>> thread_buckets(thread_count, vector<vector<BuildEdge>>(partition_count));
 	// The reverse side buckets (dst, src) by the source's range; it carries no row ids (lengths only)
 	vector<vector<vector<BuildEdge>>> reverse_buckets(reverse ? thread_count : 0,
@@ -679,12 +717,18 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpoch(ClientContext &context, vector<CS
 		vector<BuildEdge> scratch;
 		vector<idx_t> histogram;
 		InterruptChecker interrupt(context);
+		// The edges of the partition being sorted and the scratch array of the sort, at the largest partition of
+		// this thread so far
+		DuckPGQMemoryReservation sort_memory(context);
 		for (idx_t partition_idx = begin; partition_idx < end; partition_idx++) {
 			idx_t partition_edges = 0;
 			for (auto &buckets : thread_buckets) {
 				partition_edges += buckets[partition_idx].size();
 			}
 			interrupt.Step(partition_edges + 1);
+			if (2 * partition_edges * sizeof(BuildEdge) > sort_memory.Size()) {
+				sort_memory.Resize(2 * partition_edges * sizeof(BuildEdge));
+			}
 			edges.clear();
 			edges.reserve(partition_edges);
 			for (auto &buckets : thread_buckets) {
@@ -717,8 +761,17 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpoch(ClientContext &context, vector<CS
 			vector<BuildEdge> scratch;
 			vector<idx_t> histogram;
 			InterruptChecker interrupt(context);
+			DuckPGQMemoryReservation sort_memory(context);
 			for (idx_t partition_idx = begin; partition_idx < end; partition_idx++) {
+				idx_t partition_edges = 0;
+				for (auto &buckets : reverse_buckets) {
+					partition_edges += buckets[partition_idx].size();
+				}
+				if (2 * partition_edges * sizeof(BuildEdge) > sort_memory.Size()) {
+					sort_memory.Resize(2 * partition_edges * sizeof(BuildEdge));
+				}
 				edges.clear();
+				edges.reserve(partition_edges);
 				for (auto &buckets : reverse_buckets) {
 					auto &bucket = buckets[partition_idx];
 					edges.insert(edges.end(), bucket.begin(), bucket.end());
@@ -1879,6 +1932,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::MergeEpoch(ClientContext &context, const CSR
 			dictionary->extra_ids.emplace(key, NumericCast<uint32_t>(dictionary->Size()));
 			dictionary->extra_keys.push_back(key);
 		}
+		dictionary->AccountExtraKeys(buffer_manager);
 		epoch->dictionary = std::move(dictionary);
 	}
 	if (epoch->dictionary->Size() != vertex_count) {
@@ -1926,6 +1980,8 @@ shared_ptr<CSRIndexEpoch> CSRIndex::MergeEpoch(ClientContext &context, const CSR
 		ParallelFor(partition_count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
 			vector<MergeEdge> edges;
 			InterruptChecker interrupt(context);
+			// The edges of the range being merged, at the largest range of this thread so far
+			DuckPGQMemoryReservation merge_memory(context);
 			for (idx_t range = begin; range < end; range++) {
 				auto list_idx = range_to_list[range];
 				auto start_vertex = range * width;
@@ -1952,7 +2008,12 @@ shared_ptr<CSRIndexEpoch> CSRIndex::MergeEpoch(ClientContext &context, const CSR
 				}
 				// Merge by source. Where both have a row for a source, the two runs are merged by destination offset.
 				edges.clear();
-				edges.reserve((old_partition ? old_partition->e.size() : 0) + (companion ? companion->e.size() : 0));
+				auto range_edges =
+				    (old_partition ? old_partition->e.size() : 0) + (companion ? companion->e.size() : 0);
+				if (range_edges * sizeof(MergeEdge) > merge_memory.Size()) {
+					merge_memory.Resize(range_edges * sizeof(MergeEdge));
+				}
+				edges.reserve(range_edges);
 				interrupt.Step(edges.capacity() + 1);
 				idx_t old_rows = old_partition ? old_partition->source_vertices.size() : 0;
 				idx_t new_rows = companion ? companion->source_vertices.size() : 0;
@@ -3306,6 +3367,7 @@ void CSRIndex::LoadFromStorageLocked(IndexLock &l, const IndexStorageInfo &info)
 	for (idx_t i = 0; i < dictionary->extra_keys.size(); i++) {
 		dictionary->extra_ids.emplace(dictionary->extra_keys[i], NumericCast<uint32_t>(dictionary->count + i));
 	}
+	dictionary->AccountExtraKeys(epoch_buffers);
 	epoch->dictionary = std::move(dictionary);
 
 	auto csr = make_shared_ptr<PartitionedCSRIndex>();

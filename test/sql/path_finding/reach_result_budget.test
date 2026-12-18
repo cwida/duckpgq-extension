@@ -43,24 +43,27 @@ SET duckpgq_path_finding_debug = 'few_sources_limit=16,deep_graph_levels=0';
 statement ok
 SET memory_limit = '64MiB';
 
+# The entries are reserved with the buffer manager as they are charged, so with the index and the working set
+# already counted the limit itself is reached before the cap of 48 MiB on the result alone
 statement error
 SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM lane_sources);
 ----
-the reach result exceeds 48.0 MiB
+Out of Memory Error
 
 query I
 SELECT s LIKE '%source_group_kernel=lane_waves%' AND s LIKE '%reach_result_cap_mb=48%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
 ----
 true
 
-# 15 sources run as per-source searches and extract exactly 3.15M entries of 8 bytes, 25 MB, against an 18 MiB cap
+# 15 sources run as per-source searches and extract exactly 3.15M entries of 8 bytes, 25 MB, against an 18 MiB cap;
+# which of the cap and the limit itself is reached first depends on the order the workers finish in
 statement ok
 SET memory_limit = '24MiB';
 
 statement error
 SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM few_sources);
 ----
-the reach result exceeds 18.0 MiB
+Out of Memory Error
 
 query I
 SELECT s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);

@@ -35,6 +35,7 @@ void LocalCSRBuildKernel::PlanSparseReverseBuild() {
 		    for (auto &worker_buffers : st->reverse_build_buffers) {
 			    worker_buffers.resize(st->reverse_partition_csrs.size());
 		    }
+		    st->InitializeBuildBufferMemory();
 	    },
 	    [st](LocalCSRWorker &worker, InterruptChecker &interrupt) {
 		    worker.BufferReverseEdges(st->reverse_partition_csrs, interrupt);
@@ -45,7 +46,10 @@ void LocalCSRBuildKernel::PlanSparseReverseBuild() {
 	    [st](LocalCSRWorker &worker, InterruptChecker &interrupt) {
 		    worker.MergeReverseBuffers(st->reverse_partition_csrs, interrupt);
 	    },
-	    [st]() { st->reverse_build_buffers.clear(); });
+	    [st]() {
+		    st->reverse_build_buffers.clear();
+		    st->ClearBuildBufferMemory();
+	    });
 }
 
 //! Statistics, partitions, per-worker edge buffers, merge
@@ -69,6 +73,7 @@ void LocalCSRBuildKernel::PlanSparseForwardBuild() {
 		    for (auto &worker_buffers : st->forward_build_buffers) {
 			    worker_buffers.resize(st->partition_csrs.size());
 		    }
+		    st->InitializeBuildBufferMemory();
 	    },
 	    [st](LocalCSRWorker &worker, InterruptChecker &interrupt) {
 		    worker.BufferForwardEdges(st->partition_csrs, interrupt);
@@ -79,7 +84,10 @@ void LocalCSRBuildKernel::PlanSparseForwardBuild() {
 	    [st](LocalCSRWorker &worker, InterruptChecker &interrupt) {
 		    worker.MergeForwardBuffers(st->partition_csrs, interrupt);
 	    },
-	    [st]() { st->forward_build_buffers.clear(); });
+	    [st]() {
+		    st->forward_build_buffers.clear();
+		    st->ClearBuildBufferMemory();
+	    });
 }
 
 void LocalCSRBuildKernel::PlanPullBuild() {

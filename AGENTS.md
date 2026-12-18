@@ -271,6 +271,18 @@ Tracked:
 - The working arrays and the results of `graph_coloring`, `pagerank`, `label_propagation`, `k_core` and
   `weakly_connected_component`.
 - The hash table of `PhysicalFactorizedGroupJoin`, which is DuckDB's `RadixPartitionedHashTable`.
+- The CSR the path-finding operator builds for a query: the arrays of every partition are buffers of the database's
+  buffer manager (`ManagedArray`), and `v`, the row ids and the predecessors of the reverse side (`PullCSR`) are
+  reserved before they are allocated. The buffers of the forward and the reverse build grow by appending and are
+  reserved in steps of 64 KiB (`DuckPGQSteppedMemoryReservation`, one per build partition or thread); the sort
+  arrays of a partition are reserved at the partition's size.
+- The searches of the operator: the lane sets (`BFSWorkingSet`, buffers of the buffer manager) and the frontier
+  lists of sparse lane levels; the per-vertex arrays of a search from one source (`BytesPerVertex`), its frontier
+  lists (in steps, per level) and the paths it extracts (in steps, per path); the bitmaps and the lists of a search
+  from both ends (`BidirectionalPairSearch`, `PairSearchScratchPool`); the reach results, entries and the byte
+  form, through `ReachResultBudget`, which reserves what it is charged and keeps its own cap as a second bound.
+- The CSR index (`docs/CSR_INDEX_DESIGN.md`, section 10): the epochs, the change log and the overlay of a snapshot,
+  and of a build the edge lists, the buckets, the sort and merge arrays and the dictionary's bitmap.
 
 Not tracked:
 
@@ -280,6 +292,17 @@ Not tracked:
 - The key directory of `PhysicalFactorizedGroupJoin` (`new int64_t[directory_range]` per thread and two shared
   arrays). The optimizer only chooses it when the worst case stays under 2^23 entries and a sixteenth of
   `memory_limit` (`GetDirectoryBounds`).
+- Of the path-finding operator, what is kept per pair of the query rather than per vertex or edge: the
+  destinations registered with a search (`SourceGroupTargets`, `TargetDistances`, `pending_targets`), the rows and
+  output states of the source groups, and the events and tasks of the scheduler. They are a few words per pair next
+  to the pairs themselves, which DuckDB holds in a `ColumnDataCollection`; counting them needs a reservation
+  threaded through the scheduling code.
+- Of a stepped reservation, the last step that is not yet full (under 64 KiB each), and of every `vector` that
+  grows by appending the capacity beyond its size (up to twice the bytes counted). The reach recorder of the lanes
+  charges its entries in blocks of 2^20 and at the end of a level, so up to a block per worker is charged after it
+  is filled.
+- Of a CSR index: the temporaries with which a build emits one partition (arrays of the partition's vertex count,
+  per thread), the staging buffer of a load and the byte stream of a checkpoint, which DuckDB's serializer owns.
 - Metadata that does not grow with the data: the graph registry, parse trees, generated SQL.
 
 ## 8. Conventions that follow for this code base

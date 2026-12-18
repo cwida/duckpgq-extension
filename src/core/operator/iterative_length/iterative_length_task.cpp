@@ -245,6 +245,7 @@ void IterativeLengthState::PrepareLevel(idx_t active_total) {
 	if (!sparse_level) {
 		return;
 	}
+	ReserveLists(active_total);
 	sparse_check = sparse_check_enabled;
 	if (sparse_check) {
 		auto tasks = local_csrs.size() * sub_ranges;
@@ -485,6 +486,7 @@ bool IterativeLengthState::AdvancePhase() {
 			for (auto &touched : task_touched) {
 				touched_total += touched.size();
 			}
+			ReserveLists(touched_total);
 			if (touched_total * SPARSE_CHECK_TOUCHED_DIVISOR >= static_cast<idx_t>(v_size)) {
 				sparse_check = false;
 			}
@@ -542,8 +544,28 @@ void IterativeLengthState::MarkUnreachable() {
 	UnReachableSet();
 }
 
+//! The frontier of a sparse level as a list, the vertices its explore phase wrote and those still active after its
+//! check: each holds a vertex of the level at most once
+void IterativeLengthState::ReserveLists(idx_t entries) {
+	static constexpr idx_t LISTS = 3;
+	if (entries <= list_entries) {
+		return;
+	}
+	if (list_entries == 0) {
+		list_memory = DuckPGQMemoryReservation(context);
+	}
+	list_entries = entries;
+	list_memory.Resize(list_entries * LISTS * sizeof(uint32_t));
+}
+
 void IterativeLengthState::Finished() {
 	ReleaseWorkingSet();
+	// The state stays with the query until its results are read; its lists go with the working set
+	vector<uint32_t>().swap(frontier_list);
+	vector<vector<uint32_t>>().swap(task_touched);
+	vector<vector<uint32_t>>().swap(task_frontier);
+	list_memory.Release();
+	list_entries = 0;
 }
 
 } // namespace duckdb
