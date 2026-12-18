@@ -502,15 +502,32 @@ bool BidirectionalPairSearch::ExpandVertex(Side &side, const Side &other, uint32
 	return true;
 }
 
-const BidirectionalPairSearch::Discovery &BidirectionalPairSearch::Side::DiscoveryOf(uint32_t vertex) const {
+vector<const BidirectionalPairSearch::Discovery *> BidirectionalPairSearch::Side::DiscoveryIndex() const {
+	vector<const Discovery *> index;
+	idx_t count = 0;
+	for (auto &log : discoveries) {
+		count += log.size();
+	}
+	index.reserve(count);
 	for (auto &log : discoveries) {
 		for (auto &discovery : log) {
-			if (discovery.vertex == vertex) {
-				return discovery;
-			}
+			index.push_back(&discovery);
 		}
 	}
-	throw InternalException("Bidirectional search: a vertex on the path has no logged discovery");
+	// A side discovers a vertex once (MarkSeen), so no two entries are equal
+	std::sort(index.begin(), index.end(),
+	          [](const Discovery *left, const Discovery *right) { return left->vertex < right->vertex; });
+	return index;
+}
+
+const BidirectionalPairSearch::Discovery &
+BidirectionalPairSearch::Side::DiscoveryOf(const vector<const Discovery *> &index, uint32_t vertex) {
+	auto found = std::lower_bound(index.begin(), index.end(), vertex,
+	                              [](const Discovery *discovery, uint32_t value) { return discovery->vertex < value; });
+	if (found == index.end() || (*found)->vertex != vertex) {
+		throw InternalException("Bidirectional search: a vertex on the path has no logged discovery");
+	}
+	return **found;
 }
 
 bool BidirectionalPairSearch::EdgeRowId(const SearchGraphSide &graph, uint64_t packed, row_t &row) {
@@ -574,6 +591,17 @@ void BidirectionalPairSearch::AppendPath(vector<int64_t> &values, vector<bool> &
 		throw InternalException("Bidirectional search: a path was requested without parent tracking");
 	}
 	auto meet = meet_vertex.load(std::memory_order_relaxed);
+	// The walk asks for the discovery of every vertex on the path: each side's log is indexed by vertex once
+	DuckPGQMemoryReservation index_memory(context);
+	idx_t discovered = 0;
+	for (auto &side : sides) {
+		for (auto &log : side.discoveries) {
+			discovered += log.size();
+		}
+	}
+	index_memory.Reserve(discovered * sizeof(const Discovery *));
+	auto forward_index = sides[0].DiscoveryIndex();
+	auto backward_index = sides[1].DiscoveryIndex();
 	// Forward half, walked from the meeting vertex back to the source: [meet, edge, parent, ..., source]
 	vector<int64_t> reversed;
 	vector<bool> reversed_valid;
@@ -581,7 +609,7 @@ void BidirectionalPairSearch::AppendPath(vector<int64_t> &values, vector<bool> &
 	reversed.push_back(current);
 	reversed_valid.push_back(true);
 	while (current != source_vertex) {
-		auto &discovery = sides[0].DiscoveryOf(current);
+		auto &discovery = Side::DiscoveryOf(forward_index, current);
 		row_t row = 0;
 		bool has_row = EdgeRowId(*sides[0].graph, discovery.edge, row);
 		reversed.push_back(has_row ? row : 0);
@@ -600,7 +628,7 @@ void BidirectionalPairSearch::AppendPath(vector<int64_t> &values, vector<bool> &
 	// from the forward partitions otherwise (a stored reverse side has none)
 	current = meet;
 	while (current != target_vertex) {
-		auto &discovery = sides[1].DiscoveryOf(current);
+		auto &discovery = Side::DiscoveryOf(backward_index, current);
 		auto next = discovery.parent;
 		row_t row = 0;
 		bool has_row =

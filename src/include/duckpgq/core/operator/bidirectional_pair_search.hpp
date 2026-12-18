@@ -9,8 +9,7 @@ namespace duckdb {
 //! The partitions of one direction of the graph with the index snapshot's overlay (empty for a plain CSR)
 //! For every vertex, the partitions of one direction of the graph that hold edges of it. A search that expands a
 //! vertex by row lookup asks every partition for the vertex's row; the partitions are destination ranges of 65,536
-//! vertices, so a graph of 13 M vertices has 201 of them and a vertex with five edges costs 201 lookups
-//! (datagen-7_7-zf, 16,384 random pairs: 69% of the CPU time in ExpandVertex, 26% reading edges; 8 Dec). With the
+//! vertices, so a graph of 13 M vertices has 201 of them and a vertex with five edges costs 201 lookups. With the
 //! directory the search visits the partitions listed for the vertex. Two bytes per (vertex, partition) that has a
 //! row and four per vertex; built in one pass over the partitions' row lists, in parallel over vertex ranges. The
 //! index epoch owns one per direction and builds it with its partitions (BuildEpochDirectories).
@@ -56,9 +55,8 @@ struct SearchGraphSide {
 
 //! The seen bitmaps of one running search from both ends: one bit per vertex and side. A query of many pairs runs
 //! one search after another on each thread; with a pool the bitmaps pass from search to search, and a search clears
-//! the bits it set when it ends instead of every search allocating and zeroing two bitmaps over all vertices
-//! (wiki-Talk, 2.4 M vertices, 65,536 pairs of about a thousand edges read each: a quarter of the CPU time was that
-//! zeroing, and a third of the query's time the kernel's work for the fresh pages; 3 Dec).
+//! the bits it set when it ends instead of every search allocating and zeroing two bitmaps over all vertices, which
+//! costs more than a search that reads a thousand edges.
 struct PairSearchScratch {
 	vector<atomic<uint64_t>> seen[2];
 	//! The bytes of both bitmaps, counted against memory_limit for as long as the pool keeps them
@@ -84,9 +82,8 @@ private:
 //! What the sampled searches of the pairs cost rule have read and the levels they have run, counted while they run.
 //! The rule compares LANE_LIMIT x mean work with graph x min(mean levels, LANE_LIMIT); both sums only grow, so the
 //! comparison is made after every level of every sampled search, and once it says "lanes" the sample stops: the
-//! searches still running are abandoned and their pairs run on the lanes with the rest. Without this the sample
-//! ran to its end: at SF300 its 32 searches read 294 M edges, five times the graph, and 512 pairs took 0.26 s where
-//! the lanes alone take 0.105 s (8 Dec).
+//! searches still running are abandoned and their pairs run on the lanes with the rest, so a sample of searches
+//! that each read much of the graph does not cost more than the lanes it decides against.
 struct PairSampleCounts {
 	atomic<idx_t> work {0};
 	atomic<idx_t> levels {0};
@@ -142,9 +139,8 @@ public:
 	static constexpr uint64_t INVALID_EDGE = NumericLimits<uint64_t>::Maximum();
 
 	//! max_depth: longest path to report in edges (0 = unbounded); sparse_frontier_divisor: 0 always sweeps.
-	//! The graph sides are shared by the searches of a query (a copy per search was a fifth of the CPU time on
-	//! wiki-Talk: two lists of partitions with their overlays, a reference count each). pool: null, the search owns
-	//! its bitmaps
+	//! The graph sides are shared by the searches of a query (a copy per search is two lists of partitions with
+	//! their overlays, a reference count each). pool: null, the search owns its bitmaps
 	BidirectionalPairSearch(ClientContext &context, shared_ptr<SearchGraphSide> forward,
 	                        shared_ptr<SearchGraphSide> backward, idx_t v_size, bool track_parents, idx_t max_depth,
 	                        idx_t sparse_frontier_divisor, shared_ptr<PairSearchScratchPool> pool = nullptr);
@@ -224,8 +220,10 @@ private:
 			}
 			return !(word.fetch_or(mask, std::memory_order_relaxed) & mask);
 		}
-		//! The discovery of `vertex`; throws when it was never logged
-		const Discovery &DiscoveryOf(uint32_t vertex) const;
+		//! The logged discoveries of this side, ordered by vertex
+		vector<const Discovery *> DiscoveryIndex() const;
+		//! The discovery of `vertex` in a DiscoveryIndex(); throws when it was never logged
+		static const Discovery &DiscoveryOf(const vector<const Discovery *> &index, uint32_t vertex);
 		//! One bit per vertex: the frontier of the level being swept; allocated by the first sweep
 		vector<uint64_t> in_frontier;
 		idx_t depth = 0;
@@ -281,8 +279,8 @@ private:
 	idx_t worker_count = 1;
 	//! The current level sweeps the partitions; its tasks are (partition, row range), claimed through the cursor.
 	//! A partition is cut into enough row ranges for SWEEP_TASKS_PER_WORKER tasks per worker: the frontier's rows
-	//! are spread unevenly over the partitions, and whole partitions as tasks left most workers of a search that
-	//! has every thread idle (SF300, 32 workers: an unreachable pair took 10.6 ms against 7.0 ms by lookups)
+	//! are spread unevenly over the partitions, and whole partitions as tasks leave most workers of a search that
+	//! has every thread idle
 	static constexpr idx_t SWEEP_TASKS_PER_WORKER = 8;
 	static constexpr idx_t SWEEP_MAX_SUB_RANGES = 256;
 	bool sweep = false;
