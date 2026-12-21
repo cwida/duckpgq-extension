@@ -18,6 +18,10 @@ public:
 	void MergeForwardBuffers(unsafe_vector<shared_ptr<LocalCSR>> &partition_csrs, InterruptChecker &interrupt);
 	void BufferReverseEdges(unsafe_vector<shared_ptr<LocalCSR>> &partition_csrs, InterruptChecker &interrupt);
 	void MergeReverseBuffers(unsafe_vector<shared_ptr<LocalCSR>> &partition_csrs, InterruptChecker &interrupt);
+	//! The width, as a shift, of the vertex ranges that CreateStatistics counts edges in and that
+	//! DeterminePartitions cuts partitions at: the smallest power of two with which STATISTICS_BUCKET_COUNT
+	//! ranges cover `vertex_count`
+	static idx_t StatisticsBucketShift(idx_t vertex_count);
 	void CreateStatistics(bool reverse, vector<int64_t> &statistics_chunks, InterruptChecker &interrupt) const;
 	//! Partitions of at most 65,535 vertices each, without a vertex array: the builds write sparse rows
 	void DeterminePartitions(vector<int64_t> &statistics_chunks,

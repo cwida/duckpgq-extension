@@ -316,13 +316,21 @@ void LocalCSRWorker::CountIncomingEdgesPerPullPartition(unsafe_vector<shared_ptr
 	}
 }
 
+idx_t LocalCSRWorker::StatisticsBucketShift(idx_t vertex_count) {
+	idx_t bucket_shift = 0;
+	while ((LocalCSRState::STATISTICS_BUCKET_COUNT << bucket_shift) < vertex_count) {
+		bucket_shift++;
+	}
+	return bucket_shift;
+}
+
 void LocalCSRWorker::DeterminePartitions(vector<int64_t> &statistics_chunks,
                                          unsafe_vector<shared_ptr<LocalCSR>> &partition_csrs) const {
 	const idx_t max_vertex = local_csr_state->vsize;
 
-	// Get edge histogram across 256 chunks
-	const auto &edge_histogram = statistics_chunks; // e.g., vector<idx_t> of size 256
-	D_ASSERT(edge_histogram.size() == BUCKET_COUNT);
+	// The edges per bucket of vertices
+	const auto &edge_histogram = statistics_chunks;
+	D_ASSERT(edge_histogram.size() == LocalCSRState::STATISTICS_BUCKET_COUNT);
 
 	// Total edge count
 	idx_t total_edges = 0;
@@ -342,36 +350,37 @@ void LocalCSRWorker::DeterminePartitions(vector<int64_t> &statistics_chunks,
 	idx_t light_target_per_partition = light_edge_budget / light_partition_count;
 
 	idx_t current_chunk = 0;
-	idx_t chunk_size = (max_vertex + BUCKET_COUNT - 1) / BUCKET_COUNT;
+	// A chunk is a bucket of the histogram: the same width, so a partition holds the edges that were counted for it
+	const idx_t bucket_shift = StatisticsBucketShift(max_vertex);
 
 	partition_csrs.clear();
 	auto &buffers = local_csr_state->PartitionBuffers();
 
 	auto create_partition = [&](idx_t start_chunk, idx_t end_chunk) {
-		idx_t start_vertex = start_chunk * chunk_size;
-		idx_t end_vertex = std::min(end_chunk * chunk_size, max_vertex);
+		// The last buckets reach past the vertices when the vertex count is not a multiple of the bucket width
+		idx_t start_vertex = MinValue<idx_t>(start_chunk << bucket_shift, max_vertex);
+		idx_t end_vertex = MinValue<idx_t>(end_chunk << bucket_shift, max_vertex);
 
-		// If the vertex range exceeds UINT16_MAX, split into multiple subpartitions
-		while ((end_vertex - start_vertex) > UINT16_MAX) {
-			idx_t mid_vertex = start_vertex + UINT16_MAX;
-			auto csr = make_shared_ptr<LocalCSR>(start_vertex, mid_vertex, max_vertex, false, &buffers);
-			partition_csrs.push_back(csr);
-			start_vertex = mid_vertex;
+		if (start_vertex >= end_vertex) {
+			return;
 		}
-
-		// Final partition covering the remainder
-		if (start_vertex < end_vertex) {
-			auto csr = make_shared_ptr<LocalCSR>(start_vertex, end_vertex, max_vertex, false, &buffers);
-			partition_csrs.push_back(csr);
+		// A partition holds at most UINT16_MAX vertices; a wider range is cut into equal pieces, since buckets of a
+		// power-of-two width add up to 65,536 vertices and would leave a piece of one vertex behind
+		const idx_t range = end_vertex - start_vertex;
+		const idx_t pieces = (range + UINT16_MAX - 1) / UINT16_MAX;
+		const idx_t piece_size = (range + pieces - 1) / pieces;
+		for (idx_t piece_start = start_vertex; piece_start < end_vertex; piece_start += piece_size) {
+			auto piece_end = MinValue<idx_t>(piece_start + piece_size, end_vertex);
+			partition_csrs.push_back(make_shared_ptr<LocalCSR>(piece_start, piece_end, max_vertex, false, &buffers));
 		}
 	};
 
 	// Create heavy partitions
-	for (idx_t i = 0; i < heavy_partition_count && current_chunk < BUCKET_COUNT; i++) {
+	for (idx_t i = 0; i < heavy_partition_count && current_chunk < LocalCSRState::STATISTICS_BUCKET_COUNT; i++) {
 		idx_t edge_sum = 0;
 		idx_t start_chunk = current_chunk;
 
-		while (current_chunk < BUCKET_COUNT && edge_sum < heavy_target_per_partition) {
+		while (current_chunk < LocalCSRState::STATISTICS_BUCKET_COUNT && edge_sum < heavy_target_per_partition) {
 			edge_sum += edge_histogram[current_chunk];
 			current_chunk++;
 		}
@@ -380,11 +389,11 @@ void LocalCSRWorker::DeterminePartitions(vector<int64_t> &statistics_chunks,
 	}
 
 	// Create light partitions
-	for (idx_t i = 0; i < light_partition_count && current_chunk < BUCKET_COUNT; i++) {
+	for (idx_t i = 0; i < light_partition_count && current_chunk < LocalCSRState::STATISTICS_BUCKET_COUNT; i++) {
 		idx_t edge_sum = 0;
 		idx_t start_chunk = current_chunk;
 
-		while (current_chunk < BUCKET_COUNT && edge_sum < light_target_per_partition) {
+		while (current_chunk < LocalCSRState::STATISTICS_BUCKET_COUNT && edge_sum < light_target_per_partition) {
 			edge_sum += edge_histogram[current_chunk];
 			current_chunk++;
 		}
@@ -393,8 +402,8 @@ void LocalCSRWorker::DeterminePartitions(vector<int64_t> &statistics_chunks,
 	}
 
 	// If there are leftover chunks (in case of rounding), wrap them up
-	if (current_chunk < BUCKET_COUNT) {
-		create_partition(current_chunk, BUCKET_COUNT);
+	if (current_chunk < LocalCSRState::STATISTICS_BUCKET_COUNT) {
+		create_partition(current_chunk, LocalCSRState::STATISTICS_BUCKET_COUNT);
 	}
 }
 
@@ -411,7 +420,8 @@ void LocalCSRWorker::CreateStatistics(bool reverse, vector<int64_t> &statistics_
 	auto &v = local_csr_state->global_csr->v;
 	auto &e = local_csr_state->global_csr->e;
 	idx_t total_edges = e.size();
-	idx_t max_col = local_csr_state->global_csr->vsize; // max column index is #vertices
+	// The vertex count DeterminePartitions cuts by, so both derive the same bucket width
+	idx_t max_col = local_csr_state->vsize;
 
 	// Determine work range for this worker
 	idx_t edges_per_worker = (total_edges + local_csr_state->num_threads - 1) / local_csr_state->num_threads;
@@ -423,14 +433,9 @@ void LocalCSRWorker::CreateStatistics(bool reverse, vector<int64_t> &statistics_
 	static constexpr idx_t STATISTICS_BLOCK = 1 << 14;
 
 	// Temporary local histogram to reduce contention
-	unsafe_vector<int64_t> local_chunks(BUCKET_COUNT, 0);
+	unsafe_vector<int64_t> local_chunks(LocalCSRState::STATISTICS_BUCKET_COUNT, 0);
 
-	// Compute shift so that max_col fits in BUCKET_COUNT buckets
-	idx_t bucket_bits = CountZeros<uint64_t>::Trailing(BUCKET_COUNT); // log2(BUCKET_COUNT)
-	idx_t bucket_shift = 0;
-	while ((1ULL << (bucket_shift + bucket_bits)) < max_col) {
-		bucket_shift++;
-	}
+	const idx_t bucket_shift = StatisticsBucketShift(max_col);
 
 	if (reverse) {
 		idx_t total_vertices = local_csr_state->global_csr->vsize - 1;
@@ -441,7 +446,7 @@ void LocalCSRWorker::CreateStatistics(bool reverse, vector<int64_t> &statistics_
 			auto block_end = std::min<idx_t>(src_end, block + STATISTICS_BLOCK);
 			interrupt.Step(block_end - block);
 			for (idx_t src = block; src < block_end; src++) {
-				idx_t bucket = (src >> bucket_shift) & BUCKET_MASK;
+				idx_t bucket = (src >> bucket_shift) & (LocalCSRState::STATISTICS_BUCKET_COUNT - 1);
 				local_chunks[bucket] += v[src + 1] - v[src];
 			}
 		}
@@ -451,7 +456,7 @@ void LocalCSRWorker::CreateStatistics(bool reverse, vector<int64_t> &statistics_
 			auto block_end = std::min<idx_t>(end_edge, block + STATISTICS_BLOCK);
 			interrupt.Step(block_end - block);
 			for (idx_t i = block; i < block_end; i++) {
-				idx_t bucket = (e[i] >> bucket_shift) & BUCKET_MASK;
+				idx_t bucket = (e[i] >> bucket_shift) & (LocalCSRState::STATISTICS_BUCKET_COUNT - 1);
 				local_chunks[bucket]++;
 			}
 		}
@@ -459,7 +464,7 @@ void LocalCSRWorker::CreateStatistics(bool reverse, vector<int64_t> &statistics_
 
 	// Merge the local histogram into the shared one, once per worker
 	lock_guard<mutex> guard(local_csr_state->statistics_lock);
-	for (idx_t i = 0; i < BUCKET_COUNT; i++) {
+	for (idx_t i = 0; i < LocalCSRState::STATISTICS_BUCKET_COUNT; i++) {
 		statistics_chunks[i] += local_chunks[i];
 	}
 }

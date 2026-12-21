@@ -60,6 +60,9 @@ public:
 	//! Workers of the build kernel (LocalCSRBuildKernel::Start caps it at one per thread)
 	idx_t num_threads;
 
+	//! The buckets of an edge histogram: a power of two, and twice BUCKET_COUNT so that the buckets of a
+	//! power-of-two width that cover the vertices are never fewer than BUCKET_COUNT
+	static constexpr idx_t STATISTICS_BUCKET_COUNT = idx_t(2) * BUCKET_COUNT;
 	//! The edge histograms the workers of this build merge their counts into, under statistics_lock
 	vector<int64_t> statistics_chunks;
 	vector<int64_t> reverse_statistics_chunks;
