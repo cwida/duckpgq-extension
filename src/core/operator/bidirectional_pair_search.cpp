@@ -70,7 +70,8 @@ bool VertexPartitionDirectory::BuiltFor(const unsafe_vector<shared_ptr<LocalCSR>
 	return true;
 }
 
-shared_ptr<VertexPartitionDirectory> VertexPartitionDirectory::Build(const unsafe_vector<shared_ptr<LocalCSR>> &csrs,
+shared_ptr<VertexPartitionDirectory> VertexPartitionDirectory::Build(ParallelScheduler where,
+                                                                     const unsafe_vector<shared_ptr<LocalCSR>> &csrs,
                                                                      idx_t v_size, idx_t threads) {
 	if (csrs.empty() || csrs.size() > NumericLimits<uint16_t>::Maximum() ||
 	    Rows(csrs) >= NumericLimits<uint32_t>::Maximum()) {
@@ -84,8 +85,8 @@ shared_ptr<VertexPartitionDirectory> VertexPartitionDirectory::Build(const unsaf
 	auto directory = make_shared_ptr<VertexPartitionDirectory>();
 	directory->offsets.assign(v_size + 1, 0);
 	auto &offsets = directory->offsets;
-	// A thread owns a range of vertices in both passes: it counts and writes the entries of its vertices only
-	ParallelFor(v_size, threads, [&](idx_t begin, idx_t end, idx_t) {
+	// A chunk owns a range of vertices in both passes: it counts and writes the entries of its vertices only
+	ParallelFor(where, v_size, threads, [&](idx_t begin, idx_t end, idx_t) {
 		for (auto &csr : csrs) {
 			ForEachRowSource(*csr, begin, end, [&](idx_t source) { offsets[source + 1]++; });
 		}
@@ -96,7 +97,7 @@ shared_ptr<VertexPartitionDirectory> VertexPartitionDirectory::Build(const unsaf
 	directory->partitions.resize(offsets[v_size]);
 	vector<uint32_t> cursor(offsets.begin(), offsets.end() - 1);
 	auto &partitions = directory->partitions;
-	ParallelFor(v_size, threads, [&](idx_t begin, idx_t end, idx_t) {
+	ParallelFor(where, v_size, threads, [&](idx_t begin, idx_t end, idx_t) {
 		for (idx_t partition_idx = 0; partition_idx < csrs.size(); partition_idx++) {
 			ForEachRowSource(*csrs[partition_idx], begin, end, [&](idx_t source) {
 				partitions[cursor[source]++] = NumericCast<uint16_t>(partition_idx);

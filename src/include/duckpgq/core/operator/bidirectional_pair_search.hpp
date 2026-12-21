@@ -3,6 +3,7 @@
 #include "duckpgq/common.hpp"
 #include "duckpgq/core/utils/compressed_sparse_row.hpp"
 #include "duckpgq/core/utils/interrupt_checker.hpp"
+#include "duckpgq/core/utils/parallel_for.hpp"
 
 namespace duckdb {
 
@@ -23,8 +24,8 @@ struct VertexPartitionDirectory {
 	//! Rows of the partitions: what one pass to build the directory reads
 	static idx_t Rows(const unsafe_vector<shared_ptr<LocalCSR>> &csrs);
 	//! Null when the partitions cannot be listed (streaming segments, more than 65,535 partitions, 2^32 rows)
-	static shared_ptr<VertexPartitionDirectory> Build(const unsafe_vector<shared_ptr<LocalCSR>> &csrs, idx_t v_size,
-	                                                  idx_t threads);
+	static shared_ptr<VertexPartitionDirectory>
+	Build(ParallelScheduler where, const unsafe_vector<shared_ptr<LocalCSR>> &csrs, idx_t v_size, idx_t threads);
 	bool BuiltFor(const unsafe_vector<shared_ptr<LocalCSR>> &csrs) const;
 	idx_t Bytes() const {
 		return offsets.size() * sizeof(uint32_t) + partitions.size() * sizeof(uint16_t);

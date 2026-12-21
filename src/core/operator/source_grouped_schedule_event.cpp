@@ -175,7 +175,7 @@ public:
 		pair_own_side->FillDeltaIndices();
 		RecordStrategy(context, "source_search_directory", AttachDirectory(*pair_own_side) ? "index" : "none");
 		auto &group_side = pair_own_side;
-		ParallelFor(group_count, gstate.num_threads, [&](idx_t begin, idx_t end, idx_t) {
+		ParallelFor(context, group_count, gstate.num_threads, [&](idx_t begin, idx_t end, idx_t) {
 			InterruptChecker build_interrupt(context);
 			for (idx_t group_idx = begin; group_idx < end; group_idx++) {
 				build_interrupt.Step();

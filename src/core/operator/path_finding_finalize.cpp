@@ -301,7 +301,7 @@ SinkFinalizeType FinalizePathFindingPhase(PathFindingGlobalSinkState &gstate, Pi
 	vector<HyperLogLog> thread_distinct_dsts(thread_count);
 	ColumnDataParallelScanState parallel_scan;
 	gstate.global_pairs->InitializeScan(parallel_scan, ColumnDataScanProperties::DISALLOW_ZERO_COPY);
-	ParallelFor(thread_count, thread_count, [&](idx_t thread_idx, idx_t, idx_t) {
+	ParallelFor(context, thread_count, thread_count, [&](idx_t thread_idx, idx_t, idx_t) {
 		ColumnDataLocalScanState local_scan;
 		while (true) {
 			auto current_chunk = make_shared_ptr<DataChunk>();

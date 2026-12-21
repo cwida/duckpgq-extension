@@ -75,6 +75,19 @@ is built the same way from `(dst, src)` and carries no row ids. A directory per 
 partitions that hold edges of it; it is built with every epoch, kept in memory only, and not part of the stored
 format. An epoch is never modified, and readers share it through `shared_ptr`.
 
+**Parallel steps.** The index starts no threads. Every parallel step (the scan of the edge table, the dictionary,
+the bucketing and packing of an epoch, the directories, the overlay of a snapshot, the resolution of tombstones, a
+merge fold, the load from storage) is a `ParallelFor` (`parallel_for.hpp`): its chunks are tasks of DuckDB's task
+scheduler, at most `TaskScheduler::NumberOfThreads()` of them, and the calling thread works on them and waits. So
+`SET threads` bounds the threads an index step uses, the step shares the worker threads with the queries that run
+at the same time, and with `SET threads = 1` it runs inline. A step inside a query schedules its chunks with the
+`ClientContext`, so that an interrupted query starts no further chunk; a step without a query (the largest row id
+of an epoch, computed during a commit, and the load from storage) takes the scheduler of the database. Those two
+run while the index lock is held: their chunks read the epoch or the stored bytes and take no lock of the index,
+and the waiting thread runs chunks of its own step only, so worker threads that wait for the index lock cannot
+block it. An exception thrown in a chunk leaves `ParallelFor` as it was thrown (an out-of-memory error, an
+interrupt), and chunks that had not started are skipped.
+
 **Change log.** `Append` and `TryDelete` are called by DuckDB with the index lock held, when a transaction commits.
 One call carries the rows of one commit chunk of one transaction and is one *change group*: all of its rows have
 the same visibility.

@@ -335,6 +335,11 @@ Not tracked:
   cancelled and `max_execution_time` holds; see `test/sql/scalar/max_execution_time.test`. A bare
   `context.InterruptCheck()` reads the clock only on every 256th call, so it suits a loop of many short steps (as in
   `dijkstra`), not one of few long passes.
+- **Parallel work** goes through DuckDB's task scheduler, never through threads the extension starts: pipeline
+  events and tasks in an operator, and `ParallelFor` (`parallel_for.hpp`) for a loop inside one step, given the
+  `ClientContext` of the query or, where there is none (a commit, a load from storage), the `TaskScheduler` of the
+  database. Thread counts come from `TaskScheduler::NumberOfThreads()`, so `SET threads` bounds the work. A chunk
+  takes no lock its caller holds, since the caller waits for the chunks.
 - **Errors.** What user input can cause is a typed exception naming the thing: `ParserException` in transforms,
   `BinderException` for graphs, labels, variables and properties that do not resolve, `InvalidInputException` for
   argument values, `NotImplementedException` for an unsupported combination (never wrong rows),

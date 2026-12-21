@@ -259,7 +259,7 @@ shared_ptr<CSRIndexDictionary> BuildDictionary(ClientContext &context, const vec
 		DuckPGQMemoryReservation bits_memory(context);
 		bits_memory.Reserve(word_count * sizeof(std::atomic<uint64_t>));
 		unique_ptr<std::atomic<uint64_t>[]> bits(new std::atomic<uint64_t>[word_count]());
-		ParallelFor(slices.size(), thread_count, [&](idx_t begin, idx_t end, idx_t) {
+		ParallelFor(context, slices.size(), thread_count, [&](idx_t begin, idx_t end, idx_t) {
 			InterruptChecker interrupt(context);
 			for (idx_t slice_idx = begin; slice_idx < end; slice_idx++) {
 				auto &slice = slices[slice_idx];
@@ -308,7 +308,7 @@ shared_ptr<CSRIndexDictionary> BuildDictionary(ClientContext &context, const vec
 	DuckPGQMemoryReservation bucket_memory(context);
 	bucket_memory.Reserve(2 * total_edges * sizeof(int64_t));
 	vector<vector<vector<int64_t>>> thread_buckets(thread_count, vector<vector<int64_t>>(KEY_BUCKETS));
-	ParallelFor(slices.size(), thread_count, [&](idx_t begin, idx_t end, idx_t thread_idx) {
+	ParallelFor(context, slices.size(), thread_count, [&](idx_t begin, idx_t end, idx_t thread_idx) {
 		auto &buckets = thread_buckets[thread_idx];
 		InterruptChecker interrupt(context);
 		for (idx_t slice_idx = begin; slice_idx < end; slice_idx++) {
@@ -326,7 +326,7 @@ shared_ptr<CSRIndexDictionary> BuildDictionary(ClientContext &context, const vec
 		}
 	});
 	vector<vector<int64_t>> bucket_keys(KEY_BUCKETS);
-	ParallelFor(KEY_BUCKETS, thread_count, [&](idx_t begin, idx_t end, idx_t) {
+	ParallelFor(context, KEY_BUCKETS, thread_count, [&](idx_t begin, idx_t end, idx_t) {
 		InterruptChecker interrupt(context);
 		for (idx_t bucket_idx = begin; bucket_idx < end; bucket_idx++) {
 			auto &keys = bucket_keys[bucket_idx];
@@ -347,7 +347,7 @@ shared_ptr<CSRIndexDictionary> BuildDictionary(ClientContext &context, const vec
 	}
 	dictionary->sorted_keys.resize(bucket_offsets[KEY_BUCKETS]);
 	auto keys = dictionary->sorted_keys.data();
-	ParallelFor(KEY_BUCKETS, thread_count, [&](idx_t begin, idx_t end, idx_t) {
+	ParallelFor(context, KEY_BUCKETS, thread_count, [&](idx_t begin, idx_t end, idx_t) {
 		InterruptChecker interrupt(context);
 		for (idx_t bucket_idx = begin; bucket_idx < end; bucket_idx++) {
 			std::copy(bucket_keys[bucket_idx].begin(), bucket_keys[bucket_idx].end(),
@@ -604,15 +604,16 @@ IndexType CSRIndex::GetCSRIndexType() {
 	return index_type;
 }
 
-void BuildEpochDirectories(CSRIndexEpoch &epoch, BufferManager &buffers, idx_t threads) {
+void BuildEpochDirectories(ParallelScheduler where, CSRIndexEpoch &epoch, BufferManager &buffers, idx_t threads) {
 	if (!epoch.csr) {
 		return;
 	}
 	// Two more than the vertices, as the partitions' own arrays: a reader's ids go that far
 	auto vertices = epoch.vertex_count + 2;
-	epoch.forward_directory = VertexPartitionDirectory::Build(epoch.csr->forward_partitions, vertices, threads);
+	epoch.forward_directory = VertexPartitionDirectory::Build(where, epoch.csr->forward_partitions, vertices, threads);
 	if (!epoch.csr->reverse_partitions.empty()) {
-		epoch.reverse_directory = VertexPartitionDirectory::Build(epoch.csr->reverse_partitions, vertices, threads);
+		epoch.reverse_directory =
+		    VertexPartitionDirectory::Build(where, epoch.csr->reverse_partitions, vertices, threads);
 	}
 	idx_t bytes = 0;
 	for (auto &directory : {epoch.forward_directory, epoch.reverse_directory}) {
@@ -682,7 +683,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpoch(ClientContext &context, vector<CS
 	// The reverse side buckets (dst, src) by the source's range; it carries no row ids (lengths only)
 	vector<vector<vector<BuildEdge>>> reverse_buckets(reverse ? thread_count : 0,
 	                                                  vector<vector<BuildEdge>>(partition_count));
-	ParallelFor(slices.size(), thread_count, [&](idx_t begin, idx_t end, idx_t thread_idx) {
+	ParallelFor(context, slices.size(), thread_count, [&](idx_t begin, idx_t end, idx_t thread_idx) {
 		auto &buckets = thread_buckets[thread_idx];
 		InterruptChecker interrupt(context);
 		for (idx_t slice_idx = begin; slice_idx < end; slice_idx++) {
@@ -713,7 +714,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpoch(ClientContext &context, vector<CS
 	csr->forward_partitions.resize(partition_count);
 	epoch->partition_row_ids.resize(partition_count);
 	std::atomic<idx_t> total_edge_count {0};
-	ParallelFor(partition_count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
+	ParallelFor(context, partition_count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
 		vector<BuildEdge> edges;
 		vector<BuildEdge> scratch;
 		vector<idx_t> histogram;
@@ -757,7 +758,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpoch(ClientContext &context, vector<CS
 	if (reverse) {
 		csr->capabilities |= PartitionedCSRCapabilities::REVERSE;
 		csr->reverse_partitions.resize(partition_count);
-		ParallelFor(partition_count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
+		ParallelFor(context, partition_count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
 			vector<BuildEdge> edges;
 			vector<BuildEdge> scratch;
 			vector<idx_t> histogram;
@@ -791,7 +792,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpoch(ClientContext &context, vector<CS
 	}
 	epoch->edge_count = csr->edge_count;
 	epoch->csr = std::move(csr);
-	BuildEpochDirectories(*epoch, buffer_manager, thread_count);
+	BuildEpochDirectories(context, *epoch, buffer_manager, thread_count);
 	return epoch;
 }
 
@@ -864,7 +865,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::BuildEpochFromTable(ClientContext &context, 
 	ParallelTableScanState parallel_state;
 	table.InitializeParallelScan(context, parallel_state, column_indexes);
 	vector<CSRIndexEdgeList> lists(thread_count);
-	ParallelFor(thread_count, thread_count, [&](idx_t, idx_t, idx_t thread_idx) {
+	ParallelFor(context, thread_count, thread_count, [&](idx_t, idx_t, idx_t thread_idx) {
 		auto &list = lists[thread_idx];
 		TableScanState state;
 		state.Initialize(scan_columns, context);
@@ -1172,7 +1173,7 @@ void CSRIndex::ResolveTombstonePositions(ClientContext &context, CSRIndexEpoch &
 		return DConstants::INVALID_INDEX;
 	};
 	// The epoch is immutable and every tombstone writes its own slots, so the lookups run in parallel; a handful of
-	// tombstones (the usual commit) stays on the calling thread, where starting threads would cost more than the work
+	// tombstones (the usual commit) stays on the calling thread, where scheduling tasks would cost more than the work
 	auto thread_count = std::max<idx_t>(1, TaskScheduler::GetScheduler(db.GetDatabase()).NumberOfThreads());
 	auto resolve_threads = pending_count >= PARALLEL_TOMBSTONE_THRESHOLD ? thread_count : 1;
 	for (idx_t i = 0; i < pending_count; i++) {
@@ -1180,7 +1181,7 @@ void CSRIndex::ResolveTombstonePositions(ClientContext &context, CSRIndexEpoch &
 			scan_rows.emplace(pending_entries[i].row, i);
 		}
 	}
-	ParallelFor(pending_count, resolve_threads, [&](idx_t begin, idx_t end, idx_t) {
+	ParallelFor(context, pending_count, resolve_threads, [&](idx_t begin, idx_t end, idx_t) {
 		InterruptChecker interrupt(context);
 		for (idx_t i = begin; i < end; i++) {
 			interrupt.Step();
@@ -1205,7 +1206,7 @@ void CSRIndex::ResolveTombstonePositions(ClientContext &context, CSRIndexEpoch &
 		// the row id)
 		mutex positions_lock;
 		std::unordered_map<row_t, vector<idx_t>> found_positions;
-		ParallelFor(partition_row_ids.size(), thread_count, [&](idx_t begin, idx_t end, idx_t) {
+		ParallelFor(context, partition_row_ids.size(), thread_count, [&](idx_t begin, idx_t end, idx_t) {
 			vector<std::pair<row_t, idx_t>> found;
 			InterruptChecker interrupt(context);
 			for (idx_t partition_idx = begin; partition_idx < end; partition_idx++) {
@@ -1238,7 +1239,7 @@ void CSRIndex::ResolveTombstonePositions(ClientContext &context, CSRIndexEpoch &
 	vector<idx_t> reverse_positions;
 	if (!epoch.csr->reverse_partitions.empty()) {
 		reverse_positions.assign(pending_count, DConstants::INVALID_INDEX);
-		ParallelFor(pending_count, resolve_threads, [&](idx_t begin, idx_t end, idx_t) {
+		ParallelFor(context, pending_count, resolve_threads, [&](idx_t begin, idx_t end, idx_t) {
 			InterruptChecker interrupt(context);
 			for (idx_t i = begin; i < end; i++) {
 				interrupt.Step();
@@ -1713,7 +1714,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 		slice_count = std::max<idx_t>(1, slice_count);
 		auto slice_size = (edges.size() + slice_count - 1) / slice_count;
 		vector<vector<idx_t>> slice_histograms(slice_count, vector<idx_t>(total_ranges, 0));
-		ParallelFor(slice_count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
+		ParallelFor(context, slice_count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
 			InterruptChecker interrupt(context);
 			for (idx_t slice = begin; slice < end; slice++) {
 				auto &histogram = slice_histograms[slice];
@@ -1737,7 +1738,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 			range_offsets[range + 1] = range_offsets[range] + count;
 		}
 		vector<DeltaEntry> bucketed(edges.size());
-		ParallelFor(slice_count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
+		ParallelFor(context, slice_count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
 			InterruptChecker interrupt(context);
 			for (idx_t slice = begin; slice < end; slice++) {
 				auto &cursor = slice_histograms[slice];
@@ -1752,7 +1753,7 @@ shared_ptr<CSRIndexSnapshot> CSRIndex::BuildSnapshot(ClientContext &context, Duc
 			}
 		});
 		auto src_bits = CSRSourceBits(snapshot->vertex_count);
-		ParallelFor(total_ranges, thread_count, [&](idx_t begin, idx_t end, idx_t) {
+		ParallelFor(context, total_ranges, thread_count, [&](idx_t begin, idx_t end, idx_t) {
 			vector<DeltaEntry> entries;
 			vector<DeltaEntry> scratch;
 			vector<idx_t> histogram;
@@ -1999,7 +2000,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::MergeEpoch(ClientContext &context, const CSR
 		result.resize(partition_count);
 		std::atomic<idx_t> edge_count {0};
 		std::atomic<idx_t> rebuilt_count {0};
-		ParallelFor(partition_count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
+		ParallelFor(context, partition_count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
 			vector<MergeEdge> edges;
 			InterruptChecker interrupt(context);
 			// The edges of the range being merged, at the largest range of this thread so far
@@ -2113,7 +2114,7 @@ shared_ptr<CSRIndexEpoch> CSRIndex::MergeEpoch(ClientContext &context, const CSR
 	csr->edge_count = forward_edges;
 	epoch->edge_count = csr->edge_count;
 	epoch->csr = std::move(csr);
-	BuildEpochDirectories(*epoch, buffer_manager, thread_count);
+	BuildEpochDirectories(context, *epoch, buffer_manager, thread_count);
 	return epoch;
 }
 
@@ -2649,9 +2650,10 @@ row_t CSRIndex::NewestEpochMaxRowLocked() const {
 		return max_row;
 	}
 	auto &partition_row_ids = epoch.partition_row_ids;
-	auto thread_count = std::max<idx_t>(1, TaskScheduler::GetScheduler(db.GetDatabase()).NumberOfThreads());
+	auto &scheduler = TaskScheduler::GetScheduler(db.GetDatabase());
+	auto thread_count = std::max<idx_t>(1, scheduler.NumberOfThreads());
 	vector<row_t> thread_max(thread_count, -1);
-	ParallelFor(partition_row_ids.size(), thread_count, [&](idx_t begin, idx_t end, idx_t thread_idx) {
+	ParallelFor(scheduler, partition_row_ids.size(), thread_count, [&](idx_t begin, idx_t end, idx_t thread_idx) {
 		row_t largest = -1;
 		for (idx_t partition_idx = begin; partition_idx < end; partition_idx++) {
 			if (!partition_row_ids[partition_idx]) {
@@ -3069,7 +3071,7 @@ shared_ptr<LocalCSR> ReadPartition(ByteReader &reader, idx_t vertex_count, Manag
 //! deserialized in parallel, each by its own reader over the same bytes. Forward partitions pass `row_ids`, which
 //! receives one row-id array per partition; the reverse side passes nullptr. Every array is a buffer of
 //! `buffer_manager`; an allocation that does not fit memory_limit throws out of the parallel loop.
-void ReadPartitions(ByteReader &reader, idx_t count, idx_t vertex_count, idx_t thread_count,
+void ReadPartitions(TaskScheduler &scheduler, ByteReader &reader, idx_t count, idx_t vertex_count, idx_t thread_count,
                     unsafe_vector<shared_ptr<LocalCSR>> &partitions, vector<ManagedArray<row_t>> *row_ids,
                     int32_t rows_per_bucket, BufferManager &buffer_manager) {
 	vector<idx_t> offsets(count);
@@ -3085,7 +3087,7 @@ void ReadPartitions(ByteReader &reader, idx_t count, idx_t vertex_count, idx_t t
 			row_ids->emplace_back(&buffer_manager);
 		}
 	}
-	ParallelFor(count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
+	ParallelFor(scheduler, count, thread_count, [&](idx_t begin, idx_t end, idx_t) {
 		for (idx_t partition_idx = begin; partition_idx < end; partition_idx++) {
 			ByteReader partition_reader(reader.bytes, reader.size);
 			partition_reader.position = offsets[partition_idx];
@@ -3301,7 +3303,8 @@ void CSRIndex::LoadFromStorageLocked(IndexLock &l, const IndexStorageInfo &info)
 	for (auto &segment : ListValue::GetChildren(segment_list->second)) {
 		packed_segments.push_back(segment.GetValue<uint64_t>());
 	}
-	auto thread_count = std::max<idx_t>(1, TaskScheduler::GetScheduler(db.GetDatabase()).NumberOfThreads());
+	auto &scheduler = TaskScheduler::GetScheduler(db.GetDatabase());
+	auto thread_count = std::max<idx_t>(1, scheduler.NumberOfThreads());
 	auto segment_size = allocator_info.segment_size;
 	unordered_map<idx_t, idx_t> buffer_positions;
 	for (idx_t i = 0; i < allocator_info.buffer_ids.size(); i++) {
@@ -3326,7 +3329,7 @@ void CSRIndex::LoadFromStorageLocked(IndexLock &l, const IndexStorageInfo &info)
 		// moves the handles out of the shared vector; the buffers are released with it
 		FixedSizeAllocator transient(segment_size, block_manager, MemoryTag::EXTENSION);
 		transient.Init(allocator_info);
-		ParallelFor(packed_segments.size(), thread_count, [&](idx_t begin, idx_t end, idx_t) {
+		ParallelFor(scheduler, packed_segments.size(), thread_count, [&](idx_t begin, idx_t end, idx_t) {
 			for (idx_t segment_idx = begin; segment_idx < end; segment_idx++) {
 				idx_t offset, length;
 				segment_range(segment_idx, offset, length);
@@ -3340,7 +3343,7 @@ void CSRIndex::LoadFromStorageLocked(IndexLock &l, const IndexStorageInfo &info)
 		// while nothing changed, instead of rewriting the whole index at every checkpoint
 		auto data_offset = FixedSizeSegmentDataOffset(block_manager.GetBlockSize(), segment_size);
 		auto &buffer_manager = block_manager.buffer_manager;
-		ParallelFor(packed_segments.size(), thread_count, [&](idx_t begin, idx_t end, idx_t) {
+		ParallelFor(scheduler, packed_segments.size(), thread_count, [&](idx_t begin, idx_t end, idx_t) {
 			for (idx_t segment_idx = begin; segment_idx < end; segment_idx++) {
 				auto packed = packed_segments[segment_idx];
 				auto i = position_of(packed);
@@ -3399,8 +3402,8 @@ void CSRIndex::LoadFromStorageLocked(IndexLock &l, const IndexStorageInfo &info)
 	auto partition_count = reader.Read<uint64_t>();
 	int32_t rows_per_bucket = LocalCSR::DEFAULT_ROWS_PER_BUCKET;
 	vector<ManagedArray<row_t>> loaded_row_ids;
-	ReadPartitions(reader, partition_count, epoch->vertex_count, thread_count, csr->forward_partitions, &loaded_row_ids,
-	               rows_per_bucket, epoch_buffers);
+	ReadPartitions(scheduler, reader, partition_count, epoch->vertex_count, thread_count, csr->forward_partitions,
+	               &loaded_row_ids, rows_per_bucket, epoch_buffers);
 	// Moving an array keeps its buffer, which the partitions point at
 	for (auto &row_ids : loaded_row_ids) {
 		epoch->partition_row_ids.push_back(make_shared_ptr<ManagedArray<row_t>>(std::move(row_ids)));
@@ -3409,8 +3412,8 @@ void CSRIndex::LoadFromStorageLocked(IndexLock &l, const IndexStorageInfo &info)
 	bool stored_reverse = reader.Read<uint8_t>() != 0;
 	if (stored_reverse) {
 		auto reverse_count = reader.Read<uint64_t>();
-		ReadPartitions(reader, reverse_count, epoch->vertex_count, thread_count, csr->reverse_partitions, nullptr,
-		               rows_per_bucket, epoch_buffers);
+		ReadPartitions(scheduler, reader, reverse_count, epoch->vertex_count, thread_count, csr->reverse_partitions,
+		               nullptr, rows_per_bucket, epoch_buffers);
 		csr->capabilities |= PartitionedCSRCapabilities::REVERSE;
 	}
 	epoch->csr = std::move(csr);
@@ -3436,8 +3439,7 @@ void CSRIndex::LoadFromStorageLocked(IndexLock &l, const IndexStorageInfo &info)
 		ClearStateLocked();
 		return;
 	}
-	BuildEpochDirectories(*epoch, epoch_buffers,
-	                      std::max<idx_t>(1, TaskScheduler::GetScheduler(db.GetDatabase()).NumberOfThreads()));
+	BuildEpochDirectories(scheduler, *epoch, epoch_buffers, thread_count);
 	epoch->generation = next_generation++;
 	epochs.clear();
 	epochs.push_back(std::move(epoch));

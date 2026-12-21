@@ -17,6 +17,7 @@
 #include "duckpgq/common.hpp"
 #include "duckdb/common/unordered_map.hpp"
 #include "duckpgq/core/utils/compressed_sparse_row.hpp"
+#include "duckpgq/core/utils/parallel_for.hpp"
 
 #include "duckdb/common/constants.hpp"
 #include "duckdb/execution/index/bound_index.hpp"
@@ -172,7 +173,7 @@ struct CSRIndexEpoch {
 };
 
 //! Builds the epoch's directories once its partitions are complete
-void BuildEpochDirectories(CSRIndexEpoch &epoch, BufferManager &buffers, idx_t threads);
+void BuildEpochDirectories(ParallelScheduler where, CSRIndexEpoch &epoch, BufferManager &buffers, idx_t threads);
 
 //! An edge committed after the epoch was built (keys, since the vertex may be new) and its row id
 struct CSRIndexDeltaEdge {
