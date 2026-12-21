@@ -19,6 +19,32 @@ void PGQFlattenPathElements(vector<unique_ptr<PathReference>> &path_list, vector
 	}
 }
 
+optional_ptr<PathElement> PGQQuantifiedEdge(SubPath &subpath) {
+	if (subpath.path_list.size() != 1) {
+		return nullptr;
+	}
+	auto element = PGQMatchFunction::GetPathElement(subpath.path_list[0]);
+	if (!element || element->match_type == PGQMatchType::MATCH_VERTEX) {
+		return nullptr;
+	}
+	return element;
+}
+
+optional_ptr<PathElement> PGQVertexPattern(vector<unique_ptr<PathReference>> &path_list, idx_t idx) {
+	auto element = PGQMatchFunction::GetPathElement(path_list[idx]);
+	if (!element) {
+		auto &subpath = *PGQMatchFunction::GetSubPath(path_list[idx]);
+		if (subpath.path_list.size() != 1) {
+			return nullptr;
+		}
+		element = PGQMatchFunction::GetPathElement(subpath.path_list[0]);
+	}
+	if (!element || element->match_type != PGQMatchType::MATCH_VERTEX) {
+		return nullptr;
+	}
+	return element;
+}
+
 bool PGQSameVertexTable(const shared_ptr<PropertyGraphTable> &reference, const shared_ptr<PropertyGraphTable> &table) {
 	return reference && reference->SameTableIdentity(*table);
 }
