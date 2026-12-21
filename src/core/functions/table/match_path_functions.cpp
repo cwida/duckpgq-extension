@@ -1,8 +1,10 @@
 #include "duckpgq/core/functions/table/match.hpp"
 #include "duckpgq/core/functions/table/match_cheapest_path.hpp"
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
+#include "duckpgq/core/functions/table/match_path_finding.hpp"
 
 #include "duckpgq/parser/subpath_element.hpp"
+#include "duckdb/parser/expression/cast_expression.hpp"
 #include "duckdb/parser/expression/columnref_expression.hpp"
 #include "duckdb/parser/expression/constant_expression.hpp"
 #include "duckdb/parser/expression/function_expression.hpp"
@@ -34,6 +36,25 @@ static unique_ptr<ParsedExpression> PGQPathFunctionExpression(const string &func
 		return make_uniq<FunctionExpression>("list_slice", std::move(slice_children));
 	}
 	return path;
+}
+
+// The translation of a path function of a fixed-length path, from the rowid columns of its elements: the length is a
+// constant and the lists are list_value of the columns, so that no list of the whole path is built.
+static unique_ptr<ParsedExpression> PGQFixedLengthPathFunctionExpression(const string &function_name,
+                                                                         vector<unique_ptr<ParsedExpression>> rowids) {
+	if (function_name == "path_length") {
+		const auto edge_count = static_cast<int64_t>(rowids.size() / 2);
+		return make_uniq<CastExpression>(LogicalType::BIGINT, ConstantExpression::Integer(edge_count));
+	}
+	if (function_name == "vertices" || function_name == "edges") {
+		// Vertices are at the even positions of the path, edges at the odd ones.
+		vector<unique_ptr<ParsedExpression>> elements;
+		for (idx_t i = function_name == "vertices" ? 0 : 1; i < rowids.size(); i += 2) {
+			elements.push_back(std::move(rowids[i]));
+		}
+		return PGQRowidList(std::move(elements));
+	}
+	return PGQRowidList(std::move(rowids));
 }
 
 //! Builds the translation of a call of the path function named by its argument (in lower case).
@@ -93,9 +114,11 @@ void PGQMatchFunction::CheckNamedSubpath(SubPath &subpath, MatchExpression &orig
 		if (function_name == PGQ_PATH_COST_FUNCTION) {
 			throw BinderException("path_cost(%s) requires an ANY CHEAPEST path pattern", subpath.path_variable);
 		}
-		return PGQPathFunctionExpression(function_name,
-		                                 CreatePathFindingFunction(subpath.path_list, pg_table, subpath.path_variable,
-		                                                           final_select_node, conditions, csrs));
+		auto path_rowids = CreatePathRowids(subpath.path_list, pg_table, final_select_node, conditions, csrs);
+		if (path_rowids.IsFixedLength()) {
+			return PGQFixedLengthPathFunctionExpression(function_name, path_rowids.TakeRowidColumns());
+		}
+		return PGQPathFunctionExpression(function_name, path_rowids.TakeList());
 	};
 	if (PGQIsCheapestPath(subpath.path_list)) {
 		// The search of ANY CHEAPEST computes the cost of the cheapest walk, not the walk itself.
