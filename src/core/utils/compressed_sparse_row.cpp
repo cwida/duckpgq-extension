@@ -3,6 +3,7 @@
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/execution/expression_executor.hpp"
 #include "duckpgq/core/utils/duckpgq_sql.hpp"
+#include "duckpgq/core/utils/duckpgq_utils.hpp"
 #include "duckdb/parser/tableref/subqueryref.hpp"
 
 namespace duckdb {
@@ -326,6 +327,18 @@ unique_ptr<CommonTableExpressionInfo> CreateUndirectedCSRCTE(const shared_ptr<Pr
 	      << "SELECT src, dst, edges FROM " << edges_cte << " UNION ALL SELECT dst, src, edges FROM " << edges_cte
 	      << ") GROUP BY src, dst)";
 	return DuckPGQSQL::ParseCTE(query.str());
+}
+
+unique_ptr<TableRef> CreateUndirectedAlgorithmQuery(ClientContext &context, const TableFunctionBindInput &input,
+                                                    const string &function_name, const string &column_name,
+                                                    const string &alias, const string &extra_arguments) {
+	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, input, function_name);
+
+	auto csr_id = GetDuckPGQState(context)->NextCSRId();
+	auto select_node = CreateSelectNode(edge_pg_entry, function_name, column_name, csr_id, extra_arguments);
+
+	auto cte = CreateUndirectedCSRCTE(edge_pg_entry, select_node, csr_id);
+	return CreateTableFunctionSubquery(std::move(select_node), std::move(cte), "csr_cte", alias);
 }
 
 unique_ptr<SubqueryExpression> GetCountUndirectedEdgeTable() {
