@@ -21,7 +21,8 @@ string GraphTableRef::ToString() const {
 }
 
 bool GraphTableRef::Equals(const TableRef &other_p) const {
-	if (!TableRef::Equals(other_p)) {
+	// TableFunctionRef::Equals compares bind_info by address; two clauses are equal when their patterns are
+	if (!TableRef::Equals(other_p)) { // NOLINT(bugprone-parent-virtual-call)
 		return false;
 	}
 	auto other = dynamic_cast<const GraphTableRef *>(&other_p);
