@@ -241,13 +241,16 @@ void PathFindingGlobalSinkState::Sink(DataChunk &input, PathFindingLocalSinkStat
 		return;
 	case PathFindingInputRoute::GLOBAL_CSR:
 		if (child == 0) {
-			csr_id = input.GetValue(0, 0).GetValue<int64_t>();
-			// Looked up under the lock of the CSR list, which other pipelines of the query add to
-			auto found = GetDuckPGQState(context_)->TryGetCSR(NumericCast<int32_t>(csr_id));
-			if (!found) {
-				throw ConstraintException("CSR not found with ID %d", NumericCast<int32_t>(csr_id));
+			auto id_value = input.GetValue(0, 0);
+			if (id_value.IsNull()) {
+				// An aggregate over create_csr_edge yields no id when no edge joins its vertices
+				throw InvalidInputException("%s: the CSR id is NULL. Is the graph populated?",
+				                            PathFindingMarkerName(mode));
 			}
-			csr = found.get();
+			csr_id = id_value.GetValue<int64_t>();
+			// Looked up under the lock of the CSR list, which other pipelines of the query add to; a CSR that no edge
+			// reached is completed as a graph without edges
+			csr = &GetDuckPGQState(context_)->GetCompleteCSR(NumericCast<int32_t>(csr_id), PathFindingMarkerName(mode));
 		} else {
 			lstate.SinkPairs(input);
 		}

@@ -17,6 +17,8 @@ enum class PathFindingOperatorMode {
 bool IsPathFindingMarkerName(const string &function_name);
 //! The mode a marker function stands for; throws for a name that is not a marker
 PathFindingOperatorMode PathFindingModeFromMarkerName(const string &function_name);
+//! The marker function of a mode, the name a user calls the operator by
+const char *PathFindingMarkerName(PathFindingOperatorMode mode);
 //! The mode's name as EXPLAIN and duckpgq_path_finding_strategy() print it (iterativelength, shortestpath, reach, ...)
 const char *PathFindingModeName(PathFindingOperatorMode mode);
 //! The type of the marker's result column: BIGINT lengths, a BIGINT list for paths and reach rows

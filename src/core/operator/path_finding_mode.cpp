@@ -58,6 +58,10 @@ PathFindingOperatorMode PathFindingModeFromMarkerName(const string &function_nam
 	return entry->mode;
 }
 
+const char *PathFindingMarkerName(PathFindingOperatorMode mode) {
+	return Entry(mode).marker_name;
+}
+
 const char *PathFindingModeName(PathFindingOperatorMode mode) {
 	return Entry(mode).mode_name;
 }
