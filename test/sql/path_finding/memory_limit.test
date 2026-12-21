@@ -77,6 +77,10 @@ statement ok
 CREATE PROPERTY GRAPH star VERTEX TABLES (v)
     EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
 
+# One thread, so that the memory of the query does not depend on the machine
+statement ok
+SET threads = 1;
+
 statement ok
 SET memory_limit = '64MB';
 
@@ -118,6 +122,9 @@ SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
 # With 100000 vertices the same searches fit under 4 GB (the parents of shortestpath take 824 MB)
 statement ok
 SET memory_limit = '4GB';
+
+statement ok
+RESET threads;
 
 statement ok
 DROP PROPERTY GRAPH star;
