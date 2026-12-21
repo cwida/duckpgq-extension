@@ -1,9 +1,11 @@
 #include "duckpgq/core/functions/table/match_element_labels.hpp"
 
 #include "duckpgq/core/functions/table/match.hpp"
+#include "duckpgq/core/utils/duckpgq_sql.hpp"
 #include "duckpgq/parser/subpath_element.hpp"
 #include "duckdb/common/case_insensitive_map.hpp"
 #include "duckdb/common/string_util.hpp"
+#include "duckdb/parser/expression/conjunction_expression.hpp"
 
 namespace duckdb {
 
@@ -19,6 +21,18 @@ void PGQFlattenPathElements(vector<unique_ptr<PathReference>> &path_list, vector
 
 bool PGQSameVertexTable(const shared_ptr<PropertyGraphTable> &reference, const shared_ptr<PropertyGraphTable> &table) {
 	return reference && reference->SameTableIdentity(*table);
+}
+
+string PGQSublabelCondition(const PropertyGraphTable &table, const string &label, const string &variable) {
+	if (table.discriminator.empty()) {
+		return string();
+	}
+	auto sublabel = std::find(table.sub_labels.begin(), table.sub_labels.end(), label);
+	if (sublabel == table.sub_labels.end()) {
+		return string();
+	}
+	auto bit = std::to_string(int64_t(1) << std::distance(table.sub_labels.begin(), sublabel));
+	return "(" + DuckPGQSQL::Column(table.discriminator, variable) + " & " + bit + ") = " + bit;
 }
 
 bool PGQVariableIsLabel(const PathElement &element, const CreatePropertyGraphInfo &pg_table) {
@@ -371,6 +385,101 @@ bool PGQTryResolveVertexLabels(vector<unique_ptr<PathPattern>> &path_patterns, C
 	}
 	vertices.Resolve(pg_table);
 	return true;
+}
+
+// The rows of its table that the labels of the edge pattern [element] select, as SQL over the edge variable; empty when
+// one of them is the table's main label. A label disjunction reaches this point with the labels that name this table
+// only, see PGQExpandLabelDisjunctions; the edge matches a row that has any of them, as in CheckInheritance.
+static string PGQSublabelFilter(const PathElement &element, const PropertyGraphTable &table) {
+	vector<string> labels = element.label_disjunction;
+	if (labels.empty()) {
+		labels.push_back(element.label);
+	}
+	vector<string> conditions;
+	for (auto &label : labels) {
+		if (table.main_label == label) {
+			return string();
+		}
+		auto condition = PGQSublabelCondition(table, label, element.variable_binding);
+		if (condition.empty()) {
+			// A label that is neither the main label nor a sublabel is reported by the path translation.
+			return string();
+		}
+		conditions.push_back(std::move(condition));
+	}
+	return conditions.size() == 1 ? conditions[0] : "(" + StringUtil::Join(conditions, " OR ") + ")";
+}
+
+// The path translation applies a sublabel through CheckInheritance: for every vertex, for a bare edge and for an edge
+// quantified with ?. It does not for an edge pattern with a WHERE or another quantifier, which is a single-element
+// subpath, so there the sublabel was ignored. Its filter is added to the WHERE of that subpath instead, which makes
+// it a join condition for a single edge and restricts the edges of the CSR under a quantifier.
+void PGQApplyEdgeSublabelFilters(vector<unique_ptr<PathReference>> &path_list, CreatePropertyGraphInfo &pg_table) {
+	for (auto &path_reference : path_list) {
+		if (path_reference->path_reference_type != PGQPathReferenceType::SUBPATH) {
+			continue;
+		}
+		auto &subpath = path_reference->Cast<SubPath>();
+		bool single_element = subpath.path_list.size() == 1 &&
+		                      subpath.path_list[0]->path_reference_type == PGQPathReferenceType::PATH_ELEMENT;
+		if (!single_element) {
+			PGQApplyEdgeSublabelFilters(subpath.path_list, pg_table);
+			continue;
+		}
+		auto &element = subpath.path_list[0]->Cast<PathElement>();
+		auto table = pg_table.label_map.find(element.label);
+		if (element.match_type == PGQMatchType::MATCH_VERTEX || subpath.optional || table == pg_table.label_map.end()) {
+			continue;
+		}
+		auto filter = PGQSublabelFilter(element, *table->second);
+		if (filter.empty()) {
+			continue;
+		}
+		auto condition = DuckPGQSQL::ParseExpression(filter);
+		if (subpath.where_clause) {
+			subpath.where_clause = make_uniq<ConjunctionExpression>(
+			    ExpressionType::CONJUNCTION_AND, std::move(subpath.where_clause), std::move(condition));
+		} else {
+			subpath.where_clause = std::move(condition);
+		}
+	}
+}
+
+shared_ptr<PropertyGraphTable> PGQMatchFunction::FindGraphTable(const string &label,
+                                                                CreatePropertyGraphInfo &pg_table) {
+	const auto graph_table_entry = pg_table.label_map.find(label);
+	if (graph_table_entry == pg_table.label_map.end()) {
+		throw Exception(ExceptionType::BINDER,
+		                "The label " + label + " is not registered in property graph " + pg_table.property_graph_name);
+	}
+
+	return graph_table_entry->second;
+}
+
+void PGQMatchFunction::CheckInheritance(const shared_ptr<PropertyGraphTable> &tableref, PathElement *element,
+                                        vector<unique_ptr<ParsedExpression>> &conditions) {
+	// A label disjunction reaches this point with the labels that name this table only, see PGQExpandLabelDisjunctions;
+	// the element matches a row that has any of them.
+	vector<string> labels = element->label_disjunction;
+	if (labels.empty()) {
+		labels.push_back(element->label);
+	}
+	for (auto &label : labels) {
+		if (tableref->main_label == label) {
+			return;
+		}
+	}
+	vector<string> label_conditions;
+	for (auto &label : labels) {
+		auto condition = PGQSublabelCondition(*tableref, label, element->variable_binding);
+		if (condition.empty()) {
+			throw BinderException("Label %s is not a sublabel of %s", label, tableref->main_label.GetIdentifierName());
+		}
+		label_conditions.push_back(std::move(condition));
+	}
+	auto condition =
+	    label_conditions.size() == 1 ? label_conditions[0] : "(" + StringUtil::Join(label_conditions, " OR ") + ")";
+	conditions.push_back(DuckPGQSQL::ParseExpression(condition));
 }
 
 } // namespace duckdb

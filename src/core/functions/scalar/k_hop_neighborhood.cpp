@@ -6,7 +6,7 @@
 #include <duckpgq/core/functions/scalar.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
 #include <duckpgq/core/utils/interrupt_checker.hpp>
-#include <duckpgq/core/utils/memory_reservation.hpp>
+#include <duckpgq/core/utils/tracked_vector.hpp>
 
 namespace duckdb {
 
@@ -29,27 +29,16 @@ static unique_ptr<FunctionData> KHopNeighborhoodBind(BindScalarFunctionInput &in
 
 //! The vertices within k hops of a source with their distance, in the order a breadth-first search reaches them.
 struct KHopNeighborhood {
-	explicit KHopNeighborhood(ClientContext &context) : memory(context) {
+	explicit KHopNeighborhood(ClientContext &context) : vertices(context), hops(context) {
 	}
 
 	void Add(int64_t vertex, int64_t distance) {
-		if (vertices.size() == vertices.capacity()) {
-			auto capacity = MaxValue<idx_t>(INITIAL_CAPACITY, 2 * vertices.capacity());
-			memory.Resize(2 * capacity * sizeof(int64_t));
-			vertices.reserve(capacity);
-			hops.reserve(capacity);
-		}
-		vertices.push_back(vertex);
-		hops.push_back(distance);
+		vertices.EmplaceBack(vertex);
+		hops.EmplaceBack(distance);
 	}
 
-	vector<int64_t> vertices;
-	vector<int64_t> hops;
-
-private:
-	static constexpr idx_t INITIAL_CAPACITY = 64;
-	//! The memory of vertices and hops, counted against memory_limit before they grow.
-	DuckPGQMemoryReservation memory;
+	TrackedVector<int64_t> vertices;
+	TrackedVector<int64_t> hops;
 };
 
 //! Breadth-first search from source that stops after k levels. A CSR without edges (an empty edge table) has no edges.
@@ -60,12 +49,10 @@ static void SearchKHops(ClientContext &context, InterruptChecker &interrupt, CSR
 		return;
 	}
 	auto vertex_count = NumericCast<idx_t>(csr.vsize) - 2;
-	DuckPGQMemoryReservation visited_memory(context);
-	visited_memory.Reserve<uint64_t>(NumericCast<int64_t>((vertex_count + 63) / 64));
-	DuckPGQBitmap visited(vertex_count);
+	DuckPGQBitmap visited(context, vertex_count);
 	visited.set(NumericCast<idx_t>(source));
 	// Vertices are appended level by level, so the frontier is the range of the last level.
-	for (idx_t index = 0; index < result.vertices.size(); index++) {
+	for (idx_t index = 0; index < result.vertices.Size(); index++) {
 		auto distance = result.hops[index];
 		if (distance == k) {
 			break;
@@ -118,7 +105,7 @@ static void KHopNeighborhoodFunction(DataChunk &args, ExpressionState &state, Ve
 		KHopNeighborhood neighborhood(context);
 		SearchKHops(context, interrupt, *csr, source.GetValue(), k.GetValue(), neighborhood);
 		idx_t index = 0;
-		for (auto &element : writer.WriteList(neighborhood.vertices.size())) {
+		for (auto &element : writer.WriteList(neighborhood.vertices.Size())) {
 			element.WriteValue([&](auto &vertex_writer, auto &hops_writer) {
 				vertex_writer.WriteValue(neighborhood.vertices[index]);
 				hops_writer.WriteValue(neighborhood.hops[index]);

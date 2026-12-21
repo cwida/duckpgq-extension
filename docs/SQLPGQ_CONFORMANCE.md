@@ -71,8 +71,11 @@ grammar, rejected by the binder with a clear error), **no**.
 | G039, G080 to G082 | Simplified path pattern expression `-/ /->` | no | |
 | G100 | `ELEMENT_ID` | yes | Vertex and edge variables, undirected edges `-[e]-` included, in `COLUMNS`, `WHERE` and element-local `WHERE`; the variable of a quantified edge is rejected (a group variable). On a path variable only in `COLUMNS` |
 | G800 to G803 | `PATH_NAME`, `ELEMENT_NUMBER`, `PATH_LENGTH`, `MATCHNUM` | partial | `PATH_LENGTH` and `MATCHNUM` (G803) only. Both may stand in any expression of `COLUMNS` and are binder errors elsewhere (6.10 SR 1 for `PATH_LENGTH`) |
-| G110 to G113 | `IS DIRECTED`, `IS LABELED`, `IS SOURCE OF`, `IS DESTINATION OF` | no | |
-| G114, G115 | `ALL_DIFFERENT`, `SAME` | no | |
+| G110 | `IS DIRECTED` | yes | True for every edge: DuckPGQ has no undirected edge tables. The operand is an edge variable |
+| G111 | `IS LABELED` | partial | `x IS [NOT] LABELED A\|B`: a label name or a disjunction; the main label holds for every row of its table, a sublabel for the rows with its discriminator bit, a label of another table for none. The form `x : A` is a parser error, since `:` in an expression would conflict with list slices and struct literals |
+| G112 | `IS SOURCE OF`, `IS DESTINATION OF` | yes | The key comparison by which the edge references the vertex, on the edge row as stored, so it tells the direction in which `-[e]-` matched; false when the vertex table is not that end of the edge table |
+| G113, G114 | `ALL_DIFFERENT`, `SAME` | no | |
+| G115 | `PROPERTY_EXISTS` | yes | Whether the element table exports a property of that name (the property name, not the column behind it) |
 | G810, G811 | `IS BOUND` | no | |
 | G120, G840 | Within-match aggregates | no | |
 | G901 to G903, G910 | `ONE ROW PER MATCH / VERTEX / STEP` | no | |
@@ -83,6 +86,7 @@ grammar, rejected by the binder with a clear error), **no**.
 
 Most recent first. Each entry names the commit's scope and the feature IDs it touched.
 
+- Predicates on element variables, which were syntax errors or an unknown function (8.2 to 8.4, 8.8, G110 to G112, G115; issue #383): `e IS [NOT] DIRECTED`, `x IS [NOT] LABELED <label expression>` with a label name or `|`, `v IS [NOT] SOURCE OF e`, `v IS [NOT] DESTINATION OF e` and `PROPERTY_EXISTS(x, name)`. Each is translated into a condition over the tables its variables are bound to, in any expression of `COLUMNS`, `WHERE` and element-local `WHERE`; it is unknown (NULL) for an element that is not bound, on the unmatched side of `?`, and the variable of a quantified edge is rejected except in that edge's own `WHERE`. Adds `G110_is_directed.test`, `G111_is_labeled.test`, `G112_source_destination.test` and `G115_property_exists.test`.
 - The unqualified `COLUMNS (*)` listed the element variables in the order of a hash table, so the order of the columns changed with the names of the variables and with the platform. `(a:Person)-[w:WorksAt]->(c)` gave `c, w, a` on macOS and `c, a, w` on Linux, and `(x)-[y]->(z)` gave `y, z, x` on macOS. The variables are now listed in the order in which they first occur in the pattern (7.1, G904; the unqualified star is a DuckPGQ extension). Adds `G904_all_properties_reference.test`.
 - `ANY CHEAPEST` with a `COST` on the quantified edge and `path_cost(p)`, a DuckPGQ extension that is not in Part 16 (issue #14): the cheapest walk between each pair of endpoints by the total cost of its edges, searched by `cheapest_path_length` over a weighted CSR. Adds `any_cheapest.test`.
 - An undirected edge `-[e]-` matched in reverse had its source and destination key properties swapped, so `e.src` was not the stored value and a `WHERE` on it dropped the reverse matches, and `e.rowid`, `element_id(e)` and `element_id(p)` of a path over it failed: the subquery the edge is matched through wrote the oriented keys under the edge's own column names and left out `rowid`. The oriented keys now have internal names and the subquery carries `rowid`. A star over an element without properties, `COLUMNS (k.*)` of a `NO PROPERTIES` edge, fell back to every column of the translated query and now selects nothing (6.5, 6.6, G042, G090, G100, G904; issue #355). Extends `G042_edge_direction.test`, `G090_property_reference.test` and `G100_element_id.test`.

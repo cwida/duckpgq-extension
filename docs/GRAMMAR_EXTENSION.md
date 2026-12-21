@@ -103,12 +103,20 @@ ALTER PROPERTY GRAPH g ALTER {VERTEX | EDGE} TABLE t ALTER LABEL l DROP PROPERTI
 - The clause prints as `GRAPH_TABLE (...)` text that parses to the same clause, so the SQL that `duckdb_views()`
   reports for a view, or `duckdb_functions()` for a table macro, creates it again. The text is canonical, not the
   text that was typed: `:` for `IS`, `-[]->` for an abbreviated edge, `{0,n}` for `{,n}`, the stars of the named
-  vertices where `COLUMNS` was left out, and DuckDB's own printing of the expressions.
+  vertices where `COLUMNS` was left out, DuckDB's own printing of the expressions, and a predicate on an element
+  variable as the call it parses to (`__pgq_is_directed(e)` for `e IS DIRECTED`, in `COLUMNS` with the predicate as
+  written for its name).
 - Path patterns with vertex and edge elements, `:label` or `IS label`, element-local and pattern-level `WHERE`, and
   an optional `COLUMNS (...)`. Without `COLUMNS`, every vertex binding's columns are exposed.
 - Label disjunctions `:A|B|...` on vertices and edges. `PathElement::label_disjunction` keeps the labels; the match
   rewrite (`PGQExpandLabelDisjunctions`) checks labels of one table together and translates the MATCH once per
   combination of the tables of several, as a `UNION ALL BY NAME`.
+- Predicates on element variables (SQL/PGQ 8.2 to 8.4): `e IS [NOT] DIRECTED`, `x IS [NOT] LABELED A|B`, `v IS [NOT]
+  SOURCE OF e` and `v IS [NOT] DESTINATION OF e`. `DuckPGQElementPredicate` is prepended to DuckDB's
+  `SingleExpression`, since the grammar cannot tell a `GRAPH_TABLE` expression from another one; it parses to a call
+  of an internal function (`PGQElementPredicate` in `element_predicate.hpp`) that the match rewrite translates
+  (`match_element_predicates.cpp`). Outside `GRAPH_TABLE` such a call is a catalog error. `PROPERTY_EXISTS(x, name)`
+  needs no rule: it is a function call that the same rewrite translates. The colon form `x : A` is not accepted.
 - Edge directions `-[e]->`, `<-[e]-`, `-[e]-`, and the spaced spellings the old parser accepted.
 - Quantifiers `*`, `+`, `?`, `{n}`, `{m,n}`, `{m,}`, `{,n}`, including the forms the tokenizer fuses with the arrow
   (`->*`, `->?`, `-*`, `-?`).

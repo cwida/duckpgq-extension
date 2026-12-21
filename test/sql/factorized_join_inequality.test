@@ -1,0 +1,262 @@
+# name: test/sql/factorized_join_inequality.test
+# description: An ungrouped count or sum over a join with one <> condition is the factorized aggregate over the join without it minus the one with = in its place
+# group: [sql]
+
+require duckpgq
+
+# NULLs in the columns of the inequality and in the aggregated columns; 50 join keys, so the join expands
+statement ok
+CREATE TABLE e AS SELECT CASE WHEN range % 97 = 0 THEN NULL ELSE range % 13 END AS a, range % 50 AS b, CASE WHEN range % 89 = 0 THEN NULL ELSE range % 7 END AS x FROM range(3000);
+
+statement ok
+CREATE TABLE f AS SELECT range % 50 AS b, CASE WHEN range % 83 = 0 THEN NULL ELSE range % 11 END AS c, CASE WHEN range % 5 = 0 THEN NULL ELSE range % 3 END AS y FROM range(2500);
+
+query II
+EXPLAIN SELECT count(*) FROM e JOIN f ON e.b = f.b AND e.a <> f.c;
+----
+physical_plan	<REGEX>:.*Cross Product.*Factorized Group Join.*Conditions: b = b .*b = b, a = c.*
+
+# A row with a NULL on either side of <> is not counted
+query I
+SELECT count(*) FROM e JOIN f ON e.b = f.b AND e.a <> f.c;
+----
+135349
+
+query IIII
+SELECT count(x), count(y), sum(x), sum(y) FROM e JOIN f ON e.b = f.b AND e.a <> f.c;
+----
+133841	108365	400960	108310
+
+# The inequality below a further join
+query II
+EXPLAIN SELECT count(*) FROM e JOIN f ON e.b = f.b AND e.a <> f.c JOIN e e2 ON e2.b = f.c;
+----
+physical_plan	<REGEX>:.*Cross Product.*
+
+query I
+SELECT count(*) FROM e JOIN f ON e.b = f.b AND e.a <> f.c JOIN e e2 ON e2.b = f.c;
+----
+8120940
+
+# A parameter of a prepared statement is read by both branches
+statement ok
+PREPARE below_x AS SELECT count(*) FROM e JOIN f ON e.b = f.b AND e.a <> f.c WHERE e.x < $1;
+
+query I
+EXECUTE below_x(3);
+----
+57485
+
+query I
+EXECUTE below_x(5);
+----
+95742
+
+# A sum whose remaining rows all have a NULL input is NULL, although the rows with a = c have values
+statement ok
+CREATE TABLE one AS SELECT 1 AS a, range % 50 AS b FROM range(3000);
+
+statement ok
+CREATE TABLE only_equal AS SELECT range % 50 AS b, range % 4 AS c, CASE WHEN range % 4 = 1 THEN 5 ELSE NULL END AS y FROM range(2500);
+
+query II
+EXPLAIN SELECT sum(y) FROM one JOIN only_equal ON one.b = only_equal.b AND one.a <> only_equal.c;
+----
+physical_plan	<REGEX>:.*Cross Product.*
+
+query III
+SELECT sum(y), count(y), count(*) FROM one JOIN only_equal ON one.b = only_equal.b AND one.a <> only_equal.c;
+----
+NULL	0	112500
+
+# The preserved side of an outer join emits each of its rows at least once, independently of the other rows
+statement ok
+CREATE TABLE h AS SELECT range AS k FROM range(8);
+
+query II
+EXPLAIN SELECT count(*), sum(x) FROM (SELECT e.x, f.c FROM e JOIN f ON e.b = f.b AND e.a <> f.c) j LEFT JOIN h ON j.c = h.k;
+----
+physical_plan	<REGEX>:.*Cross Product.*
+
+query II
+SELECT count(*), sum(x) FROM (SELECT e.x, f.c FROM e JOIN f ON e.b = f.b AND e.a <> f.c) j LEFT JOIN h ON j.c = h.k;
+----
+135349	400960
+
+# On the nullable side, a row of h counts once whether it has no match or one, so the count is not linear in the join
+query II
+EXPLAIN SELECT count(*) FROM h LEFT JOIN (SELECT e.x, f.c FROM e JOIN f ON e.b = f.b AND e.a <> f.c) j ON j.c = h.k;
+----
+physical_plan	<!REGEX>:.*Cross Product.*
+
+query I
+SELECT count(*) FROM h LEFT JOIN (SELECT e.x, f.c FROM e JOIN f ON e.b = f.b AND e.a <> f.c) j ON j.c = h.k;
+----
+98460
+
+# The same results with the optimizer switched off
+statement ok
+SET duckpgq_factorized_joins = false;
+
+query I
+SELECT count(*) FROM e JOIN f ON e.b = f.b AND e.a <> f.c;
+----
+135349
+
+query IIII
+SELECT count(x), count(y), sum(x), sum(y) FROM e JOIN f ON e.b = f.b AND e.a <> f.c;
+----
+133841	108365	400960	108310
+
+query I
+SELECT count(*) FROM e JOIN f ON e.b = f.b AND e.a <> f.c JOIN e e2 ON e2.b = f.c;
+----
+8120940
+
+query I
+EXECUTE below_x(3);
+----
+57485
+
+query I
+EXECUTE below_x(5);
+----
+95742
+
+query III
+SELECT sum(y), count(y), count(*) FROM one JOIN only_equal ON one.b = only_equal.b AND one.a <> only_equal.c;
+----
+NULL	0	112500
+
+query II
+SELECT count(*), sum(x) FROM (SELECT e.x, f.c FROM e JOIN f ON e.b = f.b AND e.a <> f.c) j LEFT JOIN h ON j.c = h.k;
+----
+135349	400960
+
+query I
+SELECT count(*) FROM h LEFT JOIN (SELECT e.x, f.c FROM e JOIN f ON e.b = f.b AND e.a <> f.c) j ON j.c = h.k;
+----
+98460
+
+statement ok
+SET duckpgq_factorized_joins = true;
+
+# min and max cannot be subtracted
+query II
+EXPLAIN SELECT min(x), count(*) FROM e JOIN f ON e.b = f.b AND e.a <> f.c;
+----
+physical_plan	<!REGEX>:.*Cross Product.*
+
+query II
+SELECT min(x), count(*) FROM e JOIN f ON e.b = f.b AND e.a <> f.c;
+----
+0	135349
+
+# Nor can a floating-point sum without losing precision
+query II
+EXPLAIN SELECT sum(x::DOUBLE) FROM e JOIN f ON e.b = f.b AND e.a <> f.c;
+----
+physical_plan	<!REGEX>:.*Cross Product.*
+
+query I
+SELECT sum(x::DOUBLE) FROM e JOIN f ON e.b = f.b AND e.a <> f.c;
+----
+400960.0
+
+# Grouped aggregates are left alone
+query II
+EXPLAIN SELECT f.c, count(*) FROM e JOIN f ON e.b = f.b AND e.a <> f.c GROUP BY f.c;
+----
+physical_plan	<!REGEX>:.*Cross Product.*
+
+query II
+SELECT f.c, count(*) FROM e JOIN f ON e.b = f.b AND e.a <> f.c WHERE f.c < 2 GROUP BY f.c ORDER BY f.c;
+----
+0	12339
+1	12335
+
+# Two inequalities would need four branches
+query II
+EXPLAIN SELECT count(*) FROM e JOIN f ON e.b = f.b AND e.a <> f.c AND e.x <> f.y;
+----
+physical_plan	<!REGEX>:.*Cross Product.*
+
+query I
+SELECT count(*) FROM e JOIN f ON e.b = f.b AND e.a <> f.c AND e.x <> f.y;
+----
+91783
+
+# A volatile expression would be evaluated once in each branch
+query II
+EXPLAIN SELECT count(*) FROM e JOIN (SELECT * FROM f WHERE random() >= 0) f ON e.b = f.b AND e.a <> f.c;
+----
+physical_plan	<!REGEX>:.*Cross Product.*
+
+# A join that hardly expands is cheaper to enumerate than to evaluate twice
+statement ok
+CREATE TABLE unique_f AS SELECT range AS b, range % 11 AS c FROM range(3000);
+
+query II
+EXPLAIN SELECT count(*) FROM e JOIN unique_f ON e.b = unique_f.b AND e.a <> unique_f.c;
+----
+physical_plan	<!REGEX>:.*Cross Product.*
+
+query I
+SELECT count(*) FROM e JOIN unique_f ON e.b = unique_f.b AND e.a <> unique_f.c;
+----
+2763
+
+# The two-hop pattern of cwida/duckpgq-extension#367
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE person AS SELECT range AS id FROM range(200);
+
+statement ok
+ALTER TABLE person ADD PRIMARY KEY (id);
+
+statement ok
+CREATE TABLE knows AS SELECT (range * 7919) % 200 AS src, (range * 104729 + 1) % 200 AS dst FROM range(10000) UNION ALL SELECT (range * 104729 + 1) % 200 AS src, (range * 7919) % 200 AS dst FROM range(2000);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (person) EDGE TABLES (knows SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id));
+
+query II
+EXPLAIN SELECT count(*) FROM GRAPH_TABLE (g MATCH (a:person)-[k1:knows]->(b:person)-[k2:knows]->(c:person) WHERE a.id <> c.id COLUMNS (b.id));
+----
+physical_plan	<REGEX>:.*Cross Product.*Factorized Group Join.*Factorized Group Join.*
+
+query III
+SELECT count(*) FILTER (WHERE a <> c), count(*) FILTER (WHERE a = c), count(*) FROM (SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k1:knows]->(b:person)-[k2:knows]->(c:person) COLUMNS (a.id AS a, c.id AS c)));
+----
+520000	200000	720000
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (g MATCH (a:person)-[k1:knows]->(b:person)-[k2:knows]->(c:person) WHERE a.id <> c.id COLUMNS (b.id));
+----
+520000
+
+# Each undirected edge is a UNION ALL of both directions
+query II
+EXPLAIN SELECT count(*) FROM GRAPH_TABLE (g MATCH (a:person)-[k1:knows]-(b:person)-[k2:knows]-(c:person) WHERE a.id <> c.id COLUMNS (b.id));
+----
+physical_plan	<REGEX>:.*Cross Product.*Union.*
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (g MATCH (a:person)-[k1:knows]-(b:person)-[k2:knows]-(c:person) WHERE a.id <> c.id COLUMNS (b.id));
+----
+1440000
+
+statement ok
+SET duckpgq_factorized_joins = false;
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (g MATCH (a:person)-[k1:knows]->(b:person)-[k2:knows]->(c:person) WHERE a.id <> c.id COLUMNS (b.id));
+----
+520000
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (g MATCH (a:person)-[k1:knows]-(b:person)-[k2:knows]-(c:person) WHERE a.id <> c.id COLUMNS (b.id));
+----
+1440000

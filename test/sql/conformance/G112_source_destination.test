@@ -1,0 +1,159 @@
+# name: test/sql/conformance/G112_source_destination.test
+# description: 8.4 <source/destination predicate> (G112): v IS [NOT] SOURCE OF e and v IS [NOT] DESTINATION OF e
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE Person(id BIGINT PRIMARY KEY, name VARCHAR); INSERT INTO Person VALUES (1, 'Daniel'), (2, 'Tavneet'), (3, 'Gabor');
+
+statement ok
+CREATE TABLE Company(id BIGINT PRIMARY KEY, name VARCHAR); INSERT INTO Company VALUES (10, 'CWI');
+
+# 1 -> 2 -> 3
+statement ok
+CREATE TABLE knows(src BIGINT, dst BIGINT); INSERT INTO knows VALUES (1, 2), (2, 3);
+
+statement ok
+CREATE TABLE worksAt(personId BIGINT, companyId BIGINT); INSERT INTO worksAt VALUES (1, 10);
+
+# The key columns of worksAt are not properties: the predicate compares the keys all the same.
+statement ok
+CREATE PROPERTY GRAPH pg
+VERTEX TABLES (Person, Company)
+EDGE TABLES (
+    knows SOURCE KEY (src) REFERENCES Person (id) DESTINATION KEY (dst) REFERENCES Person (id) LABEL knows,
+    worksAt SOURCE KEY (personId) REFERENCES Person (id) DESTINATION KEY (companyId) REFERENCES Company (id)
+            NO PROPERTIES LABEL worksAt
+);
+
+# An undirected edge pattern matches each edge in both directions; the predicate tells which end the edge leaves.
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]-(b:Person) WHERE a IS SOURCE OF k COLUMNS (a.name, b.name)) ORDER BY 1;
+----
+Daniel	Tavneet
+Tavneet	Gabor
+
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]-(b:Person) WHERE a IS DESTINATION OF k COLUMNS (a.name, b.name)) ORDER BY 1;
+----
+Gabor	Tavneet
+Tavneet	Daniel
+
+# NOT negates the predicate.
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]-(b:Person) WHERE a IS NOT SOURCE OF k COLUMNS (a.name, b.name)) ORDER BY 1;
+----
+Gabor	Tavneet
+Tavneet	Daniel
+
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]-(b:Person) WHERE NOT (a IS NOT DESTINATION OF k) COLUMNS (a.name, b.name)) ORDER BY 1;
+----
+Gabor	Tavneet
+Tavneet	Daniel
+
+# The predicate is a boolean value wherever it stands, also in COLUMNS.
+query TTTT
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]->(b:Person) COLUMNS (a.name, a IS SOURCE OF k AS a_source, b IS SOURCE OF k AS b_source, b IS DESTINATION OF k AS b_destination)) ORDER BY 1;
+----
+Daniel	true	false	true
+Tavneet	true	false	true
+
+# A COLUMNS entry without AS is named after the predicate as written, also when it is negated.
+query TT
+SELECT "a IS SOURCE OF k", "b IS NOT DESTINATION OF k" FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]->(b:Person) COLUMNS (a IS SOURCE OF k, b IS NOT DESTINATION OF k));
+----
+true	false
+true	false
+
+# A vertex of a table that is not the source (destination) of the edge's table is not its source (destination).
+query TT
+FROM GRAPH_TABLE (pg MATCH (p:Person)-[w:worksAt]->(c:Company) COLUMNS (c IS SOURCE OF w AS c_source, c IS DESTINATION OF w AS c_destination));
+----
+false	true
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (p:Person)-[w:worksAt]->(c:Company) WHERE c IS SOURCE OF w COLUMNS (p.name));
+----
+0
+
+# The vertex need not be an endpoint of the edge in the pattern.
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]->(b:Person), (c:Person) WHERE c IS SOURCE OF k COLUMNS (a.name, c.name)) ORDER BY 1;
+----
+Daniel	Daniel
+Tavneet	Tavneet
+
+# An edge that is not bound, on the unmatched side of ?, makes the predicate unknown.
+query TT
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]->?(b:Person) COLUMNS (a.name, a IS SOURCE OF k AS a_source)) ORDER BY 1;
+----
+Daniel	true
+Gabor	NULL
+Tavneet	true
+
+query TT
+FROM GRAPH_TABLE (pg MATCH (p:Person)-[w:worksAt]->?(c:Company) COLUMNS (p.name, c IS SOURCE OF w AS c_source)) ORDER BY 1;
+----
+Daniel	false
+Gabor	NULL
+Tavneet	NULL
+
+# With vertex-join elimination the key of an eliminated vertex is taken from the edge; the result is the same.
+foreach elimination true false
+
+statement ok
+SET duckpgq_vertex_join_elimination = {elimination};
+
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]-(b:Person) WHERE a IS SOURCE OF k COLUMNS (a.id, b.id)) ORDER BY 1;
+----
+1	2
+2	3
+
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]-(b:Person) WHERE b IS SOURCE OF k COLUMNS (a.id, b.id)) ORDER BY 1;
+----
+2	1
+3	2
+
+endloop
+
+# The left operand is a vertex variable and the right operand an edge variable, each bound to one element.
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]->(b:Person) WHERE k IS SOURCE OF k COLUMNS (a.name));
+----
+<REGEX>:Binder Error:.*IS SOURCE OF: k is an edge variable, a vertex variable is required.*
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]->(b:Person) WHERE a IS DESTINATION OF b COLUMNS (a.name));
+----
+<REGEX>:Binder Error:.*IS DESTINATION OF: b is a vertex variable, an edge variable is required.*
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]->(b:Person) WHERE z IS SOURCE OF k COLUMNS (a.name));
+----
+<REGEX>:Binder Error:.*IS SOURCE OF: z is not an element variable of the MATCH.*
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]->{1,2}(b:Person) WHERE a IS SOURCE OF k COLUMNS (a.name));
+----
+<REGEX>:Binder Error:.*k is the variable of a quantified edge, which is bound to a list of edges.*
+
+# Outside GRAPH_TABLE there is nothing to translate the predicate into.
+statement error
+SELECT a IS SOURCE OF b FROM (SELECT 1 AS a, 2 AS b);
+----
+<REGEX>:Catalog Error:.*__pgq_is_source_of does not exist.*
+
+# Plain SQL with IS parses as before.
+query TTT
+SELECT name IS NULL, id IS NOT DISTINCT FROM 1, id IS NOT NULL FROM Person ORDER BY id;
+----
+false	true	true
+false	false	true
+false	false	true
