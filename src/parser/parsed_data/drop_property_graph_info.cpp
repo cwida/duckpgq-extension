@@ -14,8 +14,15 @@ DropPropertyGraphInfo::DropPropertyGraphInfo(string property_graph_name, bool mi
 }
 
 unique_ptr<DropInfo> DropPropertyGraphInfo::Copy() const {
-	auto result = make_uniq<DropPropertyGraphInfo>(property_graph_name, missing_ok);
-	return std::move(result);
+	return make_uniq<DropPropertyGraphInfo>(*this);
+}
+
+string DropPropertyGraphInfo::ToString() const {
+	string result = "DROP PROPERTY GRAPH ";
+	if (missing_ok) {
+		result += "IF EXISTS ";
+	}
+	return result + GetQualifiedName().ToString() + ";";
 }
 
 void DropPropertyGraphInfo::Serialize(Serializer &serializer) const {

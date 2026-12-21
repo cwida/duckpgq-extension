@@ -40,6 +40,13 @@ public:
 
 	string ToString() const override;
 
+	//! "p = " for the path variable p of a path pattern, empty without one
+	string PathVariableToString() const;
+
+	//! What a path pattern writes after its path variable and search prefix: the path mode, then one element pattern
+	//! with its WHERE, COST and quantifier, or the element patterns of the path
+	string PatternToString() const;
+
 	unique_ptr<PathReference> Copy() override;
 
 	bool Equals(const PathReference *other_p) const override;

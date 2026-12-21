@@ -300,8 +300,8 @@ void DropProperties(ClientContext &context, const AlterPropertyGraphInfo &info, 
 unique_ptr<CreatePropertyGraphInfo> CopyRegisteredGraph(const CreatePropertyGraphInfo &existing) {
 	auto result = unique_ptr_cast<CreateInfo, CreatePropertyGraphInfo>(existing.Copy());
 	auto &graph = *result;
-	// Copied edge tables still point at vertex tables outside the copy (CreatePropertyGraphInfo::Copy keeps the
-	// pointers), so point them at the copied vertex table with the same identity.
+	// CreatePropertyGraphInfo::Copy points an edge table at the copy of its vertex table. Looking the vertex table up
+	// by identity as well finds an edge table whose vertex table is not in the graph.
 	auto relink = [&](shared_ptr<PropertyGraphTable> &vertex_table) {
 		for (auto &table : graph.vertex_tables) {
 			if (vertex_table && table->SameTableIdentity(*vertex_table)) {

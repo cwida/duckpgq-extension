@@ -26,6 +26,9 @@ public:
 
 	PathPattern() = default;
 
+	//! The path pattern as the grammar reads it: path variable, search prefix, path mode and the elements
+	string ToString() const;
+
 	unique_ptr<PathPattern> Copy();
 
 	bool Equals(const PathPattern *other_p) const;

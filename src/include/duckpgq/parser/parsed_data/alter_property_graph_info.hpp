@@ -47,24 +47,9 @@ struct AlterPropertyGraphInfo : public CreatePropertyGraphInfo {
 	//! CASCADE rather than RESTRICT (the default).
 	bool cascade = false;
 
-	unique_ptr<CreateInfo> Copy() const override {
-		auto result = make_uniq<AlterPropertyGraphInfo>(property_graph_name);
-		CopyProperties(*result);
-		for (auto &table : vertex_tables) {
-			result->vertex_tables.push_back(table->Copy());
-		}
-		for (auto &table : edge_tables) {
-			result->edge_tables.push_back(table->Copy());
-		}
-		result->action = action;
-		result->element_tables = element_tables;
-		result->alter_vertex_table = alter_vertex_table;
-		result->label = label;
-		result->property_columns = property_columns;
-		result->property_names = property_names;
-		result->cascade = cascade;
-		return std::move(result);
-	}
+	unique_ptr<CreateInfo> Copy() const override;
+	//! The statement as the grammar reads it
+	string ToString() const override;
 };
 
 } // namespace duckdb

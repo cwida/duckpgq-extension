@@ -25,7 +25,8 @@ GEN=ninja make reldebug                             # with debug info, for profi
 ./build/release/test/unittest 'test/sql/path_finding/*'   # one directory; one filter per invocation
 ./build/release/test/unittest test/sql/conformance/G070_label_disjunction.test
 ./build/release/test/unittest 'test/sql/*'          # the whole SQL suite, about 10 minutes
-make test_cpp                                       # C++ API tests in test/cpp, after make release
+make test_cpp                                       # C++ API tests in test/cpp, after make release; not run by CI
+make test_configs                                   # the SQL suite under DuckDB's statement verification, as CI runs it
 make format-fix                                     # clang-format; CI fails on any drift
 ```
 
@@ -99,8 +100,12 @@ not translate or validate graphs.
 **Parse tree** (`src/parser/`, `src/include/duckpgq/parser/`). The data the grammar produces and the catalog of graphs
 stores: `CreatePropertyGraphInfo`, `AlterPropertyGraphInfo`, `DropPropertyGraphInfo`, `PropertyGraphTable` (one
 element table: keys, labels, properties), `MatchExpression`, `PathPattern`, `PathReference` with `PathElement`
-and `SubPath`. Each has `ToString`, `Equals`, `Copy` and, where it is stored, `Serialize`/`Deserialize`. No catalog
-access and no translation logic belong here.
+and `SubPath`, and `GraphTableRef`, the table reference of a `GRAPH_TABLE` clause, with the `DuckPGQMatchInfo` that
+carries its `MatchExpression`. Each has `ToString`, `Equals`, `Copy` and, where it is stored,
+`Serialize`/`Deserialize`. The `ToString` of a `GRAPH_TABLE` clause is text that parses to the same clause: it is
+the SQL of a view over it. The same holds for `CREATE`, `ALTER` and `DROP PROPERTY GRAPH`, and a `Copy` shares
+nothing with its original. CI runs the SQL suite from copies and from printed text (`make test_configs`,
+`docs/GRAMMAR_EXTENSION.md`). No catalog access and no translation logic belong here.
 
 **Grammar and planning of statements** (`src/core/parser/`). The `.gram` files under `grammar/` (embedded at build
 time), the transforms that turn parse results into the parse tree (`create_property_graph_grammar.cpp`,
@@ -150,7 +155,7 @@ substitutions.
 
 **Tests** (`test/`). `test/sql/<area>/` by area: `create_pg`, `grammar_extension`, `pattern_matching`,
 `path_finding`, `conformance` (one file per SQL/PGQ feature group, see its `README.md`), `scalar`, `pragma`, `cte`,
-`snb` (LDBC SNB queries on `data/`); `test/cpp/` for prepared property graph statements; `test/python`,
+`snb` (LDBC SNB queries on `data/`); `test/cpp/` for prepared property graph statements and the text form of `GRAPH_TABLE`; `test/python`,
 `test/nodejs` for clients.
 
 ## 5. Where things go
@@ -171,7 +176,8 @@ compare results with networkx, igraph or Neo4j GDS on a graph large enough to ma
 **A pattern feature in `MATCH`.** Read the feature's row in `docs/SQLPGQ_CONFORMANCE.md` first. Syntax: a rule in
 `grammar/graph_table.gram` and its transform in `graph_table_grammar.cpp`; the new information is a field of the
 parse-tree class it belongs to (`PathElement`, `SubPath`, `PathPattern`, `MatchExpression`), with `Copy`, `Equals`
-and `ToString` extended. Translation: a function or file of its own under `src/core/functions/table/` that
+and `ToString` extended; `make test_cpp` checks over every `GRAPH_TABLE` clause in `test/sql` that the printed
+clause parses to an equal one, and `make test_configs` runs the suite from printed text and from copies. Translation: a function or file of its own under `src/core/functions/table/` that
 `TranslateMatch` or `ProcessPathList` calls, not more code inside `match.cpp` (cwida/duckpgq-extension#413).
 An unsupported combination raises `NotImplementedException` naming the construct. Tests in
 `test/sql/conformance/G<id>_<name>.test`, and the inventory row and progress log of the conformance document are
@@ -182,7 +188,9 @@ info class in `src/parser/parsed_data/` wrapped in an `ExtensionStatement` with 
 `duckpgq_plan_statement` (`duckpgq_parser.cpp`); a table function in `src/core/functions/table/` whose bind takes
 the statement with `DuckPGQState::TakeParseData`. Graph changes go through `StagePropertyGraph`, so the transaction hooks persist and roll
 them back. A new persisted field is a column of `__duckpgq_internal` added in `CreateInternalTable` with
-`ADD COLUMN IF NOT EXISTS`, so that older databases still load; `docs/GRAMMAR_EXTENSION.md` is updated.
+`ADD COLUMN IF NOT EXISTS`, so that older databases still load; `docs/GRAMMAR_EXTENSION.md` is updated. The info
+class prints the statement as text that parses to it and copies every field (`make test_configs` runs the suite
+both ways; `test/sql/grammar_extension/property_graph_statement_text.test`).
 
 **A setting.** `config.AddExtensionOption` in the `Register` function of the component that reads it, the name
 `duckpgq_<what>` as a `SETTING_NAME` constant on its class, read with `context.TryGetCurrentSetting`. Existing
@@ -192,7 +200,8 @@ settings: `duckpgq_factorized_joins`, `duckpgq_factorized_join_operator`, `duckp
 **A test.** A sqllogictest in the `test/sql/` directory of the area, starting with `require duckpgq` and the `SET`
 of section 2; slow ones as `.test_slow`; rows of `query ... rowsort` in sorted order. Test the error cases, not only
 the result. A prepared `GRAPH_TABLE` query is tested with SQL `PREPARE` in a sqllogictest; a prepared `CREATE`,
-`ALTER` or `DROP PROPERTY GRAPH` goes in `test/cpp/`.
+`ALTER` or `DROP PROPERTY GRAPH` goes in `test/cpp/`. After `SET debug_verify_statement = 'reparse_statement'` a
+sqllogictest runs each statement from its printed text (`test/sql/grammar_extension/graph_table_to_string.test`).
 
 ## 6. What to reuse
 

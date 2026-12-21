@@ -2,6 +2,35 @@
 
 namespace duckdb {
 
+// The search prefix of [pattern] with the space that separates it from what follows, empty without one.
+static string SearchPrefixToString(const PathPattern &pattern) {
+	if (pattern.cheapest) {
+		return "ANY CHEAPEST ";
+	}
+	if (!pattern.shortest) {
+		return string();
+	}
+	if (pattern.topk > 0) {
+		return "SHORTEST " + std::to_string(pattern.topk) + " ";
+	}
+	return pattern.all ? "ALL SHORTEST " : "ANY SHORTEST ";
+}
+
+string PathPattern::ToString() const {
+	auto search_prefix = SearchPrefixToString(*this);
+	// A path variable or a path mode makes the whole pattern one subpath; the search prefix is written between its
+	// path variable and the rest.
+	if (path_elements.size() == 1 && path_elements[0]->path_reference_type == PGQPathReferenceType::SUBPATH) {
+		auto &subpath = path_elements[0]->Cast<SubPath>();
+		return subpath.PathVariableToString() + search_prefix + subpath.PatternToString();
+	}
+	string result = search_prefix;
+	for (auto &path_reference : path_elements) {
+		result += path_reference->ToString();
+	}
+	return result;
+}
+
 void PathPattern::Serialize(Serializer &serializer) const {
 	serializer.WriteProperty(100, "path_elements", path_elements);
 	serializer.WriteProperty(101, "where_clause", where_clause);
