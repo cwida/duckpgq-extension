@@ -5355,10 +5355,12 @@ SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
 ----
 true
 
+# Two log sizes are accepted here and below: the fold drops the rows of the failed commit as soon as any commit in the
+# database followed it, and a test config that runs extra statements (statement verification by PREPARE) adds one.
 query T
 SELECT duckpgq_csr_index_stats('knows14_{merge}', 'knows14_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows14_{merge}', 'knows14_csr_{merge}'), 'folds=\d+');
 ----
-epochs=2;delta=2;tombstones=0;folds=2
+<REGEX>:epochs=2;delta=(0|2);tombstones=0;folds=2
 
 # The two rows of this insert take the row ids of the failed one
 
@@ -5388,7 +5390,7 @@ true
 query T
 SELECT duckpgq_csr_index_stats('knows14_{merge}', 'knows14_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows14_{merge}', 'knows14_csr_{merge}'), 'folds=\d+');
 ----
-epochs=2;delta=4;tombstones=0;folds=2
+<REGEX>:epochs=2;delta=(2|4);tombstones=0;folds=2
 
 statement ok mid
 BEGIN;
