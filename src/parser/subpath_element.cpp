@@ -1,4 +1,7 @@
 #include "duckpgq/parser/subpath_element.hpp"
+#include "duckdb/common/limits.hpp"
+#include "duckdb/common/sql_identifier.hpp"
+#include "duckdb/common/string_util.hpp"
 #include "duckpgq/parser/path_element.hpp"
 #include "duckpgq/parser/path_reference.hpp"
 
@@ -105,47 +108,90 @@ unique_ptr<PathReference> SubPath::Deserialize(Deserializer &deserializer) {
 	deserializer.ReadPropertyWithDefault(108, "cost", result->cost);
 	return std::move(result);
 }
-string SubPath::ToString() const {
-	string result;
-	path_variable.empty() ? result += "" : result += path_variable + " = ";
-	if (path_list.size() == 1) {
-		switch (path_list[0]->path_reference_type) {
-		case PGQPathReferenceType::PATH_ELEMENT: {
-			auto path_element = reinterpret_cast<PathElement *>(path_list[0].get());
-			auto filler = path_element->FillerToString() + (where_clause ? " WHERE " + where_clause->ToString() : "") +
-			              (cost ? " COST " + cost->ToString() : "");
-			switch (path_element->match_type) {
-			case PGQMatchType::MATCH_VERTEX:
-				result += "(" + filler + ")";
-				break;
-			case PGQMatchType::MATCH_EDGE_ANY:
-				result += "-[" + filler + "]-";
-				break;
-			case PGQMatchType::MATCH_EDGE_LEFT:
-				result += "<-[" + filler + "]-";
-				break;
-			case PGQMatchType::MATCH_EDGE_RIGHT:
-				result += "-[" + filler + "]->";
-				break;
-			case PGQMatchType::MATCH_EDGE_LEFT_RIGHT:
-				result += "<-[" + filler + "]->";
-				break;
-			}
-			break;
-		}
-		case PGQPathReferenceType::SUBPATH:
-			result += " " + path_list[0]->ToString();
-			break;
-		case PGQPathReferenceType::UNKNOWN:
-		default:
-			throw InternalException("Unknown PathReferenceType found.");
-		}
+// The <path mode> keyword, empty when the path pattern has none.
+static string PathModeToString(PGQPathMode path_mode) {
+	switch (path_mode) {
+	case PGQPathMode::WALK:
+		return "WALK";
+	case PGQPathMode::TRAIL:
+		return "TRAIL";
+	case PGQPathMode::SIMPLE:
+		return "SIMPLE";
+	case PGQPathMode::ACYCLIC:
+		return "ACYCLIC";
+	case PGQPathMode::NONE:
+		return string();
 	}
-	if (optional) {
-		result += "?";
-	} else if (lower != upper) {
-		result += "{" + std::to_string(lower) + "," + std::to_string(upper) + "}";
-	}
-	return result;
+	throw InternalException("Unknown PGQPathMode found.");
 }
+
+// Whether [subpath] is an edge pattern that only its quantifier makes a subpath.
+static bool IsBareQuantifiedEdge(const SubPath &subpath) {
+	if (subpath.where_clause || subpath.cost || !subpath.path_variable.empty() ||
+	    subpath.path_mode != PGQPathMode::NONE) {
+		return false;
+	}
+	return subpath.path_list.size() == 1 &&
+	       subpath.path_list[0]->path_reference_type == PGQPathReferenceType::PATH_ELEMENT &&
+	       subpath.path_list[0]->Cast<PathElement>().match_type != PGQMatchType::MATCH_VERTEX;
+}
+
+// The quantifier of [subpath] in its shortest spelling, empty where {1,1} only stands for "not quantified".
+static string QuantifierToString(const SubPath &subpath) {
+	if (subpath.optional) {
+		return "?";
+	}
+	auto lower = std::to_string(subpath.lower);
+	if (subpath.upper == NumericLimits<int64_t>::Maximum()) {
+		if (subpath.lower <= 1) {
+			return subpath.lower == 0 ? "*" : "+";
+		}
+		return "{" + lower + ",}";
+	}
+	if (subpath.lower != subpath.upper) {
+		return "{" + lower + "," + std::to_string(subpath.upper) + "}";
+	}
+	// -[e]->{1} is a subpath and -[e]-> is not, so the {1} is kept where nothing else says so.
+	if (subpath.lower == 1 && !IsBareQuantifiedEdge(subpath)) {
+		return string();
+	}
+	return "{" + lower + "}";
+}
+
+string SubPath::PathVariableToString() const {
+	return path_variable.empty() ? string() : SQLIdentifier::ToString(path_variable) + " = ";
+}
+
+string SubPath::PatternToString() const {
+	string result;
+	if (path_mode != PGQPathMode::NONE) {
+		result += PathModeToString(path_mode) + " ";
+	}
+	if (path_list.size() == 1 && path_list[0]->path_reference_type == PGQPathReferenceType::PATH_ELEMENT) {
+		// An element pattern has its WHERE and COST inside its brackets, after the variable and the label.
+		auto &element = path_list[0]->Cast<PathElement>();
+		vector<string> filler;
+		auto variable_and_label = element.FillerToString();
+		if (!variable_and_label.empty()) {
+			filler.push_back(std::move(variable_and_label));
+		}
+		if (where_clause) {
+			filler.push_back("WHERE " + where_clause->ToString());
+		}
+		if (cost) {
+			filler.push_back("COST " + cost->ToString());
+		}
+		result += element.ToStringWithFiller(StringUtil::Join(filler, " "));
+	} else {
+		for (auto &path_reference : path_list) {
+			result += path_reference->ToString();
+		}
+	}
+	return result + QuantifierToString(*this);
+}
+
+string SubPath::ToString() const {
+	return PathVariableToString() + PatternToString();
+}
+
 } // namespace duckdb

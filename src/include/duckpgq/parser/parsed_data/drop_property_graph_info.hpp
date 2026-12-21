@@ -31,6 +31,9 @@ struct DropPropertyGraphInfo : public DropInfo {
 
 public:
 	unique_ptr<DropInfo> Copy() const override;
+	//! The statement as the grammar reads it. DropInfo::ToString is not virtual and prints catalog types only, so
+	//! DuckPGQParseData calls this one.
+	string ToString() const;
 
 	//! Serializes a blob into a CreatePropertyGraphInfo
 	void Serialize(Serializer &serializer) const override;

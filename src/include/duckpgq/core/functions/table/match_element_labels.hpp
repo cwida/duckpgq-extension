@@ -12,12 +12,21 @@
 #include "duckpgq/parser/path_element.hpp"
 #include "duckpgq/parser/path_pattern.hpp"
 #include "duckpgq/parser/property_graph_table.hpp"
+#include "duckpgq/parser/subpath_element.hpp"
+#include "duckdb/common/optional_ptr.hpp"
 #include <duckpgq/parser/parsed_data/create_property_graph_info.hpp>
 
 namespace duckdb {
 
 //! The element patterns of path_list in the order they are written, those of subpaths included.
 void PGQFlattenPathElements(vector<unique_ptr<PathReference>> &path_list, vector<PathElement *> &elements);
+
+//! The edge pattern of a subpath that holds one edge pattern only, as a quantified edge does; null otherwise.
+optional_ptr<PathElement> PGQQuantifiedEdge(SubPath &subpath);
+
+//! The vertex pattern at path_list[idx], which may be wrapped in a subpath with its WHERE; null when it is not a single
+//! vertex pattern.
+optional_ptr<PathElement> PGQVertexPattern(vector<unique_ptr<PathReference>> &path_list, idx_t idx);
 
 //! Whether table is the vertex table reference, which may be empty.
 bool PGQSameVertexTable(const shared_ptr<PropertyGraphTable> &reference, const shared_ptr<PropertyGraphTable> &table);

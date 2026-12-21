@@ -1,5 +1,6 @@
 #include "duckdb/common/serializer/serializer.hpp"
 #include "duckdb/common/serializer/deserializer.hpp"
+#include "duckdb/common/sql_identifier.hpp"
 #include "duckdb/common/string_util.hpp"
 #include "duckpgq/parser/path_element.hpp"
 #include "duckpgq/parser/path_reference.hpp"
@@ -65,17 +66,17 @@ unique_ptr<PathReference> PathElement::Copy() {
 }
 
 string PathElement::FillerToString() const {
-	string result = anonymous ? "" : variable_binding;
+	string result = anonymous ? string() : SQLIdentifier::ToString(variable_binding);
 	if (!label_disjunction.empty()) {
-		result += ":" + StringUtil::Join(label_disjunction, "|");
+		result += ":" + StringUtil::Join(label_disjunction, label_disjunction.size(), "|",
+		                                 [](const string &name) { return SQLIdentifier::ToString(name); });
 	} else if (!label.empty()) {
-		result += ":" + label;
+		result += ":" + SQLIdentifier::ToString(label);
 	}
 	return result;
 }
 
-string PathElement::ToString() const {
-	auto filler = FillerToString();
+string PathElement::ToStringWithFiller(const string &filler) const {
 	switch (match_type) {
 	case PGQMatchType::MATCH_VERTEX:
 		return "(" + filler + ")";
@@ -89,6 +90,10 @@ string PathElement::ToString() const {
 		return "<-[" + filler + "]->";
 	}
 	return "";
+}
+
+string PathElement::ToString() const {
+	return ToStringWithFiller(FillerToString());
 }
 
 } // namespace duckdb

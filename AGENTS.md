@@ -25,7 +25,8 @@ GEN=ninja make reldebug                             # with debug info, for profi
 ./build/release/test/unittest 'test/sql/path_finding/*'   # one directory; one filter per invocation
 ./build/release/test/unittest test/sql/conformance/G070_label_disjunction.test
 ./build/release/test/unittest 'test/sql/*'          # the whole SQL suite, about 10 minutes
-make test_cpp                                       # C++ API tests in test/cpp, after make release
+make test_cpp                                       # C++ API tests in test/cpp, after make release; not run by CI
+make test_configs                                   # the SQL suite under DuckDB's statement verification, as CI runs it
 make format-fix                                     # clang-format; CI fails on any drift
 ```
 
@@ -73,7 +74,7 @@ SQL text
             path-finding scalars, and erased at DuckPGQState::QueryEnd (csr_to_delete)
 ```
 
-The graph algorithms (`pagerank`, `weakly_connected_component`, `strongly_connected_component`,
+The graph algorithms (`pagerank`, `personalized_pagerank`, `weakly_connected_component`, `strongly_connected_component`,
 `local_clustering_coefficient`, `dijkstra`, `bellman_ford`, `graph_coloring`, `label_propagation`, `k_hop_neighborhood`,
 `astar`, `k_core`) take the same last
 steps: their table function's `bind_replace` returns a query with a CSR CTE and a call to the scalar kernel.
@@ -99,8 +100,12 @@ not translate or validate graphs.
 **Parse tree** (`src/parser/`, `src/include/duckpgq/parser/`). The data the grammar produces and the catalog of graphs
 stores: `CreatePropertyGraphInfo`, `AlterPropertyGraphInfo`, `DropPropertyGraphInfo`, `PropertyGraphTable` (one
 element table: keys, labels, properties), `MatchExpression`, `PathPattern`, `PathReference` with `PathElement`
-and `SubPath`. Each has `ToString`, `Equals`, `Copy` and, where it is stored, `Serialize`/`Deserialize`. No catalog
-access and no translation logic belong here.
+and `SubPath`, and `GraphTableRef`, the table reference of a `GRAPH_TABLE` clause, with the `DuckPGQMatchInfo` that
+carries its `MatchExpression`. Each has `ToString`, `Equals`, `Copy` and, where it is stored,
+`Serialize`/`Deserialize`. The `ToString` of a `GRAPH_TABLE` clause is text that parses to the same clause: it is
+the SQL of a view over it. The same holds for `CREATE`, `ALTER` and `DROP PROPERTY GRAPH`, and a `Copy` shares
+nothing with its original. CI runs the SQL suite from copies and from printed text (`make test_configs`,
+`docs/GRAMMAR_EXTENSION.md`). No catalog access and no translation logic belong here.
 
 **Grammar and planning of statements** (`src/core/parser/`). The `.gram` files under `grammar/` (embedded at build
 time), the transforms that turn parse results into the parse tree (`create_property_graph_grammar.cpp`,
@@ -132,14 +137,16 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   `match_element_predicates.cpp` (`PGQRewriteElementPredicate`); the stars of `COLUMNS` are expanded in
   `match_column_stars.cpp` (`PGQExpandColumnStars`). `match_zero_length.cpp` expands `{0,1}` edges into the branches that take the edge
   once and zero times (`PGQExpandZeroOrOneEdges`, after the label disjunctions) and binds the variable of a `{0,0}`
-  edge to nulls (`PGQBindZeroLengthEdges`). The path functions of a path variable are translated in
-  `match_path_functions.cpp` (`CheckNamedSubpath`). `match_path_finding_operator.cpp` holds what the path-finding
-  operator adds behind `duckpgq_path_finding_operator`: `PlanPathFindingOperator` takes a quantified edge out
-  of the SQL translation, and `FinishPathFindingOperator` wraps the translated MATCH in the queries that run the
-  operator; the stages share a `PathFindingOperatorPlan`. `ANY CHEAPEST` with its `COST` and `path_cost(p)` are
-  translated in `match_cheapest_path.cpp` (`PGQMatchFunction::CheapestPathCost`, over the weighted CSR of
-  `GetPathFindingCSR`).
-- Algorithm front ends: `pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
+  edge to nulls (`PGQBindZeroLengthEdges`). `match_repeated_vertex.cpp` gives the vertex after a quantified edge
+  that returns to the same variable, `(a)-[e]->{1,5}(a)`, a generated variable equal to it on the rowid
+  (`PGQSeparateRepeatedPathEndpoints`), so that path finding sees two endpoints. The path functions of a path
+  variable are translated in `match_path_functions.cpp` (`CheckNamedSubpath`). `match_path_finding_operator.cpp`
+  holds what the path-finding operator adds behind `duckpgq_path_finding_operator`: `PlanPathFindingOperator` takes
+  a quantified edge out of the SQL translation, and `FinishPathFindingOperator` wraps the translated MATCH in the
+  queries that run the operator; the stages share a `PathFindingOperatorPlan`. `ANY CHEAPEST` with its `COST` and
+  `path_cost(p)` are translated in `match_cheapest_path.cpp` (`PGQMatchFunction::CheapestPathCost`, over the
+  weighted CSR of `GetPathFindingCSR`).
+- Algorithm front ends: `pagerank.cpp` (`pagerank` and `personalized_pagerank`), `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
   `local_clustering_coefficient.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`,
   `astar.cpp`, `k_core.cpp`, and `single_source_cheapest_path.cpp` (`SingleSourceCheapestPathFunction`, one class for `dijkstra`,
   `bellman_ford` and any other cheapest-path search from one source), each a `bind_replace` that builds SQL; and `pgq_scan.cpp`, the inspection functions `get_csr_v/e/w` and
@@ -150,7 +157,7 @@ what the syntax decides; anything that needs the catalog or the graph is checked
 construction (`csr_creation.cpp`: `create_csr_vertex`, `create_csr_edge`), `delete_csr`, `csr_get_w_type`, path
 finding (`iterativelength.cpp`, `shortest_path.cpp` with the bounded variants, `cheapest_path_length.cpp`, and
 `iterativelength2`, `iterativelength_bidirectional`, `reachability`, which the translation does not generate), and
-the algorithm kernels (`pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
+the algorithm kernels (`pagerank.cpp`, for both PageRanks, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
 `local_clustering_coefficient.cpp`, `dijkstra.cpp`, `bellman_ford.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`,
 `k_hop_neighborhood.cpp`, `astar.cpp`, `k_core.cpp`). A cheapest-path search from one source is only its search function, registered with
 `CreateSingleSourceCheapestPathFunction` (`single_source_cheapest_path.cpp`), which owns the bind, the once-per-query
@@ -179,7 +186,7 @@ substitutions.
 
 **Tests** (`test/`). `test/sql/<area>/` by area: `create_pg`, `grammar_extension`, `pattern_matching`,
 `path_finding`, `conformance` (one file per SQL/PGQ feature group, see its `README.md`), `scalar`, `pragma`, `cte`,
-`snb` (LDBC SNB queries on `data/`); `test/cpp/` for prepared property graph statements; `test/python`,
+`snb` (LDBC SNB queries on `data/`); `test/cpp/` for prepared property graph statements and the text form of `GRAPH_TABLE`; `test/python`,
 `test/nodejs` for clients.
 
 ## 5. Where things go
@@ -200,9 +207,10 @@ compare results with networkx, igraph or Neo4j GDS on a graph large enough to ma
 **A pattern feature in `MATCH`.** Read the feature's row in `docs/SQLPGQ_CONFORMANCE.md` first. Syntax: a rule in
 `grammar/graph_table.gram` and its transform in `graph_table_grammar.cpp`; the new information is a field of the
 parse-tree class it belongs to (`PathElement`, `SubPath`, `PathPattern`, `MatchExpression`), with `Copy`, `Equals`
-and `ToString` extended. Translation: a function in the `match_<stage>.cpp` of the stage it extends, or a file of
-its own under `src/core/functions/table/`, that `TranslateMatch` or `ProcessPathList` calls; `match.cpp` gets the
-call only.
+and `ToString` extended; `make test_cpp` checks over every `GRAPH_TABLE` clause in `test/sql` that the printed
+clause parses to an equal one, and `make test_configs` runs the suite from printed text and from copies.
+Translation: a function in the `match_<stage>.cpp` of the stage it extends, or a file of its own under
+`src/core/functions/table/`, that `TranslateMatch` or `ProcessPathList` calls; `match.cpp` gets the call only.
 An unsupported combination raises `NotImplementedException` naming the construct. Tests in
 `test/sql/conformance/G<id>_<name>.test`, and the inventory row and progress log of the conformance document are
 updated.
@@ -212,7 +220,9 @@ info class in `src/parser/parsed_data/` wrapped in an `ExtensionStatement` with 
 `duckpgq_plan_statement` (`duckpgq_parser.cpp`); a table function in `src/core/functions/table/` whose bind takes
 the statement with `DuckPGQState::TakeParseData`. Graph changes go through `StagePropertyGraph`, so the transaction hooks persist and roll
 them back. A new persisted field is a column of `__duckpgq_internal` added in `CreateInternalTable` with
-`ADD COLUMN IF NOT EXISTS`, so that older databases still load; `docs/GRAMMAR_EXTENSION.md` is updated.
+`ADD COLUMN IF NOT EXISTS`, so that older databases still load; `docs/GRAMMAR_EXTENSION.md` is updated. The info
+class prints the statement as text that parses to it and copies every field (`make test_configs` runs the suite
+both ways; `test/sql/grammar_extension/property_graph_statement_text.test`).
 
 **A setting.** `config.AddExtensionOption` in the `Register` function of the component that reads it, the name
 `duckpgq_<what>` as a `SETTING_NAME` constant on its class, read with `context.TryGetCurrentSetting`. Existing
@@ -231,7 +241,8 @@ large one. A new threshold is an entry of that table, not a new setting.
 **A test.** A sqllogictest in the `test/sql/` directory of the area, starting with `require duckpgq` and the `SET`
 of section 2; slow ones as `.test_slow`; rows of `query ... rowsort` in sorted order. Test the error cases, not only
 the result. A prepared `GRAPH_TABLE` query is tested with SQL `PREPARE` in a sqllogictest; a prepared `CREATE`,
-`ALTER` or `DROP PROPERTY GRAPH` goes in `test/cpp/`.
+`ALTER` or `DROP PROPERTY GRAPH` goes in `test/cpp/`. After `SET debug_verify_statement = 'reparse_statement'` a
+sqllogictest runs each statement from its printed text (`test/sql/grammar_extension/graph_table_to_string.test`).
 
 ## 6. What to reuse
 
@@ -266,7 +277,7 @@ the result. A prepared `GRAPH_TABLE` query is tested with SQL `PREPARE` in a sql
 - **Scalar kernels.** `BindCSRId` (`duckpgq_utils.hpp`) checks and registers the CSR id argument in a bind, and
   `BindConstantArgument` evaluates a further argument that must be constant;
   `ComputeCSRVertexValues<T>` (`csr_vertex_values.hpp`) computes a per-vertex result once per query, under a lock,
-  into a slot per CSR and kernel that `DuckPGQState` drops with the CSR, so the result stays out of the bind data and
+  into a slot per CSR and kernel (and per source for `personalized_pagerank`: the overload with a slot name) that `DuckPGQState` drops with the CSR, so the result stays out of the bind data and
   every thread reads the same values (`graph_coloring.cpp`, `pagerank.cpp`, `label_propagation.cpp`, `weakly_connected_component.cpp` and `strongly_connected_component.cpp` use both).
   `RenumberDensely` (`dense_numbering.hpp`) numbers communities 0, 1, ... in rowid order of their first vertex.
 - **Interrupts.** `InterruptChecker` (`interrupt_checker.hpp`) for the loops of a kernel, see section 8.
@@ -298,8 +309,8 @@ Tracked:
 - The working arrays of `iterativelength`, `iterativelength2`, `iterativelength_bidirectional`, `reachability`,
   `shortestpath`, `shortestpathbounded`, `iterativelengthbounded`, `cheapest_path_length`, `dijkstra`,
   `bellman_ford`, `k_hop_neighborhood`, `astar` and `local_clustering_coefficient`.
-- The working arrays and the results of `graph_coloring`, `pagerank`, `label_propagation`, `k_core`, `leiden`,
-  `weakly_connected_component` and `strongly_connected_component`.
+- The working arrays and the results of `graph_coloring`, `pagerank`, `personalized_pagerank`, `label_propagation`,
+  `k_core`, `leiden`, `weakly_connected_component` and `strongly_connected_component`.
 - The hash table of `PhysicalFactorizedGroupJoin`, which is DuckDB's `RadixPartitionedHashTable`.
 - The CSR the path-finding operator builds for a query: the arrays of every partition are buffers of the database's
   buffer manager (`ManagedArray`), and `v`, the row ids and the predecessors of the reverse side (`PullCSR`) are

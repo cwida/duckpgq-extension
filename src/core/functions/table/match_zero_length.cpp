@@ -22,34 +22,6 @@ struct PGQZeroOrOneEdge {
 	bool shortest;
 };
 
-//! The edge pattern of a subpath that holds one edge pattern only, as a quantified edge does.
-optional_ptr<PathElement> PGQQuantifiedEdge(SubPath &subpath) {
-	if (subpath.path_list.size() != 1) {
-		return nullptr;
-	}
-	auto element = PGQMatchFunction::GetPathElement(subpath.path_list[0]);
-	if (!element || element->match_type == PGQMatchType::MATCH_VERTEX) {
-		return nullptr;
-	}
-	return element;
-}
-
-//! The vertex pattern at path_list[idx], which may be wrapped in a subpath with its WHERE.
-optional_ptr<PathElement> PGQVertexPattern(vector<unique_ptr<PathReference>> &path_list, idx_t idx) {
-	auto element = PGQMatchFunction::GetPathElement(path_list[idx]);
-	if (!element) {
-		auto &subpath = *PGQMatchFunction::GetSubPath(path_list[idx]);
-		if (subpath.path_list.size() != 1) {
-			return nullptr;
-		}
-		element = PGQMatchFunction::GetPathElement(subpath.path_list[0]);
-	}
-	if (!element || element->match_type != PGQMatchType::MATCH_VERTEX) {
-		return nullptr;
-	}
-	return element;
-}
-
 //! Collects the edges quantified with {0,1}, and with {0,0} too when with_zero_length is set.
 void PGQCollectZeroOrOneEdges(vector<unique_ptr<PathReference>> &path_list, bool shortest, bool with_zero_length,
                               vector<PGQZeroOrOneEdge> &edges) {

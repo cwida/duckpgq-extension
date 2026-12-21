@@ -2,15 +2,25 @@
 
 #include "duckdb/main/extension_callback_manager.hpp"
 #include "duckdb/parser/statement/create_statement.hpp"
+#include "duckdb/parser/statement/drop_statement.hpp"
 #include "duckdb/parser/statement/extension_statement.hpp"
 #include "duckpgq/core/functions/table/alter_property_graph.hpp"
 #include "duckpgq/core/functions/table/create_property_graph.hpp"
 #include "duckpgq/core/functions/table/drop_property_graph.hpp"
 #include "duckpgq/core/utils/duckpgq_utils.hpp"
 #include "duckpgq/parser/parsed_data/create_property_graph_info.hpp"
+#include "duckpgq/parser/parsed_data/drop_property_graph_info.hpp"
 #include "duckpgq_state.hpp"
 
 namespace duckdb {
+
+string DuckPGQParseData::ToString() const {
+	if (statement->type == StatementType::DROP_STATEMENT) {
+		// DropStatement prints through DropInfo, which knows the catalog types of DuckDB only.
+		return statement->Cast<DropStatement>().info->Cast<DropPropertyGraphInfo>().ToString();
+	}
+	return statement->ToString();
+}
 
 //! The table function that executes a graph-management statement the grammar extension wraps in an
 //! ExtensionStatement. Queries containing GRAPH_TABLE are native SELECT statements and never reach this callback.

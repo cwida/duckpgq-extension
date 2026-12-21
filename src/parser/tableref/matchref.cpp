@@ -1,53 +1,36 @@
 #include "duckpgq/parser/tableref/matchref.hpp"
-#include "duckdb/parser/expression/columnref_expression.hpp"
-#include "duckdb/parser/expression/star_expression.hpp"
+#include "duckdb/common/sql_identifier.hpp"
+#include "duckdb/parser/qualified_name.hpp"
 
 namespace duckdb {
 
 string MatchExpression::ToString() const {
-	string result = "GRAPH_TABLE (";
-	result += pg_name + " MATCH";
-
+	auto graph_name = QualifiedName(Identifier(pg_catalog), Identifier(pg_schema), Identifier(pg_name));
+	string result = "GRAPH_TABLE (" + graph_name.ToString() + " MATCH ";
 	for (idx_t i = 0; i < path_patterns.size(); i++) {
-		(i > 0) ? result += ", " : result;
-		for (idx_t j = 0; j < path_patterns[i]->path_elements.size(); j++) {
-			auto &path_reference = path_patterns[i]->path_elements[j];
-			switch (path_reference->path_reference_type) {
-			case PGQPathReferenceType::PATH_ELEMENT: {
-				auto path_element = reinterpret_cast<PathElement *>(path_reference.get());
-				result += " " + path_element->ToString();
-				break;
+		if (i > 0) {
+			result += ", ";
+		}
+		result += path_patterns[i]->ToString();
+	}
+	if (where_clause) {
+		result += " WHERE " + where_clause->ToString();
+	}
+	// Without COLUMNS the grammar lists the named vertices as stars; a pattern without one has no columns to list.
+	if (!column_list.empty()) {
+		result += " COLUMNS (";
+		for (idx_t i = 0; i < column_list.size(); i++) {
+			if (i > 0) {
+				result += ", ";
 			}
-			case PGQPathReferenceType::SUBPATH: {
-				auto subpath = reinterpret_cast<SubPath *>(path_reference.get());
-				result += " " + subpath->ToString();
-				break;
-			}
-			default:
-				throw InternalException("Unknown path reference type found in ToString()");
+			result += column_list[i]->ToString();
+			if (!column_list[i]->GetAlias().empty()) {
+				result += " AS " + SQLIdentifier::ToString(column_list[i]->GetAlias());
 			}
 		}
+		result += ")";
 	}
-	result += where_clause ? "\nWHERE " + where_clause->ToString() : "";
-
-	result += "\nCOLUMNS (";
-	for (idx_t i = 0; i < column_list.size(); i++) {
-		if (column_list[i]->GetExpressionType() == ExpressionType::STAR) {
-			auto &star = column_list[i]->Cast<StarExpression>();
-			result += star.ToString();
-			break;
-		} else if (column_list[i]->GetExpressionType() == ExpressionType::COLUMN_REF) {
-			auto &column = column_list[i]->Cast<ColumnRefExpression>();
-			result += (i > 0 ? ", " : "") + column.ToString() +
-			          (column.GetAlias().empty() ? "" : " AS " + column.GetAlias().GetIdentifierName());
-		} else {
-			throw ConstraintException("Unhandled type of expression in COLUMNS");
-		}
-	}
-	result += ")\n";
-	result += ")" + alias;
-
-	return result;
+	return result + ")";
 }
 
 bool MatchExpression::Equals(const BaseExpression &other_p) const {
@@ -75,13 +58,14 @@ bool MatchExpression::Equals(const BaseExpression &other_p) const {
 		}
 	}
 
-	if (column_list.size() != column_list.size()) {
+	if (column_list.size() != other.column_list.size()) {
 		return false;
 	}
 
-	// columns
+	// columns, with the names they are exposed under
 	for (idx_t i = 0; i < column_list.size(); i++) {
-		if (!ParsedExpression::Equals(column_list[i], other.column_list[i])) {
+		if (!ParsedExpression::Equals(column_list[i], other.column_list[i]) ||
+		    column_list[i]->GetAlias() != other.column_list[i]->GetAlias()) {
 			return false;
 		}
 	}

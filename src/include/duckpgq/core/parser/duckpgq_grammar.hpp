@@ -3,19 +3,9 @@
 #include "duckdb/function/table_function.hpp"
 #include "duckdb/parser/grammar_change.hpp"
 #include "duckdb/parser/peg/transformer/parse_result.hpp"
-#include "duckpgq/parser/tableref/matchref.hpp"
+#include "duckpgq/parser/tableref/graph_table_ref.hpp"
 
 namespace duckdb {
-
-//! Carries a parsed GRAPH_TABLE clause from the grammar transform to the duckpgq_match bind-replace through
-//! TableFunctionRef::bind_info. The pattern therefore never has to be bound as a scalar function argument, and it
-//! survives statement copies made for prepared statements and rebinds.
-struct DuckPGQMatchInfo : TableFunctionInfo {
-	explicit DuckPGQMatchInfo(unique_ptr<MatchExpression> match_p) : match(std::move(match_p)) {
-	}
-
-	unique_ptr<MatchExpression> match;
-};
 
 //! Rules and transforms for CREATE PROPERTY GRAPH.
 void DuckPGQAddCreatePropertyGraphGrammar(vector<GrammarChange> &changes);

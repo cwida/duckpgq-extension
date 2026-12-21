@@ -35,6 +35,9 @@ jobs:
       opt_in_archs: 'windows_arm64'
       # macOS arm64 hosted runners are not available; skip the build until they are
       exclude_archs: 'osx_arm64'
+      # The test step of a build runs the SQL tests as they are and under DuckDB's statement verification configs,
+      # all on that one build (see the Makefile)
+      test_config: '{"test_env_variables": {"DUCKPGQ_TEST_CONFIGS": "1"}}'
 
   code-quality-check:
     name: Code Quality Check

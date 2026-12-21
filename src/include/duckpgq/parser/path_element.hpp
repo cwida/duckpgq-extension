@@ -40,6 +40,10 @@ public:
 	//! The <element pattern filler>: variable (unless anonymous) and label, without the brackets.
 	string FillerToString() const;
 
+	//! The element pattern with [filler] between its brackets: (filler) for a vertex, -[filler]-> and the other
+	//! directions for an edge.
+	string ToStringWithFiller(const string &filler) const;
+
 	unique_ptr<PathReference> Copy() override;
 
 	bool Equals(const PathReference *other_p) const override;
