@@ -1,0 +1,175 @@
+# name: test/sql/scalar/personalized_pagerank.test
+# description: PageRank of a random walk that restarts at one source vertex
+# group: [scalar]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE Student(id BIGINT, name VARCHAR);INSERT INTO Student VALUES (0, 'Daniel'), (1, 'Tavneet'), (2, 'Gabor'), (3, 'Peter'), (4, 'David');
+
+statement ok
+CREATE TABLE know(src BIGINT, dst BIGINT);INSERT INTO know VALUES (0,1), (0,2), (0,3), (3,0), (1,2), (1,3), (2,3), (4,3);
+
+statement ok
+CREATE PROPERTY GRAPH pg
+VERTEX TABLES (
+    Student
+    )
+EDGE TABLES (
+    know    SOURCE KEY ( src ) REFERENCES Student ( id )
+            DESTINATION KEY ( dst ) REFERENCES Student ( id )
+    );
+
+# The same values as networkx.pagerank with alpha 0.85 and the personalization {0: 1}; vertex 4 is not reachable from
+# the source and has no rank
+query IR
+SELECT id, round(pagerank, 4) FROM personalized_pagerank('pg', 'student', 'know', 0) ORDER BY id;
+----
+0	0.4108
+1	0.1164
+2	0.1659
+3	0.3069
+4	0.0
+
+# The source keeps at least the restart probability; the ranks sum to one
+query IR
+SELECT id, round(pagerank, 4) FROM personalized_pagerank('pg', 'student', 'know', 4) ORDER BY id;
+----
+0	0.2968
+1	0.0841
+2	0.1198
+3	0.3492
+4	0.15
+
+query R
+SELECT round(sum(pagerank), 6) FROM personalized_pagerank('pg', 'student', 'know', 4);
+----
+1.0
+
+# The source is a key of the vertex table, not a rowid: here keys and rowids differ
+statement ok
+CREATE TABLE city(name VARCHAR);INSERT INTO city VALUES ('Utrecht'), ('Delft'), ('Leiden'), ('Gouda');
+
+statement ok
+CREATE TABLE road(a VARCHAR, b VARCHAR);INSERT INTO road VALUES ('Utrecht', 'Delft'), ('Delft', 'Leiden'), ('Leiden', 'Utrecht'), ('Leiden', 'Gouda');
+
+statement ok
+CREATE PROPERTY GRAPH roads
+VERTEX TABLES (city PROPERTIES (name) LABEL city)
+EDGE TABLES (road SOURCE KEY (a) REFERENCES city (name) DESTINATION KEY (b) REFERENCES city (name) LABEL road);
+
+# Gouda has no outgoing road: its rank goes back to the source, as in networkx
+query TR
+SELECT name, round(pagerank, 4) FROM personalized_pagerank('roads', 'city', 'road', 'Utrecht') ORDER BY name;
+----
+Delft	0.2952
+Gouda	0.1066
+Leiden	0.2509
+Utrecht	0.3473
+
+# A source without outgoing edges keeps all the rank
+query TR
+SELECT name, pagerank FROM personalized_pagerank('roads', 'city', 'road', 'Gouda') ORDER BY name;
+----
+Delft	0.0
+Gouda	1.0
+Leiden	0.0
+Utrecht	0.0
+
+# Two sources in one query are two CSRs with their own ranks
+query TRR
+SELECT name, round(u.pagerank, 4), round(g.pagerank, 4)
+FROM personalized_pagerank('roads', 'city', 'road', 'Utrecht') u JOIN personalized_pagerank('roads', 'city', 'road', 'Gouda') g USING (name)
+ORDER BY name;
+----
+Delft	0.2952	0.0
+Gouda	0.1066	1.0
+Leiden	0.2509	0.0
+Utrecht	0.3473	0.0
+
+# A graph without edges: the source has all the rank
+statement ok
+CREATE TABLE no_road(a VARCHAR, b VARCHAR);
+
+statement ok
+CREATE PROPERTY GRAPH empty_roads
+VERTEX TABLES (city PROPERTIES (name) LABEL city)
+EDGE TABLES (no_road SOURCE KEY (a) REFERENCES city (name) DESTINATION KEY (b) REFERENCES city (name) LABEL no_road);
+
+query TR
+SELECT name, pagerank FROM personalized_pagerank('empty_roads', 'city', 'no_road', 'Leiden') ORDER BY name;
+----
+Delft	0.0
+Gouda	0.0
+Leiden	1.0
+Utrecht	0.0
+
+# A source key that no vertex has
+statement error
+SELECT * FROM personalized_pagerank('roads', 'city', 'road', 'Amsterdam');
+----
+Invalid Input Error: personalized_pagerank: the source vertex does not exist
+
+statement error
+SELECT * FROM personalized_pagerank('roads', 'city', 'road', NULL);
+----
+Invalid Input Error: personalized_pagerank: the source vertex must not be NULL
+
+statement error
+SELECT * FROM personalized_pagerank('roads', 'nocity', 'road', 'Utrecht');
+----
+Binder Error: Label 'nocity' not found
+
+statement error
+SELECT * FROM personalized_pagerank(NULL, 'city', 'road', 'Utrecht');
+----
+Invalid Input Error: personalized_pagerank: the property graph name must not be NULL
+
+# The scalar function behind it, on a CSR built by hand (a query that reads it drops it at its end): a source per
+# row, each with its own ranks, and no rank for a NULL or out-of-range vertex
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(*) FROM Student),
+    CAST ((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(*) FROM Student), sub.dense_id, sub.cnt))
+           FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM Student a
+                 LEFT JOIN know k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid) AS temp
+    FROM know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst;
+
+query IIR
+SELECT s, v, round(personalized_pagerank(0, v, s), 4) FROM (VALUES (0::BIGINT, 0::BIGINT), (4, 4), (0, 3), (4, 3), (0, NULL), (0, -1), (0, 5)) t(s, v) ORDER BY s, v;
+----
+0	-1	NULL
+0	0	0.4108
+0	3	0.3069
+0	5	NULL
+0	NULL	NULL
+4	3	0.3492
+4	4	0.15
+
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(*) FROM Student),
+    CAST ((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(*) FROM Student), sub.dense_id, sub.cnt))
+           FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM Student a
+                 LEFT JOIN know k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid) AS temp
+    FROM know k JOIN Student a ON a.id = k.src JOIN Student c ON c.id = k.dst;
+
+statement error
+SELECT personalized_pagerank(0, 0, 5);
+----
+Invalid Input Error: personalized_pagerank: source vertex 5 is outside the vertex range
+
+statement error
+SELECT personalized_pagerank(0, 0, NULL);
+----
+Invalid Input Error: personalized_pagerank: the source vertex does not exist
+
+statement error
+SELECT personalized_pagerank(99, 0, 0);
+----
+Invalid Input Error: CSR not found. Is the graph populated?

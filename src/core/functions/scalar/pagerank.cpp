@@ -80,15 +80,63 @@ static void PageRankFunction(DataChunk &args, ExpressionState &state, Vector &re
 	LookUpVertexValues(args.data[1], args.size(), rank, result);
 }
 
+static constexpr const char *PERSONALIZED_PAGERANK = "personalized_pagerank";
+
+//! The personalized PageRank of every vertex for one source, computed once per query and source
+static const vector<double> &PersonalizedPageRanks(ClientContext &context, int32_t csr_id, int64_t source) {
+	return ComputeCSRVertexValues<double>(
+	    context, csr_id, PERSONALIZED_PAGERANK, StringUtil::Format("%s(%d)", PERSONALIZED_PAGERANK, source),
+	    [&](const int64_t *v, const vector<int64_t> &e, idx_t vertex_count, vector<double> &values) {
+		    if (source < 0 || source >= NumericCast<int64_t>(vertex_count)) {
+			    throw InvalidInputException("%s: source vertex %d is outside the vertex range", PERSONALIZED_PAGERANK,
+			                                source);
+		    }
+		    ComputePageRank(context, v, e, vertex_count, NumericCast<idx_t>(source), values);
+	    });
+}
+
+//! personalized_pagerank(csr_id, vertex rowid, source rowid): the PageRank of the vertex for a random walk that
+//! restarts at the source
+static void PersonalizedPageRankFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
+	auto &info = func_expr.BindInfo()->Cast<PageRankFunctionData>();
+	auto &context = state.GetContext();
+
+	for (auto source : args.data[2].Values<int64_t>()) {
+		if (!source.IsValid()) {
+			throw InvalidInputException("%s: the source vertex does not exist", PERSONALIZED_PAGERANK);
+		}
+	}
+	// The rows of a chunk usually share their source, so its ranks are looked up again only when it changes
+	optional_ptr<const vector<double>> rank;
+	int64_t rank_source = 0;
+	BinaryExecutor::Execute<int64_t, int64_t, double>(
+	    args.data[1], args.data[2], result, args.size(), [&](int64_t vertex, int64_t source) -> optional<double> {
+		    if (!rank || source != rank_source) {
+			    rank = &PersonalizedPageRanks(context, info.csr_id, source);
+			    rank_source = source;
+		    }
+		    return LookUpVertexValue(vertex, *rank);
+	    });
+}
+
 //------------------------------------------------------------------------------
 // Register functions
 //------------------------------------------------------------------------------
-void CoreScalarFunctions::RegisterPageRankScalarFunction(ExtensionLoader &loader) {
+void CoreScalarFunctions::RegisterPageRankScalarFunctions(ExtensionLoader &loader) {
 	ScalarFunction function("pagerank", {LogicalType::INTEGER, LogicalType::BIGINT}, LogicalType::DOUBLE,
 	                        PageRankFunction, PageRankFunctionData::PageRankBind);
 	// A CSR id that is not a CSR of the query is reported as an error.
 	function.SetFallible();
 	loader.RegisterFunction(function);
+
+	ScalarFunction personalized(PERSONALIZED_PAGERANK, {LogicalType::INTEGER, LogicalType::BIGINT, LogicalType::BIGINT},
+	                            LogicalType::DOUBLE, PersonalizedPageRankFunction, PageRankFunctionData::PageRankBind);
+	// A missing or out-of-range source and an unknown CSR id are reported as errors
+	personalized.SetFallible();
+	// A NULL source is an error rather than a NULL rank
+	personalized.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
+	loader.RegisterFunction(personalized);
 }
 
 } // namespace duckdb

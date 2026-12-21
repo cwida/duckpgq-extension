@@ -73,7 +73,7 @@ SQL text
             path-finding scalars, and erased at DuckPGQState::QueryEnd (csr_to_delete)
 ```
 
-The graph algorithms (`pagerank`, `weakly_connected_component`, `strongly_connected_component`,
+The graph algorithms (`pagerank`, `personalized_pagerank`, `weakly_connected_component`, `strongly_connected_component`,
 `local_clustering_coefficient`, `dijkstra`, `bellman_ford`, `graph_coloring`, `label_propagation`, `k_hop_neighborhood`,
 `astar`, `k_core`) take the same last
 steps: their table function's `bind_replace` returns a query with a CSR CTE and a call to the scalar kernel.
@@ -134,7 +134,7 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   once and zero times (`PGQExpandZeroOrOneEdges`, after the label disjunctions) and binds the variable of a `{0,0}`
   edge to nulls (`PGQBindZeroLengthEdges`). `ANY CHEAPEST` with its `COST` and `path_cost(p)` are translated in
   `match_cheapest_path.cpp` (`PGQMatchFunction::CheapestPathCost`, over the weighted CSR of `GetPathFindingCSR`).
-- Algorithm front ends: `pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
+- Algorithm front ends: `pagerank.cpp` (`pagerank` and `personalized_pagerank`), `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
   `local_clustering_coefficient.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`,
   `astar.cpp`, `k_core.cpp`, and `single_source_cheapest_path.cpp` (`SingleSourceCheapestPathFunction`, one class for `dijkstra`,
   `bellman_ford` and any other cheapest-path search from one source), each a `bind_replace` that builds SQL; and `pgq_scan.cpp`, the inspection functions `get_csr_v/e/w` and
@@ -145,7 +145,7 @@ what the syntax decides; anything that needs the catalog or the graph is checked
 construction (`csr_creation.cpp`: `create_csr_vertex`, `create_csr_edge`), `delete_csr`, `csr_get_w_type`, path
 finding (`iterativelength.cpp`, `shortest_path.cpp` with the bounded variants, `cheapest_path_length.cpp`, and
 `iterativelength2`, `iterativelength_bidirectional`, `reachability`, which the translation does not generate), and
-the algorithm kernels (`pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
+the algorithm kernels (`pagerank.cpp`, for both PageRanks, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
 `local_clustering_coefficient.cpp`, `dijkstra.cpp`, `bellman_ford.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`,
 `k_hop_neighborhood.cpp`, `astar.cpp`, `k_core.cpp`). A cheapest-path search from one source is only its search function, registered with
 `CreateSingleSourceCheapestPathFunction` (`single_source_cheapest_path.cpp`), which owns the bind, the once-per-query
@@ -240,7 +240,7 @@ the result. A prepared `GRAPH_TABLE` query is tested with SQL `PREPARE` in a sql
 - **Scalar kernels.** `BindCSRId` (`duckpgq_utils.hpp`) checks and registers the CSR id argument in a bind, and
   `BindConstantArgument` evaluates a further argument that must be constant;
   `ComputeCSRVertexValues<T>` (`csr_vertex_values.hpp`) computes a per-vertex result once per query, under a lock,
-  into a slot per CSR and kernel that `DuckPGQState` drops with the CSR, so the result stays out of the bind data and
+  into a slot per CSR and kernel (and per source for `personalized_pagerank`: the overload with a slot name) that `DuckPGQState` drops with the CSR, so the result stays out of the bind data and
   every thread reads the same values (`graph_coloring.cpp`, `pagerank.cpp`, `label_propagation.cpp`, `weakly_connected_component.cpp` and `strongly_connected_component.cpp` use both).
   `RenumberDensely` (`dense_numbering.hpp`) numbers communities 0, 1, ... in rowid order of their first vertex.
 - **Interrupts.** `InterruptChecker` (`interrupt_checker.hpp`) for the loops of a kernel, see section 8.
@@ -272,8 +272,8 @@ Tracked:
 - The working arrays of `iterativelength`, `iterativelength2`, `iterativelength_bidirectional`, `reachability`,
   `shortestpath`, `shortestpathbounded`, `iterativelengthbounded`, `cheapest_path_length`, `dijkstra`,
   `bellman_ford`, `k_hop_neighborhood`, `astar` and `local_clustering_coefficient`.
-- The working arrays and the results of `graph_coloring`, `pagerank`, `label_propagation`, `k_core`, `leiden`,
-  `weakly_connected_component` and `strongly_connected_component`.
+- The working arrays and the results of `graph_coloring`, `pagerank`, `personalized_pagerank`, `label_propagation`,
+  `k_core`, `leiden`, `weakly_connected_component` and `strongly_connected_component`.
 - The hash table of `PhysicalFactorizedGroupJoin`, which is DuckDB's `RadixPartitionedHashTable`.
 
 Not tracked:
