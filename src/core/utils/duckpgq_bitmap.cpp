@@ -17,6 +17,10 @@ bool DuckPGQBitmap::test(idx_t index) const {
 	return bits.RowIsValidUnsafe(index);
 }
 
+void DuckPGQBitmap::clear(idx_t index) {
+	bits.SetInvalidUnsafe(index);
+}
+
 void DuckPGQBitmap::reset() {
 	bits.SetAllInvalid(size);
 }
