@@ -14,16 +14,19 @@ static void GetCsrWTypeFunction(DataChunk &args, ExpressionState &state, Vector 
 
 	result.SetVectorType(VectorType::CONSTANT_VECTOR);
 	auto result_data = ConstantVector::GetData<int32_t>(result);
-	auto csr = duckpgq_state->GetCSR(info.id);
-	result_data[0] = static_cast<int32_t>(csr->WeightType());
+	auto &csr = duckpgq_state->GetCSR(info.id, "csr_get_w_type");
+	result_data[0] = static_cast<int32_t>(csr.WeightType());
 }
 
 //------------------------------------------------------------------------------
 // Register functions
 //------------------------------------------------------------------------------
 void CoreScalarFunctions::RegisterGetCSRWTypeScalarFunction(ExtensionLoader &loader) {
-	loader.RegisterFunction(ScalarFunction("csr_get_w_type", {LogicalType::INTEGER}, LogicalType::INTEGER,
-	                                       GetCsrWTypeFunction, CSRFunctionData::CSRBind));
+	ScalarFunction function("csr_get_w_type", {LogicalType::INTEGER}, LogicalType::INTEGER, GetCsrWTypeFunction,
+	                        CSRFunctionData::CSRBind);
+	// A CSR id that is not a CSR of the query is reported as an error.
+	function.SetFallible();
+	loader.RegisterFunction(function);
 }
 
 } // namespace duckdb

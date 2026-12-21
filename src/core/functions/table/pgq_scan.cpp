@@ -22,7 +22,7 @@ static void ScanCSREFunction(ClientContext &context, TableFunctionInput &data_p,
 
 	auto duckpgq_state = GetDuckPGQState(context);
 	auto csr_id = data_p.bind_data->Cast<CSRScanEData>().csr_id;
-	CSR *csr = duckpgq_state->GetCSR(csr_id);
+	optional_ptr<CSR> csr = duckpgq_state->GetCSR(csr_id, "get_csr_e");
 
 	idx_t vector_size = state->csr_e_offset + DEFAULT_STANDARD_VECTOR_SIZE <= csr->e.size()
 	                        ? DEFAULT_STANDARD_VECTOR_SIZE
@@ -51,7 +51,7 @@ static void ScanCSRVFunction(ClientContext &context, TableFunctionInput &data_p,
 
 	auto duckpgq_state = GetDuckPGQState(context);
 	auto csr_id = data_p.bind_data->Cast<CSRScanVData>().csr_id;
-	CSR *csr = duckpgq_state->GetCSR(csr_id);
+	optional_ptr<CSR> csr = duckpgq_state->GetCSR(csr_id, "get_csr_v");
 
 	idx_t vector_size = state->csr_v_offset + DEFAULT_STANDARD_VECTOR_SIZE <= csr->vsize
 	                        ? DEFAULT_STANDARD_VECTOR_SIZE
@@ -81,7 +81,7 @@ static void ScanCSRWFunction(ClientContext &context, TableFunctionInput &data_p,
 	auto duckpgq_state = GetDuckPGQState(context);
 	auto csr_scanw_data = data_p.bind_data->Cast<CSRScanWData>();
 	auto csr_id = csr_scanw_data.csr_id;
-	CSR *csr = duckpgq_state->GetCSR(csr_id);
+	optional_ptr<CSR> csr = duckpgq_state->GetCSR(csr_id, "get_csr_w");
 
 	size_t w_size = 0;
 	if (csr_scanw_data.is_double) {

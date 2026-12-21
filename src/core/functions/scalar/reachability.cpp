@@ -8,6 +8,7 @@
 #include <duckpgq/core/functions/scalar.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
 #include <duckpgq/core/utils/interrupt_checker.hpp>
+#include <duckpgq/core/utils/lane_search.hpp>
 #include <duckpgq/core/utils/memory_reservation.hpp>
 
 namespace duckdb {
@@ -17,7 +18,7 @@ typedef enum { NO_ARRAY, ARRAY, INTERMEDIATE } msbfs_modes_t;
 // Rows with a NULL source or destination get no lane and are answered with NULL by the caller, but they are
 // consumed: the returned count is the number of rows scanned, not the number of rows that got a lane. (Counting only
 // lane rows stalled the batch loop forever when the remaining rows were all NULL, and made it rescan rows.)
-static idx_t InitialiseBfs(idx_t curr_batch, idx_t size, const VectorIterator<int64_t> &src_values,
+static idx_t InitialiseBfs(int64_t v_size, idx_t curr_batch, idx_t size, const VectorIterator<int64_t> &src_values,
                            const VectorIterator<int64_t> &dst_values, vector<std::bitset<LANE_LIMIT>> &seen,
                            vector<std::bitset<LANE_LIMIT>> &visit, vector<std::bitset<LANE_LIMIT>> &visit_next,
                            unordered_map<int64_t, pair<int16_t, vector<idx_t>>> &lane_map) {
@@ -29,6 +30,8 @@ static idx_t InitialiseBfs(idx_t curr_batch, idx_t size, const VectorIterator<in
 			continue;
 		}
 		auto src_entry = src.GetValue();
+		CheckLaneVertex(src_entry, v_size, "reachability");
+		CheckLaneVertex(dst_values[i].GetValue(), v_size, "reachability");
 		auto entry = lane_map.find(src_entry);
 		if (entry == lane_map.end()) {
 			lane_map[src_entry].first = lanes;
@@ -41,16 +44,16 @@ static idx_t InitialiseBfs(idx_t curr_batch, idx_t size, const VectorIterator<in
 	return i - curr_batch;
 }
 
-static bool BfsWithoutArrayVariant(bool exit_early, CSR *csr, int64_t input_size, vector<std::bitset<LANE_LIMIT>> &seen,
-                                   vector<std::bitset<LANE_LIMIT>> &visit, vector<std::bitset<LANE_LIMIT>> &visit_next,
-                                   vector<int64_t> &visit_list) {
+static bool BfsWithoutArrayVariant(bool exit_early, const int64_t *v, const vector<int64_t> &e, int64_t input_size,
+                                   vector<std::bitset<LANE_LIMIT>> &seen, vector<std::bitset<LANE_LIMIT>> &visit,
+                                   vector<std::bitset<LANE_LIMIT>> &visit_next, vector<int64_t> &visit_list) {
 	for (int64_t i = 0; i < input_size; i++) {
 		if (!visit[i].any()) {
 			continue;
 		}
 
-		for (auto index = (int64_t)csr->v[i]; index < csr->v[i + 1]; index++) {
-			auto n = csr->e[index];
+		for (int64_t index = v[i]; index < v[i + 1]; index++) {
+			auto n = e[index];
 			visit_next[n] = visit_next[n] | visit[i];
 		}
 	}
@@ -71,34 +74,8 @@ static bool BfsWithoutArrayVariant(bool exit_early, CSR *csr, int64_t input_size
 	return exit_early;
 }
 
-static bool BfsWithoutArray(bool exit_early, CSR *csr, int64_t input_size, vector<std::bitset<LANE_LIMIT>> &seen,
-                            vector<std::bitset<LANE_LIMIT>> &visit, vector<std::bitset<LANE_LIMIT>> &visit_next) {
-	for (int64_t i = 0; i < input_size; i++) {
-		if (!visit[i].any()) {
-			continue;
-		}
-
-		for (auto index = (int64_t)csr->v[i]; index < (int64_t)csr->v[i + 1]; index++) {
-			auto n = csr->e[index];
-			visit_next[n] = visit_next[n] | visit[i];
-		}
-	}
-
-	for (int64_t i = 0; i < input_size; i++) {
-		if (visit_next[i].none()) {
-			continue;
-		}
-		visit_next[i] = visit_next[i] & ~seen[i];
-		seen[i] = seen[i] | visit_next[i];
-		if (exit_early && visit_next[i].any()) {
-			exit_early = false;
-		}
-	}
-	return exit_early;
-}
-
-static pair<bool, size_t> BfsTempStateVariant(bool exit_early, CSR *csr, int64_t input_size,
-                                              vector<std::bitset<LANE_LIMIT>> &seen,
+static pair<bool, size_t> BfsTempStateVariant(bool exit_early, const int64_t *v, const vector<int64_t> &e,
+                                              int64_t input_size, vector<std::bitset<LANE_LIMIT>> &seen,
                                               vector<std::bitset<LANE_LIMIT>> &visit,
                                               vector<std::bitset<LANE_LIMIT>> &visit_next) {
 	size_t num_nodes_to_visit = 0;
@@ -107,8 +84,8 @@ static pair<bool, size_t> BfsTempStateVariant(bool exit_early, CSR *csr, int64_t
 			continue;
 		}
 
-		for (auto index = (int64_t)csr->v[i]; index < (int64_t)csr->v[i + 1]; index++) {
-			auto n = csr->e[index];
+		for (int64_t index = v[i]; index < v[i + 1]; index++) {
+			auto n = e[index];
 			visit_next[n] = visit_next[n] | visit[i];
 		}
 	}
@@ -129,13 +106,13 @@ static pair<bool, size_t> BfsTempStateVariant(bool exit_early, CSR *csr, int64_t
 	return pair<bool, size_t>(exit_early, num_nodes_to_visit);
 }
 
-static bool BfsWithArrayVariant(bool exit_early, CSR *csr, vector<std::bitset<LANE_LIMIT>> &seen,
-                                vector<std::bitset<LANE_LIMIT>> &visit, vector<std::bitset<LANE_LIMIT>> &visit_next,
-                                vector<int64_t> &visit_list) {
+static bool BfsWithArrayVariant(bool exit_early, const int64_t *v, const vector<int64_t> &e,
+                                vector<std::bitset<LANE_LIMIT>> &seen, vector<std::bitset<LANE_LIMIT>> &visit,
+                                vector<std::bitset<LANE_LIMIT>> &visit_next, vector<int64_t> &visit_list) {
 	unordered_set<int64_t> neighbours_set;
 	for (int64_t i : visit_list) {
-		for (auto index = (int64_t)csr->v[i]; index < (int64_t)csr->v[i + 1]; index++) {
-			auto n = csr->e[index];
+		for (int64_t index = v[i]; index < v[i + 1]; index++) {
+			auto n = e[index];
 			visit_next[n] = visit_next[n] | visit[i];
 			neighbours_set.insert(n);
 		}
@@ -184,7 +161,9 @@ static void ReachabilityFunction(DataChunk &args, ExpressionState &state, Vector
 	auto result_writer = FlatVector::ScatterWriter<bool>(result);
 	auto duckpgq_state = GetDuckPGQState(info.context);
 
-	CSR *csr = duckpgq_state->GetCSR(info.csr_id);
+	auto &csr = duckpgq_state->GetCompleteCSR(info.csr_id, "reachability");
+	CheckLaneVertexCount(csr, info.csr_id, input_size, "reachability");
+	auto v = csr.Offsets();
 
 	// NULL source or destination: the answer is NULL (these rows get no lane in InitialiseBfs)
 	for (idx_t i = 0; i < args.size(); i++) {
@@ -204,8 +183,8 @@ static void ReachabilityFunction(DataChunk &args, ExpressionState &state, Vector
 
 		//! mapping of src_value ->  (bfs_num/lane, vector of indices in src_data)
 		unordered_map<int64_t, pair<int16_t, vector<idx_t>>> lane_map;
-		auto curr_batch_size =
-		    InitialiseBfs(result_size, args.size(), src_values, target_values, seen, visit, visit_next, lane_map);
+		auto curr_batch_size = InitialiseBfs(input_size, result_size, args.size(), src_values, target_values, seen,
+		                                     visit, visit_next, lane_map);
 		int mode = 0;
 		bool exit_early = false;
 		while (!exit_early) {
@@ -215,14 +194,14 @@ static void ReachabilityFunction(DataChunk &args, ExpressionState &state, Vector
 				mode = FindMode(mode, visit_list.size(), visit_limit, num_nodes_to_visit);
 				switch (mode) {
 				case 1:
-					exit_early = BfsWithArrayVariant(exit_early, csr, seen, visit, visit_next, visit_list);
+					exit_early = BfsWithArrayVariant(exit_early, v, csr.e, seen, visit, visit_next, visit_list);
 					break;
 				case 0:
 					exit_early =
-					    BfsWithoutArrayVariant(exit_early, csr, input_size, seen, visit, visit_next, visit_list);
+					    BfsWithoutArrayVariant(exit_early, v, csr.e, input_size, seen, visit, visit_next, visit_list);
 					break;
 				case 2: {
-					auto return_pair = BfsTempStateVariant(exit_early, csr, input_size, seen, visit, visit_next);
+					auto return_pair = BfsTempStateVariant(exit_early, v, csr.e, input_size, seen, visit, visit_next);
 					exit_early = return_pair.first;
 					num_nodes_to_visit = return_pair.second;
 					break;
@@ -231,7 +210,7 @@ static void ReachabilityFunction(DataChunk &args, ExpressionState &state, Vector
 					throw Exception(ExceptionType::INTERNAL, "Unknown reachability mode encountered");
 				}
 			} else {
-				exit_early = BfsWithoutArray(exit_early, csr, input_size, seen, visit, visit_next);
+				exit_early = !ExpandLanes(input_size, v, csr.e, seen, visit, visit_next);
 			}
 
 			visit = visit_next;
@@ -258,10 +237,13 @@ static void ReachabilityFunction(DataChunk &args, ExpressionState &state, Vector
 // Register functions
 //------------------------------------------------------------------------------
 void CoreScalarFunctions::RegisterReachabilityScalarFunction(ExtensionLoader &loader) {
-	loader.RegisterFunction(ScalarFunction(
+	ScalarFunction function(
 	    "reachability",
 	    {LogicalType::INTEGER, LogicalType::BOOLEAN, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT},
-	    LogicalType::BOOLEAN, ReachabilityFunction, IterativeLengthFunctionData::IterativeLengthBind));
+	    LogicalType::BOOLEAN, ReachabilityFunction, IterativeLengthFunctionData::IterativeLengthBind);
+	// A CSR id that is not a CSR of the query, or lanes over the memory limit, are reported as an error.
+	function.SetFallible();
+	loader.RegisterFunction(function);
 }
 
 } // namespace duckdb

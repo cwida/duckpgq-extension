@@ -55,9 +55,9 @@ public:
 
 		auto duckpgq_state = GetDuckPGQState(context);
 
-		CSR *csr = duckpgq_state->GetCSR(result->csr_id);
+		auto &csr = duckpgq_state->GetCSR(result->csr_id, "get_csr_w");
 
-		if (!csr->w.empty()) {
+		if (!csr.w.empty()) {
 			result->is_double = false;
 			return_types.emplace_back(LogicalType::BIGINT);
 		} else {

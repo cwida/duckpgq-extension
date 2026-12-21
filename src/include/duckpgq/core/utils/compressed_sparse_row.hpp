@@ -34,14 +34,12 @@ class CSR {
 public:
 	explicit CSR(ClientContext &context) : memory(context) {
 	}
-	~CSR() {
-		delete[] v;
-	}
 
 	//! The bytes of v, e, edge_ids and the weights, counted against memory_limit.
 	DuckPGQMemoryReservation memory;
 
-	atomic<int64_t> *v {};
+	//! Per vertex the position of its first edge in e; atomic because create_csr_edge counts the degrees in parallel.
+	unsafe_unique_array<atomic<int64_t>> v;
 
 	vector<int64_t> e;
 	vector<int64_t> edge_ids;
@@ -65,6 +63,9 @@ public:
 	bool IsVertex(int64_t id) const {
 		return id >= 0 && static_cast<idx_t>(id) < VertexCount();
 	}
+
+	//! v as plain offsets, for the kernels that read a complete CSR, when no thread writes v any more.
+	const int64_t *Offsets() const;
 
 	//! Completes a CSR whose vertices are built but that no edge was inserted into: every vertex gets degree 0.
 	void InitializeWithoutEdges();

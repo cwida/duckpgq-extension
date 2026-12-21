@@ -415,12 +415,22 @@ CreatePropertyGraphInfo *DuckPGQState::GetPropertyGraph(const string &pg_name) {
 	return reinterpret_cast<CreatePropertyGraphInfo *>(pg_table_entry->second.get());
 }
 
-CSR *DuckPGQState::GetCSR(int32_t id) {
+CSR &DuckPGQState::FindCSR(int32_t id, const string &function_name) {
 	auto csr_entry = csr_list.find(id);
 	if (csr_entry == csr_list.end()) {
-		throw ConstraintException("CSR not found with ID %d", id);
+		throw InvalidInputException("CSR not found. Is the graph populated?");
 	}
-	return csr_entry->second.get();
+	auto &csr = *csr_entry->second;
+	// create_csr_vertex enters a CSR into csr_list only once its vertices are built
+	if (!csr.initialized_v) {
+		throw InternalException("CSR %d read by %s has no vertices", id, function_name);
+	}
+	return csr;
+}
+
+CSR &DuckPGQState::GetCSR(int32_t id, const string &function_name) {
+	lock_guard<mutex> guard(csr_lock);
+	return FindCSR(id, function_name);
 }
 
 CSRVertexValuesBase &DuckPGQState::GetCSRVertexValues(int32_t id, const string &function_name,
@@ -445,14 +455,7 @@ optional_ptr<CSR> DuckPGQState::TryGetCSR(int32_t id) {
 
 CSR &DuckPGQState::GetCompleteCSR(int32_t id, const string &function_name) {
 	lock_guard<mutex> guard(csr_lock);
-	auto csr_entry = csr_list.find(id);
-	if (csr_entry == csr_list.end()) {
-		throw InvalidInputException("CSR not found. Is the graph populated?");
-	}
-	auto &csr = *csr_entry->second;
-	if (!csr.initialized_v) {
-		throw InvalidInputException("Need to initialize CSR before running %s.", function_name);
-	}
+	auto &csr = FindCSR(id, function_name);
 	if (!csr.initialized_e) {
 		csr.InitializeWithoutEdges();
 	}

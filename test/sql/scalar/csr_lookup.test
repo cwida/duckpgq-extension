@@ -1,0 +1,149 @@
+# name: test/sql/scalar/csr_lookup.test
+# description: Every function that reads a CSR by id finds it through one accessor, with one error for a missing CSR (cwida/duckpgq-extension#434)
+# group: [scalar]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# No CSR 99 exists: every reader raises the same error
+
+statement error
+SELECT iterativelength(99, 2, 0, 1);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+statement error
+SELECT iterativelength2(99, 2, 0, 1);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+statement error
+SELECT iterativelengthbidirectional(99, 2, 0, 1);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+statement error
+SELECT shortestpath(99, 2, 0, 1);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+statement error
+SELECT reachability(99, false, 2, 0, 1);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+statement error
+SELECT csr_get_w_type(99);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+statement error
+SELECT * FROM get_csr_v(99);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+statement error
+SELECT * FROM get_csr_e(99);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+statement error
+SELECT * FROM get_csr_w(99);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+# The untyped cheapest_path_length reads the weight type of the CSR in its bind
+statement error
+SELECT cheapest_path_length(99, 2, 0, 1);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+# Edges need the vertex CSR of their id
+statement error
+SELECT create_csr_edge(99, 2, 1, 1, 0, 1, 0);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+# A CSR whose vertices are built but that no edge reached is a graph without edges, also when a vertex counted an
+# edge that was never inserted (vertex 0 has degree 1 here): no search leaves its source. c.t, the degree that
+# create_csr_vertex returns, is 1 and makes the search depend on the CSR.
+
+query I
+SELECT c.t + iterativelength(42, 2, 0, 1) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c;
+----
+NULL
+
+query I
+SELECT c.t + iterativelength2(42, 2, 0, 1) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c;
+----
+NULL
+
+query I
+SELECT c.t + iterativelengthbidirectional(42, 2, 0, 1) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c;
+----
+NULL
+
+query I
+SELECT c.t + iterativelength2(42, 2, 1, 1) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c;
+----
+1
+
+query I
+SELECT reachability(42, false, 2, 0, 1) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c WHERE c.t IS NOT NULL;
+----
+false
+
+query I
+SELECT shortestpath(42, 2, 0, 1) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c WHERE c.t IS NOT NULL;
+----
+NULL
+
+query I
+SELECT shortestpath(42, 2, 1, 1) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c WHERE c.t IS NOT NULL;
+----
+[1]
+
+# The vertex count of a search is that of its CSR, and its endpoints are vertices of the CSR
+
+statement error
+SELECT c.t + iterativelength(42, 1000, 0, 999) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c;
+----
+Invalid Input Error: iterativelength: the vertex count 1000 does not match the 2 vertices of CSR 42
+
+statement error
+SELECT shortestpath(42, 1, 0, 1) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c WHERE c.t IS NOT NULL;
+----
+Invalid Input Error: shortestpath: the vertex count 1 does not match the 2 vertices of CSR 42
+
+statement error
+SELECT reachability(42, false, 1000, 0, 999) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c WHERE c.t IS NOT NULL;
+----
+Invalid Input Error: reachability: the vertex count 1000 does not match the 2 vertices of CSR 42
+
+statement error
+SELECT c.t + iterativelength2(42, 2, 0, 2) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c;
+----
+Invalid Input Error: iterativelength2: vertex 2 is not a vertex of the CSR, which has 2 vertices
+
+statement error
+SELECT c.t + iterativelengthbidirectional(42, 2, -1, 0) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c;
+----
+Invalid Input Error: iterativelengthbidirectional: vertex -1 is not a vertex of the CSR, which has 2 vertices
+
+statement error
+SELECT shortestpath(42, 2, 5, 5) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c WHERE c.t IS NOT NULL;
+----
+Invalid Input Error: shortestpath: vertex 5 is not a vertex of the CSR, which has 2 vertices
+
+statement error
+SELECT reachability(42, false, 2, 0, 7) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c WHERE c.t IS NOT NULL;
+----
+Invalid Input Error: reachability: vertex 7 is not a vertex of the CSR, which has 2 vertices
+
+# A NULL endpoint is answered with NULL before its other endpoint is checked
+query I
+SELECT c.t + iterativelength(42, 2, NULL, 7) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c;
+----
+NULL

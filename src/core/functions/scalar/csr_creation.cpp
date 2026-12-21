@@ -28,7 +28,7 @@ static void CsrInitializeVertex(ClientContext &client, DuckPGQState &context, in
 		// apply the first element id is repeated across, can I access the value
 		// directly?
 		csr->memory.Reserve<std::atomic<int64_t>>(v_size + 2);
-		csr->v = new std::atomic<int64_t>[v_size + 2];
+		csr->v = make_unsafe_uniq_array<std::atomic<int64_t>>(v_size + 2);
 		csr->vsize = v_size + 2;
 
 		for (idx_t i = 0; i < (idx_t)v_size + 2; i++) {
@@ -42,19 +42,16 @@ static void CsrInitializeVertex(ClientContext &client, DuckPGQState &context, in
 	}
 }
 
-static void CsrInitializeEdge(ClientContext &client, DuckPGQState &context, int32_t id, int64_t v_size,
-                              int64_t e_size) {
+static void CsrInitializeEdge(ClientContext &client, DuckPGQState &context, CSR &csr, int64_t v_size, int64_t e_size) {
 	const lock_guard<mutex> csr_init_lock(context.csr_lock);
-
-	auto csr_entry = context.csr_list.find(id);
-	if (csr_entry->second->initialized_e) {
+	if (csr.initialized_e) {
 		return;
 	}
 	// e and edge_ids
-	csr_entry->second->memory.Reserve<int64_t>(2 * e_size);
+	csr.memory.Reserve<int64_t>(2 * e_size);
 	try {
-		csr_entry->second->e.resize(e_size, 0);
-		csr_entry->second->edge_ids.resize(e_size, 0);
+		csr.e.resize(e_size, 0);
+		csr.edge_ids.resize(e_size, 0);
 	} catch (std::bad_alloc const &) {
 		throw Exception(ExceptionType::INTERNAL, "Unable to initialize vector of size for csr edge table "
 		                                         "representation");
@@ -62,25 +59,23 @@ static void CsrInitializeEdge(ClientContext &client, DuckPGQState &context, int3
 	InterruptChecker interrupt(client);
 	for (auto i = 1; i < v_size + 2; i++) {
 		interrupt.Step();
-		csr_entry->second->v[i] += csr_entry->second->v[i - 1];
+		csr.v[i] += csr.v[i - 1];
 	}
-	csr_entry->second->initialized_e = true;
+	csr.initialized_e = true;
 }
 
-static void CsrInitializeWeight(DuckPGQState &context, int32_t id, int64_t e_size, PhysicalType weight_type) {
+static void CsrInitializeWeight(DuckPGQState &context, CSR &csr, int64_t e_size, PhysicalType weight_type) {
 	const lock_guard<mutex> csr_init_lock(context.csr_lock);
-	auto csr_entry = context.csr_list.find(id);
-
-	if (csr_entry->second->initialized_w) {
+	if (csr.initialized_w) {
 		return;
 	}
 	try {
 		if (weight_type == PhysicalType::INT64) {
-			csr_entry->second->memory.Reserve<int64_t>(e_size);
-			csr_entry->second->w.resize(e_size, 0);
+			csr.memory.Reserve<int64_t>(e_size);
+			csr.w.resize(e_size, 0);
 		} else if (weight_type == PhysicalType::DOUBLE) {
-			csr_entry->second->memory.Reserve<double>(e_size);
-			csr_entry->second->w_double.resize(e_size, 0);
+			csr.memory.Reserve<double>(e_size);
+			csr.w_double.resize(e_size, 0);
 		} else {
 			throw NotImplementedException("Unrecognized weight type detected.");
 		}
@@ -89,7 +84,7 @@ static void CsrInitializeWeight(DuckPGQState &context, int32_t id, int64_t e_siz
 		                                         "representation");
 	}
 
-	csr_entry->second->initialized_w = true;
+	csr.initialized_w = true;
 }
 
 static void CreateCsrVertexFunction(DataChunk &args, ExpressionState &state, Vector &result) {
@@ -160,45 +155,40 @@ static void CreateCsrEdgeFunction(DataChunk &args, ExpressionState &state, Vecto
 	int64_t edge_size = args.data[2].GetValue(0).GetValue<int64_t>();
 	int64_t edge_size_count = args.data[3].GetValue(0).GetValue<int64_t>();
 	if (edge_size != edge_size_count) {
-		duckpgq_state->csr_to_delete.insert(info.id);
+		DeleteCSRAtQueryEnd(*duckpgq_state, info.id);
 		throw ConstraintException("Non-existent/non-unique vertices detected. Make sure all "
 		                          "vertices referred by edge tables exist and are unique for path-finding queries.");
 	}
 
-	auto csr_entry = duckpgq_state->csr_list.find(info.id);
-	if (!csr_entry->second->initialized_e) {
-		try {
-			CsrInitializeEdge(state.GetContext(), *duckpgq_state, info.id, vertex_size, edge_size);
-		} catch (OutOfMemoryException &) {
-			// Do not keep a CSR without edges (and its reservation) beyond this query
-			DeleteCSRAtQueryEnd(*duckpgq_state, info.id);
-			throw;
-		} catch (InterruptException &) {
-			// Nor one whose vertex offsets are only partly summed
-			DeleteCSRAtQueryEnd(*duckpgq_state, info.id);
-			throw;
-		}
+	auto &csr = duckpgq_state->GetCSR(info.id, "create_csr_edge");
+	try {
+		CsrInitializeEdge(state.GetContext(), *duckpgq_state, csr, vertex_size, edge_size);
+	} catch (OutOfMemoryException &) {
+		// Do not keep a CSR without edges (and its reservation) beyond this query
+		DeleteCSRAtQueryEnd(*duckpgq_state, info.id);
+		throw;
+	} catch (InterruptException &) {
+		// Nor one whose vertex offsets are only partly summed
+		DeleteCSRAtQueryEnd(*duckpgq_state, info.id);
+		throw;
 	}
 	if (info.weight_type == LogicalType::SQLNULL) {
 		TernaryExecutor::Execute<int64_t, int64_t, int64_t, int32_t>(
 		    args.data[4], args.data[5], args.data[6], result, [&](int64_t src, int64_t dst, int64_t edge_id) {
-			    auto pos = ++csr_entry->second->v[src + 1];
-			    csr_entry->second->e[(int64_t)pos - 1] = dst;
-			    csr_entry->second->edge_ids[(int64_t)pos - 1] = edge_id;
+			    auto pos = static_cast<int64_t>(++csr.v[src + 1]) - 1;
+			    csr.e[pos] = dst;
+			    csr.edge_ids[pos] = edge_id;
 			    return 1;
 		    });
 		return;
 	}
 	auto weight_type = args.data[7].GetType().InternalType();
-	if (!csr_entry->second->initialized_w) {
-		try {
-			CsrInitializeWeight(*duckpgq_state, info.id, edge_size, weight_type);
-		} catch (OutOfMemoryException &) {
-			DeleteCSRAtQueryEnd(*duckpgq_state, info.id);
-			throw;
-		}
+	try {
+		CsrInitializeWeight(*duckpgq_state, csr, edge_size, weight_type);
+	} catch (OutOfMemoryException &) {
+		DeleteCSRAtQueryEnd(*duckpgq_state, info.id);
+		throw;
 	}
-	auto &csr = *csr_entry->second;
 	if (weight_type == PhysicalType::INT64) {
 		InsertWeightedEdges<int64_t>(args, csr, csr.w, result);
 		return;
@@ -243,6 +233,8 @@ ScalarFunctionSet GetCSREdgeFunction() {
 	                                LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::DOUBLE},
 	                               LogicalType::INTEGER, CreateCsrEdgeFunction, CSRFunctionData::CSREdgeBind));
 
+	// A CSR id without a vertex CSR, duplicate vertices, or edges over the memory limit are reported as an error.
+	set.SetFallible();
 	return set;
 }
 

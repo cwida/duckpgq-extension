@@ -1,0 +1,76 @@
+# name: test/sql/path_finding/lane_batches.test
+# description: The multi-lane path searches over more rows than one batch of lanes holds, with NULL and equal endpoints (cwida/duckpgq-extension#434)
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# A symmetric graph of 300 vertices and 1200 edges, so that the bidirectional search, which expands both sides
+# along the same edges, finds shortest paths too
+statement ok
+CREATE TABLE v AS SELECT range AS id FROM range(300);
+
+statement ok
+CREATE TABLE e1 AS SELECT i.range AS src, (i.range * i.range * 7 + j.range * 113 + 11) % 300 AS dst FROM range(300) i, range(2) j;
+
+statement ok
+CREATE TABLE e AS SELECT * FROM (SELECT src, dst FROM e1 UNION ALL SELECT dst, src FROM e1) ORDER BY src, dst;
+
+# 1500 searches, three batches of lanes; some have a NULL endpoint, some equal endpoints
+statement ok
+CREATE TABLE q AS SELECT range AS r,
+    CASE WHEN range % 97 = 0 THEN NULL ELSE (range * 17) % 300 END AS s,
+    CASE WHEN range % 89 = 0 THEN NULL WHEN range % 83 = 0 THEN (range * 17) % 300 ELSE (range * 29 + 5) % 300 END AS d
+    FROM range(1500);
+
+statement ok
+CREATE TABLE result AS
+WITH csr AS MATERIALIZED (
+    SELECT create_csr_edge(0, (SELECT count(*) FROM v),
+        CAST((SELECT sum(create_csr_vertex(0, (SELECT count(*) FROM v), sub.dense_id, sub.cnt))
+              FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM v a LEFT JOIN e k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+        (SELECT count(*) FROM e k JOIN v a ON a.id = k.src JOIN v c ON c.id = k.dst),
+        a.rowid, c.rowid, k.rowid) AS temp
+    FROM e k JOIN v a ON a.id = k.src JOIN v c ON c.id = k.dst
+)
+SELECT q.r, q.s, q.d,
+       x.temp + iterativelength(0, 300, q.s, q.d) AS l1,
+       x.temp + iterativelength2(0, 300, q.s, q.d) AS l2,
+       x.temp + iterativelengthbidirectional(0, 300, q.s, q.d) AS lb,
+       shortestpath(0, 300, q.s, q.d) AS p
+FROM q, (SELECT count(temp) * 0 AS temp FROM csr) x;
+
+# The rows with a path and the sum of their lengths, as networkx 3.7 computes them for this graph
+query II
+SELECT count(l1), sum(l1) FROM result;
+----
+1468	6297
+
+# The four searches agree, and a NULL endpoint has no path
+query I
+SELECT count(*) FROM result
+WHERE l1 IS DISTINCT FROM l2 OR l1 IS DISTINCT FROM lb OR l1 IS DISTINCT FROM len(p) // 2
+   OR ((s IS NULL OR d IS NULL) AND l1 IS NOT NULL);
+----
+0
+
+# Equal endpoints are a path of length 0
+query II
+SELECT count(*), count(*) FILTER (WHERE l1 = 0 AND p = [s]) FROM result WHERE s = d;
+----
+18	18
+
+# Every path starts at its source, ends at its destination, and each of its edges joins the vertices next to it
+query I
+SELECT count(*) FROM result WHERE p IS NOT NULL AND (p[1] != s OR p[-1] != d);
+----
+0
+
+query II
+SELECT count(*), count(*) FILTER (WHERE edge.src != p[2 * k + 1] OR edge.dst != p[2 * k + 3])
+FROM result, range(len(p) // 2) t(k), (SELECT rowid AS edge_id, src, dst FROM e) edge
+WHERE edge.edge_id = p[2 * k + 2];
+----
+6297	0
