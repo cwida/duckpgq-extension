@@ -3,8 +3,6 @@
 #include "duckpgq/core/parser/duckpgq_parser.hpp"
 #include "duckpgq/parser/tableref/graph_table_ref.hpp"
 
-#include "duckdb/common/string_util.hpp"
-#include "duckdb/main/client_config.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/parser/parser.hpp"
 #include "duckdb/parser/peg/compiled_grammar.hpp"
@@ -18,20 +16,13 @@ namespace {
 
 constexpr const char *SELECT_FROM = "SELECT * FROM ";
 
-// A parser that reads SQL/PGQ on any connection: a stored view is also read by connections that never activated the
-// grammar. Otherwise it has DuckDB's built-in settings, under which a printed clause parses to what printed it:
-// identifiers keep their case, since the text holds them as they were folded when the clause was first parsed.
+// A parser with DuckDB's built-in settings and the PGQ grammar alone, whatever the connection has set or activated:
+// how a stored clause parses then follows from its text only, on every connection that reads it, also one that never
+// activated the grammar. Under these settings a printed clause parses to what printed it: identifiers keep their
+// case, since the text holds them as they were folded when the clause was first parsed.
 Parser ClauseParser(ClientContext &context) {
-	auto grammar_extensions = ClientConfig::GetConfig(context).active_grammar_extensions;
-	bool active = false;
-	for (auto &name : grammar_extensions) {
-		active = active || StringUtil::CIEquals(name, CorePGQParser::GRAMMAR_NAME);
-	}
-	if (!active) {
-		grammar_extensions.emplace_back(CorePGQParser::GRAMMAR_NAME);
-	}
 	auto options = ParserOptions::Builtin();
-	options.compiled_grammar = CompiledGrammar::Create(context, grammar_extensions);
+	options.compiled_grammar = CompiledGrammar::Create(context, vector<string> {CorePGQParser::GRAMMAR_NAME});
 	return Parser(options);
 }
 

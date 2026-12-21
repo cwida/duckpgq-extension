@@ -175,8 +175,8 @@ the original. That form needs no class of the extension to be read, and it print
 overload of `duckpgq_match`, with one `VARCHAR` argument, binds it: `PGQParseClauseText`
 (`match_clause_text.cpp`) parses `SELECT * FROM <text>`, checks that the statement is that one clause and nothing
 more, and hands the pattern to the same translation. Its parser has DuckDB's built-in settings and the PGQ grammar
-(`CompiledGrammar::Create`), whatever the connection has activated, so that the text parses to the clause that
-printed it. Two things follow. The text in a database file was printed by the version that wrote it, so the
+alone (`CompiledGrammar::Create`), not the settings or the other grammar extensions of the connection that reads,
+so that the text parses to the clause that printed it on every connection. Two things follow. The text in a database file was printed by the version that wrote it, so the
 grammar has to keep accepting what earlier versions printed. And the position that an error in a stored clause
 reports is one in the stored text, shown against the query that reads the view, as it is for any view that DuckDB
 reads from a file.
