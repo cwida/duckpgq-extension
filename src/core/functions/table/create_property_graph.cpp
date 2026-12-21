@@ -37,10 +37,65 @@ static optional_ptr<CatalogEntry> GetPropertyGraphView(ClientContext &context,
 	                        OnEntryNotFound::RETURN_NULL);
 }
 
-static void ThrowMissingVertexReference(CreatePropertyGraphInfo &info, const Identifier &catalog_name,
-                                        const Identifier &schema_name, const Identifier &table_name) {
-	info.GetTableByName(catalog_name.GetIdentifierName(), schema_name.GetIdentifierName(),
-	                    table_name.GetIdentifierName());
+//! Binds written qualifiers the way DuckDB binds table names, so that db2.person and memory.main.person compare to the
+//! bound names stored in the graph.
+static void BindQualifiers(ClientContext &context, Identifier &catalog, Identifier &schema) {
+	try {
+		Binder::BindSchemaOrCatalog(context, catalog, schema);
+	} catch (CatalogException &) {
+	} catch (BinderException &) {
+	}
+}
+
+vector<shared_ptr<PropertyGraphTable>>
+CreatePropertyGraphFunction::MatchElementTables(ClientContext &context,
+                                                const vector<shared_ptr<PropertyGraphTable>> &tables,
+                                                Identifier catalog, Identifier schema, const Identifier &name) {
+	vector<shared_ptr<PropertyGraphTable>> result;
+	if (catalog.empty() && schema.empty()) {
+		for (auto &table : tables) {
+			if (table->table_name == name) {
+				result.push_back(table);
+			}
+		}
+		return result;
+	}
+	BindQualifiers(context, catalog, schema);
+	auto entry = TryGetTableEntry(context, QualifiedName(catalog, schema, name));
+	for (auto &table : tables) {
+		if (entry ? TryGetPropertyGraphTableEntry(context, *table).get() == entry.get()
+		          : (table->catalog_name == catalog && table->schema_name == schema && table->table_name == name)) {
+			result.push_back(table);
+		}
+	}
+	return result;
+}
+
+void CreatePropertyGraphFunction::ResolveVertexReference(ClientContext &context, const CreatePropertyGraphInfo &info,
+                                                         shared_ptr<PropertyGraphTable> &vertex_table,
+                                                         Identifier &catalog, Identifier &schema,
+                                                         Identifier &reference) {
+	if (!vertex_table) {
+		auto matches = MatchElementTables(context, info.vertex_tables, catalog, schema, reference);
+		if (matches.size() > 1) {
+			// A qualified name names one table, so it is ambiguous only when that table is listed more than once.
+			auto hint = catalog.empty() && schema.empty()
+			                ? "qualify it with its schema or catalog"
+			                : "the table is listed more than once; reference it by its alias";
+			throw BinderException("Vertex table name %s is ambiguous in property graph %s; %s", reference,
+			                      info.property_graph_name, hint);
+		}
+		if (matches.empty()) {
+			auto full_name = (catalog.empty() ? "" : catalog.GetIdentifierName() + ".") +
+			                 (schema.empty() ? "" : schema.GetIdentifierName() + ".") + reference.GetIdentifierName();
+			throw Exception(ExceptionType::INVALID, "Table '" + full_name + "' not found in the property graph " +
+			                                            info.property_graph_name + ".");
+		}
+		vertex_table = matches[0];
+	}
+	catalog = vertex_table->catalog_name;
+	schema = vertex_table->schema_name;
+	reference = vertex_table->table_name;
 }
 
 static vector<Identifier> ExpandAllColumnsExcept(vector<string> column_names,
@@ -200,6 +255,29 @@ void CreatePropertyGraphFunction::ValidatePrimaryKeyInTable(ClientContext &conte
 	}
 }
 
+void CreatePropertyGraphFunction::ValidateEdgeKeys(ClientContext &context, shared_ptr<PropertyGraphTable> &edge_table,
+                                                   optional_ptr<TableCatalogEntry> &table,
+                                                   const case_insensitive_set_t &v_table_names) {
+	auto &table_constraints = table->GetConstraints();
+
+	ValidateKeys(edge_table, edge_table->source_reference, "source", edge_table->source_pk, edge_table->source_fk,
+	             table_constraints);
+	ValidateKeyColumnCount(*edge_table, edge_table->source_reference, "source", edge_table->source_pk,
+	                       edge_table->source_fk);
+	ValidateForeignKeyColumns(edge_table, edge_table->source_fk, table);
+
+	ValidateKeys(edge_table, edge_table->destination_reference, "destination", edge_table->destination_pk,
+	             edge_table->destination_fk, table_constraints);
+	ValidateKeyColumnCount(*edge_table, edge_table->destination_reference, "destination", edge_table->destination_pk,
+	                       edge_table->destination_fk);
+	ValidateForeignKeyColumns(edge_table, edge_table->destination_fk, table);
+
+	ValidateVertexTableRegistration(edge_table->source_pg_table, v_table_names);
+	ValidatePrimaryKeyInTable(context, edge_table->source_pg_table, edge_table->source_pk);
+	ValidateVertexTableRegistration(edge_table->destination_pg_table, v_table_names);
+	ValidatePrimaryKeyInTable(context, edge_table->destination_pg_table, edge_table->destination_pk);
+}
+
 unique_ptr<FunctionData> CreatePropertyGraphFunction::CreatePropertyGraphBind(ClientContext &context,
                                                                               TableFunctionBindInput &input,
                                                                               vector<LogicalType> &return_types,
@@ -266,9 +344,11 @@ void CreatePropertyGraphFunction::ValidateTables(ClientContext &context, CreateP
 	}
 
 	for (auto &edge_table : edge_tables) {
+		optional_ptr<TableCatalogEntry> table;
+		// Only the binding of the edge table itself is covered: its errors are reported as a missing catalog or a view.
 		try {
 			BindPropertyGraphTable(context, edge_table);
-			auto table = GetPropertyGraphTableEntry(context, *edge_table);
+			table = GetPropertyGraphTableEntry(context, *edge_table);
 			if (!table) {
 				throw Exception(ExceptionType::INVALID,
 				                "Table with name " + edge_table->table_name + " does not exist");
@@ -277,48 +357,9 @@ void CreatePropertyGraphFunction::ValidateTables(ClientContext &context, CreateP
 			CheckPropertyGraphTableLabels(edge_table, table);
 			BindPropertyGraphReference(context, edge_table->source_catalog, edge_table->source_schema);
 			BindPropertyGraphReference(context, edge_table->destination_catalog, edge_table->destination_schema);
-
-			auto &table_constraints = table->GetConstraints();
-
-			ValidateKeys(edge_table, edge_table->source_reference, "source", edge_table->source_pk,
-			             edge_table->source_fk, table_constraints);
-			ValidateKeyColumnCount(*edge_table, edge_table->source_reference, "source", edge_table->source_pk,
-			                       edge_table->source_fk);
-
-			// Check source foreign key columns exist in the table
-			ValidateForeignKeyColumns(edge_table, edge_table->source_fk, table);
-
-			// Validate destination keys
-			ValidateKeys(edge_table, edge_table->destination_reference, "destination", edge_table->destination_pk,
-			             edge_table->destination_fk, table_constraints);
-			ValidateKeyColumnCount(*edge_table, edge_table->destination_reference, "destination",
-			                       edge_table->destination_pk, edge_table->destination_fk);
-
-			// Check destination foreign key columns exist in the table
-			ValidateForeignKeyColumns(edge_table, edge_table->destination_fk, table);
-
-			// Validate source table registration
-			if (!edge_table->source_pg_table) {
-				ThrowMissingVertexReference(info, edge_table->source_catalog, edge_table->source_schema,
-				                            edge_table->source_reference);
-			}
-			ValidateVertexTableRegistration(edge_table->source_pg_table, v_table_names);
-
-			// Validate primary keys in the source table
-			ValidatePrimaryKeyInTable(context, edge_table->source_pg_table, edge_table->source_pk);
-
-			// Validate destination table registration
-			if (!edge_table->destination_pg_table) {
-				ThrowMissingVertexReference(info, edge_table->destination_catalog, edge_table->destination_schema,
-				                            edge_table->destination_reference);
-			}
-			ValidateVertexTableRegistration(edge_table->destination_pg_table, v_table_names);
-
-			// Validate primary keys in the destination table
-			ValidatePrimaryKeyInTable(context, edge_table->destination_pg_table, edge_table->destination_pk);
 		} catch (CatalogException &e) {
-			auto table = GetPropertyGraphView(context, edge_table);
-			if (table) {
+			auto view = GetPropertyGraphView(context, edge_table);
+			if (view) {
 				throw Exception(ExceptionType::INVALID, "Found a view with name " + edge_table->table_name +
 				                                            ". Creating property graph tables over views is "
 				                                            "currently not supported.");
@@ -327,6 +368,12 @@ void CreatePropertyGraphFunction::ValidateTables(ClientContext &context, CreateP
 		} catch (BinderException &e) {
 			throw Exception(ExceptionType::INVALID, "Catalog '" + edge_table->catalog_name + "' does not exist!");
 		}
+		// The transform links only references written with the qualifiers of their vertex table.
+		ResolveVertexReference(context, info, edge_table->source_pg_table, edge_table->source_catalog,
+		                       edge_table->source_schema, edge_table->source_reference);
+		ResolveVertexReference(context, info, edge_table->destination_pg_table, edge_table->destination_catalog,
+		                       edge_table->destination_schema, edge_table->destination_reference);
+		ValidateEdgeKeys(context, edge_table, table, v_table_names);
 	}
 }
 

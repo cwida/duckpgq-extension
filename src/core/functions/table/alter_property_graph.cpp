@@ -23,48 +23,12 @@ vector<shared_ptr<PropertyGraphTable>> &ElementTables(CreatePropertyGraphInfo &g
 	return vertex ? graph.vertex_tables : graph.edge_tables;
 }
 
-//! Binds written qualifiers the way DuckDB binds table names, so that db2.person and memory.main.person compare to the
-//! bound names stored in the graph.
-void BindQualifiers(ClientContext &context, Identifier &catalog, Identifier &schema) {
-	try {
-		Binder::BindSchemaOrCatalog(context, catalog, schema);
-	} catch (CatalogException &) {
-	} catch (BinderException &) {
-	}
-}
-
-//! The element tables of [tables] that a name as written matches. An unqualified name matches by table name (SQL/PGQ
-//! 11.21 SR 4b); a qualified one by the table it resolves to, or by its bound qualifiers when that table is gone.
-vector<shared_ptr<PropertyGraphTable>> MatchElementTables(ClientContext &context,
-                                                          const vector<shared_ptr<PropertyGraphTable>> &tables,
-                                                          Identifier catalog, Identifier schema,
-                                                          const Identifier &name) {
-	vector<shared_ptr<PropertyGraphTable>> result;
-	if (catalog.empty() && schema.empty()) {
-		for (auto &table : tables) {
-			if (table->table_name == name) {
-				result.push_back(table);
-			}
-		}
-		return result;
-	}
-	BindQualifiers(context, catalog, schema);
-	auto entry = TryGetTableEntry(context, QualifiedName(catalog, schema, name));
-	for (auto &table : tables) {
-		if (entry ? TryGetPropertyGraphTableEntry(context, *table).get() == entry.get()
-		          : (table->catalog_name == catalog && table->schema_name == schema && table->table_name == name)) {
-			result.push_back(table);
-		}
-	}
-	return result;
-}
-
 //! Element tables are named by their table name, qualified where that is ambiguous. Aliases are not persisted, so they
 //! cannot name an element table reliably: another connection's ALTER, or a reload, replaces the definition.
 shared_ptr<PropertyGraphTable> FindElementTable(ClientContext &context, CreatePropertyGraphInfo &graph,
                                                 const QualifiedName &name, bool vertex) {
-	auto matches =
-	    MatchElementTables(context, ElementTables(graph, vertex), name.Catalog(), name.Schema(), name.Name());
+	auto matches = CreatePropertyGraphFunction::MatchElementTables(context, ElementTables(graph, vertex),
+	                                                               name.Catalog(), name.Schema(), name.Name());
 	if (matches.size() > 1) {
 		throw BinderException(
 		    "%s table name %s is ambiguous in property graph %s; qualify it with its schema or catalog",
@@ -152,26 +116,7 @@ void ResolveEdgeReference(ClientContext &context, CreatePropertyGraphInfo &graph
 		auto entry = added_vertices.find(vertex_table.get());
 		vertex_table = entry == added_vertices.end() ? nullptr : entry->second;
 	}
-	if (!vertex_table) {
-		auto matches = MatchElementTables(context, graph.vertex_tables, catalog, schema, reference);
-		if (matches.size() > 1) {
-			throw BinderException(
-			    "Vertex table name %s is ambiguous in property graph %s; qualify it with its schema or catalog",
-			    reference, graph.property_graph_name);
-		}
-		if (!matches.empty()) {
-			vertex_table = matches[0];
-		}
-	}
-	if (!vertex_table) {
-		auto full_name = (catalog.empty() ? "" : catalog.GetIdentifierName() + ".") +
-		                 (schema.empty() ? "" : schema.GetIdentifierName() + ".") + reference.GetIdentifierName();
-		throw Exception(ExceptionType::INVALID,
-		                "Table '" + full_name + "' not found in the property graph " + graph.property_graph_name + ".");
-	}
-	catalog = vertex_table->catalog_name;
-	schema = vertex_table->schema_name;
-	reference = vertex_table->table_name;
+	CreatePropertyGraphFunction::ResolveVertexReference(context, graph, vertex_table, catalog, schema, reference);
 }
 
 void AddTables(ClientContext &context, const AlterPropertyGraphInfo &info, CreatePropertyGraphInfo &graph,
