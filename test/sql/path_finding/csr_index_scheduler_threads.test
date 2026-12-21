@@ -142,16 +142,28 @@ statement ok
 SET duckpgq_path_finding_debug = 'csr_index_merge_fold=false';
 
 # An interrupt in the chunks of the scan
-statement ok
+# A search under a limit of one millisecond runs on a connection of its own, which gets the settings of the main
+# connection and then the limit and is not used again: under the limit any later statement, a RESET included, may
+# exceed it on a busy machine.
+statement ok limited1
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok limited1
+SET duckpgq_path_finding_operator = true;
+
+statement ok limited1
+SET duckpgq_csr_index_fold_ratio = 0;
+
+statement ok limited1
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=false';
+
+statement ok limited1
 SET max_execution_time = 1;
 
-statement error
+statement error limited1
 SELECT duckpgq_csr_index_fold('big', 'big_csr');
 ----
 INTERRUPT Error: Query exceeded maximum execution time
-
-statement ok
-RESET max_execution_time;
 
 # The edge lists the chunks of the scan collect do not fit next to the epoch
 statement ok

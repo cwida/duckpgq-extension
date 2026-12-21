@@ -53,16 +53,19 @@ SELECT s LIKE '%csr=index%' AND s LIKE '%source_group_kernel=per_source%' AND s 
 ----
 true
 
-statement ok
+# A search under a limit of one millisecond runs on a connection of its own, which gets the settings of the main
+# connection and then the limit and is not used again: under the limit any later statement, a RESET included, may
+# exceed it on a busy machine.
+statement ok limited1
+SET duckpgq_path_finding_operator = true;
+
+statement ok limited1
 SET max_execution_time = 1;
 
-statement error
+statement error limited1
 SELECT iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|e_und') FROM long_pair;
 ----
 Query exceeded maximum execution time
-
-statement ok
-RESET max_execution_time;
 
 # ---- CSR index: the same search as one task (one worker runs every level in it)
 statement ok
@@ -73,16 +76,19 @@ SELECT iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|mai
 ----
 3
 
-statement ok
+statement ok limited2
+SET duckpgq_path_finding_operator = true;
+
+statement ok limited2
+SET duckpgq_path_finding_debug = 'threads_per_batch=1';
+
+statement ok limited2
 SET max_execution_time = 1;
 
-statement error
+statement error limited2
 SELECT iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|e_und') FROM long_pair;
 ----
 Query exceeded maximum execution time
-
-statement ok
-RESET max_execution_time;
 
 # ---- CSR index: the per-source search from its source (the index has no reverse side), as one task
 query I
@@ -95,31 +101,37 @@ SELECT s LIKE '%csr=index%' AND s LIKE '%source_group_kernel=per_source%' AND s 
 ----
 true
 
-statement ok
+statement ok limited3
+SET duckpgq_path_finding_operator = true;
+
+statement ok limited3
+SET duckpgq_path_finding_debug = 'threads_per_batch=1';
+
+statement ok limited3
 SET max_execution_time = 1;
 
-statement error
+statement error limited3
 SELECT iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|e_csr') FROM long_pair;
 ----
 Query exceeded maximum execution time
-
-statement ok
-RESET max_execution_time;
 
 # ---- CSR index: the same search with a level per phase of several workers
 statement ok
 SET duckpgq_path_finding_debug = '';
 
-statement ok
+statement ok limited4
+SET duckpgq_path_finding_operator = true;
+
+statement ok limited4
+SET duckpgq_path_finding_debug = '';
+
+statement ok limited4
 SET max_execution_time = 1;
 
-statement error
+statement error limited4
 SELECT iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|e_csr') FROM long_pair;
 ----
 Query exceeded maximum execution time
-
-statement ok
-RESET max_execution_time;
 
 # ---- CSR index: the lanes, one per source (the probe would send the sources of a deep graph to the per-source kernel)
 statement ok
@@ -135,16 +147,19 @@ SELECT s LIKE '%csr=index%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (
 ----
 true
 
-statement ok
+statement ok limited5
+SET duckpgq_path_finding_operator = true;
+
+statement ok limited5
+SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0';
+
+statement ok limited5
 SET max_execution_time = 1;
 
-statement error
+statement error limited5
 SELECT sum(len) FROM (SELECT iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|e_csr') AS len FROM long_pairs);
 ----
 Query exceeded maximum execution time
-
-statement ok
-RESET max_execution_time;
 
 # ---- CSR index: the batches of one lane per pair
 statement ok
@@ -160,16 +175,19 @@ SELECT s LIKE '%csr=index%' AND s LIKE '%scheduling=grouped%' AND s NOT LIKE '%s
 ----
 true
 
-statement ok
+statement ok limited6
+SET duckpgq_path_finding_operator = true;
+
+statement ok limited6
+SET duckpgq_path_finding_debug = 'source_group_ratio=0';
+
+statement ok limited6
 SET max_execution_time = 1;
 
-statement error
+statement error limited6
 SELECT sum(len) FROM (SELECT iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|e_csr') AS len FROM long_pairs);
 ----
 Query exceeded maximum execution time
-
-statement ok
-RESET max_execution_time;
 
 # ---- CSR index: reach from one source on the per-source kernel, as one task
 statement ok
@@ -185,16 +203,19 @@ SELECT s LIKE '%mode=reach%' AND s LIKE '%source_group_kernel=per_source%' FROM 
 ----
 true
 
-statement ok
+statement ok limited7
+SET duckpgq_path_finding_operator = true;
+
+statement ok limited7
+SET duckpgq_path_finding_debug = 'threads_per_batch=1';
+
+statement ok limited7
 SET max_execution_time = 1;
 
-statement error
+statement error limited7
 SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|e_csr') AS r FROM long_pair);
 ----
 Query exceeded maximum execution time
-
-statement ok
-RESET max_execution_time;
 
 # ---- CSR index: reach on the lanes
 statement ok
@@ -210,16 +231,19 @@ SELECT s LIKE '%mode=reach%' AND s LIKE '%source_group_kernel=lane_waves%' FROM 
 ----
 true
 
-statement ok
+statement ok limited8
+SET duckpgq_path_finding_operator = true;
+
+statement ok limited8
+SET duckpgq_path_finding_debug = 'few_sources_limit=0,deep_graph_levels=0';
+
+statement ok limited8
 SET max_execution_time = 1;
 
-statement error
+statement error limited8
 SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|e_csr') AS r FROM long_pairs);
 ----
 Query exceeded maximum execution time
-
-statement ok
-RESET max_execution_time;
 
 # The searches over a CSR built for the query get a limit that leaves room for the build, and levels that cost a
 # pass over the graph, so that the search is what runs into the limit

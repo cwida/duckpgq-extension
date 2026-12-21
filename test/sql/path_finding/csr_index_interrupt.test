@@ -41,16 +41,28 @@ SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory
 1
 
 # ---- A fold
-statement ok
+# A search under a limit of one millisecond runs on a connection of its own, which gets the settings of the main
+# connection and then the limit and is not used again: under the limit any later statement, a RESET included, may
+# exceed it on a busy machine.
+statement ok limited1
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok limited1
+SET duckpgq_path_finding_operator = true;
+
+statement ok limited1
+SET duckpgq_csr_index_fold_ratio = 0;
+
+statement ok limited1
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=false';
+
+statement ok limited1
 SET max_execution_time = 1;
 
-statement error
+statement error limited1
 SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
 ----
 Query exceeded maximum execution time
-
-statement ok
-RESET max_execution_time;
 
 # No epoch was installed and the change log still holds the insert
 query TT
@@ -74,8 +86,10 @@ BEGIN;
 statement ok
 INSERT INTO knows VALUES (2, 1);
 
+# The read runs in the transaction that inserted, so the limit stays on this connection; 10 milliseconds leave
+# room for the ROLLBACK and the RESET, and the scan of 2 million edges takes longer on any machine
 statement ok
-SET max_execution_time = 1;
+SET max_execution_time = 10;
 
 statement error
 SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_csr') FROM (SELECT 2::BIGINT AS src, 1::BIGINT AS dst);
