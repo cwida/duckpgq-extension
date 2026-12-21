@@ -186,6 +186,11 @@ select id, local_clustering_coefficient from local_clustering_coefficient(snb, p
 37383395344394	0.0
 37383395344409	0.0
 
+# The CSR and the neighbour bitmap count against memory_limit and are released at the end of the query
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
 
 # Test with a graph having self-loops
 statement ok

@@ -2,20 +2,23 @@
 
 namespace duckdb {
 
-DuckPGQBitmap::DuckPGQBitmap(size_t size) {
-	bitmap.resize((size + 63) / 64, 0);
+DuckPGQBitmap::DuckPGQBitmap(ClientContext &context, idx_t size) : memory(context), size(size) {
+	auto entry_count = ValidityMask::EntryCount(size);
+	memory.Reserve(entry_count * sizeof(validity_t));
+	entries.resize(entry_count, 0);
+	bits.Initialize(entries.data(), size);
 }
 
-void DuckPGQBitmap::set(size_t index) {
-	bitmap[index / 64] |= (1ULL << (index % 64));
+void DuckPGQBitmap::set(idx_t index) {
+	bits.SetValidUnsafe(index);
 }
 
-bool DuckPGQBitmap::test(size_t index) const {
-	return (bitmap[index / 64] & (1ULL << (index % 64))) != 0;
+bool DuckPGQBitmap::test(idx_t index) const {
+	return bits.RowIsValidUnsafe(index);
 }
 
 void DuckPGQBitmap::reset() {
-	fill(bitmap.begin(), bitmap.end(), 0);
+	bits.SetAllInvalid(size);
 }
 
 } // namespace duckdb

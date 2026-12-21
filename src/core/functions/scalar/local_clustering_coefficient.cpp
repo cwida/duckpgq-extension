@@ -12,13 +12,14 @@ namespace duckdb {
 static void LocalClusteringCoefficientFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
 	auto &info = func_expr.BindInfo()->Cast<LocalClusteringCoefficientFunctionData>();
-	auto duckpgq_state = GetDuckPGQState(info.context);
+	auto &context = state.GetContext();
+	auto duckpgq_state = GetDuckPGQState(context);
 
 	auto &csr = duckpgq_state->GetCompleteCSR(info.csr_id, "local clustering coefficient");
 	int64_t *v = reinterpret_cast<int64_t *>(csr.v);
 	vector<int64_t> &e = csr.e;
-	DuckPGQBitmap neighbors(csr.vsize);
-	InterruptChecker interrupt(state.GetContext());
+	DuckPGQBitmap neighbors(context, csr.vsize);
+	InterruptChecker interrupt(context);
 
 	UnaryExecutor::Execute<int64_t, float>(args.data[1], result, args.size(), [&](int64_t src_node) {
 		// Only the vertices have a coefficient, not the padding entries of v
@@ -66,9 +67,12 @@ static void LocalClusteringCoefficientFunction(DataChunk &args, ExpressionState 
 // Register functions
 //------------------------------------------------------------------------------
 void CoreScalarFunctions::RegisterLocalClusteringCoefficientScalarFunction(ExtensionLoader &loader) {
-	loader.RegisterFunction(ScalarFunction("local_clustering_coefficient", {LogicalType::INTEGER, LogicalType::BIGINT},
-	                                       LogicalType::FLOAT, LocalClusteringCoefficientFunction,
-	                                       LocalClusteringCoefficientFunctionData::LocalClusteringCoefficientBind));
+	ScalarFunction function("local_clustering_coefficient", {LogicalType::INTEGER, LogicalType::BIGINT},
+	                        LogicalType::FLOAT, LocalClusteringCoefficientFunction,
+	                        LocalClusteringCoefficientFunctionData::LocalClusteringCoefficientBind);
+	// A CSR id that is not a CSR of the query is reported as an error.
+	function.SetFallible();
+	loader.RegisterFunction(function);
 }
 
 } // namespace duckdb

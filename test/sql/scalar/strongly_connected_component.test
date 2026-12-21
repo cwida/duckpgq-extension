@@ -274,3 +274,75 @@ statement error
 SELECT * FROM strongly_connected_component(pg_bipartite, works_at, works_at);
 ----
 Exact label 'works_at' found, but it is not a vertex table
+
+# The components and the working arrays of Tarjan's search count against memory_limit. On 2M vertices with few edges
+# they are the bulk of the memory of the query: weakly_connected_component, which builds the same CSR and keeps one
+# array per vertex, fits under the limit, strongly_connected_component, which keeps three, does not.
+statement ok
+CREATE TABLE sparse_v AS SELECT range AS id FROM range(2000000);
+
+statement ok
+CREATE TABLE sparse_e AS SELECT 2 * range AS src, 2 * range + 1 AS dst FROM range(1000);
+
+statement ok
+CREATE PROPERTY GRAPH sparse VERTEX TABLES (sparse_v)
+EDGE TABLES (sparse_e SOURCE KEY (src) REFERENCES sparse_v (id) DESTINATION KEY (dst) REFERENCES sparse_v (id));
+
+# One thread, so that the memory of the query does not depend on the machine
+statement ok
+SET threads = 1;
+
+statement ok
+SET memory_limit = '48MB';
+
+query I
+SELECT max(componentId) FROM weakly_connected_component('sparse', 'sparse_v', 'sparse_e');
+----
+1999999
+
+statement error
+SELECT max(componentId) FROM strongly_connected_component('sparse', 'sparse_v', 'sparse_e');
+----
+Out of Memory Error: failed to reserve memory
+
+# The reservations are released when the query fails
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+RESET memory_limit;
+
+# Every vertex is its own component: no edge of sparse_e closes a cycle
+query II
+SELECT count(*), count(DISTINCT componentId) FROM strongly_connected_component('sparse', 'sparse_v', 'sparse_e');
+----
+2000000	2000000
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+RESET threads;
+
+# A cycle through all 2M vertices fills the call stack and the component stack of the search to the vertex count;
+# their reservations are released with them
+statement ok
+CREATE TABLE chain_e AS SELECT range AS src, range + 1 AS dst FROM range(1999999) UNION ALL SELECT 1999999, 0;
+
+statement ok
+CREATE PROPERTY GRAPH chain VERTEX TABLES (sparse_v)
+EDGE TABLES (chain_e SOURCE KEY (src) REFERENCES sparse_v (id) DESTINATION KEY (dst) REFERENCES sparse_v (id));
+
+query II
+SELECT count(*), count(DISTINCT componentId) FROM strongly_connected_component('chain', 'sparse_v', 'chain_e');
+----
+2000000	1
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
