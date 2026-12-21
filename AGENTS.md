@@ -132,7 +132,9 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   `match_element_predicates.cpp` (`PGQRewriteElementPredicate`); the stars of `COLUMNS` are expanded in
   `match_column_stars.cpp` (`PGQExpandColumnStars`). `match_zero_length.cpp` expands `{0,1}` edges into the branches that take the edge
   once and zero times (`PGQExpandZeroOrOneEdges`, after the label disjunctions) and binds the variable of a `{0,0}`
-  edge to nulls (`PGQBindZeroLengthEdges`). `ANY CHEAPEST` with its `COST` and `path_cost(p)` are translated in
+  edge to nulls (`PGQBindZeroLengthEdges`). `match_repeated_vertex.cpp` gives the vertex after a quantified edge
+  that returns to the same variable, `(a)-[e]->{1,5}(a)`, a generated variable equal to it on the rowid
+  (`PGQSeparateRepeatedPathEndpoints`), so that path finding sees two endpoints. `ANY CHEAPEST` with its `COST` and `path_cost(p)` are translated in
   `match_cheapest_path.cpp` (`PGQMatchFunction::CheapestPathCost`, over the weighted CSR of `GetPathFindingCSR`).
 - Algorithm front ends: `pagerank.cpp`, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
   `local_clustering_coefficient.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`,
