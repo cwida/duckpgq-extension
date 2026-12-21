@@ -26,14 +26,9 @@ unique_ptr<TableRef> LabelPropagationFunction::LabelPropagationBindReplace(Clien
 	auto seed = LabelPropagationFunctionData::CheckSeed(
 	    GetNamedParameter(input, "seed", Value::BIGINT(LabelPropagationFunctionData::DEFAULT_SEED)));
 
-	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, input, "label_propagation");
-
-	auto csr_id = GetDuckPGQState(context)->NextCSRId();
 	auto extra_arguments = Value::BIGINT(max_iterations).ToSQLString() + ", " + Value::BIGINT(seed).ToSQLString();
-	auto select_node = CreateSelectNode(edge_pg_entry, "label_propagation", "community", csr_id, extra_arguments);
-
-	auto cte = CreateUndirectedCSRCTE(edge_pg_entry, select_node, csr_id);
-	return CreateTableFunctionSubquery(std::move(select_node), std::move(cte), "csr_cte", "label_propagation");
+	return CreateUndirectedAlgorithmQuery(context, input, "label_propagation", "community", "label_propagation",
+	                                      extra_arguments);
 }
 
 //------------------------------------------------------------------------------

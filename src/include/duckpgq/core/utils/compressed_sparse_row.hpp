@@ -103,6 +103,12 @@ string EdgeEndpointsJoinSQL(const PropertyGraphTable &edge_table, const string &
 unique_ptr<CommonTableExpressionInfo> CreateUndirectedCSRCTE(const shared_ptr<PropertyGraphTable> &edge_table,
                                                              const unique_ptr<SelectNode> &select_node, int32_t csr_id,
                                                              const string &edge_query = "");
+//! The query of the graph algorithm [function_name] over an undirected CSR: the input checked by
+//! ValidateVertexAndEdgeTable, a CSR with its own id, and every source vertex's key with
+//! [function_name](csr_id, rowid[, extra_arguments]) AS [column_name], as a subquery named [alias].
+unique_ptr<TableRef> CreateUndirectedAlgorithmQuery(ClientContext &context, const TableFunctionBindInput &input,
+                                                    const string &function_name, const string &column_name,
+                                                    const string &alias, const string &extra_arguments = "");
 // A non-empty weight_sql (an expression over edge_binding of type BIGINT or DOUBLE) gives every edge that weight.
 unique_ptr<CommonTableExpressionInfo> CreateDirectedCSRCTE(const shared_ptr<PropertyGraphTable> &edge_table,
                                                            const string &prev_binding, const string &edge_binding,
