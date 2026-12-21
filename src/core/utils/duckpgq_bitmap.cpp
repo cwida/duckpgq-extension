@@ -2,24 +2,23 @@
 
 namespace duckdb {
 
-static constexpr size_t BITS_PER_WORD = 64;
-
-DuckPGQBitmap::DuckPGQBitmap(ClientContext &context, size_t size) : memory(context) {
-	auto words = (size + BITS_PER_WORD - 1) / BITS_PER_WORD;
-	memory.Reserve(words * sizeof(uint64_t));
-	bitmap.resize(words, 0);
+DuckPGQBitmap::DuckPGQBitmap(ClientContext &context, idx_t size) : memory(context), size(size) {
+	auto entry_count = ValidityMask::EntryCount(size);
+	memory.Reserve(entry_count * sizeof(validity_t));
+	entries.resize(entry_count, 0);
+	bits.Initialize(entries.data(), size);
 }
 
-void DuckPGQBitmap::set(size_t index) {
-	bitmap[index / BITS_PER_WORD] |= (1ULL << (index % BITS_PER_WORD));
+void DuckPGQBitmap::set(idx_t index) {
+	bits.SetValidUnsafe(index);
 }
 
-bool DuckPGQBitmap::test(size_t index) const {
-	return (bitmap[index / BITS_PER_WORD] & (1ULL << (index % BITS_PER_WORD))) != 0;
+bool DuckPGQBitmap::test(idx_t index) const {
+	return bits.RowIsValidUnsafe(index);
 }
 
 void DuckPGQBitmap::reset() {
-	fill(bitmap.begin(), bitmap.end(), 0);
+	bits.SetAllInvalid(size);
 }
 
 } // namespace duckdb
