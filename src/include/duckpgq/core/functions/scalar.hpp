@@ -35,6 +35,7 @@ struct CoreScalarFunctions {
 		RegisterLeidenScalarFunction(loader);
 		RegisterLabelPropagationScalarFunction(loader);
 		RegisterStronglyConnectedComponentScalarFunction(loader);
+		RegisterTriangleCountScalarFunction(loader);
 	}
 
 private:
@@ -65,6 +66,7 @@ private:
 	static void RegisterLeidenScalarFunction(ExtensionLoader &loader);
 	static void RegisterLabelPropagationScalarFunction(ExtensionLoader &loader);
 	static void RegisterStronglyConnectedComponentScalarFunction(ExtensionLoader &loader);
+	static void RegisterTriangleCountScalarFunction(ExtensionLoader &loader);
 };
 
 } // namespace duckdb

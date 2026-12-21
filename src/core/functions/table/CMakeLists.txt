@@ -31,6 +31,7 @@ set(EXTENSION_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/single_source_cheapest_path.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/strongly_connected_component.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/summarize_property_graph.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/triangle_count.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/weakly_connected_component.cpp
     ${EXTENSION_SOURCES}
     PARENT_SCOPE)
