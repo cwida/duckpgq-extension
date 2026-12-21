@@ -18,7 +18,7 @@
 #include "duckpgq/parser/subpath_element.hpp"
 #include "duckpgq/parser/property_graph_table.hpp"
 
-#include <duckpgq/parser/tableref/matchref.hpp>
+#include <duckpgq/parser/tableref/graph_table_ref.hpp>
 
 #include "duckdb/parser/query_node/select_node.hpp"
 #include "duckdb/parser/tableref/joinref.hpp"
@@ -136,7 +136,7 @@ void PGQAppendCrossJoin(unique_ptr<TableRef> &from_clause, unique_ptr<TableRef> 
 //! in the header of the stage that defines it (match_edge_joins.hpp, match_path_finding.hpp, ...).
 struct PGQMatchFunction : public TableFunction {
 public:
-	PGQMatchFunction() : TableFunction("duckpgq_match", vector<LogicalType>(), nullptr, nullptr) {
+	PGQMatchFunction() : TableFunction(GraphTableRef::FUNCTION_NAME, vector<LogicalType>(), nullptr, nullptr) {
 		bind_replace = MatchBindReplace;
 	}
 

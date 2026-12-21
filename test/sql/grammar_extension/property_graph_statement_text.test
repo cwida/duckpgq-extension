@@ -1,0 +1,236 @@
+# name: test/sql/grammar_extension/property_graph_statement_text.test
+# description: CREATE, ALTER and DROP PROPERTY GRAPH run from a copy of the statement and from its printed text
+# group: [grammar_extension]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE person (id BIGINT PRIMARY KEY, name VARCHAR, mask INTEGER, "birth year" INTEGER);
+
+statement ok
+CREATE TABLE city (id BIGINT PRIMARY KEY, name VARCHAR);
+
+statement ok
+CREATE TABLE knows (src BIGINT REFERENCES person (id), dst BIGINT REFERENCES person (id), since INTEGER);
+
+statement ok
+CREATE TABLE lives (person_id BIGINT REFERENCES person (id), city_id BIGINT REFERENCES city (id));
+
+statement ok
+CREATE TABLE likes (src BIGINT, dst BIGINT);
+
+statement ok
+CREATE TABLE place (name VARCHAR, x DOUBLE, y DOUBLE);
+
+statement ok
+CREATE TABLE road (a VARCHAR, b VARCHAR, km DOUBLE);
+
+statement ok
+INSERT INTO place VALUES ('A', 0, 0), ('B', 3, 4), ('C', 6, 0), ('D', 3, 0);
+
+statement ok
+INSERT INTO road VALUES ('A', 'B', 5), ('B', 'C', 5), ('A', 'D', 4), ('D', 'C', 4);
+
+statement ok
+CREATE SCHEMA s;
+
+statement ok
+CREATE TABLE s.item (id BIGINT, mask INTEGER);
+
+statement ok
+CREATE MACRO graph_tables(graph) AS TABLE
+SELECT table_name, label, discriminator, sub_labels, source_label, source_fk, source_pk, destination_label,
+       destination_fk, destination_pk, list_transform(properties, lambda p: p.name || '=' || p.column_name)
+FROM describe_property_graph(graph) ORDER BY is_vertex_table DESC, table_name, label;
+
+# Every statement runs three times: as it was parsed, from a copy of the parsed statement, and from the text the
+# parsed statement prints. The graph it leaves behind is the same each time.
+foreach verification none copy_statement reparse_statement
+
+statement ok
+SET debug_verify_statement = '{verification}';
+
+# Vertex and edge tables with their defaults: all columns, the table name as the label.
+statement ok
+CREATE PROPERTY GRAPH g
+VERTEX TABLES (person, city)
+EDGE TABLES (knows SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id));
+
+query TTTTTTTTTTT
+FROM graph_tables('g');
+----
+city	city	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	['id=id', 'name=name']
+person	person	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	['birth year=birth year', 'id=id', 'mask=mask', 'name=name']
+knows	knows	NULL	NULL	person	[src]	[id]	person	[dst]	[id]	['dst=dst', 'since=since', 'src=src']
+
+# The edge table references the vertex table of its own statement: astar reads the coordinates from it.
+statement ok
+CREATE PROPERTY GRAPH roads
+VERTEX TABLES (place)
+EDGE TABLES (road SOURCE KEY (a) REFERENCES place (name) DESTINATION KEY (b) REFERENCES place (name));
+
+query RT
+SELECT distance, path FROM astar('roads', 'place', 'road', 'km', 'x', 'y', 'A', 'C');
+----
+8.0	[A, D, C]
+
+statement ok
+DROP PROPERTY GRAPH roads;
+
+# OR REPLACE, a table alias that an edge table references, property names, NO PROPERTIES, ALL COLUMNS EXCEPT,
+# quoted names, a label with sublabels, and keys inferred from the foreign keys.
+statement ok
+CREATE OR REPLACE PROPERTY GRAPH g
+VERTEX TABLES (
+    person AS p PROPERTIES (id, name AS "full name", "birth year" AS born, mask) LABEL human IN mask (student, teacher),
+    city NO PROPERTIES
+)
+EDGE TABLES (
+    knows SOURCE KEY (src) REFERENCES p (id) DESTINATION KEY (dst) REFERENCES p (id)
+        PROPERTIES ARE ALL COLUMNS EXCEPT (since) LABEL "is known by",
+    lives SOURCE person DESTINATION city
+);
+
+query TTTTTTTTTTT
+FROM graph_tables('g');
+----
+city	city	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	[]
+person	human	mask	[student, teacher]	NULL	NULL	NULL	NULL	NULL	NULL	['id=id', 'full name=name', 'born=birth year', 'mask=mask']
+knows	is known by	NULL	NULL	human	[src]	[id]	human	[dst]	[id]	['dst=dst', 'src=src']
+lives	lives	NULL	NULL	human	[person_id]	[id]	city	[city_id]	[id]	['city_id=city_id', 'person_id=person_id']
+
+# IF NOT EXISTS leaves the graph as it is.
+statement ok
+CREATE PROPERTY GRAPH IF NOT EXISTS g VERTEX TABLES (city);
+
+query TTTTTTTTTTT
+FROM graph_tables('g');
+----
+city	city	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	[]
+person	human	mask	[student, teacher]	NULL	NULL	NULL	NULL	NULL	NULL	['id=id', 'full name=name', 'born=birth year', 'mask=mask']
+knows	is known by	NULL	NULL	human	[src]	[id]	human	[dst]	[id]	['dst=dst', 'src=src']
+lives	lives	NULL	NULL	human	[person_id]	[id]	city	[city_id]	[id]	['city_id=city_id', 'person_id=person_id']
+
+statement error
+CREATE PROPERTY GRAPH g VERTEX TABLES (city);
+----
+Property graph table with name g already exists
+
+# One table under two aliases: each edge reference keeps the vertex table it names.
+statement ok
+CREATE PROPERTY GRAPH two
+VERTEX TABLES (person AS a LABEL a, person AS b LABEL b)
+EDGE TABLES (knows SOURCE KEY (src) REFERENCES b (id) DESTINATION KEY (dst) REFERENCES a (id));
+
+query TTTTTTTTTTT
+FROM graph_tables('two');
+----
+person	a	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	['birth year=birth year', 'id=id', 'mask=mask', 'name=name']
+person	b	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	['birth year=birth year', 'id=id', 'mask=mask', 'name=name']
+knows	knows	NULL	NULL	b	[src]	[id]	a	[dst]	[id]	['dst=dst', 'since=since', 'src=src']
+
+# A graph and a table in another schema, a quoted graph name, sublabels without a label.
+statement ok
+CREATE PROPERTY GRAPH s."my graph" VERTEX TABLES (s.item IN mask (x, y), person);
+
+query TTTTTTTTTTT
+FROM graph_tables('s."my graph"');
+----
+item	item	mask	[x, y]	NULL	NULL	NULL	NULL	NULL	NULL	['id=id', 'mask=mask']
+person	person	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	['birth year=birth year', 'id=id', 'mask=mask', 'name=name']
+
+statement error
+CREATE PROPERTY GRAPH missing VERTEX TABLES (nope);
+----
+Table with name nope does not exist
+
+# ALTER PROPERTY GRAPH: element tables added, an edge table of the statement references a vertex table of the graph.
+statement ok
+ALTER PROPERTY GRAPH g
+ADD VERTEX TABLES (s.item LABEL thing)
+ADD EDGE TABLES (likes SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES item (id));
+
+query TTTTTTTTTTT
+FROM graph_tables('g');
+----
+city	city	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	[]
+item	thing	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	['id=id', 'mask=mask']
+person	human	mask	[student, teacher]	NULL	NULL	NULL	NULL	NULL	NULL	['id=id', 'full name=name', 'born=birth year', 'mask=mask']
+knows	is known by	NULL	NULL	human	[src]	[id]	human	[dst]	[id]	['dst=dst', 'src=src']
+likes	likes	NULL	NULL	human	[src]	[id]	thing	[dst]	[id]	['dst=dst', 'src=src']
+lives	lives	NULL	NULL	human	[person_id]	[id]	city	[city_id]	[id]	['city_id=city_id', 'person_id=person_id']
+
+# Properties added to and dropped from a label.
+statement ok
+ALTER PROPERTY GRAPH g ALTER VERTEX TABLE city ALTER LABEL city ADD PROPERTIES (name AS "city name", id);
+
+statement ok
+ALTER PROPERTY GRAPH g ALTER VERTEX TABLE person ALTER LABEL human DROP PROPERTIES ("full name") CASCADE;
+
+statement ok
+ALTER PROPERTY GRAPH g ALTER EDGE TABLE knows ALTER LABEL "is known by" ADD PROPERTIES (since);
+
+query TTTTTTTTTTT
+FROM graph_tables('g');
+----
+city	city	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	['city name=name', 'id=id']
+item	thing	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	['id=id', 'mask=mask']
+person	human	mask	[student, teacher]	NULL	NULL	NULL	NULL	NULL	NULL	['id=id', 'born=birth year', 'mask=mask']
+knows	is known by	NULL	NULL	human	[src]	[id]	human	[dst]	[id]	['dst=dst', 'src=src', 'since=since']
+likes	likes	NULL	NULL	human	[src]	[id]	thing	[dst]	[id]	['dst=dst', 'src=src']
+lives	lives	NULL	NULL	human	[person_id]	[id]	city	[city_id]	[id]	['city_id=city_id', 'person_id=person_id']
+
+statement error
+ALTER PROPERTY GRAPH g ALTER VERTEX TABLE city ALTER LABEL city DROP PROPERTIES (population);
+----
+Property "population" is not a property of label "city"
+
+statement error
+ALTER PROPERTY GRAPH g DROP VERTEX TABLES (city);
+----
+Cannot drop vertex table "city" of property graph g: edge table "lives" references it
+
+# Element tables dropped, with the edge tables that reference them.
+statement ok
+ALTER PROPERTY GRAPH g DROP EDGE TABLES (lives);
+
+statement ok
+ALTER PROPERTY GRAPH g DROP VERTEX TABLES (s.item, city) CASCADE;
+
+query TTTTTTTTTTT
+FROM graph_tables('g');
+----
+person	human	mask	[student, teacher]	NULL	NULL	NULL	NULL	NULL	NULL	['id=id', 'born=birth year', 'mask=mask']
+knows	is known by	NULL	NULL	human	[src]	[id]	human	[dst]	[id]	['dst=dst', 'src=src', 'since=since']
+
+statement error
+ALTER PROPERTY GRAPH missing ADD VERTEX TABLES (city);
+----
+Property graph missing does not exist
+
+# DROP PROPERTY GRAPH, with IF EXISTS and with a qualified, quoted name.
+statement ok
+DROP PROPERTY GRAPH g;
+
+statement ok
+DROP PROPERTY GRAPH IF EXISTS g;
+
+statement error
+DROP PROPERTY GRAPH g;
+----
+Property graph g does not exist
+
+statement ok
+DROP PROPERTY GRAPH s."my graph";
+
+statement ok
+DROP PROPERTY GRAPH two;
+
+query T
+PRAGMA show_property_graphs;
+----
+
+endloop

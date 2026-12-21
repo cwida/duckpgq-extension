@@ -69,7 +69,7 @@ restart
 statement ok
 SET active_grammar_extensions = ['duckpgq'];
 
-query T
+query T rowsort
 PRAGMA show_property_graphs;
 ----
 g

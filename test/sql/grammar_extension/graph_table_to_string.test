@@ -1,0 +1,550 @@
+# name: test/sql/grammar_extension/graph_table_to_string.test
+# description: GRAPH_TABLE prints as text that parses to the same clause: the SQL of a view or a macro over it, and statements run from their text
+# group: [grammar_extension]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE person (id BIGINT PRIMARY KEY, name VARCHAR);
+
+statement ok
+CREATE TABLE city (id BIGINT PRIMARY KEY, name VARCHAR);
+
+statement ok
+CREATE TABLE knows (src BIGINT, dst BIGINT, weight DOUBLE);
+
+statement ok
+CREATE TABLE likes (src BIGINT, dst BIGINT);
+
+statement ok
+CREATE TABLE lives (src BIGINT, dst BIGINT);
+
+statement ok
+INSERT INTO person VALUES (1, 'Ann'), (2, 'Bob'), (3, 'Cas'), (4, 'Dee');
+
+statement ok
+INSERT INTO city VALUES (10, 'Delft'), (11, 'Edam');
+
+statement ok
+INSERT INTO knows VALUES (1, 2, 1.5), (2, 3, 2.5), (3, 1, 0.5), (3, 4, 1.0);
+
+statement ok
+INSERT INTO likes VALUES (1, 3), (3, 1), (4, 1);
+
+statement ok
+INSERT INTO lives VALUES (1, 10), (2, 10), (3, 11);
+
+statement ok
+CREATE PROPERTY GRAPH g
+VERTEX TABLES (person, city)
+EDGE TABLES (
+    knows SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id),
+    likes SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id),
+    lives SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES city (id)
+);
+
+statement ok
+CREATE PROPERTY GRAPH "my graph"
+VERTEX TABLES (person LABEL "a person")
+EDGE TABLES (
+    knows SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id) LABEL "is known"
+);
+
+# The SQL a view reports is the GRAPH_TABLE clause, not the call of the table function it is translated through.
+statement ok
+CREATE VIEW kv AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.name AS a, b.name AS b));
+
+query I
+SELECT sql FROM duckdb_views() WHERE view_name = 'kv';
+----
+CREATE VIEW kv AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a."name" AS a, b."name" AS b));
+
+# That SQL creates the same view again.
+statement ok
+DROP VIEW kv;
+
+statement ok
+CREATE VIEW kv AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a."name" AS a, b."name" AS b));
+
+query I
+SELECT sql FROM duckdb_views() WHERE view_name = 'kv';
+----
+CREATE VIEW kv AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a."name" AS a, b."name" AS b));
+
+query II
+SELECT * FROM kv ORDER BY ALL;
+----
+Ann	Bob
+Bob	Cas
+Cas	Ann
+Cas	Dee
+
+# The definition of a table macro is printed the same way.
+statement ok
+CREATE MACRO acquaintances() AS TABLE SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 3)-[k:knows]->(b:person) COLUMNS (b.name));
+
+query I
+SELECT macro_definition FROM duckdb_functions() WHERE function_name = 'acquaintances';
+----
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE (a.id = 3))-[k:knows]->(b:person) COLUMNS (b."name"))
+
+query I
+SELECT * FROM acquaintances() ORDER BY ALL;
+----
+Ann
+Dee
+
+# From here on every statement is printed and parsed again before it runs, so the rows below are those of the
+# printed text.
+statement ok
+SET debug_verify_statement = 'reparse_statement';
+
+# Graph name: qualified names keep their catalog and schema, and names are quoted where they need it.
+query II
+SELECT * FROM GRAPH_TABLE (main.g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+1	2
+2	3
+3	1
+3	4
+
+statement ok
+CREATE OR REPLACE VIEW v AS SELECT * FROM GRAPH_TABLE (memory.main.g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.id, b.id));
+
+query I
+SELECT sql FROM duckdb_views() WHERE view_name = 'v';
+----
+CREATE VIEW v AS SELECT * FROM GRAPH_TABLE (memory.main.g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.id, b.id));
+
+statement ok
+CREATE OR REPLACE VIEW v AS SELECT * FROM GRAPH TABLE ("my graph" MATCH (a:"a person")-[k:"is known"]->(b IS "a person") COLUMNS (a.id, b.id));
+
+query I
+SELECT sql FROM duckdb_views() WHERE view_name = 'v';
+----
+CREATE VIEW v AS SELECT * FROM GRAPH_TABLE ("my graph" MATCH (a:"a person")-[k:"is known"]->(b:"a person") COLUMNS (a.id, b.id));
+
+query II
+SELECT * FROM GRAPH_TABLE ("my graph" MATCH (a:"a person")-[k:"is known"]->(b IS "a person") COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+1	2
+2	3
+3	1
+3	4
+
+# Element patterns: labels, label disjunctions, anonymous elements and element variables that need quotes.
+statement ok
+CREATE OR REPLACE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (a IS person)-[k:knows|likes]->("the other":person) COLUMNS (a.id, "the other".id AS other));
+
+query I
+SELECT sql FROM duckdb_views() WHERE view_name = 'v';
+----
+CREATE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows|likes]->("the other":person) COLUMNS (a.id, "the other".id AS other));
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a IS person)-[k:knows|likes]->("the other":person) COLUMNS (a.id, "the other".id AS other)) ORDER BY ALL;
+----
+1	2
+1	3
+2	3
+3	1
+3	1
+3	4
+4	1
+
+statement ok
+CREATE OR REPLACE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (:person)-[:knows]->(b) COLUMNS (b.id));
+
+query I
+SELECT sql FROM duckdb_views() WHERE view_name = 'v';
+----
+CREATE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (:person)-[:knows]->(b) COLUMNS (b.id));
+
+query I
+SELECT * FROM GRAPH_TABLE (g MATCH (:person)-[:knows]->(b) COLUMNS (b.id)) ORDER BY ALL;
+----
+1
+2
+3
+4
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person|city) COLUMNS (a.id, a.name)) ORDER BY ALL;
+----
+1	Ann
+2	Bob
+3	Cas
+4	Dee
+10	Delft
+11	Edam
+
+# Edge directions; an abbreviated edge is printed with its empty brackets.
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person)<-[k:knows]-(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+1	3
+2	1
+3	2
+4	3
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:likes]-(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+1	3
+1	3
+1	4
+3	1
+3	1
+4	1
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person)<-[k:likes]->(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+1	3
+3	1
+
+statement ok
+CREATE OR REPLACE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)->(c:city)<-(b:person) COLUMNS (a.id, b.id, c.name));
+
+query I
+SELECT sql FROM duckdb_views() WHERE view_name = 'v';
+----
+CREATE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[]->(c:city)<-[]-(b:person) COLUMNS (a.id, b.id, c."name"));
+
+query III
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person)->(c:city)<-(b:person) COLUMNS (a.id, b.id, c.name)) ORDER BY ALL;
+----
+1	1	Delft
+1	2	Delft
+2	1	Delft
+2	2	Delft
+3	3	Edam
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-(c:city) COLUMNS (a.name, c.name)) ORDER BY ALL;
+----
+Ann	Delft
+Bob	Delft
+Cas	Edam
+
+# The WHERE of an element pattern is printed inside its brackets, the WHERE of the pattern after the patterns.
+statement ok
+CREATE OR REPLACE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id < 3)-[k:knows WHERE k.weight > 1]->(b:person), (b)-[l:knows]->(c:person) WHERE c.id <> a.id COLUMNS (a.id, b.id, c.id));
+
+query I
+SELECT sql FROM duckdb_views() WHERE view_name = 'v';
+----
+CREATE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE (a.id < 3))-[k:knows WHERE (k.weight > 1)]->(b:person), (b)-[l:knows]->(c:person) WHERE (c.id != a.id) COLUMNS (a.id, b.id, c.id));
+
+query III
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id < 3)-[k:knows WHERE k.weight > 1]->(b:person), (b)-[l:knows]->(c:person) WHERE c.id <> a.id COLUMNS (a.id, b.id, c.id)) ORDER BY ALL;
+----
+1	2	3
+2	3	1
+2	3	4
+
+query I
+SELECT * FROM GRAPH_TABLE ("my graph" MATCH (WHERE 1 = 1)-[WHERE 2 = 2]->(b WHERE b.id > 2) COLUMNS (b.id)) ORDER BY ALL;
+----
+3
+4
+
+# Quantifiers. {1} is kept, because -[k]->{1} is a quantified edge and -[k]-> is not; {,n} is printed as {0,n};
+# ? is an optional match and stays apart from {0,1}.
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 1)-[k:knows]->{2}(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+1	3
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 1)-[k:knows]->{1}(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+1	2
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 1)-[k:knows]->{1,2}(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+1	2
+1	3
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 1)-[k:knows]->{,2}(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+1	1
+1	2
+1	3
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 1)-[k:knows]->{0,1}(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+1	1
+1	2
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 1)-[k:knows]->{0}(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+1	1
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 1)-[k:knows]->?(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+1	2
+
+statement ok
+CREATE OR REPLACE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->{1}(b:person)-[l:likes]->{,2}(c:person)-[m:knows]->?(d:person) COLUMNS (a.id, d.id));
+
+query I
+SELECT sql FROM duckdb_views() WHERE view_name = 'v';
+----
+CREATE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->{1}(b:person)-[l:likes]->{0,2}(c:person)-[m:knows]->?(d:person) COLUMNS (a.id, d.id));
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 4)<-[k:knows]-{1,2}(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+4	2
+4	3
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 4)-[k:knows]-{2}(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+4	1
+4	2
+4	4
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 4)<-[k:likes]-?(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+4	NULL
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person)->{1,2}(c:city) COLUMNS (a.id, c.id)) ORDER BY ALL;
+----
+1	10
+2	10
+3	11
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person)->?(c:city) COLUMNS (a.id, c.id)) ORDER BY ALL;
+----
+1	10
+2	10
+3	11
+4	NULL
+
+# Unbounded quantifiers *, + and {n,} with the search prefix, the path variable and the path mode in front.
+query III
+SELECT * FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person) COLUMNS (a.id, b.id, path_length(p) AS hops)) ORDER BY ALL;
+----
+1	1	0
+1	2	1
+1	3	2
+1	4	3
+
+query III
+SELECT * FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->+(b:person) COLUMNS (a.id, b.id, path_length(p) AS hops)) ORDER BY ALL;
+----
+1	1	3
+1	2	1
+1	3	2
+1	4	3
+
+query III
+SELECT * FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->{2,}(b:person) COLUMNS (a.id, b.id, path_length(p) AS hops)) ORDER BY ALL;
+----
+1	1	3
+1	2	4
+1	3	2
+1	4	3
+
+statement ok
+CREATE OR REPLACE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH "the path" = ANY SHORTEST WALK (a:person WHERE a.id = 1)-[k:knows WHERE k.weight > 0]->{2,}(b:person) COLUMNS (b.id, vertices("the path") AS v));
+
+query I
+SELECT sql FROM duckdb_views() WHERE view_name = 'v';
+----
+CREATE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH "the path" = ANY SHORTEST WALK (a:person WHERE (a.id = 1))-[k:knows WHERE (k.weight > 0)]->{2,}(b:person) COLUMNS (b.id, vertices("the path") AS v));
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH "the path" = ANY SHORTEST WALK (a:person WHERE a.id = 1)-[k:knows WHERE k.weight > 0]->{2,}(b:person) COLUMNS (b.id, vertices("the path") AS v)) ORDER BY ALL;
+----
+1	[0, 1, 2, 0]
+2	[0, 1, 2, 0, 1]
+3	[0, 1, 2]
+4	[0, 1, 2, 3]
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)<-[k:knows]-*(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+4	1
+4	2
+4	3
+4	4
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]-+(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+4	1
+4	2
+4	3
+4	4
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH WALK (a:person WHERE a.id = 1)-[k:knows]->{1,2}(b:person) COLUMNS (a.id, b.id)) ORDER BY ALL;
+----
+1	2
+1	3
+
+query III
+SELECT * FROM GRAPH_TABLE (g MATCH p = (a:person)-[k:likes]->(b:person) COLUMNS (a.id, b.id, path_length(p) AS hops)) ORDER BY ALL;
+----
+1	3	1
+3	1	1
+4	1	1
+
+query IIII
+SELECT * FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person), q = ANY SHORTEST (b)-[l:likes]->+(c:person) COLUMNS (b.id, c.id, path_length(p) AS p_hops, path_length(q) AS q_hops)) ORDER BY ALL;
+----
+1	1	0	2
+1	3	0	1
+3	1	2	1
+3	3	2	2
+4	1	3	1
+4	3	3	2
+
+# ANY CHEAPEST and the COST of its edge, after the WHERE of the edge.
+statement ok
+CREATE OR REPLACE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:person WHERE a.id = 1)-[k:knows WHERE k.weight < 2.5 COST k.weight * 2]->*(b:person) COLUMNS (b.id, path_cost(p) AS cost));
+
+query I
+SELECT sql FROM duckdb_views() WHERE view_name = 'v';
+----
+CREATE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:person WHERE (a.id = 1))-[k:knows WHERE (k.weight < 2.5) COST (k.weight * 2)]->*(b:person) COLUMNS (b.id, path_cost(p) AS "cost"));
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:person WHERE a.id = 1)-[k:knows WHERE k.weight < 2.5 COST k.weight * 2]->*(b:person) COLUMNS (b.id, path_cost(p) AS cost)) ORDER BY ALL;
+----
+1	0.0
+2	3.0
+
+query II
+SELECT * FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:person WHERE a.id = 1)-[k:knows COST k.weight]->*(b:person) COLUMNS (b.id, path_cost(p) AS cost)) ORDER BY ALL;
+----
+1	0.0
+2	1.5
+3	4.0
+4	5.0
+
+# A search prefix or a path mode that is not supported is still printed: the reparsed statement fails the same way
+# instead of running as a plain pattern.
+statement error
+SELECT * FROM GRAPH_TABLE (g MATCH ALL SHORTEST (a:person)-[k:knows]->{1,2}(b:person) COLUMNS (a.id, b.id));
+----
+ALL SHORTEST has not been implemented yet
+
+statement error
+SELECT * FROM GRAPH_TABLE (g MATCH p = SHORTEST 2 (a:person)-[k:knows]->{1,2}(b:person) COLUMNS (a.id, b.id));
+----
+TopK has not been implemented yet
+
+statement error
+SELECT * FROM GRAPH_TABLE (g MATCH TRAIL (a:person)-[k:knows]->{1,2}(b:person) COLUMNS (a.id, b.id));
+----
+Path modes other than WALK have not been implemented yet
+
+statement error
+SELECT * FROM GRAPH_TABLE (g MATCH SIMPLE (a:person)-[k:knows]->{1,2}(b:person) COLUMNS (a.id, b.id));
+----
+Path modes other than WALK have not been implemented yet
+
+statement error
+SELECT * FROM GRAPH_TABLE (g MATCH ACYCLIC (a:person)-[k:knows]->{1,2}(b:person) COLUMNS (a.id, b.id));
+----
+Path modes other than WALK have not been implemented yet
+
+# COLUMNS: stars, expressions and aliases that need quotes. Without COLUMNS the clause exposes the named vertices,
+# which is printed as their stars.
+statement ok
+CREATE OR REPLACE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person));
+
+query I
+SELECT sql FROM duckdb_views() WHERE view_name = 'v';
+----
+CREATE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.*, b.*));
+
+query IIII
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person)) ORDER BY ALL;
+----
+1	Ann	2	Bob
+2	Bob	3	Cas
+3	Cas	1	Ann
+3	Cas	4	Dee
+
+query IIIIII
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:likes]->(b:person) COLUMNS (*)) ORDER BY ALL;
+----
+1	Ann	3	1	3	Cas
+3	Cas	1	3	1	Ann
+4	Dee	1	4	1	Ann
+
+statement ok
+CREATE OR REPLACE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.* EXCLUDE (name), k.weight * 2 AS "twice the weight", upper(b.name), element_id(b) IS NOT NULL AS has_id));
+
+query I
+SELECT sql FROM duckdb_views() WHERE view_name = 'v';
+----
+CREATE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.* EXCLUDE ("name"), (k.weight * 2) AS "twice the weight", upper(b."name"), (element_id(b) IS NOT NULL) AS has_id));
+
+query IIIII
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.* EXCLUDE (name), k.weight * 2 AS "twice the weight", upper(b.name), element_id(b) IS NOT NULL AS has_id)) ORDER BY ALL;
+----
+1	Ann	3.0	BOB	true
+2	Bob	5.0	CAS	true
+3	Cas	1.0	ANN	true
+3	Cas	2.0	DEE	true
+
+# The alias of the table reference and its column names.
+statement ok
+CREATE OR REPLACE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:likes]->(b:person) COLUMNS (a.id, b.id)) AS "liked by"(liker, "the liked");
+
+query I
+SELECT sql FROM duckdb_views() WHERE view_name = 'v';
+----
+CREATE VIEW v AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:likes]->(b:person) COLUMNS (a.id, b.id)) AS "liked by"(liker, "the liked");
+
+query II
+SELECT "liked by".liker, "the liked" FROM GRAPH_TABLE (g MATCH (a:person)-[k:likes]->(b:person) COLUMNS (a.id, b.id)) AS "liked by"(liker, "the liked") ORDER BY ALL;
+----
+1	3
+3	1
+4	1
+
+query II
+SELECT t.id, u.id FROM GRAPH_TABLE (g MATCH (a:person)-[k:likes]->(b:person) COLUMNS (b.id)) t JOIN GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.id)) u ON t.id = u.id ORDER BY ALL;
+----
+1	1
+1	1
+3	3
+3	3
+
+# A view over a view, and a statement that is prepared from its printed text.
+statement ok
+CREATE VIEW friends_of_kv AS SELECT a, count(*) AS friends FROM kv GROUP BY a;
+
+query II
+SELECT * FROM friends_of_kv ORDER BY ALL;
+----
+Ann	1
+Bob	1
+Cas	2
+
+statement ok
+PREPARE known AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = $1)-[k:knows]->(b:person) COLUMNS (b.id));
+
+query I
+EXECUTE known(3);
+----
+1
+4

@@ -1,5 +1,7 @@
+#include "duckdb/common/sql_identifier.hpp"
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/common/types/hash.hpp"
+#include "duckdb/parser/qualified_name.hpp"
 #include "duckpgq/parser/property_graph_table.hpp"
 
 namespace duckdb {
@@ -41,72 +43,74 @@ PropertyGraphTable::PropertyGraphTable(string table_name_p, string table_name_al
 #endif
 }
 
+static string IdentifierListToString(const vector<Identifier> &identifiers) {
+	string result = "(";
+	for (idx_t i = 0; i < identifiers.size(); i++) {
+		result += (i > 0 ? ", " : "") + SQLIdentifier::ToString(identifiers[i]);
+	}
+	return result + ")";
+}
+
+string PropertyGraphTable::PropertyToString(const Identifier &column, const Identifier &name) {
+	auto result = SQLIdentifier::ToString(column);
+	// Compared by spelling: a property that differs from its column in case only keeps its own name.
+	if (name.GetIdentifierName() != column.GetIdentifierName()) {
+		result += " AS " + SQLIdentifier::ToString(name);
+	}
+	return result;
+}
+
+//! [KEY (...) REFERENCES] vertex table [(...)] of an edge table's SOURCE or DESTINATION. The vertex table is named
+//! by its alias if it has one, which tells apart two vertex tables over the same table.
+static string ReferenceToString(const vector<Identifier> &foreign_key, const vector<Identifier> &primary_key,
+                                const QualifiedName &reference, const shared_ptr<PropertyGraphTable> &vertex_table) {
+	auto vertex_name = vertex_table && vertex_table->hasTableNameAlias()
+	                       ? SQLIdentifier::ToString(vertex_table->table_name_alias)
+	                       : reference.ToString();
+	if (foreign_key.empty()) {
+		return vertex_name;
+	}
+	return "KEY " + IdentifierListToString(foreign_key) + " REFERENCES " + vertex_name + " " +
+	       IdentifierListToString(primary_key);
+}
+
+string PropertyGraphTable::PropertiesToString() const {
+	if (no_columns) {
+		return " NO PROPERTIES";
+	}
+	if (all_columns) {
+		return except_columns.empty() ? string()
+		                              : " PROPERTIES ARE ALL COLUMNS EXCEPT " + IdentifierListToString(except_columns);
+	}
+	if (column_names.empty()) {
+		return " NO PROPERTIES";
+	}
+	string result = " PROPERTIES (";
+	for (idx_t i = 0; i < column_names.size(); i++) {
+		result += (i > 0 ? ", " : "") + PropertyToString(column_names[i], PropertyName(i));
+	}
+	return result + ")";
+}
+
 string PropertyGraphTable::ToString() const {
-	string result = (catalog_name.empty() ? "" : catalog_name + ".") + (schema_name.empty() ? "" : schema_name + ".") +
-	                table_name + " " + (table_name_alias.empty() ? "" : "AS " + table_name_alias);
+	auto result = QualifiedName(catalog_name, schema_name, table_name).ToString();
+	if (hasTableNameAlias()) {
+		result += " AS " + SQLIdentifier::ToString(table_name_alias);
+	}
 	if (!is_vertex_table) {
-		result += " SOURCE KEY (";
-		for (idx_t i = 0; i < source_fk.size(); i++) {
-			if (i != source_fk.size() - 1) {
-				result += source_fk[i] + ", ";
-			} else {
-				// Last element should be without a trailing , instead )
-				result += source_fk[i] + ") ";
-			}
-		}
-		result += " REFERENCES " + source_pg_table->ToString() + " (";
-		for (idx_t i = 0; i < source_pk.size(); i++) {
-			if (i != source_pk.size() - 1) {
-				result += source_pk[i] + ", ";
-			} else {
-				result += source_pk[i] + ") ";
-			}
-		}
-		result += "\n";
-		result += " DESTINATION KEY (";
-		for (idx_t i = 0; i < destination_fk.size(); i++) {
-			if (i != destination_fk.size() - 1) {
-				result += destination_fk[i] + ", ";
-			} else {
-				// Last element should be without a trailing , instead )
-				result += destination_fk[i] + ") ";
-			}
-		}
-		result += " REFERENCES " + destination_pg_table->ToString() + " (";
-		for (idx_t i = 0; i < destination_pk.size(); i++) {
-			if (i != destination_pk.size() - 1) {
-				result += destination_pk[i] + ", ";
-			} else {
-				result += destination_pk[i] + ") ";
-			}
-		}
+		result += " SOURCE " + ReferenceToString(source_fk, source_pk,
+		                                         QualifiedName(source_catalog, source_schema, source_reference),
+		                                         source_pg_table);
+		result += " DESTINATION " +
+		          ReferenceToString(destination_fk, destination_pk,
+		                            QualifiedName(destination_catalog, destination_schema, destination_reference),
+		                            destination_pg_table);
 	}
-
-	if (!column_names.empty()) {
-		result += " PROPERTIES ( ";
-
-		for (idx_t i = 0; i < column_names.size(); i++) {
-			if (i != column_names.size() - 1) {
-				result +=
-				    column_names[i] + ", "; // + (column_aliases[i].empty() ? "" : "AS " + column_aliases[i]) + ", ";
-			} else {
-				result +=
-				    column_names[i] + ") "; // + (column_aliases[i].empty() ? "" : "AS " + column_aliases[i]) + ") ";
-			}
-		}
-	}
-	result += " LABEL " + main_label;
+	result += PropertiesToString();
+	result += " LABEL " + SQLIdentifier::ToString(main_label);
 	if (!sub_labels.empty()) {
-		result += " IN " + discriminator + "( ";
-		for (idx_t i = 0; i < sub_labels.size(); i++) {
-			if (i != sub_labels.size() - 1) {
-				result += sub_labels[i] + ", ";
-			} else {
-				result += sub_labels[i] + ") ";
-			}
-		}
+		result += " IN " + SQLIdentifier::ToString(discriminator) + " " + IdentifierListToString(sub_labels);
 	}
-
 	return result;
 }
 

@@ -15,24 +15,68 @@ unique_ptr<CreateInfo> CreatePropertyGraphInfo::Copy() const {
 	auto result = make_uniq<CreatePropertyGraphInfo>(property_graph_name);
 	CopyProperties(*result);
 	result->verified = verified;
-
-	for (auto &vertex_table : vertex_tables) {
-		auto copied_vertex_table = vertex_table->Copy();
-		for (auto &label : copied_vertex_table->sub_labels) {
-			result->label_map[label.GetIdentifierName()] = copied_vertex_table;
-		}
-		result->label_map[copied_vertex_table->main_label.GetIdentifierName()] = copied_vertex_table;
-		result->vertex_tables.push_back(std::move(copied_vertex_table));
-	}
-	for (auto &edge_table : edge_tables) {
-		auto copied_edge_table = edge_table->Copy();
-		for (auto &label : copied_edge_table->sub_labels) {
-			result->label_map[label.GetIdentifierName()] = copied_edge_table;
-		}
-		result->label_map[copied_edge_table->main_label.GetIdentifierName()] = copied_edge_table;
-		result->edge_tables.push_back(std::move(copied_edge_table));
-	}
+	CopyElementTables(*result);
 	return std::move(result);
+}
+
+void CreatePropertyGraphInfo::CopyElementTables(CreatePropertyGraphInfo &result) const {
+	auto register_labels = [&](const shared_ptr<PropertyGraphTable> &table) {
+		for (auto &label : table->sub_labels) {
+			result.label_map[label.GetIdentifierName()] = table;
+		}
+		result.label_map[table->main_label.GetIdentifierName()] = table;
+	};
+	for (auto &vertex_table : vertex_tables) {
+		result.vertex_tables.push_back(vertex_table->Copy());
+		register_labels(result.vertex_tables.back());
+	}
+	// A vertex table of an ALTER statement's edge may be absent (it is in the graph) and is then kept as it is.
+	auto copied_vertex_table = [&](const shared_ptr<PropertyGraphTable> &vertex_table) {
+		for (idx_t i = 0; i < vertex_tables.size(); i++) {
+			if (vertex_tables[i] == vertex_table) {
+				return result.vertex_tables[i];
+			}
+		}
+		return vertex_table;
+	};
+	for (auto &edge_table : edge_tables) {
+		auto copy = edge_table->Copy();
+		copy->source_pg_table = copied_vertex_table(edge_table->source_pg_table);
+		copy->destination_pg_table = copied_vertex_table(edge_table->destination_pg_table);
+		register_labels(copy);
+		result.edge_tables.push_back(std::move(copy));
+	}
+}
+
+static string ElementTableListToString(const vector<shared_ptr<PropertyGraphTable>> &tables) {
+	string result = "(";
+	for (idx_t i = 0; i < tables.size(); i++) {
+		result += (i > 0 ? ", " : "") + tables[i]->ToString();
+	}
+	return result + ")";
+}
+
+string CreatePropertyGraphInfo::ElementTablesToString(const string &prefix) const {
+	string result;
+	if (!vertex_tables.empty()) {
+		result += " " + prefix + "VERTEX TABLES " + ElementTableListToString(vertex_tables);
+	}
+	if (!edge_tables.empty()) {
+		result += " " + prefix + "EDGE TABLES " + ElementTableListToString(edge_tables);
+	}
+	return result;
+}
+
+string CreatePropertyGraphInfo::ToString() const {
+	string result = "CREATE ";
+	if (on_conflict == OnCreateConflict::REPLACE_ON_CONFLICT) {
+		result += "OR REPLACE ";
+	}
+	result += "PROPERTY GRAPH ";
+	if (on_conflict == OnCreateConflict::IGNORE_ON_CONFLICT) {
+		result += "IF NOT EXISTS ";
+	}
+	return result + GetQualifiedName().ToString() + ElementTablesToString("") + ";";
 }
 
 void CreatePropertyGraphInfo::Serialize(Serializer &serializer) const {

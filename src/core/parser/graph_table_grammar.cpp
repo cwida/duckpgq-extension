@@ -8,7 +8,6 @@
 #include "duckdb/parser/expression/star_expression.hpp"
 #include "duckdb/parser/peg/ast/table_alias.hpp"
 #include "duckdb/parser/peg/transformer/peg_transformer.hpp"
-#include "duckdb/parser/tableref/table_function_ref.hpp"
 #include "duckpgq/parser/element_predicate.hpp"
 #include "duckpgq/parser/path_element.hpp"
 #include "duckpgq/parser/path_pattern.hpp"
@@ -415,18 +414,16 @@ arena_ptr<TransformResultValue> TransformGraphTable(PEGTransformer &transformer,
 		}
 	}
 
-	auto result = make_uniq<TableFunctionRef>();
+	TableAlias table_alias;
 	auto &alias = list.Child<OptionalParseResult>(8);
 	if (alias.HasResult()) {
-		auto table_alias = transformer.Transform<TableAlias>(alias.GetResult());
+		table_alias = transformer.Transform<TableAlias>(alias.GetResult());
 		match->alias = table_alias.name.GetIdentifierName();
-		result->alias = table_alias.name;
-		result->column_name_alias = std::move(table_alias.column_name_alias);
 	}
 	// The pattern travels in bind_info rather than as an argument, so DuckDB never tries to bind it as a scalar.
-	result->function =
-	    make_uniq<FunctionExpression>(Identifier("duckpgq_match"), vector<unique_ptr<ParsedExpression>>());
-	result->bind_info = make_shared_ptr<DuckPGQMatchInfo>(std::move(match));
+	auto result = make_uniq<GraphTableRef>(std::move(match));
+	result->alias = table_alias.name;
+	result->column_name_alias = std::move(table_alias.column_name_alias);
 	unique_ptr<TableRef> table_ref = std::move(result);
 	return transformer.MakeResult<unique_ptr<TableRef>>(std::move(table_ref));
 }

@@ -29,6 +29,7 @@ public:
 	unique_ptr<ParsedExpression> where_clause;
 
 public:
+	//! The clause as the grammar reads it, GRAPH_TABLE (...), without the alias, which the table reference prints
 	string ToString() const override;
 	bool Equals(const BaseExpression &other_p) const override;
 

@@ -74,7 +74,10 @@ public:
 	shared_ptr<PropertyGraphTable> destination_pg_table;
 
 public:
+	//! The element table as CREATE PROPERTY GRAPH reads it
 	string ToString() const;
+	//! One entry of a PROPERTIES list: the column, and AS the property name when it is not the column's
+	static string PropertyToString(const Identifier &column, const Identifier &name);
 	bool Equals(const PropertyGraphTable *other_p) const;
 	bool SameTableIdentity(const PropertyGraphTable &other) const;
 
@@ -90,6 +93,11 @@ public:
 
 	static shared_ptr<PropertyGraphTable> Deserialize(Deserializer &deserializer);
 
+private:
+	//! The PROPERTIES clause, with a leading space, or nothing for all columns
+	string PropertiesToString() const;
+
+public:
 	bool hasTableNameAlias() const {
 		return !table_name_alias.empty();
 	}
