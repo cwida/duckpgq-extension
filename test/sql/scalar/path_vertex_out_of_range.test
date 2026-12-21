@@ -1,0 +1,121 @@
+# name: test/sql/scalar/path_vertex_out_of_range.test
+# description: iterativelength and shortestpath return NULL for a source or destination outside [0, v_size), as their bounded forms do
+# group: [scalar]
+
+require duckpgq
+
+statement ok
+CREATE TABLE s(id BIGINT);
+INSERT INTO s VALUES (0), (1), (2), (3);
+
+statement ok
+CREATE TABLE k(src BIGINT, dst BIGINT);
+INSERT INTO k VALUES (0, 1), (1, 2), (2, 3);
+
+statement ok
+CREATE TABLE pairs(x BIGINT, y BIGINT);
+INSERT INTO pairs VALUES (0, 3), (4, 1), (0, 100), (-1, 2), (1, -1), (2, 2), (100, 100), (-1, -1), (1, 2), (-9223372036854775808, 0), (0, 9223372036854775807);
+
+# iterativelength: the rows outside the range are NULL, the others keep their lengths
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(a.id) FROM s a),
+    CAST((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(a.id) FROM s a), sub.dense_id, sub.cnt))
+          FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM s a
+                LEFT JOIN k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM k JOIN s a ON a.id = k.src JOIN s c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid) AS temp
+    FROM k JOIN s a ON a.id = k.src JOIN s c ON c.id = k.dst;
+
+query III rowsort
+SELECT x, y, iterativelength(0, 4, x, y) FROM pairs;
+----
+-1	-1	NULL
+-1	2	NULL
+-9223372036854775808	0	NULL
+0	100	NULL
+0	3	3
+0	9223372036854775807	NULL
+1	-1	NULL
+1	2	1
+100	100	NULL
+2	2	0
+4	1	NULL
+
+# the reproduction of the issue: one out-of-range row on its own
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(a.id) FROM s a),
+    CAST((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(a.id) FROM s a), sub.dense_id, sub.cnt))
+          FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM s a
+                LEFT JOIN k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM k JOIN s a ON a.id = k.src JOIN s c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid) AS temp
+    FROM k JOIN s a ON a.id = k.src JOIN s c ON c.id = k.dst;
+
+query I
+SELECT iterativelength(0, 4, 100, 1);
+----
+NULL
+
+# shortestpath: the same rows
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(a.id) FROM s a),
+    CAST((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(a.id) FROM s a), sub.dense_id, sub.cnt))
+          FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM s a
+                LEFT JOIN k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM k JOIN s a ON a.id = k.src JOIN s c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid) AS temp
+    FROM k JOIN s a ON a.id = k.src JOIN s c ON c.id = k.dst;
+
+query III rowsort
+SELECT x, y, shortestpath(0, 4, x, y) FROM pairs;
+----
+-1	-1	NULL
+-1	2	NULL
+-9223372036854775808	0	NULL
+0	100	NULL
+0	3	[0, 0, 1, 1, 2, 2, 3]
+0	9223372036854775807	NULL
+1	-1	NULL
+1	2	[1, 1, 2]
+100	100	NULL
+2	2	[2]
+4	1	NULL
+
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(a.id) FROM s a),
+    CAST((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(a.id) FROM s a), sub.dense_id, sub.cnt))
+          FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM s a
+                LEFT JOIN k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM k JOIN s a ON a.id = k.src JOIN s c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid) AS temp
+    FROM k JOIN s a ON a.id = k.src JOIN s c ON c.id = k.dst;
+
+query I
+SELECT shortestpath(0, 4, 0, 100);
+----
+NULL
+
+# the bounded forms give the same answer for these rows
+statement ok
+SELECT CREATE_CSR_EDGE(0, (SELECT count(a.id) FROM s a),
+    CAST((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(a.id) FROM s a), sub.dense_id, sub.cnt))
+          FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM s a
+                LEFT JOIN k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count() FROM k JOIN s a ON a.id = k.src JOIN s c ON c.id = k.dst),
+    a.rowid, c.rowid, k.rowid) AS temp
+    FROM k JOIN s a ON a.id = k.src JOIN s c ON c.id = k.dst;
+
+query III rowsort
+SELECT x, y, iterativelengthbounded(0, 4, x, y, 0, 3) FROM pairs;
+----
+-1	-1	NULL
+-1	2	NULL
+-9223372036854775808	0	NULL
+0	100	NULL
+0	3	3
+0	9223372036854775807	NULL
+1	-1	NULL
+1	2	1
+100	100	NULL
+2	2	0
+4	1	NULL
