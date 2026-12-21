@@ -170,7 +170,8 @@ Query exceeded maximum execution time
 statement ok
 RESET max_execution_time;
 
-# cheapest_path_length never ends on a negative cycle (cwida/duckpgq-extension#362): edge 0 - 1 weighs -1 both ways
+# cheapest_path_length on a negative cycle: edge 0 - 1 weighs -1 both ways, so the distances fall in every pass and
+# the search finds the cycle only after 100000 passes over a growing frontier, long after the time limit
 statement ok
 SELECT CREATE_CSR_EDGE(0, (SELECT count(*) FROM v),
     CAST((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(*) FROM v), sub.dense_id, sub.cnt))
