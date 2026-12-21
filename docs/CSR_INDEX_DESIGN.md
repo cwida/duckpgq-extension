@@ -100,10 +100,15 @@ the same visibility.
   destination's partition when the tombstone has keys, by a scan of the epoch's row ids otherwise).
 
 Nothing in the log says whether or when the commit succeeded. A commit that fails after the index logged it is
-reverted by DuckDB through the opposite hook; `Append` recognises the revert of a delete (the row is already in the
-newest epoch or in a covered delta entry) and cancels the tombstones instead of logging the edge again, and an entry
-whose row id is appended a second time is marked dead (`DEAD_GROUP`), never visible and dropped by the next
-compaction.
+reverted by DuckDB through the opposite hook, and the row ids of a reverted insert are given to the next insert. So
+`Append` can be called for a row id the index knows:
+
+- The newest epoch holds the row: the revert of a delete. `Append` cancels the tombstones and logs nothing.
+- The row has a log entry that no epoch holds: the revert of a delete of a row that is only in the log, or a reused
+  row id, whose entry is the reverted insert (a fold may have accounted for that entry since, by leaving the row
+  out). The old entry is marked dead (`DEAD_GROUP`), never visible and dropped by the next compaction, and the row is
+  logged again in a change group of its own: one reverted delete can carry rows of several commits, which do not
+  have the same visibility.
 
 Each delta entry records the generation of the first epoch that contains its row (`covered_epoch`), each tombstone
 the first epoch built without it (`excluded_epoch`). Readers of an epoch skip the entries that epoch accounts for.
@@ -208,8 +213,10 @@ whether the new epoch accounts for it: a delta row it can fetch is in the epoch,
 not. The entries are stamped with the new generation. Visibility is not evaluated at the bound of an older epoch,
 so the result does not depend on how long DuckDB keeps row versions. A delta row that is in the new epoch but was
 deleted by a commit the folding transaction did not see gets a tombstone, so that the delete reaches readers of the
-new epoch. Then the ids stored in the delta are resolved against the new dictionary and the snapshot cache is
-emptied.
+new epoch. The decisions are made without the index lock, so a delete can fail and be reverted between them and
+the install: the entry of its row is dead by then and the row has a new one (section 2), and the epoch, which holds
+the row, accounts for that one. Then the ids stored in the delta are resolved against the new dictionary and the
+snapshot cache is emptied.
 
 A deleted delta row that the folding transaction cannot fetch is accounted for when the transaction sees its
 insert, which an undeleted row of the same change group tells. A group whose rows are all deleted has no such row.

@@ -184,7 +184,9 @@ struct CSRIndexDeltaEdge {
 	//! built from a superset of their predecessors' committed rows, so every later epoch contains it as well
 	uint32_t covered_epoch = NumericLimits<uint32_t>::Maximum();
 	//! Change group: one Append call = one commit chunk of one transaction, so every row of a group has the same
-	//! visibility and a reader checks one row per group. 0 means "decide per row" (entries loaded from storage).
+	//! visibility and a reader checks one row per group. 0 means "decide per row" (entries loaded from storage). A
+	//! row that Append logs a second time (the revert of a failed delete, or a reused row id) is a group of its own:
+	//! the rows of one reverted delete can come from several commits.
 	uint32_t group = 0;
 	//! Change group of the TryDelete call that deleted this delta row, 0 while it is not deleted
 	uint32_t deleted_group = 0;

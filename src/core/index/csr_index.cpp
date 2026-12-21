@@ -977,16 +977,30 @@ void CSRIndex::InstallEpochAndCompact(DuckTransaction &transaction, DataTable &t
 		if (!delta_covered[i]) {
 			continue;
 		}
-		bool newly_covered = delta[i].covered_epoch == NumericLimits<uint32_t>::Maximum();
-		delta[i].covered_epoch = std::min(delta[i].covered_epoch, generation);
-		if (newly_covered && row_in_epoch[i] && delta[i].deleted_group != 0) {
+		auto position = i;
+		if (row_in_epoch[i] && delta[i].group == CSRIndexDeltaEdge::DEAD_GROUP) {
+			// The entry died since the decision above: a delete of its row failed at its commit meanwhile, and the
+			// revert logged the row again (Append). The row is still the one the folding transaction fetched, an
+			// edge of the new epoch, so the epoch accounts for the entry that stands for the row now. Left
+			// unaccounted for, that entry would add the edge to the snapshots of the new epoch a second time.
+			delta[i].covered_epoch = std::min(delta[i].covered_epoch, generation);
+			auto current = delta_row_index.find(delta[i].row);
+			if (current == delta_row_index.end()) {
+				continue;
+			}
+			position = current->second;
+		}
+		auto &entry = delta[position];
+		bool newly_covered = entry.covered_epoch == NumericLimits<uint32_t>::Maximum();
+		entry.covered_epoch = std::min(entry.covered_epoch, generation);
+		if (newly_covered && row_in_epoch[i] && entry.deleted_group != 0) {
 			// The row is an edge of the new epoch and is deleted by a commit the folding transaction did not see: the
 			// delete came before this install, when the row was only in the log, and stamped the entry. Readers of
 			// the new epoch skip the entry (the epoch accounts for it), so the delete needs a tombstone to reach
 			// them, as a delete after the install gets one in TryDelete. Without it the row would stay in the
 			// epoch for readers that see the delete, until the next fold scanned the table.
-			tombstones.push_back({delta[i].row, NumericLimits<uint32_t>::Maximum(), delta[i].deleted_group, true,
-			                      delta[i].src_key, delta[i].dst_key});
+			tombstones.push_back({entry.row, NumericLimits<uint32_t>::Maximum(), entry.deleted_group, true,
+			                      entry.src_key, entry.dst_key});
 		}
 	}
 	for (idx_t i = 0; i < tombstone_excluded.size() && i < tombstones.size(); i++) {
@@ -2762,32 +2776,38 @@ ErrorData CSRIndex::Append(IndexLock &l, DataChunk &chunk, Vector &row_ids) {
 		}
 		auto row_id = row_values[row].GetValue();
 		auto previous = delta_row_index.find(row_id);
-		if (previous != delta_row_index.end() &&
-		    delta[previous->second].covered_epoch != NumericLimits<uint32_t>::Maximum() &&
-		    delta[previous->second].group != CSRIndexDeltaEdge::DEAD_GROUP) {
-			// A delta row that an epoch has taken in: the revert of its delete
-			delta[previous->second].deleted_group = 0;
-			CancelTombstonesLocked(row_id);
-			continue;
-		}
-		if (previous == delta_row_index.end() && newest_epoch && row_id <= epoch_max_row) {
+		bool logged = previous != delta_row_index.end();
+		// An entry that an epoch accounts for is in the epoch, or the fold that built the epoch saw its row deleted
+		// and left it out; a dead entry is in no epoch
+		bool accounted_for = logged && delta[previous->second].covered_epoch != NumericLimits<uint32_t>::Maximum() &&
+		                     delta[previous->second].group != CSRIndexDeltaEdge::DEAD_GROUP;
+		if ((accounted_for || !logged) && newest_epoch && row_id <= epoch_max_row) {
 			auto src_id = resolve(src_keys[row]);
 			auto dst_id = resolve(dst_keys[row]);
 			if (src_id != NumericLimits<uint32_t>::Maximum() && dst_id != NumericLimits<uint32_t>::Maximum() &&
 			    EpochHoldsEdge(*newest_epoch, src_id, dst_id, row_id)) {
+				// A row of the epoch: the revert of its delete
+				if (logged) {
+					delta[previous->second].deleted_group = 0;
+				}
 				CancelTombstonesLocked(row_id);
 				continue;
 			}
 		}
-		if (previous != delta_row_index.end()) {
-			// The row id is reused: its previous append was reverted (a commit that failed after the index logged it)
-			// and the revert reached the index as a delete. That entry must never become visible, which it would once
-			// this row commits and its row id fetches again; mark it dead.
+		auto row_group = group;
+		if (logged) {
+			// The row has an entry that no epoch holds. Either its row id is reused: the previous append was reverted
+			// (a commit that failed after the index logged it), the revert reached the index as a delete, and a fold
+			// may have accounted for the entry since by leaving the row out. Or this is the revert of a delete of a
+			// row that is still only in the log. The old entry must never become visible, which in the first case it
+			// would once this row commits and its row id fetches again: mark it dead. The rows of a reverted delete
+			// can come from several commits, so each gets a change group of its own and readers decide it by itself.
 			delta[previous->second].group = CSRIndexDeltaEdge::DEAD_GROUP;
+			row_group = next_change_group++;
 		}
 		delta_row_index[row_id] = delta.size();
-		delta.push_back(CSRIndexDeltaEdge::Appended(src_keys[row], dst_keys[row], row_id, group, resolve(src_keys[row]),
-		                                            resolve(dst_keys[row]), id_generation));
+		delta.push_back(CSRIndexDeltaEdge::Appended(src_keys[row], dst_keys[row], row_id, row_group,
+		                                            resolve(src_keys[row]), resolve(dst_keys[row]), id_generation));
 	}
 	AccountChangeLogLocked();
 	return ErrorData();
