@@ -65,7 +65,35 @@ DuckDB's parallel aggregation orders.
 where `m` is the product of the multiplicities. An ungrouped count is wrapped in `COALESCE(..., 0)`
 because a sum over no rows is `NULL`. Everything else leaves the plan alone: `DISTINCT` aggregates,
 `avg`, aggregates with `FILTER` or `ORDER BY`, grouping sets, full outer joins, joins with non-equality
-conditions, and queries that return columns of both sides.
+conditions (except the one `<>` below), and queries that return columns of both sides.
+
+## Joins with one `<>` condition
+
+A pattern such as `(a)->(b)->(c) WHERE a.id <> c.id` puts the inequality into the condition of the join
+on `b`, which then no longer factorizes. For an ungrouped `count(*)`, `count(x)` or integer `sum(x)` the
+pass (`factorized_inequality_join.cpp`) computes the aggregate as a difference instead:
+
+```
+Projection          agg_0 - agg_1
+└─ Cross Product
+   ├─ Aggregate     over the join without a <> c, with a IS NOT NULL and c IS NOT NULL below it
+   └─ Aggregate     over the join with a = c in its place
+```
+
+Both copies are deep copies of the aggregate with fresh table indexes (`LogicalOperatorDeepCopy`), keep
+the estimates and join statistics of the original, and are factorized like any other aggregate. The
+`IS NOT NULL` filters keep the rows that `<>` drops because one side is NULL out of the first branch. A
+sum also counts its input in both branches and is NULL when the difference of those counts is 0.
+
+The rewrite applies when exactly one join on the path from the aggregate (through projections,
+filters, inner joins and the preserved side of outer joins) has one `<>` and at least one `=`
+condition, every operator below the aggregate is a table scan, projection, filter, join, cross product,
+union or aggregate without volatile expressions (so that the two copies see the same rows), both branches
+factorize the former inequality join itself (pre-aggregate at least one of its sides; a factorization of
+some other join would leave the expansion unfactorized and the subtree read twice), and the estimated output of the join is at least the estimated rows that the scans
+of the two branches read together. The last test is the cost rule: the subtraction reads every input
+once per branch, so it only pays when the join expands by at least that much. `min`, `max`, floating-point sums, grouped aggregates and a second
+inequality leave the plan as it was.
 
 ## The FACTORIZED_GROUP_JOIN operator
 
