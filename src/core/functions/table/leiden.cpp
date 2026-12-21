@@ -20,13 +20,7 @@ unique_ptr<TableRef> LeidenFunction::LeidenBindReplace(ClientContext &context, T
 	// Checked here as well as in the scalar bind: a NULL argument folds the scalar call to NULL before its bind
 	LeidenFunctionData::CheckResolution(resolution);
 
-	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, input, "leiden");
-
-	auto csr_id = GetDuckPGQState(context)->NextCSRId();
-	auto select_node = CreateSelectNode(edge_pg_entry, "leiden", "community", csr_id, resolution.ToSQLString());
-
-	auto cte = CreateUndirectedCSRCTE(edge_pg_entry, select_node, csr_id);
-	return CreateTableFunctionSubquery(std::move(select_node), std::move(cte), "csr_cte", "leiden");
+	return CreateUndirectedAlgorithmQuery(context, input, "leiden", "community", "leiden", resolution.ToSQLString());
 }
 
 //------------------------------------------------------------------------------

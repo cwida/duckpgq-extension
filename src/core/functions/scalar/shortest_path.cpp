@@ -438,7 +438,7 @@ BoundedInput ReadBoundedInput(DataChunk &args, ExpressionState &state, Vector &r
 		auto dst = dst_entry.GetValue();
 		auto lower = MaxValue<int64_t>(lower_entry.GetValue(), 0);
 		auto upper = upper_entry.GetValue();
-		if (src < 0 || src >= v_size || dst < 0 || dst >= v_size || upper < lower) {
+		if (!IsCSRVertex(src, v_size) || !IsCSRVertex(dst, v_size) || upper < lower) {
 			FlatVector::SetNull(result, i, true);
 			continue;
 		}

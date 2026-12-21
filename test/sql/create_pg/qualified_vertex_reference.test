@@ -1,0 +1,109 @@
+# name: test/sql/create_pg/qualified_vertex_reference.test
+# description: an edge reference in CREATE PROPERTY GRAPH names its vertex table with other qualifiers than the vertex table list (cwida/duckpgq-extension#456)
+# group: [create_pg]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE p(id BIGINT);
+
+statement ok
+CREATE TABLE k(src BIGINT, dst BIGINT);
+
+statement ok
+INSERT INTO p VALUES (1), (2);
+
+statement ok
+INSERT INTO k VALUES (1, 2);
+
+statement ok
+CREATE SCHEMA s;
+
+statement ok
+CREATE TABLE s.p(id BIGINT);
+
+# The reference has a schema that the vertex table was listed without.
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (p)
+  EDGE TABLES (k SOURCE KEY (src) REFERENCES main.p (id) DESTINATION KEY (dst) REFERENCES p (id));
+
+query II
+FROM GRAPH_TABLE (g MATCH (a:p)-[e:k]->(b:p) COLUMNS (a.id AS a_id, b.id AS b_id));
+----
+1	2
+
+statement ok
+DROP PROPERTY GRAPH g;
+
+# The reference has a catalog that the vertex table was listed without, at both ends.
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (main.p)
+  EDGE TABLES (k SOURCE KEY (src) REFERENCES memory.main.p (id) DESTINATION KEY (dst) REFERENCES memory.main.p (id));
+
+query II
+FROM GRAPH_TABLE (g MATCH (a:p)-[e:k]->(b:p) COLUMNS (a.id AS a_id, b.id AS b_id));
+----
+1	2
+
+statement ok
+DROP PROPERTY GRAPH g;
+
+# The vertex table is qualified and the reference is not (already accepted before).
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (memory.main.p)
+  EDGE TABLES (k SOURCE KEY (src) REFERENCES p (id) DESTINATION KEY (dst) REFERENCES main.p (id));
+
+query II
+FROM GRAPH_TABLE (g MATCH (a:p)-[e:k]->(b:p) COLUMNS (a.id AS a_id, b.id AS b_id));
+----
+1	2
+
+statement ok
+DROP PROPERTY GRAPH g;
+
+# A qualified reference to a table of the same name in another schema is not the vertex table.
+statement error
+CREATE PROPERTY GRAPH g VERTEX TABLES (p)
+  EDGE TABLES (k SOURCE KEY (src) REFERENCES s.p (id) DESTINATION KEY (dst) REFERENCES p (id));
+----
+Table 's.p' not found in the property graph g.
+
+# A qualified reference to a table that does not exist.
+statement error
+CREATE PROPERTY GRAPH g VERTEX TABLES (p)
+  EDGE TABLES (k SOURCE KEY (src) REFERENCES p (id) DESTINATION KEY (dst) REFERENCES main.q (id));
+----
+not found in the property graph g.
+
+# The same table listed twice under different aliases makes a qualified reference to it ambiguous.
+statement error
+CREATE PROPERTY GRAPH g VERTEX TABLES (p AS a LABEL x, main.p AS b LABEL y)
+  EDGE TABLES (k SOURCE KEY (src) REFERENCES memory.main.p (id) DESTINATION KEY (dst) REFERENCES a (id));
+----
+is ambiguous in property graph g; the table is listed more than once; reference it by its alias
+
+# The alias picks one of them.
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (p AS a LABEL x, main.p AS b LABEL y)
+  EDGE TABLES (k SOURCE KEY (src) REFERENCES b (id) DESTINATION KEY (dst) REFERENCES a (id));
+
+query II
+FROM GRAPH_TABLE (g MATCH (v:y)-[e:k]->(w:x) COLUMNS (v.id AS v_id, w.id AS w_id));
+----
+1	2
+
+statement ok
+DROP PROPERTY GRAPH g;
+
+# With two vertex tables named p, a qualified reference picks the one it names.
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (p, s.p LABEL sp)
+  EDGE TABLES (k SOURCE KEY (src) REFERENCES main.p (id) DESTINATION KEY (dst) REFERENCES memory.main.p (id));
+
+query II
+FROM GRAPH_TABLE (g MATCH (a:p)-[e:k]->(b:p) COLUMNS (a.id AS a_id, b.id AS b_id));
+----
+1	2

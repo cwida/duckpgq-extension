@@ -1,6 +1,6 @@
 #include "duckdb/planner/expression/bound_function_expression.hpp"
 #include "duckpgq/common.hpp"
-#include <duckpgq/core/functions/function_data/weakly_connected_component_function_data.hpp>
+#include "duckpgq/core/functions/function_data/csr_id_function_data.hpp"
 #include <duckpgq/core/functions/scalar.hpp>
 #include <duckpgq/core/utils/csr_vertex_values.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
@@ -53,7 +53,7 @@ static void ComputeWeaklyConnectedComponents(ClientContext &context, const int64
 
 static void WeaklyConnectedComponentFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
-	auto &info = func_expr.BindInfo()->Cast<WeaklyConnectedComponentFunctionData>();
+	auto &info = func_expr.BindInfo()->Cast<CSRIdFunctionData>();
 	auto &context = state.GetContext();
 
 	// Computed once per query, under the lock of its slot, so every thread reads the same components
@@ -71,8 +71,7 @@ static void WeaklyConnectedComponentFunction(DataChunk &args, ExpressionState &s
 //------------------------------------------------------------------------------
 void CoreScalarFunctions::RegisterWeaklyConnectedComponentScalarFunction(ExtensionLoader &loader) {
 	ScalarFunction function("weakly_connected_component", {LogicalType::INTEGER, LogicalType::BIGINT},
-	                        LogicalType::BIGINT, WeaklyConnectedComponentFunction,
-	                        WeaklyConnectedComponentFunctionData::WeaklyConnectedComponentBind);
+	                        LogicalType::BIGINT, WeaklyConnectedComponentFunction, CSRIdFunctionData::Bind);
 	// A CSR id that is not a CSR of the query is reported as an error.
 	function.SetFallible();
 	loader.RegisterFunction(function);

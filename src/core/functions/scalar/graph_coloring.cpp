@@ -1,6 +1,6 @@
 #include "duckdb/planner/expression/bound_function_expression.hpp"
 #include "duckpgq/common.hpp"
-#include "duckpgq/core/functions/function_data/graph_coloring_function_data.hpp"
+#include "duckpgq/core/functions/function_data/csr_id_function_data.hpp"
 #include <duckpgq/core/functions/scalar.hpp>
 #include <duckpgq/core/utils/csr_vertex_values.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
@@ -98,7 +98,7 @@ static void ColorGreedily(ClientContext &context, const int64_t *v, const vector
 
 static void GraphColoringFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
-	auto &info = func_expr.BindInfo()->Cast<GraphColoringFunctionData>();
+	auto &info = func_expr.BindInfo()->Cast<CSRIdFunctionData>();
 	auto &context = state.GetContext();
 
 	auto &color = ComputeCSRVertexValues<int64_t>(
@@ -114,7 +114,7 @@ static void GraphColoringFunction(DataChunk &args, ExpressionState &state, Vecto
 //------------------------------------------------------------------------------
 void CoreScalarFunctions::RegisterGraphColoringScalarFunction(ExtensionLoader &loader) {
 	ScalarFunction function("graph_coloring", {LogicalType::INTEGER, LogicalType::BIGINT}, LogicalType::BIGINT,
-	                        GraphColoringFunction, GraphColoringFunctionData::GraphColoringBind);
+	                        GraphColoringFunction, CSRIdFunctionData::Bind);
 	// A CSR id that is not a CSR of the query is reported as an error.
 	function.SetFallible();
 	loader.RegisterFunction(function);

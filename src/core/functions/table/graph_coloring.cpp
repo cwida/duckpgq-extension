@@ -9,13 +9,7 @@ namespace duckdb {
 
 unique_ptr<TableRef> GraphColoringFunction::GraphColoringBindReplace(ClientContext &context,
                                                                      TableFunctionBindInput &input) {
-	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, input, "graph_coloring");
-
-	auto csr_id = GetDuckPGQState(context)->NextCSRId();
-	auto select_node = CreateSelectNode(edge_pg_entry, "graph_coloring", "color", csr_id);
-
-	auto cte = CreateUndirectedCSRCTE(edge_pg_entry, select_node, csr_id);
-	return CreateTableFunctionSubquery(std::move(select_node), std::move(cte), "csr_cte", "graph_coloring");
+	return CreateUndirectedAlgorithmQuery(context, input, "graph_coloring", "color", "graph_coloring");
 }
 
 //------------------------------------------------------------------------------

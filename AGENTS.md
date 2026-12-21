@@ -76,7 +76,7 @@ SQL text
 
 The graph algorithms (`pagerank`, `personalized_pagerank`, `weakly_connected_component`, `strongly_connected_component`,
 `local_clustering_coefficient`, `dijkstra`, `bellman_ford`, `graph_coloring`, `label_propagation`, `k_hop_neighborhood`,
-`astar`, `k_core`) take the same last
+`astar`, `k_core`, `triangle_count`) take the same last
 steps: their table function's `bind_replace` returns a query with a CSR CTE and a call to the scalar kernel.
 
 ## 4. The parts
@@ -143,7 +143,7 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   `match_cheapest_path.cpp` (`PGQMatchFunction::CheapestPathCost`, over the weighted CSR of `GetPathFindingCSR`).
 - Algorithm front ends: `pagerank.cpp` (`pagerank` and `personalized_pagerank`), `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
   `local_clustering_coefficient.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`,
-  `astar.cpp`, `k_core.cpp`, and `single_source_cheapest_path.cpp` (`SingleSourceCheapestPathFunction`, one class for `dijkstra`,
+  `astar.cpp`, `k_core.cpp`, `triangle_count.cpp`, and `single_source_cheapest_path.cpp` (`SingleSourceCheapestPathFunction`, one class for `dijkstra`,
   `bellman_ford` and any other cheapest-path search from one source), each a `bind_replace` that builds SQL; and `pgq_scan.cpp`, the inspection functions `get_csr_v/e/w` and
   `get_pg_vtablenames/etablenames/vcolnames/ecolnames`.
 
@@ -154,7 +154,8 @@ finding (`iterativelength.cpp`, `shortest_path.cpp` with the bounded variants, `
 `iterativelength2`, `iterativelength_bidirectional`, `reachability`, which the translation does not generate), and
 the algorithm kernels (`pagerank.cpp`, for both PageRanks, `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
 `local_clustering_coefficient.cpp`, `dijkstra.cpp`, `bellman_ford.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`,
-`k_hop_neighborhood.cpp`, `astar.cpp`, `k_core.cpp`). A cheapest-path search from one source is only its search function, registered with
+`k_hop_neighborhood.cpp`, `astar.cpp`, `k_core.cpp`, `triangle_count.cpp`). A kernel whose only bound argument is
+the CSR id binds with `CSRIdFunctionData::Bind` (`csr_id_function_data.hpp`). A cheapest-path search from one source is only its search function, registered with
 `CreateSingleSourceCheapestPathFunction` (`single_source_cheapest_path.cpp`), which owns the bind, the once-per-query
 state and the output. They read the CSR by the id in their first argument. No SQL generation and no graph lookups belong here.
 
@@ -183,7 +184,8 @@ vertex argument, `GetStringArgument` reads a further string argument the same wa
 option with its default),
 `CreateSelectNode`, `CreateTableFunctionSubquery` and a CSR CTE builder (`CreateDirectedCSRCTE`,
 `CreateUndirectedCSRCTE`), the way `pagerank.cpp` does. Take the CSR id from `DuckPGQState::NextCSRId` and pass it
-to both the CTE builder and `CreateSelectNode`, keep the working state out of the bind data
+to both the CTE builder and `CreateSelectNode`; an algorithm over the undirected CSR is that whole query in one call
+of `CreateUndirectedAlgorithmQuery`, the way `k_core.cpp` does. Keep the working state out of the bind data
 (cwida/duckpgq-extension#435), and
 compare results with networkx, igraph or Neo4j GDS on a graph large enough to matter. Tests in `test/sql/scalar/` or a new `test/sql/algorithms/`.
 
@@ -230,7 +232,7 @@ sqllogictest runs each statement from its printed text (`test/sql/grammar_extens
   or a missing catalog), `TryGetPropertyGraphTableEntry` and `TryGetTableEntry` (null for anything that is not a
   table).
 - **CSR construction.** `compressed_sparse_row.hpp`: `CreateDirectedCSRCTE` (with `weight_sql` for a weighted
-  CSR), `CreateUndirectedCSRCTE` and their
+  CSR), `CreateUndirectedCSRCTE` (and `CreateUndirectedAlgorithmQuery`, the table function query around it) and their
   `Heterogeneous` forms (edge tables between two vertex tables, numbered by `PathFindingSourceCountSQL` /
   `PathFindingVertexCountSQL`), `CSRFilteredEdgesSQL` for a CSR over filtered edges, `EdgeEndpointsJoinSQL` (the
   join of edges to their source and destination vertices on all key columns, which every builder uses), and the
@@ -258,8 +260,8 @@ sqllogictest runs each statement from its printed text (`test/sql/grammar_extens
 - **Multi-lane searches.** `RunLaneSearches` and `ExecuteLaneSearches` (`lane_search.hpp`) answer one search per row,
   `LANE_LIMIT` rows at a time on bit lanes, with NULL and equal endpoints, the passes and the interrupt checks in one
   place; a search supplies the expansion step and what it writes per row (`iterativelength`, `iterativelength2`,
-  `iterativelengthbidirectional`, `shortestpath`), and reject a vertex count other than the CSR's and endpoints
-  that are not vertices. `ExpandLanes` is the BFS step, with an edge visitor for a search that records more per edge
+  `iterativelengthbidirectional`, `shortestpath`). They reject a vertex count other than the CSR's and answer a row
+  with NULL when an endpoint is NULL or not a vertex (`IsLaneSearchRow`). `ExpandLanes` is the BFS step, with an edge visitor for a search that records more per edge
   (the parents of `shortestpath`).
 - **Interrupts.** `InterruptChecker` (`interrupt_checker.hpp`) for the loops of a kernel, see section 8.
 - **Memory.** `DuckPGQMemoryReservation` (`memory_reservation.hpp`), see section 7. `TrackedVector<T>`
@@ -291,7 +293,7 @@ Tracked:
   `shortestpath`, `shortestpathbounded`, `iterativelengthbounded`, `cheapest_path_length`, `dijkstra`,
   `bellman_ford`, `k_hop_neighborhood`, `astar` and `local_clustering_coefficient`.
 - The working arrays and the results of `graph_coloring`, `pagerank`, `personalized_pagerank`, `label_propagation`,
-  `k_core`, `leiden`, `weakly_connected_component` and `strongly_connected_component`.
+  `k_core`, `leiden`, `triangle_count`, `weakly_connected_component` and `strongly_connected_component`.
 - The hash table of `PhysicalFactorizedGroupJoin`, which is DuckDB's `RadixPartitionedHashTable`.
 
 Not tracked:
@@ -333,7 +335,7 @@ Not tracked:
 - **Two lane drivers of their own.** `reachability` (one lane per distinct source, run to a fixpoint) and the
   multi-source form of `iterativelengthbounded` (`BoundedLengthLanes` in `shortest_path.cpp`, lanes grouped by bounds)
   assign their lanes differently from `RunLaneSearches` and keep their own drivers; `reachability` shares only the
-  plain `ExpandLanes` step and the checks of the vertex count and endpoints. The bounded searches answer an endpoint
+  plain `ExpandLanes` step, the check of the vertex count and `IsLaneSearchRow`. The bounded searches answer an endpoint
   outside `v_size` with NULL but do not compare `v_size` with the CSR. `delete_csr` erases from
   `csr_list` without `csr_lock`: cwida/duckpgq-extension#434.
 - **`CSR` allocates its arrays outside the buffer manager.** `v` is an `unsafe_unique_array` and `e`, `edge_ids`

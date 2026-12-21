@@ -15,9 +15,10 @@ namespace duckdb {
 
 typedef enum { NO_ARRAY, ARRAY, INTERMEDIATE } msbfs_modes_t;
 
-// Rows with a NULL source or destination get no lane and are answered with NULL by the caller, but they are
-// consumed: the returned count is the number of rows scanned, not the number of rows that got a lane. (Counting only
-// lane rows stalled the batch loop forever when the remaining rows were all NULL, and made it rescan rows.)
+// Rows with a NULL source or destination, or one that is not a vertex, get no lane and are answered with NULL by the
+// caller, but they are consumed: the returned count is the number of rows scanned, not the number of rows that got a
+// lane. (Counting only lane rows stalled the batch loop forever when the remaining rows were all NULL, and made it
+// rescan rows.)
 static idx_t InitialiseBfs(int64_t v_size, idx_t curr_batch, idx_t size, const VectorIterator<int64_t> &src_values,
                            const VectorIterator<int64_t> &dst_values, vector<std::bitset<LANE_LIMIT>> &seen,
                            vector<std::bitset<LANE_LIMIT>> &visit, vector<std::bitset<LANE_LIMIT>> &visit_next,
@@ -26,12 +27,10 @@ static idx_t InitialiseBfs(int64_t v_size, idx_t curr_batch, idx_t size, const V
 	idx_t i = curr_batch;
 	for (; i < size && lanes < LANE_LIMIT; i++) {
 		auto src = src_values[i];
-		if (!src.IsValid() || !dst_values[i].IsValid()) {
+		if (!IsLaneSearchRow(src, dst_values[i], v_size)) {
 			continue;
 		}
 		auto src_entry = src.GetValue();
-		CheckLaneVertex(src_entry, v_size, "reachability");
-		CheckLaneVertex(dst_values[i].GetValue(), v_size, "reachability");
 		auto entry = lane_map.find(src_entry);
 		if (entry == lane_map.end()) {
 			lane_map[src_entry].first = lanes;
@@ -165,9 +164,9 @@ static void ReachabilityFunction(DataChunk &args, ExpressionState &state, Vector
 	CheckLaneVertexCount(csr, info.csr_id, input_size, "reachability");
 	auto v = csr.Offsets();
 
-	// NULL source or destination: the answer is NULL (these rows get no lane in InitialiseBfs)
+	// a NULL source or destination, or one that is not a vertex: the answer is NULL (no lane in InitialiseBfs)
 	for (idx_t i = 0; i < args.size(); i++) {
-		if (!src_values[i].IsValid() || !target_values[i].IsValid()) {
+		if (!IsLaneSearchRow(src_values[i], target_values[i], input_size)) {
 			result_writer.SetInvalid(i);
 		}
 	}

@@ -105,7 +105,7 @@ SELECT shortestpath(42, 2, 1, 1) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS 
 ----
 [1]
 
-# The vertex count of a search is that of its CSR, and its endpoints are vertices of the CSR
+# The vertex count of a search is that of its CSR; an endpoint that is not a vertex of the CSR has no path
 
 statement error
 SELECT c.t + iterativelength(42, 1000, 0, 999) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c;
@@ -122,27 +122,27 @@ SELECT reachability(42, false, 1000, 0, 999) FROM (SELECT create_csr_vertex(42, 
 ----
 Invalid Input Error: reachability: the vertex count 1000 does not match the 2 vertices of CSR 42
 
-statement error
+query I
 SELECT c.t + iterativelength2(42, 2, 0, 2) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c;
 ----
-Invalid Input Error: iterativelength2: vertex 2 is not a vertex of the CSR, which has 2 vertices
+NULL
 
-statement error
+query I
 SELECT c.t + iterativelengthbidirectional(42, 2, -1, 0) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c;
 ----
-Invalid Input Error: iterativelengthbidirectional: vertex -1 is not a vertex of the CSR, which has 2 vertices
+NULL
 
-statement error
+query I
 SELECT shortestpath(42, 2, 5, 5) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c WHERE c.t IS NOT NULL;
 ----
-Invalid Input Error: shortestpath: vertex 5 is not a vertex of the CSR, which has 2 vertices
+NULL
 
-statement error
+query I
 SELECT reachability(42, false, 2, 0, 7) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c WHERE c.t IS NOT NULL;
 ----
-Invalid Input Error: reachability: vertex 7 is not a vertex of the CSR, which has 2 vertices
+NULL
 
-# A NULL endpoint is answered with NULL before its other endpoint is checked
+# A NULL endpoint is answered with NULL, whatever its other endpoint
 query I
 SELECT c.t + iterativelength(42, 2, NULL, 7) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c;
 ----
