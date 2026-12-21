@@ -14,15 +14,24 @@ static constexpr double PAGERANK_DAMPING_FACTOR = 0.85;
 static constexpr double PAGERANK_CONVERGENCE_THRESHOLD = 1e-6;
 
 //! Writes the PageRank of every vertex to rank, which has vertex_count elements, by power iteration until it converges.
-//! The rank of a vertex without outgoing edges is spread over all vertices.
+//! The random walk restarts at restart_source when it is given (personalized PageRank), and otherwise at any vertex
+//! with equal probability. The rank of a vertex without outgoing edges goes to where the walk restarts.
 static void ComputePageRank(ClientContext &context, const int64_t *v, const vector<int64_t> &e, idx_t vertex_count,
-                            vector<double> &rank) {
+                            optional_idx restart_source, vector<double> &rank) {
 	D_ASSERT(rank.size() == vertex_count);
 	if (vertex_count == 0) {
 		return;
 	}
-	auto vertex_share = 1.0 / static_cast<double>(vertex_count);
-	std::fill(rank.begin(), rank.end(), vertex_share);
+	// The part of [mass] that restarts at vertex i
+	auto restart_share = [&](idx_t i, double mass) {
+		if (!restart_source.IsValid()) {
+			return mass / static_cast<double>(vertex_count);
+		}
+		return i == restart_source.GetIndex() ? mass : 0.0;
+	};
+	for (idx_t i = 0; i < vertex_count; i++) {
+		rank[i] = restart_share(i, 1.0);
+	}
 	DuckPGQMemoryReservation memory(context);
 	memory.Reserve(vertex_count * sizeof(double));
 	vector<double> next_rank(vertex_count);
@@ -46,11 +55,10 @@ static void ComputePageRank(ClientContext &context, const int64_t *v, const vect
 			}
 		}
 
-		double dangling_share = dangling_rank / static_cast<double>(vertex_count);
 		max_delta = 0.0;
 		for (idx_t i = 0; i < vertex_count; i++) {
-			next_rank[i] = (1 - PAGERANK_DAMPING_FACTOR) / static_cast<double>(vertex_count) +
-			               PAGERANK_DAMPING_FACTOR * (next_rank[i] + dangling_share);
+			next_rank[i] = restart_share(i, 1 - PAGERANK_DAMPING_FACTOR) +
+			               PAGERANK_DAMPING_FACTOR * (next_rank[i] + restart_share(i, dangling_rank));
 			max_delta = MaxValue(max_delta, std::abs(next_rank[i] - rank[i]));
 		}
 		rank.swap(next_rank);
@@ -66,7 +74,7 @@ static void PageRankFunction(DataChunk &args, ExpressionState &state, Vector &re
 	auto &rank = ComputeCSRVertexValues<double>(
 	    context, info.csr_id, "pagerank",
 	    [&](const int64_t *v, const vector<int64_t> &e, idx_t vertex_count, vector<double> &values) {
-		    ComputePageRank(context, v, e, vertex_count, values);
+		    ComputePageRank(context, v, e, vertex_count, optional_idx(), values);
 	    });
 	// An id outside the graph has no rank
 	LookUpVertexValues(args.data[1], args.size(), rank, result);

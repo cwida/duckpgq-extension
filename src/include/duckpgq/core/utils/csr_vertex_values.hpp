@@ -55,12 +55,12 @@ CSRVertexValuesBase &GetCSRVertexValuesSlot(ClientContext &context, int32_t csr_
 CSR &GetCompleteCSR(ClientContext &context, int32_t csr_id, const string &function_name);
 
 //! The values of every vertex of CSR [csr_id] of the running query, computed once by [kernel], under the lock of the
-//! slot, so that every thread of the query reads the same values. [function_name] names the slot and the caller in the
+//! slot [slot_name], so that every thread of the query reads the same values. [function_name] names the caller in the
 //! error for a CSR that does not exist or is not built.
 template <class T>
 const vector<T> &ComputeCSRVertexValues(ClientContext &context, int32_t csr_id, const string &function_name,
-                                        const CSRVertexKernel<T> &kernel) {
-	auto &slot = GetCSRVertexValuesSlot(context, csr_id, function_name, []() -> unique_ptr<CSRVertexValuesBase> {
+                                        const string &slot_name, const CSRVertexKernel<T> &kernel) {
+	auto &slot = GetCSRVertexValuesSlot(context, csr_id, slot_name, []() -> unique_ptr<CSRVertexValuesBase> {
 		             return make_uniq<CSRVertexValues<T>>();
 	             }).template Cast<CSRVertexValues<T>>();
 	lock_guard<mutex> guard(slot.lock);
@@ -76,6 +76,13 @@ const vector<T> &ComputeCSRVertexValues(ClientContext &context, int32_t csr_id, 
 	kernel(v, csr.e, vertex_count, slot.values);
 	slot.computed = true;
 	return slot.values;
+}
+
+//! ComputeCSRVertexValues with the slot named after the function, for a kernel that computes one result per CSR
+template <class T>
+const vector<T> &ComputeCSRVertexValues(ClientContext &context, int32_t csr_id, const string &function_name,
+                                        const CSRVertexKernel<T> &kernel) {
+	return ComputeCSRVertexValues<T>(context, csr_id, function_name, function_name, kernel);
 }
 
 } // namespace duckdb
