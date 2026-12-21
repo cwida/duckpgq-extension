@@ -105,6 +105,12 @@ ALTER PROPERTY GRAPH g ALTER {VERTEX | EDGE} TABLE t ALTER LABEL l DROP PROPERTI
 - Label disjunctions `:A|B|...` on vertices and edges. `PathElement::label_disjunction` keeps the labels; the match
   rewrite (`PGQExpandLabelDisjunctions`) checks labels of one table together and translates the MATCH once per
   combination of the tables of several, as a `UNION ALL BY NAME`.
+- Predicates on element variables (SQL/PGQ 8.2 to 8.4): `e IS [NOT] DIRECTED`, `x IS [NOT] LABELED A|B`, `v IS [NOT]
+  SOURCE OF e` and `v IS [NOT] DESTINATION OF e`. `DuckPGQElementPredicate` is prepended to DuckDB's
+  `SingleExpression`, since the grammar cannot tell a `GRAPH_TABLE` expression from another one; it parses to a call
+  of an internal function (`PGQElementPredicate` in `element_predicate.hpp`) that the match rewrite translates
+  (`match_element_predicates.cpp`). Outside `GRAPH_TABLE` such a call is a catalog error. `PROPERTY_EXISTS(x, name)`
+  needs no rule: it is a function call that the same rewrite translates. The colon form `x : A` is not accepted.
 - Edge directions `-[e]->`, `<-[e]-`, `-[e]-`, and the spaced spellings the old parser accepted.
 - Quantifiers `*`, `+`, `?`, `{n}`, `{m,n}`, `{m,}`, `{,n}`, including the forms the tokenizer fuses with the arrow
   (`->*`, `->?`, `-*`, `-?`).

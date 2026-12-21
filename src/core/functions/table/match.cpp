@@ -380,7 +380,7 @@ void PGQBindElementReferences(ClientContext &context, MatchExpression &ref, cons
 	// ELEMENT_ID of an element variable becomes an expression over its rowid, and a bare element variable the struct
 	// of its row, before the path translation consumes the element WHERE clauses and before vertex-join elimination,
 	// which keeps a vertex whose rowid is used.
-	PGQRewriteMatchFunctions(context, ref, element_tables, matchnum_sql);
+	PGQRewriteMatchFunctions(context, ref, element_tables, pg_table, matchnum_sql);
 }
 
 // Vertex-join elimination: at this point every expression of the translated query is either in the column list or in

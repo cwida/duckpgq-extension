@@ -22,6 +22,10 @@ void PGQFlattenPathElements(vector<unique_ptr<PathReference>> &path_list, vector
 //! Whether table is the vertex table reference, which may be empty.
 bool PGQSameVertexTable(const shared_ptr<PropertyGraphTable> &reference, const shared_ptr<PropertyGraphTable> &table);
 
+//! The rows of table that have the sublabel label, as SQL over the element variable variable: a check of the label's
+//! bit in the discriminator column. Empty when label is not a sublabel of table.
+string PGQSublabelCondition(const PropertyGraphTable &table, const string &label, const string &variable);
+
 //! A named element whose variable is a registered label keeps the historical DuckPGQ reading (a) == (a:a).
 bool PGQVariableIsLabel(const PathElement &element, const CreatePropertyGraphInfo &pg_table);
 

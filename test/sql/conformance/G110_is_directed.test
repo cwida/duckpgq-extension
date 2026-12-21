@@ -1,0 +1,75 @@
+# name: test/sql/conformance/G110_is_directed.test
+# description: 8.2 <directed predicate> (G110): e IS [NOT] DIRECTED
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE Person(id BIGINT, name VARCHAR); INSERT INTO Person VALUES (1, 'Daniel'), (2, 'Tavneet'), (3, 'Gabor');
+
+# 1 -> 2 -> 3 and 1 -> 3
+statement ok
+CREATE TABLE knows(src BIGINT, dst BIGINT); INSERT INTO knows VALUES (1, 2), (2, 3), (1, 3);
+
+statement ok
+CREATE PROPERTY GRAPH pg
+VERTEX TABLES (Person)
+EDGE TABLES (knows SOURCE KEY (src) REFERENCES Person (id) DESTINATION KEY (dst) REFERENCES Person (id) LABEL knows);
+
+# A COLUMNS entry without AS is named after the predicate as written.
+query TT
+SELECT DISTINCT "k IS DIRECTED", "k IS NOT DIRECTED" FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]->(b:Person) COLUMNS (k IS DIRECTED, k IS NOT DIRECTED));
+----
+true	false
+
+# DuckPGQ has no undirected edge tables: every edge is directed, also when an undirected pattern matches it.
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]-(b:Person) WHERE k IS DIRECTED COLUMNS (a.name));
+----
+6
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]->(b:Person) WHERE k IS NOT DIRECTED COLUMNS (a.name));
+----
+0
+
+query TT
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]->(b:Person) COLUMNS (a.name, k IS DIRECTED AS directed)) ORDER BY 1 LIMIT 1;
+----
+Daniel	true
+
+# In the WHERE of a quantified edge, the edge variable denotes the one edge the WHERE is evaluated for.
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows WHERE k IS DIRECTED]->{1,2}(b:Person) COLUMNS (a.id, b.id)) ORDER BY 1, 2;
+----
+1	2
+1	3
+2	3
+
+# An edge that is not bound, on the unmatched side of ?, makes the predicate unknown.
+query TT
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]->?(b:Person) COLUMNS (a.name, k IS DIRECTED AS directed)) ORDER BY 1, 2;
+----
+Daniel	true
+Daniel	true
+Gabor	NULL
+Tavneet	true
+
+# The operand is an edge variable bound to one edge.
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]->(b:Person) WHERE a IS DIRECTED COLUMNS (a.name));
+----
+<REGEX>:Binder Error:.*IS DIRECTED: a is a vertex variable, an edge variable is required.*
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]->{1,2}(b:Person) WHERE k IS DIRECTED COLUMNS (a.name));
+----
+<REGEX>:Binder Error:.*k is the variable of a quantified edge, which is bound to a list of edges.*
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:knows]->(b:Person) WHERE e IS DIRECTED COLUMNS (a.name));
+----
+<REGEX>:Binder Error:.*IS DIRECTED: e is not an element variable of the MATCH.*

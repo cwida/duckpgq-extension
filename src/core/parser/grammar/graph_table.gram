@@ -43,3 +43,13 @@ DuckPGQEdgeCost <- 'COST' Expression
 # A label or a label disjunction A|B|... (10.8 <label disjunction>).
 DuckPGQElementLabel <- (':' / 'IS') ColId DuckPGQLabelAlternative*
 DuckPGQLabelAlternative <- '|' ColId
+
+# Predicates on element variables (8.2 to 8.4): x IS [NOT] DIRECTED, x IS [NOT] LABELED A|B, v IS [NOT] SOURCE OF e
+# and v IS [NOT] DESTINATION OF e. A choice of SingleExpression, so they parse in any expression; GRAPH_TABLE
+# translates them, elsewhere they are unknown functions.
+DuckPGQElementPredicate <- Identifier 'IS' 'NOT'? DuckPGQElementTest
+DuckPGQElementTest <- DuckPGQDirectedTest / DuckPGQLabeledTest / DuckPGQEndpointTest
+DuckPGQDirectedTest <- 'DIRECTED'
+DuckPGQLabeledTest <- 'LABELED' ColId DuckPGQLabelAlternative*
+DuckPGQEndpointTest <- DuckPGQEndpointKind 'OF' Identifier
+DuckPGQEndpointKind <- 'SOURCE' / 'DESTINATION'

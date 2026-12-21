@@ -15,6 +15,7 @@ set(EXTENSION_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/match_column_stars.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_edge_joins.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_element_labels.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/match_element_predicates.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_element_rewrite.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_label_disjunctions.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_optional_segment.cpp

@@ -1,5 +1,6 @@
 #include "duckpgq/core/functions/table/match_property_refs.hpp"
 #include "duckpgq/core/functions/table/match.hpp"
+#include "duckpgq/core/functions/table/match_element_predicates.hpp"
 
 #include "duckpgq/core/utils/duckpgq_utils.hpp"
 #include "duckdb/common/string_util.hpp"
@@ -148,6 +149,10 @@ static void PGQResolvePropertyRefs(ParsedExpression &expression,
 		if (column && *column != column_names[1]) {
 			column_names[1] = *column;
 		}
+		return;
+	}
+	// The property name of PROPERTY_EXISTS(x, name) is a name, not a reference; PGQRewriteElementPredicate reads it.
+	if (PGQIsPropertyExists(expression)) {
 		return;
 	}
 	ParsedExpressionIterator::EnumerateChildren(
