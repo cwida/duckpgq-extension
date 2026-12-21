@@ -637,6 +637,53 @@ FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 4)-[k:knows]->{1,2}(b:person) C
 ----
 Binder Error: Referenced table "k" not found!
 
+# ---- G110 to G112, G115 (8.2 to 8.4, 8.8): predicates on element variables next to a quantified edge
+
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 4)-[k:knows]->{1,2}(b:person) WHERE a IS LABELED person COLUMNS (a.id AS a, b.id AS b));
+----
+4	0
+4	1
+
+# In the WHERE of the quantified edge, where it filters the edges that are searched
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows WHERE k IS DIRECTED]->{1,2}(b:person WHERE b.id = 3) COLUMNS (a.id AS a, b.id AS b));
+----
+1	3
+2	3
+3	3
+
+# In COLUMNS, on the destination
+query IIII rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) COLUMNS (a.id AS a, b.id AS b, b IS LABELED person AS lab, PROPERTY_EXISTS(b, name) AS has_name));
+----
+4	0	true	true
+4	1	true	true
+4	2	true	true
+4	3	true	true
+
+# On the edge before the quantified one
+query III rowsort
+FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 1)-[f:follows]->(c:person)-[k:knows]->{1,3}(b:person) WHERE c IS DESTINATION OF f AND a IS SOURCE OF f COLUMNS (a.id AS a, c.id AS c, b.id AS b));
+----
+1	4	0
+1	4	1
+1	4	2
+
+query II rowsort
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) WHERE PROPERTY_EXISTS(b, name) AND b IS NOT LABELED city COLUMNS (b.id AS b, path_length(p) AS len));
+----
+0	1
+1	2
+2	3
+3	4
+
+# The variable of a quantified edge is bound to a list of edges
+statement error
+FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 4)-[k:knows]->{1,3}(b:person) WHERE b IS SOURCE OF k COLUMNS (b.id AS b));
+----
+Binder Error: IS SOURCE OF: k is the variable of a quantified edge, which is bound to a list of edges
+
 endloop
 
 # ---- With the setting on the operator answers these; the plan names its mode. An unbound destination is a reach, a
