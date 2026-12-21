@@ -66,16 +66,20 @@ unique_ptr<ColumnRefExpression> CreateColumnRefExpression(const string &column_n
 unique_ptr<ColumnRefExpression> CreateColumnRefExpression(const Identifier &column_name, const string &table_name = "",
                                                           const string &alias = "");
 
+//! The value of the vertex with the given rowid, none for a rowid that is not a vertex
+template <class T>
+optional<T> LookUpVertexValue(int64_t rowid, const vector<T> &values) {
+	if (rowid < 0 || rowid >= NumericCast<int64_t>(values.size())) {
+		return nullopt;
+	}
+	return values[NumericCast<idx_t>(rowid)];
+}
+
 //! Writes to result the value of the vertex of each rowid in rowids, NULL for a NULL rowid or one that is not a vertex
 template <class T>
 void LookUpVertexValues(const Vector &rowids, idx_t count, const vector<T> &values, Vector &result) {
-	auto vertex_count = NumericCast<int64_t>(values.size());
-	UnaryExecutor::Execute<int64_t, T>(rowids, result, count, [&](int64_t rowid) -> optional<T> {
-		if (rowid < 0 || rowid >= vertex_count) {
-			return nullopt;
-		}
-		return values[NumericCast<idx_t>(rowid)];
-	});
+	UnaryExecutor::Execute<int64_t, T>(rowids, result, count,
+	                                   [&](int64_t rowid) -> optional<T> { return LookUpVertexValue(rowid, values); });
 }
 
 } // namespace duckdb

@@ -21,6 +21,20 @@ public:
 	static unique_ptr<TableRef> PageRankBindReplace(ClientContext &context, TableFunctionBindInput &input);
 };
 
+//! personalized_pagerank(graph, vertex_label, edge_label, source_key): the PageRank of every vertex for a random walk
+//! that restarts at the source vertex instead of at any vertex
+class PersonalizedPageRankFunction : public TableFunction {
+public:
+	PersonalizedPageRankFunction()
+	    : TableFunction("personalized_pagerank",
+	                    {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::ANY}, nullptr,
+	                    nullptr) {
+		bind_replace = PersonalizedPageRankBindReplace;
+	}
+
+	static unique_ptr<TableRef> PersonalizedPageRankBindReplace(ClientContext &context, TableFunctionBindInput &input);
+};
+
 struct PageRankData : TableFunctionData {
 	static unique_ptr<FunctionData> PageRankBind(ClientContext &context, TableFunctionBindInput &input,
 	                                             vector<LogicalType> &return_types, vector<Identifier> &names) {
