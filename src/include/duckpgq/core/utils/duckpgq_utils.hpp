@@ -66,6 +66,11 @@ unique_ptr<ColumnRefExpression> CreateColumnRefExpression(const string &column_n
 unique_ptr<ColumnRefExpression> CreateColumnRefExpression(const Identifier &column_name, const string &table_name = "",
                                                           const string &alias = "");
 
+//! Whether [vertex] is a vertex of a CSR with [v_size] vertices, i.e. lies in [0, v_size)
+inline bool IsCSRVertex(int64_t vertex, int64_t v_size) {
+	return vertex >= 0 && vertex < v_size;
+}
+
 //! The value of the vertex with the given rowid, none for a rowid that is not a vertex
 template <class T>
 optional<T> LookUpVertexValue(int64_t rowid, const vector<T> &values) {

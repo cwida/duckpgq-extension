@@ -81,8 +81,9 @@ static void IterativeLengthFunction(DataChunk &args, ExpressionState &state, Vec
 				int64_t search_num = started_searches++;
 				auto src_entry = src_values[search_num];
 				auto dst_entry = dst_values[search_num];
-				if (!src_entry.IsValid() || !dst_entry.IsValid()) {
-					// a NULL source or destination has no path (the destination used to be read as its raw value)
+				if (!src_entry.IsValid() || !dst_entry.IsValid() || !IsCSRVertex(src_entry.GetValue(), v_size) ||
+				    !IsCSRVertex(dst_entry.GetValue(), v_size)) {
+					// a NULL source or destination, or one that is not a vertex, has no path
 					result_writer.SetInvalid(search_num);
 				} else if (src_entry.GetValue() == dst_entry.GetValue()) {
 					result_writer[search_num] = 0; // path of length 0 does not require a search

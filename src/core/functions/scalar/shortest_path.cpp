@@ -102,7 +102,10 @@ static void ShortestPathFunction(DataChunk &args, ExpressionState &state, Vector
 			while (started_searches < args.size()) {
 				int64_t search_num = started_searches++;
 				auto src_entry = src_values[search_num];
-				if (!src_entry.IsValid() || !dst_values[search_num].IsValid()) {
+				auto dst_entry = dst_values[search_num];
+				if (!src_entry.IsValid() || !dst_entry.IsValid() || !IsCSRVertex(src_entry.GetValue(), v_size) ||
+				    !IsCSRVertex(dst_entry.GetValue(), v_size)) {
+					// a NULL source or destination, or one that is not a vertex, has no path
 					result_writer.SetInvalid(search_num);
 				} else {
 					auto source = src_entry.GetValue();
@@ -511,7 +514,7 @@ BoundedInput ReadBoundedInput(DataChunk &args, ExpressionState &state, Vector &r
 		auto dst = dst_entry.GetValue();
 		auto lower = MaxValue<int64_t>(lower_entry.GetValue(), 0);
 		auto upper = upper_entry.GetValue();
-		if (src < 0 || src >= v_size || dst < 0 || dst >= v_size || upper < lower) {
+		if (!IsCSRVertex(src, v_size) || !IsCSRVertex(dst, v_size) || upper < lower) {
 			FlatVector::SetNull(result, i, true);
 			continue;
 		}
