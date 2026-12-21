@@ -64,6 +64,24 @@ public:
 	static void ValidateForeignKeyColumns(shared_ptr<PropertyGraphTable> &edge_table,
 	                                      const vector<Identifier> &fk_columns, optional_ptr<TableCatalogEntry> &table);
 
+	//! Checks the source and destination keys of a bound edge table whose vertex references are resolved.
+	static void ValidateEdgeKeys(ClientContext &context, shared_ptr<PropertyGraphTable> &edge_table,
+	                             optional_ptr<TableCatalogEntry> &table, const case_insensitive_set_t &v_table_names);
+
+	//! The element tables of [tables] that a name as written matches. An unqualified name matches by table name
+	//! (SQL/PGQ 11.21 SR 4b); a qualified one by the table it resolves to, or by its bound qualifiers when that table
+	//! is gone.
+	static vector<shared_ptr<PropertyGraphTable>>
+	MatchElementTables(ClientContext &context, const vector<shared_ptr<PropertyGraphTable>> &tables, Identifier catalog,
+	                   Identifier schema, const Identifier &name);
+
+	//! Links an edge table's reference to a vertex table of [info] when [vertex_table] is not linked yet, and replaces
+	//! the reference as written by the physical name of that vertex table. Throws when no vertex table, or more than
+	//! one, matches.
+	static void ResolveVertexReference(ClientContext &context, const CreatePropertyGraphInfo &info,
+	                                   shared_ptr<PropertyGraphTable> &vertex_table, Identifier &catalog,
+	                                   Identifier &schema, Identifier &reference);
+
 	//! Binds the given element tables of [info] and checks their columns, labels and keys. Edge tables may reference
 	//! any vertex table of [info].
 	static void ValidateTables(ClientContext &context, CreatePropertyGraphInfo &info,
