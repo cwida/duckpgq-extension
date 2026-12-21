@@ -1,12 +1,15 @@
 #include "duckpgq/core/parser/duckpgq_grammar.hpp"
 
 #include "duckdb/common/string_util.hpp"
+#include "duckdb/parser/expression/columnref_expression.hpp"
 #include "duckdb/parser/expression/constant_expression.hpp"
 #include "duckdb/parser/expression/function_expression.hpp"
+#include "duckdb/parser/expression/operator_expression.hpp"
 #include "duckdb/parser/expression/star_expression.hpp"
 #include "duckdb/parser/peg/ast/table_alias.hpp"
 #include "duckdb/parser/peg/transformer/peg_transformer.hpp"
 #include "duckdb/parser/tableref/table_function_ref.hpp"
+#include "duckpgq/parser/element_predicate.hpp"
 #include "duckpgq/parser/path_element.hpp"
 #include "duckpgq/parser/path_pattern.hpp"
 #include "duckpgq/parser/subpath_element.hpp"
@@ -432,6 +435,58 @@ arena_ptr<TransformProcess> StartGraphTableTransform(PEGTransformer &transformer
 	return transformer.MakeProcess<FinalizeTransformProcess>(transformer, parse_result, TransformGraphTable);
 }
 
+// Identifier 'IS' 'NOT'? DuckPGQElementTest: a call of the PGQElementPredicate function of the test, negated by NOT.
+// The call is named after the predicate as written, which is the name of a COLUMNS entry without AS.
+arena_ptr<TransformResultValue> TransformElementPredicate(PEGTransformer &transformer, ParseResult &parse_result) {
+	auto &list = parse_result.Cast<ListParseResult>();
+	auto variable = transformer.Transform<Identifier>(list.GetChild(0));
+	auto negated = list.Child<OptionalParseResult>(2).HasResult();
+	auto written = variable.GetIdentifierName() + (negated ? " IS NOT " : " IS ");
+	vector<unique_ptr<ParsedExpression>> arguments;
+	arguments.push_back(make_uniq<ColumnRefExpression>(variable));
+	auto &test = DuckPGQGetChoice(list.GetChild(3));
+	string function_name;
+	if (test.Name() == "DuckPGQDirectedTest") {
+		function_name = PGQElementPredicate::IS_DIRECTED;
+		written += "DIRECTED";
+	} else if (test.Name() == "DuckPGQLabeledTest") {
+		// 'LABELED' ColId DuckPGQLabelAlternative*: the labels become string arguments.
+		function_name = PGQElementPredicate::IS_LABELED;
+		auto &labeled = test.Cast<ListParseResult>();
+		vector<string> labels {transformer.Transform<Identifier>(labeled.GetChild(1)).GetIdentifierName()};
+		auto &alternatives = labeled.Child<OptionalParseResult>(2);
+		if (alternatives.HasResult()) {
+			for (auto &alternative : alternatives.GetResult().Cast<RepeatParseResult>().GetChildren()) {
+				auto &alternative_list = alternative.get().Cast<ListParseResult>();
+				labels.push_back(transformer.Transform<Identifier>(alternative_list.GetChild(1)).GetIdentifierName());
+			}
+		}
+		for (auto &label : labels) {
+			arguments.push_back(ConstantExpression::FromValue(Value(label)));
+		}
+		written += "LABELED " + StringUtil::Join(labels, "|");
+	} else {
+		// DuckPGQEndpointKind 'OF' Identifier
+		auto &endpoint = test.Cast<ListParseResult>();
+		auto kind = DuckPGQLiteralText(endpoint.GetChild(0));
+		function_name = kind == "SOURCE" ? PGQElementPredicate::IS_SOURCE_OF : PGQElementPredicate::IS_DESTINATION_OF;
+		auto edge = transformer.Transform<Identifier>(endpoint.GetChild(2));
+		arguments.push_back(make_uniq<ColumnRefExpression>(edge));
+		written += kind + " OF " + edge.GetIdentifierName();
+	}
+	unique_ptr<ParsedExpression> result =
+	    make_uniq<FunctionExpression>(Identifier(function_name), std::move(arguments));
+	if (negated) {
+		result = make_uniq<OperatorExpression>(ExpressionType::OPERATOR_NOT, std::move(result));
+	}
+	result->SetAlias(Identifier(written));
+	return transformer.MakeResult<unique_ptr<ParsedExpression>>(std::move(result));
+}
+
+arena_ptr<TransformProcess> StartElementPredicateTransform(PEGTransformer &transformer, ParseResult &parse_result) {
+	return transformer.MakeProcess<FinalizeTransformProcess>(transformer, parse_result, TransformElementPredicate);
+}
+
 } // namespace
 
 void DuckPGQAddGraphTableGrammar(vector<GrammarChange> &changes) {
@@ -441,6 +496,9 @@ void DuckPGQAddGraphTableGrammar(vector<GrammarChange> &changes) {
 	changes.push_back(GrammarChange::SetTransformProcess("DuckPGQGraphTable", StartGraphTableTransform));
 	// Tried before the native table references, so GRAPH_TABLE(...) is not read as a table-function call.
 	changes.push_back(GrammarChange::PrependChoice("InnerTableRef", "DuckPGQGraphTable"));
+	changes.push_back(GrammarChange::SetTransformProcess("DuckPGQElementPredicate", StartElementPredicateTransform));
+	// Tried before the native expressions, so that x IS ... is not read as the column x followed by IS NULL and alike.
+	changes.push_back(GrammarChange::PrependChoice("SingleExpression", "DuckPGQElementPredicate"));
 }
 
 } // namespace duckdb

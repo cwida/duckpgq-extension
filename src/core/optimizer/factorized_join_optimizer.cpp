@@ -200,13 +200,11 @@ bool FactorizedJoinOptimizer::GetAggregateKind(const BoundAggregateExpression &a
 	return false;
 }
 
-bool FactorizedJoinOptimizer::TryFactorizeAggregate(unique_ptr<LogicalOperator> &op) {
-	auto &aggr = op->Cast<LogicalAggregate>();
+bool FactorizedJoinOptimizer::GetAggregateKinds(const LogicalAggregate &aggr, vector<FactorizedAggregateKind> &kinds) {
 	if (aggr.children.size() != 1 || aggr.grouping_sets.size() > 1 || !aggr.grouping_functions.empty() ||
 	    AnyVolatile(aggr.groups) || AnyVolatile(aggr.expressions)) {
 		return false;
 	}
-	vector<FactorizedAggregateKind> kinds;
 	for (auto &expr : aggr.expressions) {
 		if (expr->GetExpressionClass() != ExpressionClass::BOUND_AGGREGATE) {
 			return false;
@@ -217,7 +215,24 @@ bool FactorizedJoinOptimizer::TryFactorizeAggregate(unique_ptr<LogicalOperator> 
 		}
 		kinds.push_back(kind);
 	}
+	return true;
+}
 
+bool FactorizedJoinOptimizer::TryFactorizeAggregate(unique_ptr<LogicalOperator> &op) {
+	vector<FactorizedAggregateKind> kinds;
+	if (!GetAggregateKinds(op->Cast<LogicalAggregate>(), kinds)) {
+		return false;
+	}
+	if (TrySubtractInequality(op, kinds)) {
+		return true;
+	}
+	FactorizeAggregate(op, kinds);
+	return true;
+}
+
+bool FactorizedJoinOptimizer::FactorizeAggregate(unique_ptr<LogicalOperator> &op,
+                                                 const vector<FactorizedAggregateKind> &kinds) {
+	auto &aggr = op->Cast<LogicalAggregate>();
 	// Everything the aggregate reads has to survive the rewrite under its current binding
 	column_binding_set_t required;
 	for (auto &group : aggr.groups) {
@@ -229,7 +244,7 @@ bool FactorizedJoinOptimizer::TryFactorizeAggregate(unique_ptr<LogicalOperator> 
 
 	auto multiplicities = Factorize(aggr.children[0], required);
 	if (multiplicities.empty()) {
-		return true;
+		return false;
 	}
 	auto product = MultiplicityProduct(multiplicities);
 
@@ -270,14 +285,21 @@ bool FactorizedJoinOptimizer::TryFactorizeAggregate(unique_ptr<LogicalOperator> 
 	aggr.ResolveOperatorTypes();
 	changed = true;
 
-	if (!needs_projection) {
-		return true;
+	if (needs_projection) {
+		auto child = std::move(op);
+		ProjectOutput(op, std::move(child), old_bindings, std::move(projection_list));
 	}
+	return true;
+}
+
+void FactorizedJoinOptimizer::ProjectOutput(unique_ptr<LogicalOperator> &op, unique_ptr<LogicalOperator> child,
+                                            const vector<ColumnBinding> &old_bindings,
+                                            vector<unique_ptr<Expression>> projection_list) {
 	auto table_index = optimizer.binder.GenerateTableIndex();
 	auto projection = make_uniq<LogicalProjection>(table_index, std::move(projection_list));
-	projection->estimated_cardinality = aggr.estimated_cardinality;
-	projection->has_estimated_cardinality = aggr.has_estimated_cardinality;
-	projection->children.push_back(std::move(op));
+	projection->estimated_cardinality = child->estimated_cardinality;
+	projection->has_estimated_cardinality = child->has_estimated_cardinality;
+	projection->children.push_back(std::move(child));
 	projection->ResolveOperatorTypes();
 
 	CorrelatedColumnBindingReplacer replacer;
@@ -287,7 +309,6 @@ bool FactorizedJoinOptimizer::TryFactorizeAggregate(unique_ptr<LogicalOperator> 
 	replacer.stop_operator = *projection;
 	op = std::move(projection);
 	replacer.VisitOperator(**root);
-	return true;
 }
 
 unique_ptr<Expression> FactorizedJoinOptimizer::RewriteAggregate(const BoundAggregateExpression &aggregate,
@@ -441,6 +462,9 @@ vector<FactorizedMultiplicity> FactorizedJoinOptimizer::FactorizeJoin(unique_ptr
 	bool aggregate_side[2];
 	for (idx_t side = 0; side < 2; side++) {
 		aggregate_side[side] = required_side[side].empty() && SideCollapses(join, side);
+	}
+	if (watched_join.get() == &join && (aggregate_side[0] || aggregate_side[1])) {
+		watched_join_factorized = true;
 	}
 
 	// The operator only emits keys found on both sides

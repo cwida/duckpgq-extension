@@ -630,7 +630,7 @@ Constraint Error: Lower bound greater than upper bound
 statement error
 FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 4)-[k:knows]->{1,2}(b:person) COLUMNS (element_id(k) AS ek));
 ----
-Binder Error: element_id(k): k is the variable of a quantified edge, which is bound to a list of edges; element_id needs a variable bound to one element
+Binder Error: element_id(k): k is the variable of a quantified edge, which is bound to a list of edges; a variable bound to one element is required
 
 statement error
 FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 4)-[k:knows]->{1,2}(b:person) COLUMNS (k.since));

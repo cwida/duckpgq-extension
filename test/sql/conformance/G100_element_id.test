@@ -117,12 +117,12 @@ Binder Error: element_id(k): k is the variable of a quantified edge
 statement error
 FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (element_id(o)));
 ----
-Binder Error: element_id(o): o is neither an element variable nor a path variable of the MATCH
+Binder Error: element_id(o): o is not an element variable of the MATCH
 
 statement error
 FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (element_id(a.name)));
 ----
-element_id takes one argument, an element variable or a path variable
+Binder Error: element_id(a."name"): the operand a."name" is not an element variable
 
 statement error
 FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person) COLUMNS (element_id(a, b)));
