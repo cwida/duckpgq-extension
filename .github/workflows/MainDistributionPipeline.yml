@@ -35,25 +35,9 @@ jobs:
       opt_in_archs: 'windows_arm64'
       # macOS arm64 hosted runners are not available; skip the build until they are
       exclude_archs: 'osx_arm64'
-
-  # The SQL tests again under DuckDB's statement verification: every statement runs from a copy of itself, from the
-  # text it prints, or prepared (duckdb/test/configs). One platform; its binaries are not the ones to release.
-  statement-verification:
-    name: Statement verification (${{ matrix.config }})
-    needs: get-duckdb-version
-    strategy:
-      fail-fast: false
-      matrix:
-        config: [verify_statement_copy, verify_statement_to_string, verify_statement_prepare]
-    uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@main
-    with:
-      duckdb_version: ${{ needs.get-duckdb-version.outputs.duckdb_version }}
-      ci_tools_version: main
-      extension_name: duckpgq
-      exclude_archs: 'linux_arm64;osx_arm64;windows_amd64;windows_amd64_mingw;wasm_mvp;wasm_eh;wasm_threads'
-      artifact_postfix: '-${{ matrix.config }}'
-      save_cache: false
-      test_config: '{"test_env_variables": {"DUCKDB_TEST_CONFIG": "duckdb/test/configs/${{ matrix.config }}.json"}}'
+      # The test step of a build runs the SQL tests as they are and under DuckDB's statement verification configs,
+      # all on that one build (see the Makefile)
+      test_config: '{"test_env_variables": {"DUCKPGQ_TEST_CONFIGS": "1"}}'
 
   code-quality-check:
     name: Code Quality Check

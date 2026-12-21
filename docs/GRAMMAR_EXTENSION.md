@@ -205,7 +205,7 @@ trees; it binds nothing, so it also covers the clauses that the binder rejects.
 from the printed text, and compares the graphs they leave behind.
 
 The whole suite also runs under three of DuckDB's statement verification configs (`duckdb/test/configs`), in CI
-(the `statement-verification` jobs) and locally with `make test_configs`:
+and locally with `make test_configs`:
 
 | Config | Each statement runs | Suite |
 |---|---|---|
@@ -214,8 +214,14 @@ The whole suite also runs under three of DuckDB's statement verification configs
 | `verify_statement_prepare.json` | prepared, then executed | passes |
 | `verify_statement_serialization.json` | serialized and deserialized | not run: `TableFunctionRef` refuses to serialize a reference with `bind_info`, so every `GRAPH_TABLE` query fails |
 
-A config is named in the environment variable `DUCKDB_TEST_CONFIG`, which the test runner reads; that is how
-`make test_configs` and the CI jobs (through the `test_config` input of the distribution workflow) pass it.
+In CI the configs run on the build that is tested anyway. The distribution workflow sets `DUCKPGQ_TEST_CONFIGS=1`
+for the test step of a build (its `test_config` input), and with that variable `make test_release` gives DuckDB's
+test runner (`duckdb/scripts/ci/run_tests.py`) four configs: `test/configs/plain.json`, an empty config for the
+tests as they are written, and the three above. The runner runs the suite once per config on the same binaries,
+goes on after a config that fails and names the failed configs at the end. The Makefile passes the configs by
+absolute path, because the runner is started from the repository or from `duckdb/`, depending on the version of
+`extension-ci-tools`. On Windows the test step runs the tests as they are written only; the configs have not been
+tried there.
 
 The full suite (`./build/release/test/unittest 'test/sql/*'`) passes. Every legacy test activates the grammar right
 after its `require` lines, once per connection it uses, because activation is connection-local. Expected
