@@ -50,4 +50,8 @@ void PGQResolveElementLabels(vector<unique_ptr<PathPattern>> &path_patterns, Cre
 //! patterns may then have been given some labels. Throws when a vertex is ambiguous.
 bool PGQTryResolveVertexLabels(vector<unique_ptr<PathPattern>> &path_patterns, CreatePropertyGraphInfo &pg_table);
 
+//! Adds the sublabel filter of every edge pattern with a WHERE or a quantifier other than `?` to the WHERE of its
+//! subpath; the path translation applies the sublabels of the other elements with CheckInheritance.
+void PGQApplyEdgeSublabelFilters(vector<unique_ptr<PathReference>> &path_list, CreatePropertyGraphInfo &pg_table);
+
 } // namespace duckdb

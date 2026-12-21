@@ -113,12 +113,22 @@ what the syntax decides; anything that needs the catalog or the graph is checked
 - DDL and introspection: `create_property_graph.cpp`, `alter_property_graph.cpp`, `drop_property_graph.cpp`,
   `describe_property_graph.cpp`, `summarize_property_graph.cpp`. They validate against the catalog and change graphs
   only through `DuckPGQState::StagePropertyGraph`.
-- The `GRAPH_TABLE` translation: `match.cpp` (`PGQMatchFunction`, `VertexEliminationPlanner`, declared in
-  `match.hpp`). Entry: `MatchBindReplace`, then `TranslateMatch`. The labels of element patterns written without
-  one are resolved in `match_element_labels.cpp` (`PGQResolveElementLabels`), the first stage split off;
-  `ELEMENT_ID`, `MATCHNUM` and bare element variables are rewritten in `match_element_rewrite.cpp`
-  (`PGQRewriteMatchFunctions`); the stars of `COLUMNS` are expanded in `match_column_stars.cpp`
-  (`PGQExpandColumnStars`). `match_zero_length.cpp` expands `{0,1}` edges into the branches that take the edge
+- The `GRAPH_TABLE` translation: `PGQMatchFunction`, declared in `match.hpp`, with one file per stage. The class
+  holds only the steps that more than one file calls, grouped in `match.hpp` by the file that defines them; a helper
+  that one stage alone uses is local to that stage's file, and a free function that stages share is declared in the
+  header of the stage that defines it (`match_edge_joins.hpp`, `match_path_finding.hpp`, ...). `match.cpp` holds the entry, `MatchBindReplace`, which expands the
+  branches and unions their translations, and `TranslateMatch`, a sequence of named steps over one branch, with
+  `ProcessPathList`, which walks a path pattern. The labels of element patterns written without one are resolved,
+  and the sublabel filters and `CheckInheritance` applied, in `match_element_labels.cpp`
+  (`PGQResolveElementLabels`); property references are normalized, checked and resolved to columns in
+  `match_property_refs.cpp`; label disjunctions are expanded into branches in `match_label_disjunctions.cpp`
+  (`PGQExpandLabelDisjunctions`); the joins of a single edge (`AddEdgeJoins`, the `UNION ALL` of an undirected edge)
+  are in `match_edge_joins.cpp`, those of quantified edges (`AddPathFinding`, `GetPathFindingCSR`, the
+  shortest-path CTEs of named paths) in `match_path_finding.cpp`, and an edge quantified with `?` in
+  `match_optional_segment.cpp`; `VertexEliminationPlanner` (`match_vertex_elimination.hpp`) is in
+  `match_vertex_elimination.cpp`. `ELEMENT_ID`, `MATCHNUM` and bare element variables are rewritten in
+  `match_element_rewrite.cpp` (`PGQRewriteMatchFunctions`); the stars of `COLUMNS` are expanded in
+  `match_column_stars.cpp` (`PGQExpandColumnStars`). `match_zero_length.cpp` expands `{0,1}` edges into the branches that take the edge
   once and zero times (`PGQExpandZeroOrOneEdges`, after the label disjunctions) and binds the variable of a `{0,0}`
   edge to nulls (`PGQBindZeroLengthEdges`). The path functions of a path variable are translated in
   `match_path_functions.cpp` (`CheckNamedSubpath`). `match_path_finding_operator.cpp` holds what the path-finding
@@ -188,8 +198,9 @@ compare results with networkx, igraph or Neo4j GDS on a graph large enough to ma
 **A pattern feature in `MATCH`.** Read the feature's row in `docs/SQLPGQ_CONFORMANCE.md` first. Syntax: a rule in
 `grammar/graph_table.gram` and its transform in `graph_table_grammar.cpp`; the new information is a field of the
 parse-tree class it belongs to (`PathElement`, `SubPath`, `PathPattern`, `MatchExpression`), with `Copy`, `Equals`
-and `ToString` extended. Translation: a function or file of its own under `src/core/functions/table/` that
-`TranslateMatch` or `ProcessPathList` calls, not more code inside `match.cpp` (cwida/duckpgq-extension#413).
+and `ToString` extended. Translation: a function in the `match_<stage>.cpp` of the stage it extends, or a file of
+its own under `src/core/functions/table/`, that `TranslateMatch` or `ProcessPathList` calls; `match.cpp` gets the
+call only.
 An unsupported combination raises `NotImplementedException` naming the construct. Tests in
 `test/sql/conformance/G<id>_<name>.test`, and the inventory row and progress log of the conformance document are
 updated.
@@ -204,7 +215,8 @@ them back. A new persisted field is a column of `__duckpgq_internal` added in `C
 **A setting.** `config.AddExtensionOption` in the `Register` function of the component that reads it, the name
 `duckpgq_<what>` as a `SETTING_NAME` constant on its class, read with `context.TryGetCurrentSetting`. Existing
 settings: `duckpgq_factorized_joins`, `duckpgq_factorized_join_operator`, `duckpgq_factorized_join_directory`
-(`factorized_join_optimizer.cpp`), `duckpgq_vertex_join_elimination` (`match.cpp`), and
+(`factorized_join_optimizer.cpp`), `duckpgq_vertex_join_elimination` (`VertexEliminationPlanner`, registered in
+`match.cpp`), and
 `duckpgq_path_finding_operator`, `duckpgq_csr_index_requires_foreign_key`, `duckpgq_csr_index_fold_ratio`. The
 translation of MATCH, the optimizer rule, the path-finding operator and the CSR index all depend on those three, so
 their component is `CorePGQOptions` (`src/core/option/duckpgq_option.cpp`): it registers them, names them with its
@@ -236,7 +248,7 @@ the result. A prepared `GRAPH_TABLE` query is tested with SQL `PREPARE` in a sql
   `PathFindingVertexCountSQL`), `CSRFilteredEdgesSQL` for a CSR over filtered edges, `EdgeEndpointsJoinSQL` (the
   join of edges to their source and destination vertices on all key columns, which every builder uses), and the
   `CSR` class itself.
-  In `match.cpp`, `GetPathFindingCSR` shares one CSR between quantified edges with the same table, direction and
+  In `match_path_finding.cpp`, `GetPathFindingCSR` shares one CSR between quantified edges with the same table, direction and
   filter.
 - **Weighted searches.** `weighted_csr.hpp`, for the table functions (`dijkstra`, `bellman_ford`, `astar`): `GetNumericProperty`
   (a property checked to be a number) and `CreateWeightedCSR` (the weighted CSR CTE over the edges with a weight);
@@ -350,11 +362,10 @@ Not tracked:
 
 ## 9. Where the code deviates today
 
-- **`match.cpp` is 2,551 lines** and holds every stage of the translation but label resolution and the rewrite of
-  element functions; `TranslateMatch` is about 230 lines,
-  `CreatePathFindingFunction` about 150, `ProcessPathList` about 120, `PGQExpandLabelDisjunctions` about 115. It
-  should be split by stage into files with a shared header, and `TranslateMatch` into named steps:
-  cwida/duckpgq-extension#413.
+- **Long functions in the translation.** The stages have files of their own (cwida/duckpgq-extension#413), but
+  `CreatePathFindingFunction` (`match_path_finding.cpp`) is about 150 lines, `ProcessPathList` (`match.cpp`) about
+  125 and `PGQExpandLabelDisjunctions` (`match_label_disjunctions.cpp`) about 110. They should be split into named
+  steps the way `TranslateMatch` is.
 - **`shortest_path.cpp` (769 lines)** has `ShortestPathFunction` at about 170 lines and the bounded search with its
   multi-lane form. The multi-lane BFS driver is written out in five files (`iterativelength.cpp` and
   `iterativelength2.cpp` differ only in the expansion step). Most CSR functions look up `csr_list` themselves, the
@@ -377,8 +388,8 @@ Not tracked:
   duplicate label, an unbounded `ALL` in `match.cpp`), which should be `ParserException` or `BinderException`;
   that is a change of error messages users see, to be done with the code it is in rather than on its own.
 - **Raw pointers across calls.** `GetPropertyGraph` returns `CreatePropertyGraphInfo *` and the translation passes
-  `PathElement *` and `SubPath *` between steps. They should be references or `optional_ptr`; worth doing as part
-  of the split in cwida/duckpgq-extension#413 rather than on its own.
+  `PathElement *` and `SubPath *` between steps. They should be references or `optional_ptr`; with the translation split by stage
+  (cwida/duckpgq-extension#413) this can be done one stage at a time.
 
 ## 10. Rules
 

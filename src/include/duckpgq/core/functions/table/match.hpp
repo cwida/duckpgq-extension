@@ -28,7 +28,6 @@ namespace duckdb {
 
 class ClientContext;
 class DuckPGQState;
-class TableCatalogEntry;
 
 //! The most branches a MATCH is translated into, after all its expansions (label disjunctions, {0,1} edges).
 constexpr idx_t PGQ_MAX_MATCH_BRANCHES = 1024;
@@ -72,73 +71,6 @@ struct VertexJoinMap {
 
 private:
 	VertexJoinInfo &GetOrCreate(const string &vertex_alias);
-};
-
-//! Vertex-join elimination: a vertex table that is only joined to prove that the edge endpoints exist, and whose key
-//! is unique, contributes nothing to the result. The edges incident to the vertex are joined to each other on their
-//! key columns instead, references to the vertex key are redirected to one of the edge keys, and the vertex table is
-//! left out of the FROM clause. CREATE PROPERTY GRAPH verifies that every edge key references a vertex row, which is
-//! what makes the join redundant; an edge made incomplete by later modifications is no longer dropped. A vertex is
-//! only eliminated when every reference to it is to its key, it is not a path-finding endpoint or label-inheritance
-//! check, all incident edges use the same key columns, and the key has a PRIMARY KEY or UNIQUE constraint.
-class VertexEliminationPlanner {
-public:
-	static constexpr const char *SETTING_NAME = "duckpgq_vertex_join_elimination";
-
-	//! graph_verified: CREATE PROPERTY GRAPH verified that every edge key references a vertex row; without it the
-	//! vertex joins are kept.
-	VertexEliminationPlanner(ClientContext &context, VertexJoinMap &vertex_joins,
-	                         const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map,
-	                         bool graph_verified);
-
-	//! Decide which vertex variables are eliminated, looking at every expression of the translated query.
-	void Plan(const vector<unique_ptr<ParsedExpression>> &column_list,
-	          const vector<unique_ptr<ParsedExpression>> &conditions);
-	bool IsEliminated(const string &vertex_alias) const;
-	//! Replace references to the key of an eliminated vertex by the representative edge key column. Unaliased
-	//! references in the COLUMNS list keep their output name.
-	void RewriteReferences(vector<unique_ptr<ParsedExpression>> &column_list,
-	                       vector<unique_ptr<ParsedExpression>> &conditions);
-	//! Append the vertex-edge join conditions. For an eliminated vertex the incident edges are joined to each other
-	//! on their key columns, guarded by IS NOT NULL on the representative key when the column is nullable.
-	void EmitJoinConditions(vector<unique_ptr<ParsedExpression>> &conditions);
-
-private:
-	struct EliminatedVertex {
-		string representative_alias;
-		//! vertex key column -> column of representative_alias that replaces it
-		case_insensitive_map_t<Identifier> representative_column;
-		//! vertex key column -> its name in the catalog, which is what the result column was called before
-		case_insensitive_map_t<Identifier> output_name;
-		//! vertex key column -> type to cast the replacement to, when the edge column type differs
-		case_insensitive_map_t<LogicalType> cast_type;
-		//! vertex key column -> whether the replacement column can be NULL
-		case_insensitive_set_t nullable_keys;
-	};
-
-	void CollectReferences(const ParsedExpression &expression);
-	void Disqualify(const string &vertex_alias);
-	void DisqualifyAll();
-	bool IsVertexKey(const VertexJoinInfo &info, const Identifier &column) const;
-	bool TableHasColumn(const string &vertex_alias, const Identifier &column);
-	optional_ptr<TableCatalogEntry> LookupTable(const PropertyGraphTable &table);
-	bool TryPlanVertex(const string &vertex_alias, const VertexJoinInfo &info, EliminatedVertex &result);
-	void RewriteExpression(unique_ptr<ParsedExpression> &expression, bool preserve_name);
-
-	static bool SameKeySet(const vector<Identifier> &left, const vector<Identifier> &right);
-	static idx_t KeyPosition(const vector<Identifier> &keys, const Identifier &key);
-	static bool HasUniqueConstraint(const TableCatalogEntry &table, const vector<Identifier> &keys);
-	static bool IsNotNull(const TableCatalogEntry &table, const Identifier &column);
-
-	ClientContext &context;
-	VertexJoinMap &vertex_joins;
-	const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map;
-	bool enabled = true;
-	bool graph_verified = false;
-	case_insensitive_set_t disqualified;
-	case_insensitive_map_t<EliminatedVertex> eliminated;
-	//! Catalog lookups, keyed by the qualified table name
-	case_insensitive_map_t<optional_ptr<TableCatalogEntry>> table_cache;
 };
 
 //! A CSR built for the quantified edges of one MATCH.
@@ -195,16 +127,6 @@ struct OptionalMatches {
 	//! Element variable -> how often it occurs in the MATCH
 	case_insensitive_map_t<idx_t> binding_counts;
 };
-
-//! Appends new_ref to from_clause with a cross join; from_clause may be empty.
-void PGQAppendCrossJoin(unique_ptr<TableRef> &from_clause, unique_ptr<TableRef> new_ref);
-
-//! Whether the source and the destination of edge_table are the same vertex table.
-bool IsSameGraphVertexReference(const PropertyGraphTable &edge_table);
-
-//! Throws unless every column [expression] references is a column of the quantified edge [edge_binding] (or
-//! unqualified); [clause] names the expression in the error ("WHERE clause", "COST").
-void PGQCheckQuantifiedEdgeRefs(ParsedExpression &expression, const string &edge_binding, const string &clause);
 
 //! One quantified edge that the path-finding operator searches instead of the CSR functions of the SQL translation.
 struct PathFindingOperatorResult {
@@ -266,6 +188,12 @@ struct PathFindingOperatorPlan {
 	}
 };
 
+//! Appends new_ref to from_clause with a cross join; from_clause may be empty. Defined in match.cpp.
+void PGQAppendCrossJoin(unique_ptr<TableRef> &from_clause, unique_ptr<TableRef> new_ref);
+
+//! The GRAPH_TABLE table function and the steps of the translation that more than one stage calls, grouped by the file
+//! that defines them. What only one stage uses is local to that stage's file; what stages share as free functions is
+//! in the header of the stage that defines it (match_edge_joins.hpp, match_path_finding.hpp, ...).
 struct PGQMatchFunction : public TableFunction {
 public:
 	PGQMatchFunction() : TableFunction("duckpgq_match", vector<LogicalType>(), nullptr, nullptr) {
@@ -276,83 +204,7 @@ public:
 		bool done = false;
 	};
 
-	static shared_ptr<PropertyGraphTable> FindGraphTable(const string &label, CreatePropertyGraphInfo &pg_table);
-
-	static void CheckInheritance(const shared_ptr<PropertyGraphTable> &tableref, PathElement *element,
-	                             vector<unique_ptr<ParsedExpression>> &conditions);
-
-	static void CheckEdgeTableConstraints(const Identifier &src_reference, const Identifier &dst_reference,
-	                                      const shared_ptr<PropertyGraphTable> &edge_table);
-
-	static unique_ptr<ParsedExpression> CreateMatchJoinExpression(vector<Identifier> vertex_keys,
-	                                                              vector<Identifier> edge_keys,
-	                                                              const string &vertex_alias, const string &edge_alias);
-
-	static PathElement *GetPathElement(const unique_ptr<PathReference> &path_reference);
-
-	static SubPath *GetSubPath(const unique_ptr<PathReference> &path_reference);
-
-	static unique_ptr<JoinRef> GetJoinRef(const shared_ptr<PropertyGraphTable> &edge_table, const string &edge_binding,
-	                                      const string &prev_binding, const string &next_binding);
-
-	//! The CSR for a quantified edge over edge_table, created (as a CTE of select_node) unless a quantified edge with
-	//! the same edge table and direction already has one. A directed CSR runs from src_binding to dst_binding.
-	static PathFindingCSR &GetPathFindingCSR(PathFindingCSRs &csrs, unique_ptr<SelectNode> &select_node,
-	                                         const shared_ptr<PropertyGraphTable> &edge_table, bool directed,
-	                                         const string &src_binding, const string &edge_binding,
-	                                         const string &dst_binding, SubPath &edge_subpath);
-
-	static unique_ptr<ParsedExpression> CreateWhereClause(vector<unique_ptr<ParsedExpression>> &conditions);
-
-	//! Record that vertex_alias.vertex_keys = edge_alias.edge_keys. The condition itself is emitted later by the
-	//! VertexEliminationPlanner, which may replace it when the vertex is eliminated.
-	static void RecordVertexJoin(VertexJoinMap &vertex_joins, const string &vertex_alias,
-	                             const vector<Identifier> &vertex_keys, const string &edge_alias,
-	                             const vector<Identifier> &edge_keys, const shared_ptr<PropertyGraphTable> &edge_table,
-	                             const shared_ptr<PropertyGraphTable> &referenced_vertex_table,
-	                             vector<vector<Identifier>> backing_keys = {});
-
-	static void EdgeTypeAny(const shared_ptr<PropertyGraphTable> &edge_table, const string &edge_binding,
-	                        const string &prev_binding, const string &next_binding, VertexJoinMap &vertex_joins,
-	                        unique_ptr<TableRef> &from_clause);
-
-	static void EdgeTypeLeft(const shared_ptr<PropertyGraphTable> &edge_table, const Identifier &next_table_name,
-	                         const Identifier &prev_table_name, const string &edge_binding, const string &prev_binding,
-	                         const string &next_binding, VertexJoinMap &vertex_joins);
-
-	static void EdgeTypeRight(const shared_ptr<PropertyGraphTable> &edge_table, const Identifier &next_table_name,
-	                          const Identifier &prev_table_name, const string &edge_binding, const string &prev_binding,
-	                          const string &next_binding, VertexJoinMap &vertex_joins);
-
-	static void EdgeTypeLeftRight(const shared_ptr<PropertyGraphTable> &edge_table, const string &edge_binding,
-	                              const string &prev_binding, const string &next_binding, VertexJoinMap &vertex_joins,
-	                              case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map,
-	                              int32_t &extra_alias_counter);
-
-	static PathElement *HandleNestedSubPath(unique_ptr<PathReference> &path_reference,
-	                                        vector<unique_ptr<ParsedExpression>> &conditions, idx_t element_idx);
-
-	static unique_ptr<ParsedExpression> AddPathQuantifierCondition(const string &prev_binding,
-	                                                               const string &next_binding,
-	                                                               const shared_ptr<PropertyGraphTable> &prev_table,
-	                                                               const shared_ptr<PropertyGraphTable> &next_table,
-	                                                               const shared_ptr<PropertyGraphTable> &edge_table,
-	                                                               const SubPath *subpath, const PathFindingCSR &csr);
-
-	//! The total COST of the cheapest walk from prev_binding to next_binding along the quantified edge edge_subpath,
-	//! which has a COST: add(<count>.temp, cheapest_path_length(...)), NULL when there is none. Creates the weighted
-	//! CSR with GetPathFindingCSR and joins its count helper into select_node. Defined in match_cheapest_path.cpp.
-	static unique_ptr<ParsedExpression> CheapestPathCost(PathFindingCSRs &csrs, unique_ptr<SelectNode> &select_node,
-	                                                     const shared_ptr<PropertyGraphTable> &edge_table,
-	                                                     PGQMatchType edge_type, const string &prev_binding,
-	                                                     const string &edge_binding, const string &next_binding,
-	                                                     SubPath &edge_subpath);
-
-	//! CheapestPathCost of the named ANY CHEAPEST path whose elements are path_list, for path_cost(p).
-	static unique_ptr<ParsedExpression> NamedCheapestPathCost(vector<unique_ptr<PathReference>> &path_list,
-	                                                          CreatePropertyGraphInfo &pg_table,
-	                                                          unique_ptr<SelectNode> &select_node,
-	                                                          PathFindingCSRs &csrs);
+	// match.cpp: the entry point and the walk over the path patterns
 
 	static unique_ptr<TableRef> MatchBindReplace(ClientContext &context, TableFunctionBindInput &input);
 
@@ -361,28 +213,35 @@ public:
 	                                             MatchExpression &ref, CreatePropertyGraphInfo &pg_table,
 	                                             const string &matchnum_sql, bool allow_operator);
 
-	static unique_ptr<SubqueryRef> GenerateSubpathPatternSubquery(unique_ptr<PathPattern> &path_pattern,
-	                                                              CreatePropertyGraphInfo *pg_table,
-	                                                              vector<unique_ptr<ParsedExpression>> &column_list,
-	                                                              unordered_set<string> &named_subpaths);
+	static void ProcessPathList(vector<unique_ptr<PathReference>> &path_pattern,
+	                            vector<unique_ptr<ParsedExpression>> &conditions, unique_ptr<SelectNode> &select_node,
+	                            case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map,
+	                            CreatePropertyGraphInfo &pg_table, int32_t &extra_alias_counter,
+	                            MatchExpression &original_ref, VertexJoinMap &vertex_joins, PathFindingCSRs &csrs,
+	                            OptionalMatches &optional_matches, PathFindingOperatorPlan &operator_plan);
 
-	static unique_ptr<CommonTableExpressionInfo>
-	GenerateShortestPathCTE(CreatePropertyGraphInfo &pg_table, SubPath *edge_subpath, PathElement *path_element,
-	                        PathElement *next_vertex_element,
-	                        vector<unique_ptr<ParsedExpression>> &path_finding_conditions, const PathFindingCSR &csr);
+	static PathElement *GetPathElement(const unique_ptr<PathReference> &path_reference);
 
-	static unique_ptr<ParsedExpression>
-	CreatePathFindingFunction(vector<unique_ptr<PathReference>> &path_list, CreatePropertyGraphInfo &pg_table,
-	                          const string &path_variable, unique_ptr<SelectNode> &final_select_node,
-	                          vector<unique_ptr<ParsedExpression>> &conditions, PathFindingCSRs &csrs);
+	static SubPath *GetSubPath(const unique_ptr<PathReference> &path_reference);
 
-	static void AddPathFinding(unique_ptr<SelectNode> &select_node, vector<unique_ptr<ParsedExpression>> &conditions,
-	                           const string &prev_binding, const string &edge_binding, const string &next_binding,
-	                           const shared_ptr<PropertyGraphTable> &prev_table,
-	                           const shared_ptr<PropertyGraphTable> &next_table,
-	                           const shared_ptr<PropertyGraphTable> &edge_table, CreatePropertyGraphInfo &pg_table,
-	                           SubPath *subpath, PGQMatchType edge_type, VertexJoinMap &vertex_joins,
-	                           PathFindingCSRs &csrs, PathFindingOperatorPlan &operator_plan);
+	static unique_ptr<ParsedExpression> CreateWhereClause(vector<unique_ptr<ParsedExpression>> &conditions);
+
+	// match_element_labels.cpp
+
+	static shared_ptr<PropertyGraphTable> FindGraphTable(const string &label, CreatePropertyGraphInfo &pg_table);
+
+	static void CheckInheritance(const shared_ptr<PropertyGraphTable> &tableref, PathElement *element,
+	                             vector<unique_ptr<ParsedExpression>> &conditions);
+
+	// match_property_refs.cpp
+
+	// Check whether columns to query are valid against the property graph, throws
+	// BinderException if error.
+	static void
+	CheckColumnBinding(const CreatePropertyGraphInfo &pg_table, const MatchExpression &ref,
+	                   const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_to_vertex_and_edge_tables);
+
+	// match_edge_joins.cpp
 
 	static void AddEdgeJoins(const shared_ptr<PropertyGraphTable> &edge_table,
 	                         const shared_ptr<PropertyGraphTable> &previous_vertex_table,
@@ -392,12 +251,7 @@ public:
 	                         case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map,
 	                         int32_t &extra_alias_counter, unique_ptr<TableRef> &from_clause);
 
-	static void ProcessPathList(vector<unique_ptr<PathReference>> &path_pattern,
-	                            vector<unique_ptr<ParsedExpression>> &conditions, unique_ptr<SelectNode> &select_node,
-	                            case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map,
-	                            CreatePropertyGraphInfo &pg_table, int32_t &extra_alias_counter,
-	                            MatchExpression &original_ref, VertexJoinMap &vertex_joins, PathFindingCSRs &csrs,
-	                            OptionalMatches &optional_matches, PathFindingOperatorPlan &operator_plan);
+	// match_optional_segment.cpp
 
 	//! Translate path_list[edge_idx], an edge quantified with `?`, and the vertex after it into an optional segment
 	static void AddOptionalSegment(vector<unique_ptr<PathReference>> &path_list, idx_t edge_idx,
@@ -406,10 +260,36 @@ public:
 	                               CreatePropertyGraphInfo &pg_table, int32_t &extra_alias_counter,
 	                               VertexJoinMap &vertex_joins, OptionalMatches &optional_matches);
 
+	// match_path_finding.cpp
+
+	//! The CSR for a quantified edge over edge_table, created (as a CTE of select_node) unless a quantified edge with
+	//! the same edge table and direction already has one. A directed CSR runs from src_binding to dst_binding.
+	static PathFindingCSR &GetPathFindingCSR(PathFindingCSRs &csrs, unique_ptr<SelectNode> &select_node,
+	                                         const shared_ptr<PropertyGraphTable> &edge_table, bool directed,
+	                                         const string &src_binding, const string &edge_binding,
+	                                         const string &dst_binding, SubPath &edge_subpath);
+
+	static void AddPathFinding(unique_ptr<SelectNode> &select_node, vector<unique_ptr<ParsedExpression>> &conditions,
+	                           const string &prev_binding, const string &edge_binding, const string &next_binding,
+	                           const shared_ptr<PropertyGraphTable> &prev_table,
+	                           const shared_ptr<PropertyGraphTable> &next_table,
+	                           const shared_ptr<PropertyGraphTable> &edge_table, CreatePropertyGraphInfo &pg_table,
+	                           SubPath *subpath, PGQMatchType edge_type, VertexJoinMap &vertex_joins,
+	                           PathFindingCSRs &csrs, PathFindingOperatorPlan &operator_plan);
+
+	static unique_ptr<ParsedExpression>
+	CreatePathFindingFunction(vector<unique_ptr<PathReference>> &path_list, CreatePropertyGraphInfo &pg_table,
+	                          const string &path_variable, unique_ptr<SelectNode> &final_select_node,
+	                          vector<unique_ptr<ParsedExpression>> &conditions, PathFindingCSRs &csrs);
+
+	// match_path_functions.cpp
+
 	static void CheckNamedSubpath(SubPath &subpath, MatchExpression &original_ref, CreatePropertyGraphInfo &pg_table,
 	                              unique_ptr<SelectNode> &final_select_node,
 	                              vector<unique_ptr<ParsedExpression>> &conditions, PathFindingCSRs &csrs,
 	                              PathFindingOperatorPlan &operator_plan);
+
+	// match_path_finding_operator.cpp
 
 	//! The path-finding operator, match_path_finding_operator.cpp. Takes the quantified edge for the operator when
 	//! the plan allows it and the edge table has an index or storage to build a CSR from; returns whether it did.
@@ -446,11 +326,22 @@ public:
 	static unique_ptr<ParsedExpression> PathWithVertexKeys(unique_ptr<ParsedExpression> path,
 	                                                       const vector<string> &values, bool interleaved);
 
-	// Check whether columns to query are valid against the property graph, throws
-	// BinderException if error.
-	static void
-	CheckColumnBinding(const CreatePropertyGraphInfo &pg_table, const MatchExpression &ref,
-	                   const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_to_vertex_and_edge_tables);
+	// match_cheapest_path.cpp
+
+	//! The total COST of the cheapest walk from prev_binding to next_binding along the quantified edge edge_subpath,
+	//! which has a COST: add(<count>.temp, cheapest_path_length(...)), NULL when there is none. Creates the weighted
+	//! CSR with GetPathFindingCSR and joins its count helper into select_node.
+	static unique_ptr<ParsedExpression> CheapestPathCost(PathFindingCSRs &csrs, unique_ptr<SelectNode> &select_node,
+	                                                     const shared_ptr<PropertyGraphTable> &edge_table,
+	                                                     PGQMatchType edge_type, const string &prev_binding,
+	                                                     const string &edge_binding, const string &next_binding,
+	                                                     SubPath &edge_subpath);
+
+	//! CheapestPathCost of the named ANY CHEAPEST path whose elements are path_list, for path_cost(p).
+	static unique_ptr<ParsedExpression> NamedCheapestPathCost(vector<unique_ptr<PathReference>> &path_list,
+	                                                          CreatePropertyGraphInfo &pg_table,
+	                                                          unique_ptr<SelectNode> &select_node,
+	                                                          PathFindingCSRs &csrs);
 };
 
 } // namespace duckdb
