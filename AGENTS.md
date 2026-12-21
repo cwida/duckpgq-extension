@@ -33,7 +33,8 @@ make format-fix                                     # clang-format; CI fails on 
 What is particular to this extension:
 
 - The grammar is activated per connection. Every connection, and every sqllogictest after `require duckpgq`,
-  `load`, `restart` or `reconnect`, needs `SET active_grammar_extensions = ['duckpgq'];` before PGQ syntax.
+  `load` or `reconnect`, needs `SET active_grammar_extensions = ['duckpgq'];` before PGQ syntax; `restart` keeps
+  the settings of the connection, so a test of what works without the grammar resets it.
   DuckDB parses a whole batch before it runs the `SET`, so the `SET` cannot share a batch with the PGQ statements.
 - The test runner registers the extension itself. The CLI loads it from its file:
   `build/release/duckdb -unsigned`, then `LOAD 'build/release/extension/duckpgq/duckpgq.duckdb_extension';` and
@@ -62,6 +63,7 @@ SQL text
    ├─ DESCRIBE / SHOW / SUMMARIZE PROPERTY GRAPH → SELECT * FROM describe_/summarize_property_graph('g')
    └─ GRAPH_TABLE (g MATCH ... COLUMNS ...)
          → TableFunctionRef duckpgq_match(), MatchExpression carried in bind_info (DuckPGQMatchInfo)
+         │  stored (a view in a file, a serialized statement) as duckpgq_match('<the clause as text>')
          ↓  PGQMatchFunction::MatchBindReplace                       src/core/functions/table/match.cpp
          │  graph from DuckPGQState, PGQExpandLabelDisjunctions → TranslateMatch per branch (UNION ALL BY NAME)
          ↓  a SubqueryRef: joins of vertex and edge tables, and for quantified edges CTEs that call
@@ -103,8 +105,9 @@ element table: keys, labels, properties), `MatchExpression`, `PathPattern`, `Pat
 and `SubPath`, and `GraphTableRef`, the table reference of a `GRAPH_TABLE` clause, with the `DuckPGQMatchInfo` that
 carries its `MatchExpression`. Each has `ToString`, `Equals`, `Copy` and, where it is stored,
 `Serialize`/`Deserialize`. The `ToString` of a `GRAPH_TABLE` clause is text that parses to the same clause: it is
-the SQL of a view over it. The same holds for `CREATE`, `ALTER` and `DROP PROPERTY GRAPH`, and a `Copy` shares
-nothing with its original. CI runs the SQL suite from copies and from printed text (`make test_configs`,
+the SQL of a view over it, and what `GraphTableRef::Serialize` stores, as the argument of a call of `duckpgq_match`.
+The same holds for `CREATE`, `ALTER` and `DROP PROPERTY GRAPH`, and a `Copy` shares
+nothing with its original. CI runs the SQL suite from copies, from printed text and serialized (`make test_configs`,
 `docs/GRAMMAR_EXTENSION.md`). No catalog access and no translation logic belong here.
 
 **Grammar and planning of statements** (`src/core/parser/`). The `.gram` files under `grammar/` (embedded at build
@@ -141,6 +144,8 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   that returns to the same variable, `(a)-[e]->{1,5}(a)`, a generated variable equal to it on the rowid
   (`PGQSeparateRepeatedPathEndpoints`), so that path finding sees two endpoints. `ANY CHEAPEST` with its `COST` and `path_cost(p)` are translated in
   `match_cheapest_path.cpp` (`PGQMatchFunction::CheapestPathCost`, over the weighted CSR of `GetPathFindingCSR`).
+  A stored reference arrives as the text of its clause, `duckpgq_match('GRAPH_TABLE (...)')`, which
+  `match_clause_text.cpp` parses back into the pattern (`PGQParseClauseText`).
 - Algorithm front ends: `pagerank.cpp` (`pagerank` and `personalized_pagerank`), `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
   `local_clustering_coefficient.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`,
   `astar.cpp`, `k_core.cpp`, and `single_source_cheapest_path.cpp` (`SingleSourceCheapestPathFunction`, one class for `dijkstra`,
@@ -191,7 +196,8 @@ compare results with networkx, igraph or Neo4j GDS on a graph large enough to ma
 `grammar/graph_table.gram` and its transform in `graph_table_grammar.cpp`; the new information is a field of the
 parse-tree class it belongs to (`PathElement`, `SubPath`, `PathPattern`, `MatchExpression`), with `Copy`, `Equals`
 and `ToString` extended; `make test_cpp` checks over every `GRAPH_TABLE` clause in `test/sql` that the printed
-clause parses to an equal one, and `make test_configs` runs the suite from printed text and from copies.
+clause parses to an equal one, and `make test_configs` runs the suite from printed text, from copies and serialized.
+Views in database files hold the printed text, so the grammar keeps accepting what earlier versions printed.
 Translation: a function in the `match_<stage>.cpp` of the stage it extends, or a file of its own under
 `src/core/functions/table/`, that `TranslateMatch` or `ProcessPathList` calls; `match.cpp` gets the call only.
 An unsupported combination raises `NotImplementedException` naming the construct. Tests in

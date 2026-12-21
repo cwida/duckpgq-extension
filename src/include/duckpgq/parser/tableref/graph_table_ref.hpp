@@ -18,7 +18,8 @@ struct DuckPGQMatchInfo : TableFunctionInfo {
 
 //! The table reference of GRAPH_TABLE (...): a call of duckpgq_match() with the pattern in bind_info. It prints as
 //! the GRAPH_TABLE clause, so that the SQL of a view or a macro over it can be parsed again, and it compares by
-//! pattern.
+//! pattern. It is stored as the call duckpgq_match('<the clause as text>'), which DuckDB reads back as a plain
+//! TableFunctionRef and the bind parses (match_clause_text.hpp).
 class GraphTableRef : public TableFunctionRef {
 public:
 	//! The table function the reference calls
@@ -36,6 +37,8 @@ public:
 	bool Equals(const TableRef &other_p) const override;
 
 	unique_ptr<TableRef> Copy() override;
+
+	void Serialize(Serializer &serializer) const override;
 
 private:
 	GraphTableRef();

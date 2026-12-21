@@ -136,7 +136,8 @@ void PGQAppendCrossJoin(unique_ptr<TableRef> &from_clause, unique_ptr<TableRef> 
 //! in the header of the stage that defines it (match_edge_joins.hpp, match_path_finding.hpp, ...).
 struct PGQMatchFunction : public TableFunction {
 public:
-	PGQMatchFunction() : TableFunction(GraphTableRef::FUNCTION_NAME, vector<LogicalType>(), nullptr, nullptr) {
+	explicit PGQMatchFunction(const vector<LogicalType> &arguments)
+	    : TableFunction(GraphTableRef::FUNCTION_NAME, arguments, nullptr, nullptr) {
 		bind_replace = MatchBindReplace;
 	}
 
