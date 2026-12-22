@@ -18,7 +18,7 @@ CREATE TABLE e1 AS SELECT i.range AS src, (i.range * i.range * 7 + j.range * 113
 statement ok
 CREATE TABLE e AS SELECT * FROM (SELECT src, dst FROM e1 UNION ALL SELECT dst, src FROM e1) ORDER BY src, dst;
 
-# 1500 searches, three batches of lanes; some have a NULL endpoint, some equal endpoints
+# 1500 searches, several batches of lanes; some have a NULL endpoint, some equal endpoints
 statement ok
 CREATE TABLE q AS SELECT range AS r,
     CASE WHEN range % 97 = 0 THEN NULL ELSE (range * 17) % 300 END AS s,

@@ -21,6 +21,8 @@ struct CreatePropertyGraphInfo;
 struct PGQElementBinding {
 	//! Bound to one element per match. The variable of a quantified edge is a group variable instead.
 	bool singleton = true;
+	//! On the optional side of an edge quantified with ?: bound to at most one element, NULL when it is unmatched.
+	bool conditional = false;
 };
 
 //! The element variables an expression of one MATCH can name.

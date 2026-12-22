@@ -153,6 +153,9 @@ static string CSREdgeTableRefSQL(const PropertyGraphTable &edge_table, const str
 //! left_alias.left_keys[i] = right_alias.right_keys[i] for every key column
 static string KeyJoinSQL(const vector<Identifier> &left_keys, const string &left_alias,
                          const vector<Identifier> &right_keys, const string &right_alias) {
+	if (left_keys.size() != right_keys.size()) {
+		throw BinderException("Vertex columns and edge columns size mismatch");
+	}
 	vector<string> equalities;
 	for (idx_t i = 0; i < left_keys.size(); i++) {
 		equalities.push_back(DuckPGQSQL::Column(left_keys[i], left_alias) + " = " +
@@ -373,6 +376,18 @@ unique_ptr<CommonTableExpressionInfo> CreateDirectedCSRCTE(const shared_ptr<Prop
 	query << ") AS temp FROM "
 	      << EdgeEndpointsJoinSQL(*edge_table, edge_query, edge_binding, prev_binding, next_binding);
 	return DuckPGQSQL::ParseCTE(query.str());
+}
+
+unique_ptr<TableRef> CreateDirectedAlgorithmQuery(ClientContext &context, const TableFunctionBindInput &input,
+                                                  const string &function_name, const string &column_name,
+                                                  const string &alias) {
+	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, input, function_name);
+
+	auto csr_id = GetDuckPGQState(context)->NextCSRId();
+	auto select_node = CreateSelectNode(edge_pg_entry, function_name, column_name, csr_id);
+
+	auto cte = CreateDirectedCSRCTE(edge_pg_entry, "src", "edge", "dst", csr_id);
+	return CreateTableFunctionSubquery(std::move(select_node), std::move(cte), "csr_cte", alias);
 }
 
 string PathFindingSourceCountSQL(const PropertyGraphTable &edge_table) {

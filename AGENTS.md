@@ -33,7 +33,8 @@ make format-fix                                     # clang-format; CI fails on 
 What is particular to this extension:
 
 - The grammar is activated per connection. Every connection, and every sqllogictest after `require duckpgq`,
-  `load`, `restart` or `reconnect`, needs `SET active_grammar_extensions = ['duckpgq'];` before PGQ syntax.
+  `load` or `reconnect`, needs `SET active_grammar_extensions = ['duckpgq'];` before PGQ syntax; `restart` keeps
+  the settings of the connection, so a test of what works without the grammar resets it.
   DuckDB parses a whole batch before it runs the `SET`, so the `SET` cannot share a batch with the PGQ statements.
 - The test runner registers the extension itself. The CLI loads it from its file:
   `build/release/duckdb -unsigned`, then `LOAD 'build/release/extension/duckpgq/duckpgq.duckdb_extension';` and
@@ -62,6 +63,7 @@ SQL text
    ├─ DESCRIBE / SHOW / SUMMARIZE PROPERTY GRAPH → SELECT * FROM describe_/summarize_property_graph('g')
    └─ GRAPH_TABLE (g MATCH ... COLUMNS ...)
          → TableFunctionRef duckpgq_match(), MatchExpression carried in bind_info (DuckPGQMatchInfo)
+         │  stored (a view in a file, a serialized statement) as duckpgq_match('<the clause as text>')
          ↓  PGQMatchFunction::MatchBindReplace                       src/core/functions/table/match.cpp
          │  graph from DuckPGQState, PGQExpandLabelDisjunctions → TranslateMatch per branch (UNION ALL BY NAME)
          ↓  a SubqueryRef: joins of vertex and edge tables, and for quantified edges CTEs that call
@@ -103,8 +105,9 @@ element table: keys, labels, properties), `MatchExpression`, `PathPattern`, `Pat
 and `SubPath`, and `GraphTableRef`, the table reference of a `GRAPH_TABLE` clause, with the `DuckPGQMatchInfo` that
 carries its `MatchExpression`. Each has `ToString`, `Equals`, `Copy` and, where it is stored,
 `Serialize`/`Deserialize`. The `ToString` of a `GRAPH_TABLE` clause is text that parses to the same clause: it is
-the SQL of a view over it. The same holds for `CREATE`, `ALTER` and `DROP PROPERTY GRAPH`, and a `Copy` shares
-nothing with its original. CI runs the SQL suite from copies and from printed text (`make test_configs`,
+the SQL of a view over it, and what `GraphTableRef::Serialize` stores, as the argument of a call of `duckpgq_match`.
+The same holds for `CREATE`, `ALTER` and `DROP PROPERTY GRAPH`, and a `Copy` shares
+nothing with its original. CI runs the SQL suite from copies, from printed text and serialized (`make test_configs`,
 `docs/GRAMMAR_EXTENSION.md`). No catalog access and no translation logic belong here.
 
 **Grammar and planning of statements** (`src/core/parser/`). The `.gram` files under `grammar/` (embedded at build
@@ -133,14 +136,21 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   `match_optional_segment.cpp`; `VertexEliminationPlanner` (`match_vertex_elimination.hpp`) is in
   `match_vertex_elimination.cpp`. `ELEMENT_ID`, `MATCHNUM` and bare element variables are rewritten in
   `match_element_rewrite.cpp` (`PGQRewriteMatchFunctions`), which hands the predicates on element variables
-  (`IS DIRECTED`, `IS LABELED`, `IS SOURCE OF`, `IS DESTINATION OF`, `PROPERTY_EXISTS`) to
+  (`IS DIRECTED`, `IS LABELED`, `IS SOURCE OF`, `IS DESTINATION OF`, `ALL_DIFFERENT`, `SAME`, `PROPERTY_EXISTS`) to
   `match_element_predicates.cpp` (`PGQRewriteElementPredicate`); the stars of `COLUMNS` are expanded in
   `match_column_stars.cpp` (`PGQExpandColumnStars`). `match_zero_length.cpp` expands `{0,1}` edges into the branches that take the edge
   once and zero times (`PGQExpandZeroOrOneEdges`, after the label disjunctions) and binds the variable of a `{0,0}`
   edge to nulls (`PGQBindZeroLengthEdges`). `match_repeated_vertex.cpp` gives the vertex after a quantified edge
   that returns to the same variable, `(a)-[e]->{1,5}(a)`, a generated variable equal to it on the rowid
-  (`PGQSeparateRepeatedPathEndpoints`), so that path finding sees two endpoints. `ANY CHEAPEST` with its `COST` and `path_cost(p)` are translated in
-  `match_cheapest_path.cpp` (`PGQMatchFunction::CheapestPathCost`, over the weighted CSR of `GetPathFindingCSR`).
+  (`PGQSeparateRepeatedPathEndpoints`), so that path finding sees two endpoints. The path functions of a path
+  variable are translated in `match_path_functions.cpp` (`CheckNamedSubpath`). `match_path_finding_operator.cpp`
+  holds what the path-finding operator adds behind `duckpgq_path_finding_operator`: `PlanPathFindingOperator` takes
+  a quantified edge out of the SQL translation, and `FinishPathFindingOperator` wraps the translated MATCH in the
+  queries that run the operator; the stages share a `PathFindingOperatorPlan`. `ANY CHEAPEST` with its `COST` and
+  `path_cost(p)` are translated in `match_cheapest_path.cpp` (`PGQMatchFunction::CheapestPathCost`, over the
+  weighted CSR of `GetPathFindingCSR`).
+  A stored reference arrives as the text of its clause, `duckpgq_match('GRAPH_TABLE (...)')`, which
+  `match_clause_text.cpp` parses back into the pattern (`PGQParseClauseText`).
 - Algorithm front ends: `pagerank.cpp` (`pagerank` and `personalized_pagerank`), `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
   `local_clustering_coefficient.cpp`, `graph_coloring.cpp`, `label_propagation.cpp`, `k_hop_neighborhood.cpp`,
   `astar.cpp`, `k_core.cpp`, `triangle_count.cpp`, and `single_source_cheapest_path.cpp` (`SingleSourceCheapestPathFunction`, one class for `dijkstra`,
@@ -163,6 +173,18 @@ state and the output. They read the CSR by the id in their first argument. No SQ
 aggregates over n:m joins, for every query on the connection (`docs/FACTORIZED_JOINS.md`); it may emit
 `LogicalFactorizedGroupJoin`, which plans to `PhysicalFactorizedGroupJoin`. They know nothing of property graphs.
 
+**Path-finding operator and CSR index** (behind `duckpgq_path_finding_operator`; `docs/REACH_MODE_MATCH_PLANNING.md`,
+`docs/CSR_INDEX_DESIGN.md`). The translation emits the marker functions of
+`src/core/functions/scalar/iterativelength_operator.cpp`, `shortest_path_operator.cpp` and `reach_operator.cpp`, which
+never execute: `path_finding_optimizer_rule.cpp` (`src/core/optimizer/`) replaces each with `PhysicalPathFinding`.
+The operator is in `src/core/operator/`, one file per stage (`path_finding_sink.cpp`, `path_finding_finalize.cpp`,
+`path_finding_batch_events.cpp`, `source_grouped_schedule_event.cpp`, `path_finding_source.cpp`), with the kernels in
+`iterative_length/`, `bidirectional_pair_search.cpp` and `bfs_state.cpp`, and the CSR it builds for a query in
+`local_csr/` and `path_finding_csr_build.cpp`. `path_finding_strategy.cpp` reports the route and kernel of the last
+query. The CSR index (`CREATE INDEX ... USING CSR`) is `src/core/index/csr_index.cpp`, with its inspection and
+maintenance functions in `csr_index_functions.cpp`. The settings and the table of internal thresholds are in
+`src/core/option/duckpgq_option.cpp`.
+
 **Pragmas** (`src/core/pragma/`). `PRAGMA show_property_graphs` and `PRAGMA create_vertex_table(...)`, both query
 substitutions.
 
@@ -183,9 +205,12 @@ data in `src/core/functions/function_data/` (header in `src/include/duckpgq/core
 vertex argument, `GetStringArgument` reads a further string argument the same way, and `GetNamedParameter` an
 option with its default),
 `CreateSelectNode`, `CreateTableFunctionSubquery` and a CSR CTE builder (`CreateDirectedCSRCTE`,
-`CreateUndirectedCSRCTE`), the way `pagerank.cpp` does. Take the CSR id from `DuckPGQState::NextCSRId` and pass it
-to both the CTE builder and `CreateSelectNode`; an algorithm over the undirected CSR is that whole query in one call
-of `CreateUndirectedAlgorithmQuery`, the way `k_core.cpp` does. Keep the working state out of the bind data
+`CreateUndirectedCSRCTE`), the way `personalized_pagerank` in `pagerank.cpp` does. Take the CSR id from
+`DuckPGQState::NextCSRId` and pass it to both the CTE builder and `CreateSelectNode`; an algorithm without further
+arguments is that whole query in one call of `CreateDirectedAlgorithmQuery` or (over the undirected CSR, extra
+arguments allowed) `CreateUndirectedAlgorithmQuery`, the way `pagerank` and `k_core.cpp` do. An algorithm that does
+not depend on the direction of the edges (`weakly_connected_component`) takes the directed CSR, which is cheaper to
+build. Keep the working state out of the bind data
 (cwida/duckpgq-extension#435), and
 compare results with networkx, igraph or Neo4j GDS on a graph large enough to matter. Tests in `test/sql/scalar/` or a new `test/sql/algorithms/`.
 
@@ -193,7 +218,8 @@ compare results with networkx, igraph or Neo4j GDS on a graph large enough to ma
 `grammar/graph_table.gram` and its transform in `graph_table_grammar.cpp`; the new information is a field of the
 parse-tree class it belongs to (`PathElement`, `SubPath`, `PathPattern`, `MatchExpression`), with `Copy`, `Equals`
 and `ToString` extended; `make test_cpp` checks over every `GRAPH_TABLE` clause in `test/sql` that the printed
-clause parses to an equal one, and `make test_configs` runs the suite from printed text and from copies.
+clause parses to an equal one, and `make test_configs` runs the suite from printed text, from copies and serialized.
+Views in database files hold the printed text, so the grammar keeps accepting what earlier versions printed.
 Translation: a function in the `match_<stage>.cpp` of the stage it extends, or a file of its own under
 `src/core/functions/table/`, that `TranslateMatch` or `ProcessPathList` calls; `match.cpp` gets the call only.
 An unsupported combination raises `NotImplementedException` naming the construct. Tests in
@@ -212,7 +238,16 @@ both ways; `test/sql/grammar_extension/property_graph_statement_text.test`).
 **A setting.** `config.AddExtensionOption` in the `Register` function of the component that reads it, the name
 `duckpgq_<what>` as a `SETTING_NAME` constant on its class, read with `context.TryGetCurrentSetting`. Existing
 settings: `duckpgq_factorized_joins`, `duckpgq_factorized_join_operator`, `duckpgq_factorized_join_directory`
-(`factorized_join_optimizer.cpp`) and `duckpgq_vertex_join_elimination` (`VertexEliminationPlanner`, registered in `match.cpp`). Test both values.
+(`factorized_join_optimizer.cpp`), `duckpgq_vertex_join_elimination` (`VertexEliminationPlanner`, registered in
+`match.cpp`), and
+`duckpgq_path_finding_operator`, `duckpgq_csr_index_requires_foreign_key`, `duckpgq_csr_index_fold_ratio`. The
+translation of MATCH, the optimizer rule, the path-finding operator and the CSR index all depend on those three, so
+their component is `CorePGQOptions` (`src/core/option/duckpgq_option.cpp`): it registers them, names them with its
+`..._SETTING_NAME` constants and is the only code that reads them from the context; the other components call its
+typed getters (`GetPathFindingOption`, `GetCSRIndexRequiresForeignKey`, `GetCSRIndexFoldRatio`). Test both values.
+The operator's internal thresholds are not settings: they are constants in the table of that file, which a test overrides through
+`duckpgq_path_finding_debug = 'key=value,...'` when a small graph has to reach the code a threshold keeps for a
+large one. A new threshold is an entry of that table, not a new setting.
 
 **A test.** A sqllogictest in the `test/sql/` directory of the area, starting with `require duckpgq` and the `SET`
 of section 2; slow ones as `.test_slow`; rows of `query ... rowsort` in sorted order. Test the error cases, not only
@@ -232,7 +267,8 @@ sqllogictest runs each statement from its printed text (`test/sql/grammar_extens
   or a missing catalog), `TryGetPropertyGraphTableEntry` and `TryGetTableEntry` (null for anything that is not a
   table).
 - **CSR construction.** `compressed_sparse_row.hpp`: `CreateDirectedCSRCTE` (with `weight_sql` for a weighted
-  CSR), `CreateUndirectedCSRCTE` (and `CreateUndirectedAlgorithmQuery`, the table function query around it) and their
+  CSR, and `CreateDirectedAlgorithmQuery`, the table function query around it), `CreateUndirectedCSRCTE` (and
+  `CreateUndirectedAlgorithmQuery`) and their
   `Heterogeneous` forms (edge tables between two vertex tables, numbered by `PathFindingSourceCountSQL` /
   `PathFindingVertexCountSQL`), `CSRFilteredEdgesSQL` for a CSR over filtered edges, `EdgeEndpointsJoinSQL` (the
   join of edges to their source and destination vertices on all key columns, which every builder uses), and the
@@ -295,12 +331,35 @@ Tracked:
 - The working arrays and the results of `graph_coloring`, `pagerank`, `personalized_pagerank`, `label_propagation`,
   `k_core`, `leiden`, `triangle_count`, `weakly_connected_component` and `strongly_connected_component`.
 - The hash table of `PhysicalFactorizedGroupJoin`, which is DuckDB's `RadixPartitionedHashTable`.
+- The CSR the path-finding operator builds for a query: the arrays of every partition are buffers of the database's
+  buffer manager (`ManagedArray`), and `v`, the row ids and the predecessors of the reverse side (`PullCSR`) are
+  reserved before they are allocated. The buffers of the forward and the reverse build grow by appending and are
+  reserved in steps of 64 KiB (`DuckPGQSteppedMemoryReservation`, one per build partition or thread); the sort
+  arrays of a partition are reserved at the partition's size.
+- The searches of the operator: the lane sets (`BFSWorkingSet`, buffers of the buffer manager) and the frontier
+  lists of sparse lane levels; the per-vertex arrays of a search from one source (`BytesPerVertex`), its frontier
+  lists (in steps, per level) and the paths it extracts (in steps, per path); the bitmaps and the lists of a search
+  from both ends (`BidirectionalPairSearch`, `PairSearchScratchPool`); the reach results, entries and the byte
+  form, through `ReachResultBudget`, which reserves what it is charged and keeps its own cap as a second bound.
+- The CSR index (`docs/CSR_INDEX_DESIGN.md`, section 10): the epochs, the change log and the overlay of a snapshot,
+  and of a build the edge lists, the buckets, the sort and merge arrays and the dictionary's bitmap.
 
 Not tracked:
 
 - The key directory of `PhysicalFactorizedGroupJoin` (`new int64_t[directory_range]` per thread and two shared
   arrays). The optimizer only chooses it when the worst case stays under 2^23 entries and a sixteenth of
   `memory_limit` (`GetDirectoryBounds`).
+- Of the path-finding operator, what is kept per pair of the query rather than per vertex or edge: the
+  destinations registered with a search (`SourceGroupTargets`, `TargetDistances`, `pending_targets`), the rows and
+  output states of the source groups, and the events and tasks of the scheduler. They are a few words per pair next
+  to the pairs themselves, which DuckDB holds in a `ColumnDataCollection`; counting them needs a reservation
+  threaded through the scheduling code.
+- Of a stepped reservation, the last step that is not yet full (under 64 KiB each), and of every `vector` that
+  grows by appending the capacity beyond its size (up to twice the bytes counted). The reach recorder of the lanes
+  charges its entries in blocks of 2^20 and at the end of a level, so up to a block per worker is charged after it
+  is filled.
+- Of a CSR index: the temporaries with which a build emits one partition (arrays of the partition's vertex count,
+  per thread), the staging buffer of a load and the byte stream of a checkpoint, which DuckDB's serializer owns.
 - Metadata that does not grow with the data: the graph registry, parse trees, generated SQL.
 
 ## 8. Conventions that follow for this code base
@@ -318,6 +377,11 @@ Not tracked:
   cancelled and `max_execution_time` holds; see `test/sql/scalar/max_execution_time.test`. A bare
   `context.InterruptCheck()` reads the clock only on every 256th call, so it suits a loop of many short steps (as in
   `dijkstra`), not one of few long passes.
+- **Parallel work** goes through DuckDB's task scheduler, never through threads the extension starts: pipeline
+  events and tasks in an operator, and `ParallelFor` (`parallel_for.hpp`) for a loop inside one step, given the
+  `ClientContext` of the query or, where there is none (a commit, a load from storage), the `TaskScheduler` of the
+  database. Thread counts come from `TaskScheduler::NumberOfThreads()`, so `SET threads` bounds the work. A chunk
+  takes no lock its caller holds, since the caller waits for the chunks.
 - **Errors.** What user input can cause is a typed exception naming the thing: `ParserException` in transforms,
   `BinderException` for graphs, labels, variables and properties that do not resolve, `InvalidInputException` for
   argument values, `NotImplementedException` for an unsupported combination (never wrong rows),

@@ -1,0 +1,124 @@
+# name: test/sql/path_finding/csr_index_undirected_delete.test
+# description: deleting an edge from an undirected CSR index removes both traversal directions, not only the stored one
+# group: [path_finding]
+
+require duckpgq
+
+
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+statement ok
+CREATE TABLE v(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO v SELECT range AS id FROM range(1000);
+
+# A ring with chords, stored in one direction; the undirected index adds the mirrored edges
+statement ok
+CREATE TABLE e_rows AS SELECT id AS src, (id + 1) % 1000 AS dst FROM v UNION ALL SELECT id, (id + 37) % 1000 FROM v;
+
+statement ok
+CREATE TABLE e(src BIGINT REFERENCES v(id), dst BIGINT REFERENCES v(id));
+
+statement ok
+INSERT INTO e SELECT * FROM e_rows;
+
+statement ok
+CREATE INDEX und ON e USING CSR (src, dst) WITH (undirected = true);
+
+# The extension's internal table is created on first use; two operator instances in one statement would race for it
+statement ok
+SELECT delete_csr(2147483647);
+
+query II
+SELECT (SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|und') FROM (SELECT 6::BIGINT AS src, 5::BIGINT AS dst)),
+       (SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|und') FROM (SELECT 5::BIGINT AS src, 6::BIGINT AS dst));
+----
+1	1
+
+statement ok
+DELETE FROM e WHERE src = 5 AND dst = 6;
+
+# Both directions now go around: 5 -> 4 -> ... or via the chords; the two distances are equal and larger than 1
+query II
+SELECT (SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|und') FROM (SELECT 6::BIGINT AS src, 5::BIGINT AS dst)),
+       (SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|und') FROM (SELECT 5::BIGINT AS src, 6::BIGINT AS dst));
+----
+3	3
+
+# The same after a fold (the epoch is rebuilt without the row)
+statement ok
+SET duckpgq_csr_index_fold_ratio = 0.0000001;
+
+statement ok
+INSERT INTO e VALUES (999, 500);
+
+query I
+SELECT duckpgq_csr_index_fold_stats('e', 'und') LIKE 'folds=0;%';
+----
+true
+
+query II
+SELECT (SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|und') FROM (SELECT 6::BIGINT AS src, 5::BIGINT AS dst)),
+       (SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|und') FROM (SELECT 5::BIGINT AS src, 6::BIGINT AS dst));
+----
+3	3
+
+# The read folded
+query I
+SELECT duckpgq_csr_index_fold_stats('e', 'und') LIKE 'folds=1;%';
+----
+true
+
+# ---- A self-loop: the undirected index holds it twice in the same row, under one row id. Deleting it removed one
+# of the two copies, so a merge fold wrote the other into the next epoch (5 edges where the table gives 4).
+statement ok
+SET duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+CREATE TABLE loops(src BIGINT REFERENCES v(id), dst BIGINT REFERENCES v(id));
+
+statement ok
+INSERT INTO loops VALUES (1, 2), (2, 3), (1, 1);
+
+statement ok
+CREATE INDEX loops_und ON loops USING CSR (src, dst) WITH (undirected = true);
+
+query I
+SELECT (SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|loops|loops_und') FROM (SELECT 1::BIGINT AS src, 3::BIGINT AS dst));
+----
+2
+
+query I
+SELECT split_part(duckpgq_csr_index_size('loops', 'loops_und'), ';', 1);
+----
+edges=6
+
+statement ok
+DELETE FROM loops WHERE src = dst;
+
+query I
+SELECT (SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|loops|loops_und') FROM (SELECT 1::BIGINT AS src, 3::BIGINT AS dst));
+----
+2
+
+query I
+SELECT duckpgq_csr_index_stats('loops', 'loops_und');
+----
+epochs=1;delta=0;tombstones=1
+
+# The merge fold writes what the reader of the deleted loop traverses; the verification compares it with the table
+statement ok
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=true,csr_index_merge_fold_verify=true';
+
+statement ok
+SELECT duckpgq_csr_index_fold('loops', 'loops_und');
+
+query II
+SELECT split_part(duckpgq_csr_index_fold_stats('loops', 'loops_und'), ';', 1) , split_part(duckpgq_csr_index_size('loops', 'loops_und'), ';', 1);
+----
+folds=1	edges=4
+
+statement ok
+RESET duckpgq_path_finding_debug;

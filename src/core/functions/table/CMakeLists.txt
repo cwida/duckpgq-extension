@@ -12,6 +12,7 @@ set(EXTENSION_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/local_clustering_coefficient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_cheapest_path.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/match_clause_text.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_column_stars.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_edge_joins.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_element_labels.cpp
@@ -20,6 +21,7 @@ set(EXTENSION_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/match_label_disjunctions.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_optional_segment.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_path_finding.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/match_path_finding_operator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_path_functions.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_property_refs.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_repeated_vertex.cpp

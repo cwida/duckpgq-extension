@@ -178,7 +178,8 @@ static void CreateCsrEdgeFunction(DataChunk &args, ExpressionState &state, Vecto
 			    auto pos = static_cast<int64_t>(++csr.v[src + 1]) - 1;
 			    csr.e[pos] = dst;
 			    csr.edge_ids[pos] = edge_id;
-			    return 1;
+			    // The CSR id, for a query that passes the CSR on to a function that reads it
+			    return info.id;
 		    });
 		return;
 	}

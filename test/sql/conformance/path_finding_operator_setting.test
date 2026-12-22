@@ -1,0 +1,764 @@
+# name: test/sql/conformance/path_finding_operator_setting.test
+# description: 10.4 to 10.7 <path pattern>: quantified edges, ANY SHORTEST, the path functions, label disjunction, optional segments and zero-length matches give the same rows with duckpgq_path_finding_operator on as off (G017, G035, G036, G042 to G044, G060, G061, G070, G100, G802, G904)
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# Persons 0..5 (the key is the row id). knows: the cycle 0 -> 1 -> 2 -> 0, 2 -> 3, the self-loop 3 -> 3 and 4 -> 0;
+# 5 knows nobody. follows: 3 -> 4 and 1 -> 4. 0 and 2 live in Delft, 3 in Leiden.
+statement ok
+CREATE TABLE person(id BIGINT PRIMARY KEY, name VARCHAR);
+
+statement ok
+INSERT INTO person VALUES (0, 'Ada'), (1, 'Bo'), (2, 'Cy'), (3, 'Di'), (4, 'Ed'), (5, 'Flo');
+
+statement ok
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id), since INT);
+
+statement ok
+INSERT INTO knows VALUES (0, 1, 2010), (1, 2, 2011), (2, 0, 2012), (2, 3, 2013), (3, 3, 2014), (4, 0, 2015);
+
+statement ok
+CREATE TABLE follows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
+
+statement ok
+INSERT INTO follows VALUES (3, 4), (1, 4);
+
+statement ok
+CREATE TABLE city(id BIGINT PRIMARY KEY, name VARCHAR);
+
+statement ok
+INSERT INTO city VALUES (0, 'Delft'), (1, 'Leiden');
+
+statement ok
+CREATE TABLE livesIn(pid BIGINT REFERENCES person(id), cid BIGINT REFERENCES city(id));
+
+statement ok
+INSERT INTO livesIn VALUES (0, 0), (3, 1), (2, 0);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (person, city) EDGE TABLES (knows SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id), follows SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id), livesIn SOURCE KEY (pid) REFERENCES person (id) DESTINATION KEY (cid) REFERENCES city (id));
+
+# With the setting off every query is the SQL translation. With it on the path-finding operator searches the
+# quantified edges it takes (see the end of the file) and the rows have to be the same. The expected rows are
+# derived from the graph above.
+foreach setting false true
+
+statement ok
+SET duckpgq_path_finding_operator = {setting};
+
+# ---- G035, G036 (10.7): {0,1} and {0,0}. Zero iterations bind both ends to the same vertex.
+
+# The edge out of 4, and 4 itself
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 4)-[k:knows]->{0,1}(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+4	0
+4	4
+
+# Every vertex with itself and every edge once; the self-loop of 3 gives a second row 3 3
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->{0,1}(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+0	0
+0	1
+1	1
+1	2
+2	0
+2	2
+2	3
+3	3
+3	3
+4	0
+4	4
+5	5
+
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->{0,0}(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+0	0
+1	1
+2	2
+3	3
+4	4
+5	5
+
+# A left-pointing edge: the edges into 0, and 0 itself
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 0)<-[k:knows]-{0,1}(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+0	0
+0	2
+0	4
+
+# An edge in either direction
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 4)-[k:knows]-{0,1}(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+4	0
+4	4
+
+# ---- G060, G061 (10.7): bounded quantifiers without a path search. A pair appears once, whatever the number of
+# walks between its ends.
+
+# One or two edges
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->{1,2}(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+0	1
+0	2
+1	0
+1	2
+1	3
+2	0
+2	1
+2	3
+3	3
+4	0
+4	1
+
+# The same against the direction of the edges
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person)<-[k:knows]-{1,2}(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+0	1
+0	2
+0	4
+1	0
+1	2
+1	4
+2	0
+2	1
+3	1
+3	2
+3	3
+
+# In either direction: 3 reaches itself over its self-loop, 4 over 4-0-4
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]-{1,2}(b:person) WHERE a.id IN (3, 4) COLUMNS (a.id AS a, b.id AS b));
+----
+3	0
+3	1
+3	2
+3	3
+4	0
+4	1
+4	2
+4	4
+
+# Exactly two edges
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->{2}(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+0	2
+1	0
+1	3
+2	1
+2	3
+3	3
+4	1
+
+# Two or three: the cycle 0 -> 1 -> 2 -> 0 brings each of its vertices back to itself
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->{2,3}(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+0	0
+0	2
+0	3
+1	0
+1	1
+1	3
+2	1
+2	2
+2	3
+3	3
+4	1
+4	2
+
+# No lower bound is a lower bound of 0
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->{,2}(b:person) WHERE a.id = 4 COLUMNS (a.id AS a, b.id AS b));
+----
+4	0
+4	1
+4	4
+
+# ---- G042, G043, G044 (10.5) with G017 (ANY SHORTEST): * and + in the three directions
+
+# *: every vertex reaches itself; 5 has no edge
+query II rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->*(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+0	0
+0	1
+0	2
+0	3
+1	0
+1	1
+1	2
+1	3
+2	0
+2	1
+2	2
+2	3
+3	3
+4	0
+4	1
+4	2
+4	3
+4	4
+5	5
+
+# +: only the vertices on a cycle reach themselves
+query II rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+0	0
+0	1
+0	2
+0	3
+1	0
+1	1
+1	2
+1	3
+2	0
+2	1
+2	2
+2	3
+3	3
+4	0
+4	1
+4	2
+4	3
+
+query II rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)<-[k:knows]-+(b:person) WHERE a.id = 3 COLUMNS (a.id AS a, b.id AS b));
+----
+3	0
+3	1
+3	2
+3	3
+3	4
+
+query II rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]-+(b:person) WHERE a.id = 4 COLUMNS (a.id AS a, b.id AS b));
+----
+4	0
+4	1
+4	2
+4	3
+4	4
+
+# ---- G802 (path_length), G100 (element_id of a path), vertices and edges. The keys of person are its row ids, so
+# the lists are the same with the setting on (keys) and off (row ids); the edges are row ids of knows.
+
+# The only walk from 4 goes 4 -> 0 -> 1 -> 2 -> 3
+query IITTT rowsort
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) COLUMNS (b.id AS b, path_length(p) AS len, vertices(p) AS vs, edges(p) AS es, element_id(p) AS el));
+----
+0	1	[4, 0]	[5]	[4, 5, 0]
+1	2	[4, 0, 1]	[5, 0]	[4, 5, 0, 0, 1]
+2	3	[4, 0, 1, 2]	[5, 0, 1]	[4, 5, 0, 0, 1, 1, 2]
+3	4	[4, 0, 1, 2, 3]	[5, 0, 1, 3]	[4, 5, 0, 0, 1, 1, 2, 3, 3]
+
+# With *: the path of 4 and itself is the vertex alone
+query IITT rowsort
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->*(b:person) COLUMNS (b.id AS b, path_length(p) AS len, vertices(p) AS vs, edges(p) AS es));
+----
+0	1	[4, 0]	[5]
+1	2	[4, 0, 1]	[5, 0]
+2	3	[4, 0, 1, 2]	[5, 0, 1]
+3	4	[4, 0, 1, 2, 3]	[5, 0, 1, 3]
+4	0	[4]	[]
+
+# A vertex and itself with +: the shortest cycle through it
+query IIT rowsort
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->+(b:person) WHERE a.id = b.id COLUMNS (a.id AS a, path_length(p) AS len, vertices(p) AS vs));
+----
+0	3	[0, 1, 2, 0]
+1	3	[1, 2, 0, 1]
+2	3	[2, 0, 1, 2]
+3	1	[3, 3]
+
+# A lower bound of two: the shortest walk of at least two edges
+query IIT rowsort
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->{2,3}(b:person) COLUMNS (b.id AS b, path_length(p) AS len, vertices(p) AS vs));
+----
+1	2	[4, 0, 1]
+2	3	[4, 0, 1, 2]
+
+# In either direction: 4 comes back to itself over 4-0-4
+query II rowsort
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]-{1,2}(b:person) COLUMNS (b.id AS b, path_length(p) AS len));
+----
+0	1
+1	2
+2	2
+4	2
+
+# ---- WHERE on the endpoints: in the element patterns, and in the WHERE of the MATCH
+
+query TI rowsort
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.name = 'Ed')-[k:knows]->+(b:person WHERE b.name <> 'Ada') COLUMNS (b.name AS b, path_length(p) AS len));
+----
+Bo	2
+Cy	3
+Di	4
+
+query II rowsort
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) WHERE b.id > 1 COLUMNS (b.id AS b, path_length(p) AS len));
+----
+2	3
+3	4
+
+# Both ends given
+query TTI rowsort
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person WHERE b.id = 3) COLUMNS (a.name AS a, b.name AS b, path_length(p) AS len));
+----
+Ed	Di	4
+
+# A filter outside GRAPH_TABLE on the columns of both ends
+query III rowsort
+SELECT a, b, len FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->*(b:person) COLUMNS (a.id AS a, b.id AS b, path_length(p) AS len)) WHERE a = 4 AND b = 3;
+----
+4	3	4
+
+# ---- A match of zero edges
+
+# 5 has no edge: with * it matches itself, with an empty list of edges
+query IIITT rowsort
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 5)-[k:knows]->*(b:person) COLUMNS (a.id AS a, b.id AS b, path_length(p) AS len, vertices(p) AS vs, edges(p) AS es));
+----
+5	5	0	[5]	[]
+
+# ... and with + nothing
+query II rowsort
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 5)-[k:knows]->+(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+
+query III rowsort
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 3)-[k:knows]->{0,0}(b:person) COLUMNS (a.id AS a, b.id AS b, path_length(p) AS len));
+----
+3	3	0
+
+# ---- G070 (label disjunction) next to a quantified edge
+
+# The end of a {0,1} edge is a city (one edge) or the person itself (no edge)
+query IT rowsort
+FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 0)-[l:livesIn]->{0,1}(c:city|person) COLUMNS (a.id AS a, c.name AS c));
+----
+0	Ada
+0	Delft
+
+# The end of a + edge: knows ends at a person, so the city branch is empty
+query IT rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person|city) COLUMNS (a.id AS a, b.name AS b));
+----
+4	Ada
+4	Bo
+4	Cy
+4	Di
+
+# A disjunction on the quantified edge itself is not supported, with either setting
+statement error
+FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 1)-[e:knows|follows]->{1,2}(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+Not implemented Error: Label disjunction on the quantified edge -[e:knows|follows]-> is not supported yet
+
+statement error
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 1)-[e:knows|follows]->+(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+Not implemented Error: Label disjunction on the quantified edge -[e:knows|follows]-> is not supported yet
+
+# ---- An optional segment (->?) next to a quantified edge: the persons without a city keep their row
+
+query IT rowsort
+FROM GRAPH_TABLE (g MATCH (a:person)-[l:livesIn]->?(c:city) COLUMNS (a.id AS a, c.name AS c));
+----
+0	Delft
+1	NULL
+2	Delft
+3	Leiden
+4	NULL
+5	NULL
+
+query IIT rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person)-[l:livesIn]->?(c:city) COLUMNS (a.id AS a, b.id AS b, c.name AS c));
+----
+4	0	Delft
+4	1	NULL
+4	2	Delft
+4	3	Leiden
+
+# The same segment when it is not optional
+query IIT rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person)-[l:livesIn]->(c:city) COLUMNS (a.id AS a, b.id AS b, c.name AS c));
+----
+4	0	Delft
+4	2	Delft
+4	3	Leiden
+
+# The optional segment in a path pattern of its own, at the source of the quantified edge: 4 has no city
+query ITI rowsort
+FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id IN (4, 2))-[l:livesIn]->?(c:city), ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (a.id AS a, c.name AS c, b.id AS b));
+----
+2	Delft	0
+2	Delft	1
+2	Delft	2
+2	Delft	3
+4	NULL	0
+4	NULL	1
+4	NULL	2
+4	NULL	3
+
+# ... and at its destination: 1 has no city
+query ITI rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id IN (4, 2))-[k:knows]->+(b:person), (b:person)-[l:livesIn]->?(c:city) COLUMNS (a.id AS a, c.name AS c, b.id AS b));
+----
+2	Delft	0
+2	Delft	2
+2	Leiden	3
+2	NULL	1
+4	Delft	0
+4	Delft	2
+4	Leiden	3
+4	NULL	1
+
+# A condition on the city is part of the optional segment: the destinations that fail it keep their row
+query ITI rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id IN (4, 2))-[k:knows]->+(b:person), (b:person)-[l:livesIn]->?(c:city WHERE c.name = 'Leiden') COLUMNS (a.id AS a, c.name AS c, b.id AS b));
+----
+2	Leiden	3
+2	NULL	0
+2	NULL	1
+2	NULL	2
+4	Leiden	3
+4	NULL	0
+4	NULL	1
+4	NULL	2
+
+# A condition on the destination is not: 0 (Ada) has no row
+query ITI rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id IN (4, 2))-[k:knows]->+(b:person WHERE b.name <> 'Ada'), (b:person)-[l:livesIn]->?(c:city) COLUMNS (a.id AS a, c.name AS c, b.id AS b));
+----
+2	Delft	2
+2	Leiden	3
+2	NULL	1
+4	Delft	2
+4	Leiden	3
+4	NULL	1
+
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person)-[l:livesIn]->?(c:city WHERE c.name = 'Delft') COLUMNS (b.id AS b, c.name AS c));
+----
+Not implemented Error: A path variable over an edge quantified with ? is not supported yet.
+
+# ---- A quantified edge with further elements in the pattern
+
+# After a fixed edge, against the direction
+query TI rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (c:city)<-[l:livesIn]-(a:person WHERE a.id = 3)<-[k:knows]-+(b:person) COLUMNS (c.name AS c, b.id AS b));
+----
+Leiden	0
+Leiden	1
+Leiden	2
+Leiden	3
+Leiden	4
+
+# Before a fixed edge
+query III rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->{1,2}(b:person)-[f:follows]->(c:person) COLUMNS (a.id AS a, b.id AS b, c.id AS c));
+----
+4	1	4
+
+# Two quantified edges
+query III rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->{1,2}(b:person)-[k2:knows]->{1,2}(c:person WHERE c.id = 3) COLUMNS (a.id AS a, b.id AS b, c.id AS c));
+----
+4	1	3
+
+# Two path patterns that share a variable
+query IT rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person), (b:person)-[l:livesIn]->(c:city) COLUMNS (b.id AS b, c.name AS c));
+----
+0	Delft
+2	Delft
+3	Leiden
+
+# A WHERE on the quantified edge: the only edge out of 4 is from 2015
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 4)-[k:knows WHERE k.since < 2013]->{1,3}(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+
+# ---- G904 (all properties) of the ends of a quantified edge
+
+query ITIT rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) COLUMNS (*));
+----
+4	Ed	0	Ada
+4	Ed	1	Bo
+4	Ed	2	Cy
+4	Ed	3	Di
+
+query IT rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) COLUMNS (b.*));
+----
+0	Ada
+1	Bo
+2	Cy
+3	Di
+
+# ---- MATCHNUM (6.7), ELEMENT_ID (6.6) and element variables in COLUMNS next to a quantified edge
+
+# A number per match: as many numbers as rows
+query II
+SELECT count(*), count(DISTINCT m) FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (matchnum() AS m, a.id AS a, b.id AS b));
+----
+17	17
+
+query II
+SELECT count(*), count(DISTINCT m) FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->{1,3}(b:person) COLUMNS (matchnum() AS m, a.id AS a, b.id AS b));
+----
+16	16
+
+# The numbers are 1 to the number of matches, also inside an expression and without a column of the destination
+query IIII
+SELECT count(*), count(DISTINCT m), min(m), max(m) FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (matchnum() * 2 AS m, a.id AS a));
+----
+17	17	2	34
+
+query IIII
+SELECT count(*), count(DISTINCT m), min(m), max(m) FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (matchnum() + b.id * 0 AS m));
+----
+17	17	1	17
+
+# With a column of the source in the same expression, and with a condition on the destination
+query IIII
+SELECT count(*), count(DISTINCT m), min(m), max(m) FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (matchnum() + a.id * 0 AS m, b.id AS b));
+----
+17	17	1	17
+
+query IIII
+SELECT count(*), count(DISTINCT m), min(m), max(m) FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person WHERE b.id < 3) COLUMNS (matchnum() AS m, a.id AS a, b.id AS b));
+----
+12	12	1	12
+
+# Any other window function ranges over the matches as well: 17 of the 36 pairs of persons have a path
+query IIII
+SELECT count(*), min(c), max(c), count(DISTINCT a) FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (count(*) OVER () AS c, a.id AS a, b.id AS b));
+----
+17	17	17	5
+
+query IIII
+SELECT count(*), min(c), max(c), count(DISTINCT a) FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person WHERE b.id < 3) COLUMNS (count(*) OVER () AS c, a.id AS a, b.id AS b));
+----
+12	12	12	4
+
+# The destinations of each source, numbered from the largest
+query IIII rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id IN (3, 4))-[k:knows]->+(b:person) COLUMNS (a.id AS a, b.id AS b, row_number() OVER (PARTITION BY a.id ORDER BY b.id DESC) AS r, count(*) OVER (PARTITION BY a.id) AS n));
+----
+3	3	1	1
+4	0	4	4
+4	1	3	4
+4	2	2	4
+4	3	1	4
+
+# and with the path
+query IIIT rowsort
+SELECT a, count(DISTINCT m) OVER (), n, vs FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id IN (3, 4))-[k:knows]->+(b:person) COLUMNS (a.id AS a, matchnum() AS m, count(*) OVER (PARTITION BY a.id) AS n, vertices(p) AS vs));
+----
+3	5	1	[3, 3]
+4	5	4	[4, 0, 1, 2, 3]
+4	5	4	[4, 0, 1, 2]
+4	5	4	[4, 0, 1]
+4	5	4	[4, 0]
+
+query IIII
+SELECT count(*), count(DISTINCT m), min(m), max(m) FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (matchnum() AS m, path_length(p) AS len));
+----
+17	17	1	17
+
+query TITI rowsort
+SELECT ea.label, ea.rowid, eb.label, eb.rowid FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) COLUMNS (element_id(a) AS ea, element_id(b) AS eb));
+----
+person	4	person	0
+person	4	person	1
+person	4	person	2
+person	4	person	3
+
+query ITIT rowsort
+SELECT a.id, a.name, b.id, b.name FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) COLUMNS (a, b));
+----
+4	Ed	0	Ada
+4	Ed	1	Bo
+4	Ed	2	Cy
+4	Ed	3	Di
+
+# ---- What is rejected is rejected with either setting
+
+# A path function outside COLUMNS
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) WHERE path_length(p) < 3 COLUMNS (b.id AS b, path_length(p) AS len));
+----
+Binder Error: path_length(p) can only be used in the COLUMNS clause of GRAPH_TABLE
+
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) WHERE len(vertices(p)) > 3 COLUMNS (b.id AS b, path_length(p) * 2 AS twice));
+----
+Not implemented Error: vertices(p) of the path variable p is only supported in the COLUMNS clause
+
+statement error
+FROM GRAPH_TABLE (g MATCH SHORTEST 2 (a:person WHERE a.id = 4)-[k:knows]->+(b:person WHERE b.id = 3) COLUMNS (a.id AS a, b.id AS b));
+----
+Not implemented Error: TopK has not been implemented yet.
+
+statement error
+FROM GRAPH_TABLE (g MATCH ALL SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+Not implemented Error: ALL SHORTEST has not been implemented yet.
+
+statement error
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->{3,1}(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+Constraint Error: Lower bound greater than upper bound
+
+# The variable of a quantified edge is bound to a list of edges
+statement error
+FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 4)-[k:knows]->{1,2}(b:person) COLUMNS (element_id(k) AS ek));
+----
+Binder Error: element_id(k): k is the variable of a quantified edge, which is bound to a list of edges; a variable bound to one element is required
+
+statement error
+FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 4)-[k:knows]->{1,2}(b:person) COLUMNS (k.since));
+----
+Binder Error: Referenced table "k" not found!
+
+# ---- G110 to G112, G115 (8.2 to 8.4, 8.8): predicates on element variables next to a quantified edge
+
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 4)-[k:knows]->{1,2}(b:person) WHERE a IS LABELED person COLUMNS (a.id AS a, b.id AS b));
+----
+4	0
+4	1
+
+# In the WHERE of the quantified edge, where it filters the edges that are searched
+query II rowsort
+FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows WHERE k IS DIRECTED]->{1,2}(b:person WHERE b.id = 3) COLUMNS (a.id AS a, b.id AS b));
+----
+1	3
+2	3
+3	3
+
+# In COLUMNS, on the destination
+query IIII rowsort
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) COLUMNS (a.id AS a, b.id AS b, b IS LABELED person AS lab, PROPERTY_EXISTS(b, name) AS has_name));
+----
+4	0	true	true
+4	1	true	true
+4	2	true	true
+4	3	true	true
+
+# On the edge before the quantified one
+query III rowsort
+FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 1)-[f:follows]->(c:person)-[k:knows]->{1,3}(b:person) WHERE c IS DESTINATION OF f AND a IS SOURCE OF f COLUMNS (a.id AS a, c.id AS c, b.id AS b));
+----
+1	4	0
+1	4	1
+1	4	2
+
+query II rowsort
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) WHERE PROPERTY_EXISTS(b, name) AND b IS NOT LABELED city COLUMNS (b.id AS b, path_length(p) AS len));
+----
+0	1
+1	2
+2	3
+3	4
+
+# The variable of a quantified edge is bound to a list of edges
+statement error
+FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 4)-[k:knows]->{1,3}(b:person) WHERE b IS SOURCE OF k COLUMNS (b.id AS b));
+----
+Binder Error: IS SOURCE OF: k is the variable of a quantified edge, which is bound to a list of edges
+
+# ---- G000: a quantified edge that returns to the same vertex variable
+
+# 0, 1 and 2 are on the cycle of three edges, 3 has a self-loop
+query II rowsort
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->+(a:person) COLUMNS (a.id AS a, path_length(p) AS len));
+----
+0	3
+1	3
+2	3
+3	1
+
+query I rowsort
+FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->{1,2}(a:person) COLUMNS (a.id AS a));
+----
+3
+
+endloop
+
+# ---- With the setting on the operator answers these; the plan names its mode. An unbound destination is a reach, a
+# path projection the search with paths, a bound destination or an optional segment the search of pairs.
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+physical_plan	<REGEX>:.*Mode: reach.*
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->{1,2}(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+physical_plan	<REGEX>:.*Mode: reach.*
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person) COLUMNS (b.id AS b, path_length(p) AS len, vertices(p) AS vs, edges(p) AS es, element_id(p) AS el));
+----
+physical_plan	<REGEX>:.*Mode: shortestpath.*
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 4)-[k:knows]->+(b:person WHERE b.id = 3) COLUMNS (a.name AS a, b.name AS b, path_length(p) AS len));
+----
+physical_plan	<REGEX>:.*Mode: iterativelength.*
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person WHERE a.id IN (4, 2))-[k:knows]->+(b:person), (b:person)-[l:livesIn]->?(c:city) COLUMNS (a.id AS a, c.name AS c, b.id AS b));
+----
+physical_plan	<REGEX>:.*Mode: iterativelength.*
+
+# MATCHNUM() numbers the rows the reach returns; in an expression with a column of the source it needs the pairs
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (matchnum() AS m, a.id AS a, b.id AS b));
+----
+physical_plan	<REGEX>:.*Mode: reach.*
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (matchnum() + a.id * 0 AS m, b.id AS b));
+----
+physical_plan	<REGEX>:.*Mode: iterativelength.*
+
+# {0,1} and a lower bound of two or more keep the SQL translation
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->{0,1}(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+physical_plan	<!REGEX>:.*CSR Input.*
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->{2,3}(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+physical_plan	<!REGEX>:.*CSR Input.*
+
+# With the setting off no query has the operator
+statement ok
+SET duckpgq_path_finding_operator = false;
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:person)-[k:knows]->+(b:person) COLUMNS (a.id AS a, b.id AS b));
+----
+physical_plan	<!REGEX>:.*CSR Input.*

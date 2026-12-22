@@ -23,6 +23,8 @@ public:
 	DuckPGQMemoryReservation() = default;
 	explicit DuckPGQMemoryReservation(ClientContext &context) : db(context.db) {
 	}
+	explicit DuckPGQMemoryReservation(shared_ptr<DatabaseInstance> db_p) : db(std::move(db_p)) {
+	}
 	~DuckPGQMemoryReservation() {
 		Release();
 	}
@@ -78,6 +80,48 @@ private:
 	//! Kept alive so that the buffer manager outlives the reservation.
 	shared_ptr<DatabaseInstance> db;
 	idx_t size = 0;
+};
+
+//! The reservation of containers that grow as they are appended to (the frontier lists of a search, the edge buffers
+//! of a build), whose size is not known before. Add() counts the bytes appended and reserves them once they amount
+//! to STEP, so a structure that stays small costs no call to the buffer manager, and at most one step per
+//! reservation is in use without being counted. Not thread safe: one per thread, or used from a serial step. It
+//! only keeps the context until its first step, so one per search of a query of many searches costs nothing.
+class DuckPGQSteppedMemoryReservation {
+public:
+	static constexpr idx_t STEP = idx_t(1) << 16;
+
+	DuckPGQSteppedMemoryReservation() = default;
+	explicit DuckPGQSteppedMemoryReservation(ClientContext &context_p) : context(&context_p) {
+	}
+
+	//! Counts bytes appended; throws OutOfMemoryException when a step does not fit under memory_limit.
+	void Add(idx_t bytes) {
+		pending += bytes;
+		if (pending >= STEP) {
+			D_ASSERT(context);
+			if (!bound) {
+				memory = DuckPGQMemoryReservation(*context);
+				bound = true;
+			}
+			memory.Reserve(pending);
+			pending = 0;
+		}
+	}
+	void Release() {
+		memory.Release();
+		pending = 0;
+	}
+	//! Bytes reserved so far (without the step being counted)
+	idx_t Size() const {
+		return memory.Size();
+	}
+
+private:
+	optional_ptr<ClientContext> context;
+	DuckPGQMemoryReservation memory;
+	bool bound = false;
+	idx_t pending = 0;
 };
 
 } // namespace duckdb
