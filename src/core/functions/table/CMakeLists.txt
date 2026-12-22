@@ -5,6 +5,7 @@ set(EXTENSION_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/describe_property_graph.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/drop_property_graph.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/graph_coloring.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/hits.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/k_core.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/k_hop_neighborhood.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/label_propagation.cpp

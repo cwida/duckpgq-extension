@@ -8,6 +8,7 @@ set(EXTENSION_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/csr_get_w_type.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/dijkstra.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/graph_coloring.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/hits.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/iterativelength.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/iterativelength2.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/iterativelength_bidirectional.cpp

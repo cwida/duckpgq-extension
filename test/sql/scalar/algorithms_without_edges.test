@@ -27,6 +27,14 @@ SELECT id, pagerank FROM pagerank('g', 'v', 'e') ORDER BY id;
 2	0.3333333333333333
 3	0.3333333333333333
 
+# No vertex points to another, so every hub and authority score is 0
+query III
+SELECT id, hub, authority FROM hits('g', 'v', 'e') ORDER BY id;
+----
+1	0.0	0.0
+2	0.0	0.0
+3	0.0	0.0
+
 # Every vertex is a component of its own
 query I
 SELECT count(DISTINCT componentId) FROM weakly_connected_component('g', 'v', 'e');

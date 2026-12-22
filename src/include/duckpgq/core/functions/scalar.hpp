@@ -23,6 +23,7 @@ struct CoreScalarFunctions {
 		RegisterShortestPathScalarFunction(loader);
 		RegisterWeaklyConnectedComponentScalarFunction(loader);
 		RegisterPageRankScalarFunctions(loader);
+		RegisterHITSScalarFunctions(loader);
 		RegisterLeidenScalarFunction(loader);
 		RegisterLabelPropagationScalarFunction(loader);
 		RegisterStronglyConnectedComponentScalarFunction(loader);
@@ -48,6 +49,7 @@ private:
 	static void RegisterShortestPathScalarFunction(ExtensionLoader &loader);
 	static void RegisterWeaklyConnectedComponentScalarFunction(ExtensionLoader &loader);
 	static void RegisterPageRankScalarFunctions(ExtensionLoader &loader);
+	static void RegisterHITSScalarFunctions(ExtensionLoader &loader);
 	static void RegisterLeidenScalarFunction(ExtensionLoader &loader);
 	static void RegisterLabelPropagationScalarFunction(ExtensionLoader &loader);
 	static void RegisterStronglyConnectedComponentScalarFunction(ExtensionLoader &loader);

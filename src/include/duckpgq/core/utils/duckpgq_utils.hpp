@@ -89,11 +89,23 @@ optional<T> LookUpVertexValue(int64_t rowid, const vector<T> &values) {
 	return values[NumericCast<idx_t>(rowid)];
 }
 
+//! Writes to result [project] of the value of the vertex of each rowid in rowids, NULL for a NULL rowid or one that is
+//! not a vertex
+template <class R, class T, class PROJECT>
+void LookUpVertexValues(const Vector &rowids, idx_t count, const vector<T> &values, Vector &result, PROJECT project) {
+	UnaryExecutor::Execute<int64_t, R>(rowids, result, count, [&](int64_t rowid) -> optional<R> {
+		auto value = LookUpVertexValue(rowid, values);
+		if (!value) {
+			return nullopt;
+		}
+		return project(*value);
+	});
+}
+
 //! Writes to result the value of the vertex of each rowid in rowids, NULL for a NULL rowid or one that is not a vertex
 template <class T>
 void LookUpVertexValues(const Vector &rowids, idx_t count, const vector<T> &values, Vector &result) {
-	UnaryExecutor::Execute<int64_t, T>(rowids, result, count,
-	                                   [&](int64_t rowid) -> optional<T> { return LookUpVertexValue(rowid, values); });
+	LookUpVertexValues<T>(rowids, count, values, result, [](const T &value) { return value; });
 }
 
 } // namespace duckdb
