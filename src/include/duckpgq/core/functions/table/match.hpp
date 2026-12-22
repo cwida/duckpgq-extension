@@ -28,6 +28,7 @@ namespace duckdb {
 
 class ClientContext;
 class DuckPGQState;
+class PGQPathRowids;
 
 //! The most branches a MATCH is translated into, after all its expansions (label disjunctions, {0,1} edges).
 constexpr idx_t PGQ_MAX_MATCH_BRANCHES = 1024;
@@ -217,10 +218,11 @@ public:
 	                           SubPath *subpath, PGQMatchType edge_type, VertexJoinMap &vertex_joins,
 	                           PathFindingCSRs &csrs);
 
-	static unique_ptr<ParsedExpression>
-	CreatePathFindingFunction(vector<unique_ptr<PathReference>> &path_list, CreatePropertyGraphInfo &pg_table,
-	                          const string &path_variable, unique_ptr<SelectNode> &final_select_node,
-	                          vector<unique_ptr<ParsedExpression>> &conditions, PathFindingCSRs &csrs);
+	//! The rowids of the elements of the named path [path_list]; adds the shortest-path CTEs of its searched edges to
+	//! final_select_node.
+	static PGQPathRowids CreatePathRowids(vector<unique_ptr<PathReference>> &path_list,
+	                                      CreatePropertyGraphInfo &pg_table, unique_ptr<SelectNode> &final_select_node,
+	                                      vector<unique_ptr<ParsedExpression>> &conditions, PathFindingCSRs &csrs);
 
 	// match_path_functions.cpp
 

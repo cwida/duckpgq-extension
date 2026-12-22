@@ -329,9 +329,9 @@ Not tracked:
 ## 9. Where the code deviates today
 
 - **Long functions in the translation.** The stages have files of their own (cwida/duckpgq-extension#413), but
-  `CreatePathFindingFunction` (`match_path_finding.cpp`) is about 150 lines, `ProcessPathList` (`match.cpp`) about
-  125 and `PGQExpandLabelDisjunctions` (`match_label_disjunctions.cpp`) about 110. They should be split into named
-  steps the way `TranslateMatch` is.
+  `ProcessPathList` (`match.cpp`) is about 125 lines, `PGQExpandLabelDisjunctions` (`match_label_disjunctions.cpp`)
+  about 110 and `CreatePathRowids` (`match_path_finding.cpp`) about 80. They should be split into named steps the
+  way `TranslateMatch` is.
 - **Two lane drivers of their own.** `reachability` (one lane per distinct source, run to a fixpoint) and the
   multi-source form of `iterativelengthbounded` (`BoundedLengthLanes` in `shortest_path.cpp`, lanes grouped by bounds)
   assign their lanes differently from `RunLaneSearches` and keep their own drivers; `reachability` shares only the
