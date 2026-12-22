@@ -115,6 +115,11 @@ unique_ptr<CommonTableExpressionInfo> CreateDirectedCSRCTE(const shared_ptr<Prop
                                                            const string &next_binding, int32_t csr_id,
                                                            const string &edge_query = "",
                                                            const string &weight_sql = "");
+//! The query of the graph algorithm [function_name] over the directed CSR of the edge table, built like
+//! CreateUndirectedAlgorithmQuery.
+unique_ptr<TableRef> CreateDirectedAlgorithmQuery(ClientContext &context, const TableFunctionBindInput &input,
+                                                  const string &function_name, const string &column_name,
+                                                  const string &alias);
 
 // Path-finding over an edge table between two different vertex tables numbers the vertices of both tables in one
 // range: a source vertex keeps its rowid, a destination vertex gets count(source table) + its rowid.
