@@ -21,6 +21,12 @@ namespace duckdb {
 //! The element patterns of path_list in the order they are written, those of subpaths included.
 void PGQFlattenPathElements(vector<unique_ptr<PathReference>> &path_list, vector<PathElement *> &elements);
 
+//! The element table of every element variable of the MATCH. all_labels_known is false when a label names no table of
+//! the graph, which the path translation reports.
+case_insensitive_map_t<shared_ptr<PropertyGraphTable>> PGQElementTables(vector<unique_ptr<PathPattern>> &path_patterns,
+                                                                        const CreatePropertyGraphInfo &pg_table,
+                                                                        bool &all_labels_known);
+
 //! The edge pattern of a subpath that holds one edge pattern only, as a quantified edge does; null otherwise.
 optional_ptr<PathElement> PGQQuantifiedEdge(SubPath &subpath);
 

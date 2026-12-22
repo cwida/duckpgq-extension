@@ -19,6 +19,26 @@ void PGQFlattenPathElements(vector<unique_ptr<PathReference>> &path_list, vector
 	}
 }
 
+case_insensitive_map_t<shared_ptr<PropertyGraphTable>> PGQElementTables(vector<unique_ptr<PathPattern>> &path_patterns,
+                                                                        const CreatePropertyGraphInfo &pg_table,
+                                                                        bool &all_labels_known) {
+	case_insensitive_map_t<shared_ptr<PropertyGraphTable>> element_tables;
+	all_labels_known = true;
+	for (auto &path_pattern : path_patterns) {
+		vector<PathElement *> elements;
+		PGQFlattenPathElements(path_pattern->path_elements, elements);
+		for (auto *element : elements) {
+			auto table = pg_table.label_map.find(element->label);
+			if (table == pg_table.label_map.end()) {
+				all_labels_known = false;
+				continue;
+			}
+			element_tables[element->variable_binding] = table->second;
+		}
+	}
+	return element_tables;
+}
+
 optional_ptr<PathElement> PGQQuantifiedEdge(SubPath &subpath) {
 	if (subpath.path_list.size() != 1) {
 		return nullptr;

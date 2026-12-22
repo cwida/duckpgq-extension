@@ -287,7 +287,6 @@ static string PGQShortestPathCTEName(PathFindingCSRs &csrs, unique_ptr<SelectNod
 	csrs.shortest_path_ctes[edge_binding] = shortest_path_cte_name;
 	final_select_node->cte_map.map[Identifier(shortest_path_cte_name)] = PGQShortestPathCTE(
 	    pg_table, edge_subpath, previous_vertex_element, next_vertex_element, path_finding_conditions, csr);
-	path_finding_conditions.clear();
 	PGQAppendCrossJoin(final_select_node->from_table, DuckPGQSQL::ParseFromTableRef(shortest_path_cte_name));
 
 	conditions.push_back(make_uniq<ComparisonExpression>(
@@ -299,13 +298,45 @@ static string PGQShortestPathCTEName(PathFindingCSRs &csrs, unique_ptr<SelectNod
 	return shortest_path_cte_name;
 }
 
+// Appends the path along the searched edge edge_subpath, which its shortest-path CTE computes, to path_rowids. The CTE
+// takes over the WHERE of the vertex patterns around the edge, whose subpaths are null when they have none.
+static void PGQAppendSearchedEdge(PGQPathRowids &path_rowids, SubPath &edge_subpath,
+                                  const PathElement &previous_vertex_element,
+                                  optional_ptr<SubPath> previous_vertex_subpath, const PathElement &next_vertex_element,
+                                  optional_ptr<SubPath> next_vertex_subpath, CreatePropertyGraphInfo &pg_table,
+                                  unique_ptr<SelectNode> &final_select_node,
+                                  vector<unique_ptr<ParsedExpression>> &conditions, PathFindingCSRs &csrs) {
+	vector<unique_ptr<ParsedExpression>> path_finding_conditions;
+	if (previous_vertex_subpath && previous_vertex_subpath->where_clause) {
+		path_finding_conditions.push_back(std::move(previous_vertex_subpath->where_clause));
+	}
+	if (next_vertex_subpath && next_vertex_subpath->where_clause) {
+		path_finding_conditions.push_back(std::move(next_vertex_subpath->where_clause));
+	}
+	auto edge_element = PGQMatchFunction::GetPathElement(edge_subpath.path_list[0]);
+	if (edge_element->match_type == PGQMatchType::MATCH_EDGE_LEFT_RIGHT) {
+		throw NotImplementedException("Cannot do shortest path for edge type %s", "MATCH_EDGE_LEFT_RIGHT");
+	}
+	// A left-pointing edge is searched from the next vertex to the previous one, as in AddPathFinding.
+	const bool reversed = edge_element->match_type == PGQMatchType::MATCH_EDGE_LEFT;
+	const auto &csr = PGQMatchFunction::GetPathFindingCSR(
+	    csrs, final_select_node, PGQMatchFunction::FindGraphTable(edge_element->label, pg_table),
+	    edge_element->match_type != PGQMatchType::MATCH_EDGE_ANY,
+	    reversed ? next_vertex_element.variable_binding : previous_vertex_element.variable_binding,
+	    edge_element->variable_binding,
+	    reversed ? previous_vertex_element.variable_binding : next_vertex_element.variable_binding, edge_subpath);
+	const auto shortest_path_cte_name =
+	    PGQShortestPathCTEName(csrs, final_select_node, pg_table, edge_subpath, edge_element->variable_binding,
+	                           previous_vertex_element, next_vertex_element, path_finding_conditions, csr, conditions);
+	path_rowids.AppendSearchedPath(CreateColumnRefExpression(string("path"), shortest_path_cte_name));
+}
+
 PGQPathRowids PGQMatchFunction::CreatePathRowids(vector<unique_ptr<PathReference>> &path_list,
                                                  CreatePropertyGraphInfo &pg_table,
                                                  unique_ptr<SelectNode> &final_select_node,
                                                  vector<unique_ptr<ParsedExpression>> &conditions,
                                                  PathFindingCSRs &csrs) {
 	PGQPathRowids path_rowids;
-	vector<unique_ptr<ParsedExpression>> path_finding_conditions;
 	auto previous_vertex_element = GetPathElement(path_list[0]);
 	SubPath *previous_vertex_subpath = nullptr; // NOLINT
 	if (!previous_vertex_element) {
@@ -329,31 +360,9 @@ PGQPathRowids PGQMatchFunction::CreatePathRowids(vector<unique_ptr<PathReference
 		if (!edge_element) {
 			auto edge_subpath = reinterpret_cast<SubPath *>(path_list[idx_i].get());
 			if (edge_subpath->upper > 1) {
-				// (un)bounded shortest path
-				// Add the shortest path UDF as a CTE
-				if (previous_vertex_subpath && previous_vertex_subpath->where_clause) {
-					path_finding_conditions.push_back(std::move(previous_vertex_subpath->where_clause));
-				}
-				if (next_vertex_subpath && next_vertex_subpath->where_clause) {
-					path_finding_conditions.push_back(std::move(next_vertex_subpath->where_clause));
-				}
-				edge_element = reinterpret_cast<PathElement *>(edge_subpath->path_list[0].get());
-				if (edge_element->match_type == PGQMatchType::MATCH_EDGE_LEFT_RIGHT) {
-					throw NotImplementedException("Cannot do shortest path for edge type %s", "MATCH_EDGE_LEFT_RIGHT");
-				}
-				// A left-pointing edge is searched from the next vertex to the previous one, as in AddPathFinding.
-				const bool reversed = edge_element->match_type == PGQMatchType::MATCH_EDGE_LEFT;
-				const auto &csr = GetPathFindingCSR(
-				    csrs, final_select_node, FindGraphTable(edge_element->label, pg_table),
-				    edge_element->match_type != PGQMatchType::MATCH_EDGE_ANY,
-				    reversed ? next_vertex_element->variable_binding : previous_vertex_element->variable_binding,
-				    edge_element->variable_binding,
-				    reversed ? previous_vertex_element->variable_binding : next_vertex_element->variable_binding,
-				    *edge_subpath);
-				const auto shortest_path_cte_name = PGQShortestPathCTEName(
-				    csrs, final_select_node, pg_table, *edge_subpath, edge_element->variable_binding,
-				    *previous_vertex_element, *next_vertex_element, path_finding_conditions, csr, conditions);
-				path_rowids.AppendSearchedPath(CreateColumnRefExpression(string("path"), shortest_path_cte_name));
+				PGQAppendSearchedEdge(path_rowids, *edge_subpath, *previous_vertex_element, previous_vertex_subpath,
+				                      *next_vertex_element, next_vertex_subpath, pg_table, final_select_node,
+				                      conditions, csrs);
 				// Set next vertex to be previous
 				previous_vertex_element = next_vertex_element;
 				previous_vertex_subpath = next_vertex_subpath;

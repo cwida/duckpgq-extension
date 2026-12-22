@@ -352,27 +352,6 @@ unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, 
 
 namespace {
 
-// The element table of every element variable of [ref]. all_labels_known is false when a label names no table of the
-// graph, which the path translation reports.
-case_insensitive_map_t<shared_ptr<PropertyGraphTable>>
-PGQElementTables(MatchExpression &ref, const CreatePropertyGraphInfo &pg_table, bool &all_labels_known) {
-	case_insensitive_map_t<shared_ptr<PropertyGraphTable>> element_tables;
-	all_labels_known = true;
-	for (auto &path_pattern : ref.path_patterns) {
-		vector<PathElement *> elements;
-		PGQFlattenPathElements(path_pattern->path_elements, elements);
-		for (auto *element : elements) {
-			auto table = pg_table.label_map.find(element->label);
-			if (table == pg_table.label_map.end()) {
-				all_labels_known = false;
-				continue;
-			}
-			element_tables[element->variable_binding] = table->second;
-		}
-	}
-	return element_tables;
-}
-
 // Properties: check the selected ones against the property names, then resolve every property reference of the MATCH
 // to its column. This happens before the path translation, which consumes the element WHERE clauses, so everything
 // after this point sees column references only.
@@ -519,7 +498,7 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 	PGQResolveElementLabels(ref.path_patterns, pg_table);
 
 	bool all_labels_known;
-	auto element_tables = PGQElementTables(ref, pg_table, all_labels_known);
+	auto element_tables = PGQElementTables(ref.path_patterns, pg_table, all_labels_known);
 	if (all_labels_known) {
 		PGQBindElementReferences(context, ref, pg_table, element_tables, matchnum_sql);
 	}
