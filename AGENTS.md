@@ -142,8 +142,13 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   once and zero times (`PGQExpandZeroOrOneEdges`, after the label disjunctions) and binds the variable of a `{0,0}`
   edge to nulls (`PGQBindZeroLengthEdges`). `match_repeated_vertex.cpp` gives the vertex after a quantified edge
   that returns to the same variable, `(a)-[e]->{1,5}(a)`, a generated variable equal to it on the rowid
-  (`PGQSeparateRepeatedPathEndpoints`), so that path finding sees two endpoints. `ANY CHEAPEST` with its `COST` and `path_cost(p)` are translated in
-  `match_cheapest_path.cpp` (`PGQMatchFunction::CheapestPathCost`, over the weighted CSR of `GetPathFindingCSR`).
+  (`PGQSeparateRepeatedPathEndpoints`), so that path finding sees two endpoints. The path functions of a path
+  variable are translated in `match_path_functions.cpp` (`CheckNamedSubpath`). `match_path_finding_operator.cpp`
+  holds what the path-finding operator adds behind `duckpgq_path_finding_operator`: `PlanPathFindingOperator` takes
+  a quantified edge out of the SQL translation, and `FinishPathFindingOperator` wraps the translated MATCH in the
+  queries that run the operator; the stages share a `PathFindingOperatorPlan`. `ANY CHEAPEST` with its `COST` and
+  `path_cost(p)` are translated in `match_cheapest_path.cpp` (`PGQMatchFunction::CheapestPathCost`, over the
+  weighted CSR of `GetPathFindingCSR`).
   A stored reference arrives as the text of its clause, `duckpgq_match('GRAPH_TABLE (...)')`, which
   `match_clause_text.cpp` parses back into the pattern (`PGQParseClauseText`).
 - Algorithm front ends: `pagerank.cpp` (`pagerank` and `personalized_pagerank`), `weakly_connected_component.cpp`, `strongly_connected_component.cpp`,
@@ -167,6 +172,18 @@ state and the output. They read the CSR by the id in their first argument. No SQ
 **Optimizer and operator** (`src/core/optimizer/`, `src/core/operator/`). `FactorizedJoinOptimizer` rewrites
 aggregates over n:m joins, for every query on the connection (`docs/FACTORIZED_JOINS.md`); it may emit
 `LogicalFactorizedGroupJoin`, which plans to `PhysicalFactorizedGroupJoin`. They know nothing of property graphs.
+
+**Path-finding operator and CSR index** (behind `duckpgq_path_finding_operator`; `docs/REACH_MODE_MATCH_PLANNING.md`,
+`docs/CSR_INDEX_DESIGN.md`). The translation emits the marker functions of
+`src/core/functions/scalar/iterativelength_operator.cpp`, `shortest_path_operator.cpp` and `reach_operator.cpp`, which
+never execute: `path_finding_optimizer_rule.cpp` (`src/core/optimizer/`) replaces each with `PhysicalPathFinding`.
+The operator is in `src/core/operator/`, one file per stage (`path_finding_sink.cpp`, `path_finding_finalize.cpp`,
+`path_finding_batch_events.cpp`, `source_grouped_schedule_event.cpp`, `path_finding_source.cpp`), with the kernels in
+`iterative_length/`, `bidirectional_pair_search.cpp` and `bfs_state.cpp`, and the CSR it builds for a query in
+`local_csr/` and `path_finding_csr_build.cpp`. `path_finding_strategy.cpp` reports the route and kernel of the last
+query. The CSR index (`CREATE INDEX ... USING CSR`) is `src/core/index/csr_index.cpp`, with its inspection and
+maintenance functions in `csr_index_functions.cpp`. The settings and the table of internal thresholds are in
+`src/core/option/duckpgq_option.cpp`.
 
 **Pragmas** (`src/core/pragma/`). `PRAGMA show_property_graphs` and `PRAGMA create_vertex_table(...)`, both query
 substitutions.
@@ -221,7 +238,16 @@ both ways; `test/sql/grammar_extension/property_graph_statement_text.test`).
 **A setting.** `config.AddExtensionOption` in the `Register` function of the component that reads it, the name
 `duckpgq_<what>` as a `SETTING_NAME` constant on its class, read with `context.TryGetCurrentSetting`. Existing
 settings: `duckpgq_factorized_joins`, `duckpgq_factorized_join_operator`, `duckpgq_factorized_join_directory`
-(`factorized_join_optimizer.cpp`) and `duckpgq_vertex_join_elimination` (`VertexEliminationPlanner`, registered in `match.cpp`). Test both values.
+(`factorized_join_optimizer.cpp`), `duckpgq_vertex_join_elimination` (`VertexEliminationPlanner`, registered in
+`match.cpp`), and
+`duckpgq_path_finding_operator`, `duckpgq_csr_index_requires_foreign_key`, `duckpgq_csr_index_fold_ratio`. The
+translation of MATCH, the optimizer rule, the path-finding operator and the CSR index all depend on those three, so
+their component is `CorePGQOptions` (`src/core/option/duckpgq_option.cpp`): it registers them, names them with its
+`..._SETTING_NAME` constants and is the only code that reads them from the context; the other components call its
+typed getters (`GetPathFindingOption`, `GetCSRIndexRequiresForeignKey`, `GetCSRIndexFoldRatio`). Test both values.
+The operator's internal thresholds are not settings: they are constants in the table of that file, which a test overrides through
+`duckpgq_path_finding_debug = 'key=value,...'` when a small graph has to reach the code a threshold keeps for a
+large one. A new threshold is an entry of that table, not a new setting.
 
 **A test.** A sqllogictest in the `test/sql/` directory of the area, starting with `require duckpgq` and the `SET`
 of section 2; slow ones as `.test_slow`; rows of `query ... rowsort` in sorted order. Test the error cases, not only
@@ -298,12 +324,35 @@ Tracked:
 - The working arrays and the results of `graph_coloring`, `pagerank`, `personalized_pagerank`, `label_propagation`,
   `k_core`, `leiden`, `triangle_count`, `weakly_connected_component` and `strongly_connected_component`.
 - The hash table of `PhysicalFactorizedGroupJoin`, which is DuckDB's `RadixPartitionedHashTable`.
+- The CSR the path-finding operator builds for a query: the arrays of every partition are buffers of the database's
+  buffer manager (`ManagedArray`), and `v`, the row ids and the predecessors of the reverse side (`PullCSR`) are
+  reserved before they are allocated. The buffers of the forward and the reverse build grow by appending and are
+  reserved in steps of 64 KiB (`DuckPGQSteppedMemoryReservation`, one per build partition or thread); the sort
+  arrays of a partition are reserved at the partition's size.
+- The searches of the operator: the lane sets (`BFSWorkingSet`, buffers of the buffer manager) and the frontier
+  lists of sparse lane levels; the per-vertex arrays of a search from one source (`BytesPerVertex`), its frontier
+  lists (in steps, per level) and the paths it extracts (in steps, per path); the bitmaps and the lists of a search
+  from both ends (`BidirectionalPairSearch`, `PairSearchScratchPool`); the reach results, entries and the byte
+  form, through `ReachResultBudget`, which reserves what it is charged and keeps its own cap as a second bound.
+- The CSR index (`docs/CSR_INDEX_DESIGN.md`, section 10): the epochs, the change log and the overlay of a snapshot,
+  and of a build the edge lists, the buckets, the sort and merge arrays and the dictionary's bitmap.
 
 Not tracked:
 
 - The key directory of `PhysicalFactorizedGroupJoin` (`new int64_t[directory_range]` per thread and two shared
   arrays). The optimizer only chooses it when the worst case stays under 2^23 entries and a sixteenth of
   `memory_limit` (`GetDirectoryBounds`).
+- Of the path-finding operator, what is kept per pair of the query rather than per vertex or edge: the
+  destinations registered with a search (`SourceGroupTargets`, `TargetDistances`, `pending_targets`), the rows and
+  output states of the source groups, and the events and tasks of the scheduler. They are a few words per pair next
+  to the pairs themselves, which DuckDB holds in a `ColumnDataCollection`; counting them needs a reservation
+  threaded through the scheduling code.
+- Of a stepped reservation, the last step that is not yet full (under 64 KiB each), and of every `vector` that
+  grows by appending the capacity beyond its size (up to twice the bytes counted). The reach recorder of the lanes
+  charges its entries in blocks of 2^20 and at the end of a level, so up to a block per worker is charged after it
+  is filled.
+- Of a CSR index: the temporaries with which a build emits one partition (arrays of the partition's vertex count,
+  per thread), the staging buffer of a load and the byte stream of a checkpoint, which DuckDB's serializer owns.
 - Metadata that does not grow with the data: the graph registry, parse trees, generated SQL.
 
 ## 8. Conventions that follow for this code base
@@ -321,6 +370,11 @@ Not tracked:
   cancelled and `max_execution_time` holds; see `test/sql/scalar/max_execution_time.test`. A bare
   `context.InterruptCheck()` reads the clock only on every 256th call, so it suits a loop of many short steps (as in
   `dijkstra`), not one of few long passes.
+- **Parallel work** goes through DuckDB's task scheduler, never through threads the extension starts: pipeline
+  events and tasks in an operator, and `ParallelFor` (`parallel_for.hpp`) for a loop inside one step, given the
+  `ClientContext` of the query or, where there is none (a commit, a load from storage), the `TaskScheduler` of the
+  database. Thread counts come from `TaskScheduler::NumberOfThreads()`, so `SET threads` bounds the work. A chunk
+  takes no lock its caller holds, since the caller waits for the chunks.
 - **Errors.** What user input can cause is a typed exception naming the thing: `ParserException` in transforms,
   `BinderException` for graphs, labels, variables and properties that do not resolve, `InvalidInputException` for
   argument values, `NotImplementedException` for an unsupported combination (never wrong rows),

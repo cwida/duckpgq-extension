@@ -1,0 +1,84 @@
+# name: test/sql/path_finding/push_pull_frontier_gate.test
+# description: The push-pull lengths search gives the lengths of the SQL translation whether a level pushes or pulls: push_pull_frontier_gate decides it per level
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET threads = 4;
+
+# A directed ring with chords on 0..389: every vertex has three predecessors, so a pull finds a vertex's lanes over
+# several of them. 390..399 have no edge, so a frontier never holds every vertex. The keys are the row ids.
+statement ok
+CREATE TABLE v(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO v SELECT range FROM range(400);
+
+statement ok
+CREATE TABLE e(src BIGINT REFERENCES v(id), dst BIGINT REFERENCES v(id));
+
+statement ok
+INSERT INTO e SELECT id, (id + 1) % 390 FROM v WHERE id < 390 UNION ALL SELECT id, (id + 7) % 390 FROM v WHERE id < 390 UNION ALL SELECT id, (id + 61) % 390 FROM v WHERE id < 390;
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (v LABEL V) EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id) LABEL E);
+
+# 600 pairs, more than one batch of lanes: 150 sources with four destinations each, some of them a source with itself
+# and some a vertex without edges
+statement ok
+CREATE TABLE pairs AS SELECT (range % 150) * 3 % 400 AS s, CASE WHEN range % 40 = 7 THEN (range % 150) * 3 % 400 WHEN range % 23 = 5 THEN 390 + range % 10 ELSE (range * 37 + 5) % 390 END AS d FROM range(600);
+
+# The reference: the SQL translation
+statement ok
+SET duckpgq_path_finding_operator = false;
+
+statement ok
+CREATE TABLE expected AS SELECT s, d, len FROM pairs LEFT JOIN (FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:V)-[k:E]->*(b:V) COLUMNS (a.id AS src, b.id AS dst, path_length(p) AS len))) ON s = src AND d = dst;
+
+query IIII
+SELECT count(*), count(len), sum(len), max(len) FROM expected;
+----
+600	562	5102	17
+
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+statement ok
+CREATE MACRO push_pull_lengths() AS TABLE
+WITH csr_cte AS (
+    SELECT CAST(min(create_csr_edge(
+        0,
+        (SELECT count(a.id) FROM v a),
+        CAST((SELECT sum(create_csr_vertex(0, (SELECT count(a.id) FROM v a), sub.dense_id, sub.cnt))
+              FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM v a
+                    LEFT JOIN e k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+        (SELECT count() FROM e k JOIN v a ON a.id = k.src JOIN v c ON c.id = k.dst),
+        a.rowid, c.rowid, k.rowid)) AS BIGINT) AS csr_id
+    FROM e k JOIN v a ON a.id = k.src JOIN v c ON c.id = k.dst)
+SELECT s, d, pushpulliterativelengthoperator(s, d, csr_id) AS len FROM pairs, csr_cte;
+
+# 1: a level pulls only when its frontier holds every vertex, which it never does here, so every level pushes.
+# 2 (the default): a level pulls from a frontier of half the vertices on. 1000000: every level pulls.
+foreach gate 1 2 1000000
+
+statement ok
+SET duckpgq_path_finding_debug = 'push_pull_frontier_gate={gate}';
+
+statement ok
+CREATE OR REPLACE TABLE got AS FROM push_pull_lengths();
+
+query I
+SELECT s LIKE '%mode=pushpulliterativelength%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query II
+SELECT (SELECT count(*) FROM (FROM got EXCEPT ALL FROM expected)), (SELECT count(*) FROM (FROM expected EXCEPT ALL FROM got));
+----
+0	0
+
+endloop

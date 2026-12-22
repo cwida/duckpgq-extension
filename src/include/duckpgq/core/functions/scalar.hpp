@@ -3,6 +3,9 @@
 
 namespace duckdb {
 
+//! Result type of the reachoperator marker: one [dst, len] list per reached vertex
+LogicalType ReachOperatorResultType();
+
 struct CoreScalarFunctions {
 	static void Register(ExtensionLoader &loader) {
 		RegisterAStarScalarFunction(loader);
@@ -21,8 +24,14 @@ struct CoreScalarFunctions {
 		RegisterLocalClusteringCoefficientScalarFunction(loader);
 		RegisterReachabilityScalarFunction(loader);
 		RegisterShortestPathScalarFunction(loader);
+		RegisterShortestPathOperatorScalarFunction(loader);
+		RegisterReachOperatorScalarFunction(loader);
+		RegisterIterativeLengthOperatorScalarFunction(loader);
+		RegisterPushPullIterativeLengthOperatorScalarFunction(loader);
 		RegisterWeaklyConnectedComponentScalarFunction(loader);
 		RegisterPageRankScalarFunctions(loader);
+		RegisterPathFindingStrategyScalarFunction(loader);
+		RegisterCSRIndexScalarFunctions(loader);
 		RegisterLeidenScalarFunction(loader);
 		RegisterLabelPropagationScalarFunction(loader);
 		RegisterStronglyConnectedComponentScalarFunction(loader);
@@ -46,8 +55,14 @@ private:
 	static void RegisterLocalClusteringCoefficientScalarFunction(ExtensionLoader &loader);
 	static void RegisterReachabilityScalarFunction(ExtensionLoader &loader);
 	static void RegisterShortestPathScalarFunction(ExtensionLoader &loader);
+	static void RegisterShortestPathOperatorScalarFunction(ExtensionLoader &loader);
+	static void RegisterReachOperatorScalarFunction(ExtensionLoader &loader);
+	static void RegisterIterativeLengthOperatorScalarFunction(ExtensionLoader &loader);
+	static void RegisterPushPullIterativeLengthOperatorScalarFunction(ExtensionLoader &loader);
 	static void RegisterWeaklyConnectedComponentScalarFunction(ExtensionLoader &loader);
 	static void RegisterPageRankScalarFunctions(ExtensionLoader &loader);
+	static void RegisterPathFindingStrategyScalarFunction(ExtensionLoader &loader);
+	static void RegisterCSRIndexScalarFunctions(ExtensionLoader &loader);
 	static void RegisterLeidenScalarFunction(ExtensionLoader &loader);
 	static void RegisterLabelPropagationScalarFunction(ExtensionLoader &loader);
 	static void RegisterStronglyConnectedComponentScalarFunction(ExtensionLoader &loader);

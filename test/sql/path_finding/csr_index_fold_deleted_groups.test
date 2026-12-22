@@ -1,0 +1,8953 @@
+# name: test/sql/path_finding/csr_index_fold_deleted_groups.test
+# description: A fold of the CSR index accounts for the rows of a change group that was deleted entirely only when no transaction can still see them. Every order of transaction start, insert, delete (committed, rolled back, failed at commit, in parts) and fold, with a merge fold and a fold that scans the table, in memory and in a file, across checkpoints and restarts: after every step every open transaction reads the edges of its snapshot from the index.
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok old
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok mid
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok r
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok w
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok w2
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok a
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET GLOBAL duckpgq_path_finding_operator = true;
+
+# The index is read without foreign keys on the edge table (scenario 19 has them), and folds only when a scenario asks for it
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
+SET GLOBAL duckpgq_csr_index_fold_ratio = 0;
+
+# Each check is two queries. The first compares, for all pairs of vertices, the shortest path length of the operator over the
+# index with that of a search over the edge table in the same statement (bad, the number of pairs that differ) and lists
+# the pairs at distance 1, the edges the snapshot must have. The second asserts that the operator read the index.
+
+statement ok
+ATTACH ':memory:' AS mem;
+
+statement ok
+ATTACH '{TEST_DIR}/csr_index_fold_deleted_groups_attached.db' AS file;
+
+foreach db mem file
+
+statement ok
+USE {db};
+
+statement ok old
+USE {db};
+
+statement ok mid
+USE {db};
+
+statement ok r
+USE {db};
+
+statement ok w
+USE {db};
+
+statement ok w2
+USE {db};
+
+statement ok a
+USE {db};
+
+statement ok
+CREATE TABLE person(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO person SELECT range FROM range(1, 21);
+
+foreach merge true false
+
+statement ok
+SET GLOBAL duckpgq_path_finding_debug = 'csr_index_merge_fold={merge}';
+
+# ----------------------------------------------------------------------------------------------------
+# 1. A transaction from before the group; the group is deleted by a later commit; fresh transactions fold twice; the pairs are inserted again
+
+statement ok
+CREATE TABLE knows1_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other1_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other1_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows1_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g1_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows1_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows1_csr_{merge} ON knows1_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk1_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows1_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows1_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g1_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows1_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT old
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows1_{merge}', 'knows1_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows1_{merge}', 'knows1_csr_{merge}'), 'folds=\d+');
+----
+epochs=1;delta=2;tombstones=0;folds=0
+
+statement ok
+DELETE FROM knows1_{merge} WHERE tag = 'g';
+
+query IT old
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows1_{merge}', 'knows1_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows1_{merge}', 'knows1_csr_{merge}'), 'folds=\d+');
+----
+epochs=1;delta=2;tombstones=0;folds=0
+
+# The fold starts after the commit of the delete: the new epoch accounts for the two rows, and the next fold drops them
+
+query I
+SELECT duckpgq_csr_index_fold('knows1_{merge}', 'knows1_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows1_{merge}', 'knows1_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows1_{merge}', 'knows1_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=0;folds=1
+
+statement ok
+SET VARIABLE fast_hits = (SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows1_{merge}', 'knows1_csr_{merge}'), 'fast_hits=(\d+)', 1)::BIGINT);
+
+query IT
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows1_{merge}', 'knows1_csr_{merge}'), 'fast_hits=(\d+)', 1)::BIGINT > getvariable('fast_hits');
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows1_{merge}', 'knows1_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows1_{merge}', 'knows1_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows1_{merge}', 'knows1_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=2
+
+statement ok
+INSERT INTO knows1_{merge} VALUES (10, 11, 'g2'), (11, 12, 'g2');
+
+query IT old
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows1_{merge}', 'knows1_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+COMMIT;
+
+query IT
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows1_{merge} WHERE tag = 'g2';
+
+query IT
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows1_{merge}', 'knows1_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows1_{merge}', 'knows1_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk1_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows1_{merge}', 'knows1_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows1_{merge}', 'knows1_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=5
+
+# ----------------------------------------------------------------------------------------------------
+# 2. A transaction from between the insert and the delete keeps the group through two folds by fresh transactions
+
+statement ok
+CREATE TABLE knows2_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other2_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other2_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows2_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g2_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows2_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows2_csr_{merge} ON knows2_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk2_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows2_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows2_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g2_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok
+INSERT INTO knows2_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+BEGIN;
+
+query IT mid
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows2_{merge} WHERE tag = 'g';
+
+query IT mid
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows2_{merge}', 'knows2_csr_{merge}');
+----
+true
+
+query IT mid
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows2_{merge}', 'knows2_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows2_{merge}', 'knows2_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=0;folds=1
+
+# After the second fold no retained epoch serves mid: it reads an epoch of its own
+
+query I
+SELECT duckpgq_csr_index_fold('knows2_{merge}', 'knows2_csr_{merge}');
+----
+true
+
+query IT mid
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows2_{merge}', 'knows2_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows2_{merge}', 'knows2_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=2
+
+statement ok
+INSERT INTO knows2_{merge} VALUES (10, 11, 'g2'), (11, 12, 'g2');
+
+query IT mid
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows2_{merge} WHERE tag = 'g2';
+
+query IT mid
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows2_{merge}', 'knows2_csr_{merge}');
+----
+true
+
+query IT mid
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+COMMIT;
+
+query IT
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows2_{merge}', 'knows2_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk2_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows2_{merge}', 'knows2_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows2_{merge}', 'knows2_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=4
+
+# ----------------------------------------------------------------------------------------------------
+# 3. A transaction that starts while the insert is uncommitted never sees the group
+
+statement ok
+CREATE TABLE knows3_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other3_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other3_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows3_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g3_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows3_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows3_csr_{merge} ON knows3_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk3_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows3_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows3_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g3_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok w
+BEGIN;
+
+query IT w
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+INSERT INTO knows3_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT w
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+COMMIT;
+
+query IT old
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows3_{merge}', 'knows3_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows3_{merge} WHERE tag = 'g';
+
+query IT old
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows3_{merge}', 'knows3_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows3_{merge}', 'knows3_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+COMMIT;
+
+query IT
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows3_{merge}', 'knows3_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk3_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows3_{merge}', 'knows3_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows3_{merge}', 'knows3_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=4
+
+# ----------------------------------------------------------------------------------------------------
+# 4. The fold is run by a transaction from before the insert, while one from between the insert and the delete reads: the rows stay in the log, because the folding transaction does not see the delete
+
+statement ok
+CREATE TABLE knows4_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other4_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other4_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows4_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g4_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows4_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows4_csr_{merge} ON knows4_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk4_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows4_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows4_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g4_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows4_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT old
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok r
+BEGIN;
+
+query IT r
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows4_{merge} WHERE tag = 'g';
+
+query IT old
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I old
+SELECT duckpgq_csr_index_fold('knows4_{merge}', 'knows4_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows4_{merge}', 'knows4_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows4_{merge}', 'knows4_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=0;folds=1
+
+# A second fold by the same transaction is not due: its epoch is the newest
+
+query I old
+SELECT duckpgq_csr_index_fold('knows4_{merge}', 'knows4_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows4_{merge}', 'knows4_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows4_{merge}', 'knows4_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=0;folds=1
+
+# No reader is served the cached snapshot while the rows are in the log unaccounted for
+
+statement ok
+SET VARIABLE fast_hits = (SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows4_{merge}', 'knows4_csr_{merge}'), 'fast_hits=(\d+)', 1)::BIGINT);
+
+query IT
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows4_{merge}', 'knows4_csr_{merge}'), 'fast_hits=(\d+)', 1)::BIGINT > getvariable('fast_hits');
+----
+false
+
+query I
+SELECT duckpgq_csr_index_fold('knows4_{merge}', 'knows4_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows4_{merge}', 'knows4_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows4_{merge}', 'knows4_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=0;folds=2
+
+statement ok
+SET VARIABLE fast_hits = (SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows4_{merge}', 'knows4_csr_{merge}'), 'fast_hits=(\d+)', 1)::BIGINT);
+
+query IT
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows4_{merge}', 'knows4_csr_{merge}'), 'fast_hits=(\d+)', 1)::BIGINT > getvariable('fast_hits');
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows4_{merge}', 'knows4_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows4_{merge}', 'knows4_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows4_{merge}', 'knows4_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=3
+
+statement ok old
+COMMIT;
+
+query IT r
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok r
+COMMIT;
+
+query IT
+FROM memory.main.chk4_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# ----------------------------------------------------------------------------------------------------
+# 5. The fold is run by a transaction from between the insert and the delete: the group is in its epoch and the delete reaches later readers as tombstones
+
+statement ok
+CREATE TABLE knows5_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other5_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other5_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows5_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g5_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows5_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows5_csr_{merge} ON knows5_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk5_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows5_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows5_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g5_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok
+INSERT INTO knows5_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT
+FROM memory.main.chk5_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+BEGIN;
+
+query IT mid
+FROM memory.main.chk5_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk5_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows5_{merge} WHERE tag = 'g';
+
+query IT mid
+FROM memory.main.chk5_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk5_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I mid
+SELECT duckpgq_csr_index_fold('knows5_{merge}', 'knows5_csr_{merge}');
+----
+true
+
+query IT mid
+FROM memory.main.chk5_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk5_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows5_{merge}', 'knows5_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows5_{merge}', 'knows5_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=2;folds=1
+
+query I
+SELECT duckpgq_csr_index_fold('knows5_{merge}', 'knows5_csr_{merge}');
+----
+true
+
+query IT mid
+FROM memory.main.chk5_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk5_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows5_{merge}', 'knows5_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows5_{merge}', 'knows5_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=2;folds=2
+
+statement ok mid
+COMMIT;
+
+query IT
+FROM memory.main.chk5_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows5_{merge}', 'knows5_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk5_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows5_{merge}', 'knows5_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows5_{merge}', 'knows5_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=3
+
+# ----------------------------------------------------------------------------------------------------
+# 6. A fold while the delete of the group is uncommitted in another connection, which then commits
+
+statement ok
+CREATE TABLE knows6_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other6_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other6_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows6_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g6_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows6_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows6_csr_{merge} ON knows6_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk6_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows6_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows6_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g6_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok
+INSERT INTO knows6_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+BEGIN;
+
+query IT w
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+DELETE FROM knows6_{merge} WHERE tag = 'g';
+
+query IT w
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows6_{merge}', 'knows6_csr_{merge}');
+----
+true
+
+query IT w
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows6_{merge}', 'knows6_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows6_{merge}', 'knows6_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=0;folds=1
+
+statement ok mid
+BEGIN;
+
+query IT mid
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+COMMIT;
+
+query IT mid
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows6_{merge}', 'knows6_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows6_{merge}', 'knows6_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=2;folds=1
+
+query I
+SELECT duckpgq_csr_index_fold('knows6_{merge}', 'knows6_csr_{merge}');
+----
+true
+
+query IT mid
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows6_{merge}', 'knows6_csr_{merge}');
+----
+true
+
+query IT mid
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+COMMIT;
+
+query IT
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows6_{merge}', 'knows6_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk6_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows6_{merge}', 'knows6_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows6_{merge}', 'knows6_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=4
+
+# ----------------------------------------------------------------------------------------------------
+# 7. The delete of the group is rolled back, before and after a fold; then it is deleted for good
+
+statement ok
+CREATE TABLE knows7_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other7_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other7_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows7_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g7_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows7_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows7_csr_{merge} ON knows7_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk7_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows7_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows7_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g7_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok
+INSERT INTO knows7_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+BEGIN;
+
+query IT w
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+DELETE FROM knows7_{merge} WHERE tag = 'g';
+
+query IT w
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+ROLLBACK;
+
+query IT
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows7_{merge}', 'knows7_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows7_{merge}', 'knows7_csr_{merge}'), 'folds=\d+');
+----
+epochs=1;delta=2;tombstones=0;folds=0
+
+statement ok w
+BEGIN;
+
+query IT w
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+DELETE FROM knows7_{merge} WHERE tag = 'g';
+
+query IT w
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows7_{merge}', 'knows7_csr_{merge}');
+----
+true
+
+query IT w
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+ROLLBACK;
+
+query IT
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows7_{merge}', 'knows7_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows7_{merge}', 'knows7_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows7_{merge}', 'knows7_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=2
+
+statement ok
+DELETE FROM knows7_{merge} WHERE tag = 'g';
+
+query IT
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows7_{merge}', 'knows7_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows7_{merge}', 'knows7_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk7_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows7_{merge}', 'knows7_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows7_{merge}', 'knows7_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=4
+
+# ----------------------------------------------------------------------------------------------------
+# 8. Insert and delete of the group in one transaction, alone and with an edge that stays: the group never reaches the index
+
+statement ok
+CREATE TABLE knows8_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other8_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other8_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows8_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g8_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows8_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows8_csr_{merge} ON knows8_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk8_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows8_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows8_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g8_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+BEGIN;
+
+query IT w
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+INSERT INTO knows8_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT old
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+DELETE FROM knows8_{merge} WHERE tag = 'g';
+
+query IT old
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+COMMIT;
+
+query IT old
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows8_{merge}', 'knows8_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows8_{merge}', 'knows8_csr_{merge}'), 'folds=\d+');
+----
+epochs=1;delta=0;tombstones=0;folds=0
+
+statement ok w
+BEGIN;
+
+query IT w
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+INSERT INTO knows8_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT old
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+INSERT INTO knows8_{merge} VALUES (12, 13, 'h');
+
+query IT old
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+DELETE FROM knows8_{merge} WHERE tag = 'g';
+
+query IT old
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3 12>13
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+COMMIT;
+
+query IT old
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows8_{merge}', 'knows8_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows8_{merge}', 'knows8_csr_{merge}'), 'folds=\d+');
+----
+epochs=1;delta=1;tombstones=0;folds=0
+
+query I
+SELECT duckpgq_csr_index_fold('knows8_{merge}', 'knows8_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows8_{merge}', 'knows8_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+COMMIT;
+
+query IT
+FROM memory.main.chk8_{merge}();
+----
+0	1>2 2>3 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# ----------------------------------------------------------------------------------------------------
+# 9. Two transactions each delete a part of the group; readers from before, between and after
+
+statement ok
+CREATE TABLE knows9_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other9_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other9_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows9_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g9_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows9_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows9_csr_{merge} ON knows9_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk9_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows9_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows9_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g9_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows9_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT old
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+BEGIN;
+
+query IT mid
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+BEGIN;
+
+query IT w
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w2
+BEGIN;
+
+query IT w2
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w2
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+DELETE FROM knows9_{merge} WHERE src = 10 AND dst = 11;
+
+query IT old
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w2
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w2
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w2
+DELETE FROM knows9_{merge} WHERE src = 11 AND dst = 12;
+
+query IT old
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w2
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I w2
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+COMMIT;
+
+query IT old
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w2
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I w2
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok r
+BEGIN;
+
+query IT r
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w2
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I w2
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows9_{merge}', 'knows9_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w2
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I w2
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows9_{merge}', 'knows9_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows9_{merge}', 'knows9_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=0;folds=1
+
+statement ok w2
+COMMIT;
+
+query IT old
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows9_{merge}', 'knows9_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows9_{merge}', 'knows9_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=1;folds=1
+
+query I
+SELECT duckpgq_csr_index_fold('knows9_{merge}', 'knows9_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows9_{merge}', 'knows9_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows9_{merge}', 'knows9_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=1;folds=2
+
+query I
+SELECT duckpgq_csr_index_fold('knows9_{merge}', 'knows9_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+COMMIT;
+
+query IT mid
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+COMMIT;
+
+query IT r
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok r
+COMMIT;
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows9_{merge}', 'knows9_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk9_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows9_{merge}', 'knows9_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows9_{merge}', 'knows9_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=4
+
+# ----------------------------------------------------------------------------------------------------
+# 10. A part of the group is deleted, a fold, then the rest, with a fold by an older transaction in between
+
+statement ok
+CREATE TABLE knows10_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other10_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other10_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows10_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g10_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows10_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows10_csr_{merge} ON knows10_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk10_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows10_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows10_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g10_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok
+INSERT INTO knows10_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows10_{merge} WHERE src = 10 AND dst = 11;
+
+query IT
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+BEGIN;
+
+query IT mid
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows10_{merge}', 'knows10_csr_{merge}');
+----
+true
+
+query IT mid
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows10_{merge}', 'knows10_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows10_{merge}', 'knows10_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=0;folds=1
+
+statement ok r
+BEGIN;
+
+query IT r
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows10_{merge} WHERE src = 11 AND dst = 12;
+
+query IT mid
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows10_{merge}', 'knows10_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows10_{merge}', 'knows10_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=1;folds=1
+
+query I r
+SELECT duckpgq_csr_index_fold('knows10_{merge}', 'knows10_csr_{merge}');
+----
+true
+
+query IT mid
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows10_{merge}', 'knows10_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows10_{merge}', 'knows10_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=1;folds=2
+
+query I
+SELECT duckpgq_csr_index_fold('knows10_{merge}', 'knows10_csr_{merge}');
+----
+true
+
+query IT mid
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+COMMIT;
+
+query IT r
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok r
+COMMIT;
+
+query IT
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows10_{merge}', 'knows10_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk10_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows10_{merge}', 'knows10_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows10_{merge}', 'knows10_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=4
+
+# ----------------------------------------------------------------------------------------------------
+# 11. Several groups deleted by one statement, one of them inserted in a transaction with other changes
+
+statement ok
+CREATE TABLE knows11_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other11_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other11_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows11_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g11_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows11_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows11_csr_{merge} ON knows11_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk11_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows11_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows11_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g11_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows11_{merge} VALUES (10, 11, 'g1');
+
+query IT old
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+BEGIN;
+
+query IT mid
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+BEGIN;
+
+query IT w
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+INSERT INTO knows11_{merge} VALUES (11, 12, 'g2');
+
+query IT old
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+INSERT INTO knows11_{merge} VALUES (12, 13, 'h');
+
+query IT old
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+DELETE FROM knows11_{merge} WHERE src = 1 AND dst = 2;
+
+query IT old
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 10>11 11>12 12>13
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+COMMIT;
+
+query IT old
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 10>11 11>12 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok r
+BEGIN;
+
+query IT r
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 10>11 11>12 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows11_{merge} WHERE tag = 'g1' OR tag = 'g2';
+
+query IT old
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I r
+SELECT duckpgq_csr_index_fold('knows11_{merge}', 'knows11_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows11_{merge}', 'knows11_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows11_{merge}', 'knows11_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=3;tombstones=3;folds=1
+
+query I
+SELECT duckpgq_csr_index_fold('knows11_{merge}', 'knows11_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows11_{merge}', 'knows11_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows11_{merge}', 'knows11_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=2;folds=2
+
+query I
+SELECT duckpgq_csr_index_fold('knows11_{merge}', 'knows11_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+COMMIT;
+
+query IT mid
+FROM memory.main.chk11_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+COMMIT;
+
+query IT r
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok r
+COMMIT;
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows11_{merge}', 'knows11_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk11_{merge}();
+----
+0	2>3 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows11_{merge}', 'knows11_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows11_{merge}', 'knows11_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=4
+
+# ----------------------------------------------------------------------------------------------------
+# 12. A reader from before the delete reads after it, then a fresh reader: the fresh one may not take the snapshot of the first, which did not see the delete
+
+statement ok
+CREATE TABLE knows12_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other12_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other12_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows12_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g12_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows12_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows12_csr_{merge} ON knows12_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk12_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows12_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows12_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g12_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok
+INSERT INTO knows12_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+BEGIN;
+
+query IT mid
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows12_{merge} WHERE tag = 'g';
+
+query IT mid
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+SET VARIABLE fast_hits = (SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows12_{merge}', 'knows12_csr_{merge}'), 'fast_hits=(\d+)', 1)::BIGINT);
+
+query IT
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows12_{merge}', 'knows12_csr_{merge}'), 'fast_hits=(\d+)', 1)::BIGINT > getvariable('fast_hits');
+----
+false
+
+query IT mid
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# The same on an epoch that accounts for other rows of the log
+
+query I
+SELECT duckpgq_csr_index_fold('knows12_{merge}', 'knows12_csr_{merge}');
+----
+true
+
+query IT mid
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows12_{merge} VALUES (10, 11, 'g2'), (11, 12, 'g2');
+
+query IT mid
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok r
+BEGIN;
+
+query IT r
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows12_{merge} WHERE tag = 'g2';
+
+query IT r
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+SET VARIABLE fast_hits = (SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows12_{merge}', 'knows12_csr_{merge}'), 'fast_hits=(\d+)', 1)::BIGINT);
+
+query IT
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT regexp_extract(duckpgq_csr_index_snapshot_stats('knows12_{merge}', 'knows12_csr_{merge}'), 'fast_hits=(\d+)', 1)::BIGINT > getvariable('fast_hits');
+----
+false
+
+query IT mid
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+COMMIT;
+
+query IT r
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok r
+COMMIT;
+
+query IT
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows12_{merge}', 'knows12_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows12_{merge}', 'knows12_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk12_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows12_{merge}', 'knows12_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows12_{merge}', 'knows12_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=3
+
+# ----------------------------------------------------------------------------------------------------
+# 13. The commit of the delete fails after the index logged it; the two rows come from two commits and a reader started between them
+
+statement ok
+CREATE TABLE knows13_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other13_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other13_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows13_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g13_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows13_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows13_csr_{merge} ON knows13_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk13_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows13_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows13_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g13_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows13_{merge} VALUES (10, 11, 'g1');
+
+query IT old
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+BEGIN;
+
+query IT mid
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows13_{merge} VALUES (11, 12, 'g2');
+
+query IT old
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+BEGIN;
+
+query IT w
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+DELETE FROM knows13_{merge} WHERE tag = 'g1' OR tag = 'g2';
+
+query IT old
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+DELETE FROM other13_{merge} WHERE x = 1;
+
+statement ok
+ALTER TABLE other13_{merge} ADD COLUMN c1 BIGINT;
+
+statement error w
+COMMIT;
+----
+<REGEX>:.*another transaction has.*
+
+query IT old
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# The revert logs each row again, in a change group of its own; the entries of the failed delete are dead
+
+query T
+SELECT duckpgq_csr_index_stats('knows13_{merge}', 'knows13_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows13_{merge}', 'knows13_csr_{merge}'), 'folds=\d+');
+----
+epochs=1;delta=4;tombstones=0;folds=0
+
+query I
+SELECT duckpgq_csr_index_fold('knows13_{merge}', 'knows13_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows13_{merge}', 'knows13_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows13_{merge}', 'knows13_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=0;folds=1
+
+statement ok r
+BEGIN;
+
+query IT r
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+BEGIN;
+
+query IT w
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+DELETE FROM knows13_{merge} WHERE tag = 'g1' OR tag = 'g2';
+
+query IT old
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+DELETE FROM other13_{merge} WHERE x = 2;
+
+statement ok
+ALTER TABLE other13_{merge} ADD COLUMN c2 BIGINT;
+
+statement error w
+COMMIT;
+----
+<REGEX>:.*another transaction has.*
+
+query IT old
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows13_{merge}', 'knows13_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows13_{merge}', 'knows13_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=2;folds=1
+
+statement ok
+DELETE FROM knows13_{merge} WHERE tag = 'g1' OR tag = 'g2';
+
+query IT old
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows13_{merge}', 'knows13_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows13_{merge}', 'knows13_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+COMMIT;
+
+query IT mid
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+COMMIT;
+
+query IT r
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok r
+COMMIT;
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows13_{merge}', 'knows13_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk13_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows13_{merge}', 'knows13_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows13_{merge}', 'knows13_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=4
+
+# ----------------------------------------------------------------------------------------------------
+# 14. The commit of the insert fails after the index logged it, a fold accounts for its rows, and the next insert takes their row ids
+
+statement ok
+CREATE TABLE knows14_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other14_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other14_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows14_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g14_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows14_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows14_csr_{merge} ON knows14_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk14_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows14_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows14_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g14_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+BEGIN;
+
+query IT w
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+INSERT INTO knows14_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT old
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT w
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+DELETE FROM other14_{merge} WHERE x = 1;
+
+statement ok
+ALTER TABLE other14_{merge} ADD COLUMN c1 BIGINT;
+
+statement error w
+COMMIT;
+----
+<REGEX>:.*another transaction has.*
+
+# The fold that follows the failed commit directly cannot tell that the commit has ended (no commit followed it) and leaves the rows in the log. That is the documented rule; the rows a reader sees do not depend on it.
+
+query I
+SELECT duckpgq_csr_index_fold('knows14_{merge}', 'knows14_csr_{merge}');
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows14_{merge}', 'knows14_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows14_{merge}', 'knows14_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=0;folds=1
+
+query IT old
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# This fold accounts for the two rows, by leaving them out of its epoch
+
+query I
+SELECT duckpgq_csr_index_fold('knows14_{merge}', 'knows14_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# Two log sizes are accepted here and below: the fold drops the rows of the failed commit as soon as any commit in the
+# database followed it, and a test config that runs extra statements (statement verification by PREPARE) adds one.
+query T
+SELECT duckpgq_csr_index_stats('knows14_{merge}', 'knows14_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows14_{merge}', 'knows14_csr_{merge}'), 'folds=\d+');
+----
+<REGEX>:epochs=2;delta=(0|2);tombstones=0;folds=2
+
+# The two rows of this insert take the row ids of the failed one
+
+statement ok
+INSERT INTO knows14_{merge} VALUES (14, 15, 'k'), (15, 16, 'k');
+
+query IT old
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3 14>15 15>16
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows14_{merge}', 'knows14_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows14_{merge}', 'knows14_csr_{merge}'), 'folds=\d+');
+----
+<REGEX>:epochs=2;delta=(2|4);tombstones=0;folds=2
+
+statement ok mid
+BEGIN;
+
+query IT mid
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3 14>15 15>16
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3 14>15 15>16
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows14_{merge} WHERE src = 14 AND dst = 15;
+
+query IT old
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3 14>15 15>16
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3 15>16
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows14_{merge}', 'knows14_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3 14>15 15>16
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3 15>16
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows14_{merge}', 'knows14_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3 14>15 15>16
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3 15>16
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+COMMIT;
+
+query IT mid
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3 14>15 15>16
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3 15>16
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+COMMIT;
+
+query IT
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3 15>16
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows14_{merge}', 'knows14_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk14_{merge}();
+----
+0	1>2 2>3 15>16
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows14_{merge}', 'knows14_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows14_{merge}', 'knows14_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=5
+
+# ----------------------------------------------------------------------------------------------------
+# 15. The commit of the insert fails and the next insert takes the row ids before any fold
+
+statement ok
+CREATE TABLE knows15_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other15_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other15_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows15_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g15_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows15_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows15_csr_{merge} ON knows15_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk15_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows15_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows15_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g15_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok w
+BEGIN;
+
+query IT w
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+INSERT INTO knows15_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT w
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I w
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok w
+DELETE FROM other15_{merge} WHERE x = 1;
+
+statement ok
+ALTER TABLE other15_{merge} ADD COLUMN c1 BIGINT;
+
+statement error w
+COMMIT;
+----
+<REGEX>:.*another transaction has.*
+
+query IT
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows15_{merge} VALUES (14, 15, 'k');
+
+query IT old
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3 14>15
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows15_{merge}', 'knows15_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows15_{merge}', 'knows15_csr_{merge}'), 'folds=\d+');
+----
+epochs=1;delta=3;tombstones=0;folds=0
+
+query I
+SELECT duckpgq_csr_index_fold('knows15_{merge}', 'knows15_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3 14>15
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows15_{merge} WHERE tag = 'k';
+
+query IT old
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows15_{merge}', 'knows15_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows15_{merge}', 'knows15_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+COMMIT;
+
+query IT
+FROM memory.main.chk15_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows15_{merge}', 'knows15_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows15_{merge}', 'knows15_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=3
+
+# ----------------------------------------------------------------------------------------------------
+# 16. The group is deleted and its pairs are inserted again before the fold, then deleted again
+
+statement ok
+CREATE TABLE knows16_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other16_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other16_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows16_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g16_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows16_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows16_csr_{merge} ON knows16_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk16_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows16_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows16_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g16_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows16_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT old
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows16_{merge} WHERE tag = 'g';
+
+query IT old
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows16_{merge} VALUES (10, 11, 'g2'), (11, 12, 'g2');
+
+query IT old
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+BEGIN;
+
+query IT mid
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows16_{merge}', 'knows16_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows16_{merge}', 'knows16_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows16_{merge}', 'knows16_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=4;tombstones=0;folds=1
+
+statement ok
+DELETE FROM knows16_{merge} WHERE tag = 'g2';
+
+query IT old
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows16_{merge}', 'knows16_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows16_{merge}', 'knows16_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows16_{merge}', 'knows16_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=2;folds=2
+
+query I
+SELECT duckpgq_csr_index_fold('knows16_{merge}', 'knows16_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+COMMIT;
+
+query IT mid
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+COMMIT;
+
+query IT
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows16_{merge}', 'knows16_csr_{merge}');
+----
+true
+
+query IT
+FROM memory.main.chk16_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows16_{merge}', 'knows16_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows16_{merge}', 'knows16_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=4
+
+# ----------------------------------------------------------------------------------------------------
+# 17. Automatic folds: every read of connection a folds when the log is not empty
+
+statement ok
+CREATE TABLE knows17_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other17_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other17_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows17_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g17_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows17_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows17_csr_{merge} ON knows17_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk17_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows17_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows17_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g17_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok a
+SET duckpgq_csr_index_fold_ratio = 0.001;
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows17_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT old
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+BEGIN;
+
+query IT mid
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT a
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I a
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows17_{merge}', 'knows17_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows17_{merge}', 'knows17_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=0;folds=1
+
+statement ok
+DELETE FROM knows17_{merge} WHERE tag = 'g';
+
+query IT old
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT a
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3
+
+query I a
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows17_{merge}', 'knows17_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows17_{merge}', 'knows17_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=2;folds=2
+
+# Nothing is pending for the newest epoch, so the next read does not fold; the tombstones stay for the readers of the older epoch until the fold after the next change
+
+query IT old
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT a
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3
+
+query I a
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows17_{merge}', 'knows17_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows17_{merge}', 'knows17_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=2;folds=2
+
+statement ok
+INSERT INTO knows17_{merge} VALUES (10, 11, 'g2'), (11, 12, 'g2');
+
+statement ok
+DELETE FROM knows17_{merge} WHERE tag = 'g2';
+
+query IT a
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3
+
+query I a
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows17_{merge}', 'knows17_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows17_{merge}', 'knows17_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=0;folds=3
+
+query IT a
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3
+
+query I a
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows17_{merge}', 'knows17_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows17_{merge}', 'knows17_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=0;folds=3
+
+statement ok old
+COMMIT;
+
+query IT mid
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+COMMIT;
+
+query IT
+FROM memory.main.chk17_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok a
+SET duckpgq_csr_index_fold_ratio = 0;
+
+# ----------------------------------------------------------------------------------------------------
+# 18. A checkpoint between the steps
+
+statement ok
+CREATE TABLE knows18_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other18_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other18_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows18_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g18_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows18_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows18_csr_{merge} ON knows18_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk18_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows18_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows18_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g18_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows18_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT old
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+CHECKPOINT;
+
+query IT old
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+BEGIN;
+
+query IT mid
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows18_{merge} WHERE tag = 'g';
+
+query IT old
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+CHECKPOINT;
+
+query IT old
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows18_{merge}', 'knows18_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+CHECKPOINT;
+
+query IT old
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows18_{merge}', 'knows18_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows18_{merge}', 'knows18_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows18_{merge}', 'knows18_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=2
+
+statement ok old
+COMMIT;
+
+query IT mid
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+COMMIT;
+
+query IT
+FROM memory.main.chk18_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# ----------------------------------------------------------------------------------------------------
+# 19. With foreign keys on the edge table and the requirement on
+
+statement ok
+CREATE TABLE knows19_{merge}(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id), tag VARCHAR);
+
+statement ok
+CREATE TABLE other19_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other19_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows19_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g19_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows19_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows19_csr_{merge} ON knows19_{merge} USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk19_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows19_{merge} e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows19_{merge} e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g19_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = true;
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows19_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT old
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+BEGIN;
+
+query IT mid
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows19_{merge} WHERE tag = 'g';
+
+query IT old
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I old
+SELECT duckpgq_csr_index_fold('knows19_{merge}', 'knows19_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows19_{merge}', 'knows19_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows19_{merge}', 'knows19_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows19_{merge}', 'knows19_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows19_{merge}', 'knows19_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=3
+
+statement ok
+INSERT INTO knows19_{merge} VALUES (10, 11, 'g2'), (11, 12, 'g2');
+
+query IT old
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+COMMIT;
+
+query IT mid
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+COMMIT;
+
+query IT
+FROM memory.main.chk19_{merge}();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+# ----------------------------------------------------------------------------------------------------
+# 20. An undirected index
+
+statement ok
+CREATE TABLE knows20_{merge}(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other20_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other20_{merge} SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows20_{merge} VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g20_{db}_{merge} VERTEX TABLES (person LABEL Person) EDGE TABLES (knows20_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows20_csr_{merge} ON knows20_{merge} USING CSR (src, dst) WITH (undirected = true);
+
+statement ok
+CREATE OR REPLACE MACRO memory.main.chk20_{merge}() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM (SELECT src, dst FROM knows20_{merge} UNION ALL SELECT dst, src FROM knows20_{merge}) e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN (SELECT src, dst FROM knows20_{merge} UNION ALL SELECT dst, src FROM knows20_{merge}) e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g20_{db}_{merge} MATCH p = ANY SHORTEST (a:Person)-[k:Knows]-+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows20_{merge} VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT old
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2 10>11 11>10 11>12 12>11
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+BEGIN;
+
+query IT mid
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2 10>11 11>10 11>12 12>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2 10>11 11>10 11>12 12>11
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows20_{merge} WHERE tag = 'g';
+
+query IT old
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2 10>11 11>10 11>12 12>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I old
+SELECT duckpgq_csr_index_fold('knows20_{merge}', 'knows20_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2 10>11 11>10 11>12 12>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows20_{merge}', 'knows20_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows20_{merge}', 'knows20_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=2;tombstones=0;folds=1
+
+query I
+SELECT duckpgq_csr_index_fold('knows20_{merge}', 'knows20_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2 10>11 11>10 11>12 12>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows20_{merge}', 'knows20_csr_{merge}');
+----
+true
+
+query IT old
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT mid
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2 10>11 11>10 11>12 12>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query T
+SELECT duckpgq_csr_index_stats('knows20_{merge}', 'knows20_csr_{merge}') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows20_{merge}', 'knows20_csr_{merge}'), 'folds=\d+');
+----
+epochs=2;delta=0;tombstones=0;folds=3
+
+statement ok old
+COMMIT;
+
+query IT mid
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2 10>11 11>10 11>12 12>11
+
+query I mid
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok mid
+COMMIT;
+
+query IT
+FROM memory.main.chk20_{merge}();
+----
+0	1>2 2>1 2>3 3>2
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+endloop
+
+endloop
+
+statement ok
+RESET GLOBAL duckpgq_path_finding_debug;
+
+# ----------------------------------------------------------------------------------------------------
+# Restarts: the database of the test is a file from here on
+
+load {TEST_DIR}/csr_index_fold_deleted_groups.db
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET GLOBAL duckpgq_path_finding_operator = true;
+
+# The index is read without foreign keys on the edge table (scenario 19 has them), and folds only when a scenario asks for it
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
+SET GLOBAL duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+CREATE TABLE person(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO person SELECT range FROM range(1, 21);
+
+statement ok
+ATTACH ':memory:' AS mem;
+
+# ----------------------------------------------------------------------------------------------------
+# 21. A restart with a checkpoint after the delete of the group, then a fold, a further group and its delete
+
+statement ok
+CREATE TABLE knows21(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other21(x BIGINT);
+
+statement ok
+INSERT INTO other21 SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows21 VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g21 VERTEX TABLES (person LABEL Person) EDGE TABLES (knows21 SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows21_csr ON knows21 USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO mem.main.chk21() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows21 e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows21 e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g21 MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok
+INSERT INTO knows21 VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT
+FROM mem.main.chk21();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows21 WHERE tag = 'g';
+
+query IT
+FROM mem.main.chk21();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET GLOBAL duckpgq_path_finding_operator = true;
+
+# The index is read without foreign keys on the edge table (scenario 19 has them), and folds only when a scenario asks for it
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
+SET GLOBAL duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+ATTACH ':memory:' AS mem;
+
+statement ok
+CREATE OR REPLACE MACRO mem.main.chk21() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows21 e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows21 e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g21 MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+query IT
+FROM mem.main.chk21();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows21', 'knows21_csr');
+----
+true
+
+query IT
+FROM mem.main.chk21();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows21', 'knows21_csr');
+----
+true
+
+query IT
+FROM mem.main.chk21();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows21 VALUES (10, 11, 'g2'), (11, 12, 'g2');
+
+query IT
+FROM mem.main.chk21();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET GLOBAL duckpgq_path_finding_operator = true;
+
+# The index is read without foreign keys on the edge table (scenario 19 has them), and folds only when a scenario asks for it
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
+SET GLOBAL duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+ATTACH ':memory:' AS mem;
+
+statement ok
+CREATE OR REPLACE MACRO mem.main.chk21() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows21 e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows21 e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g21 MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+query IT
+FROM mem.main.chk21();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows21 WHERE tag = 'g2';
+
+query IT
+FROM mem.main.chk21();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows21', 'knows21_csr');
+----
+true
+
+query IT
+FROM mem.main.chk21();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET GLOBAL duckpgq_path_finding_operator = true;
+
+# The index is read without foreign keys on the edge table (scenario 19 has them), and folds only when a scenario asks for it
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
+SET GLOBAL duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+ATTACH ':memory:' AS mem;
+
+statement ok
+CREATE OR REPLACE MACRO mem.main.chk21() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows21 e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows21 e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g21 MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+query IT
+FROM mem.main.chk21();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows21', 'knows21_csr');
+----
+true
+
+query IT
+FROM mem.main.chk21();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows21', 'knows21_csr');
+----
+true
+
+query IT
+FROM mem.main.chk21();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# The rows of the two deleted groups were in the log at a restart. They were loaded without a change group, the folds
+# do not account for a row of that kind that they cannot fetch, and so the rows stay in the log. The rows a reader
+# sees do not depend on it.
+
+query T
+SELECT duckpgq_csr_index_stats('knows21', 'knows21_csr') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows21', 'knows21_csr'), 'folds=\d+');
+----
+epochs=2;delta=4;tombstones=0;folds=2
+
+# ----------------------------------------------------------------------------------------------------
+# 22. A restart with a checkpoint between the insert and the delete, and between the delete and the fold of an older transaction
+
+statement ok
+CREATE TABLE knows22(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other22(x BIGINT);
+
+statement ok
+INSERT INTO other22 SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows22 VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g22 VERTEX TABLES (person LABEL Person) EDGE TABLES (knows22 SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows22_csr ON knows22 USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO mem.main.chk22() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows22 e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows22 e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g22 MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok
+INSERT INTO knows22 VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET GLOBAL duckpgq_path_finding_operator = true;
+
+# The index is read without foreign keys on the edge table (scenario 19 has them), and folds only when a scenario asks for it
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
+SET GLOBAL duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+ATTACH ':memory:' AS mem;
+
+statement ok
+CREATE OR REPLACE MACRO mem.main.chk22() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows22 e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows22 e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g22 MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+query IT
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok r
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows22 VALUES (12, 13, 'h');
+
+query IT old
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok r
+BEGIN;
+
+query IT r
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows22 WHERE tag = 'g' OR tag = 'h';
+
+query IT old
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk22();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I old
+SELECT duckpgq_csr_index_fold('knows22', 'knows22_csr');
+----
+true
+
+query IT old
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk22();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows22', 'knows22_csr');
+----
+true
+
+query IT old
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk22();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows22', 'knows22_csr');
+----
+true
+
+query IT old
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk22();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+COMMIT;
+
+query IT r
+FROM mem.main.chk22();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk22();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok r
+COMMIT;
+
+query IT
+FROM mem.main.chk22();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET GLOBAL duckpgq_path_finding_operator = true;
+
+# The index is read without foreign keys on the edge table (scenario 19 has them), and folds only when a scenario asks for it
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
+SET GLOBAL duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+ATTACH ':memory:' AS mem;
+
+statement ok
+CREATE OR REPLACE MACRO mem.main.chk22() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows22 e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows22 e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g22 MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+query IT
+FROM mem.main.chk22();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows22', 'knows22_csr');
+----
+true
+
+query IT
+FROM mem.main.chk22();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# ----------------------------------------------------------------------------------------------------
+# 23. A restart with the write-ahead log replayed after the delete of the group, then a fold, a further group and its delete
+
+statement ok
+CREATE TABLE knows23(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other23(x BIGINT);
+
+statement ok
+INSERT INTO other23 SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows23 VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g23 VERTEX TABLES (person LABEL Person) EDGE TABLES (knows23 SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows23_csr ON knows23 USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO mem.main.chk23() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows23 e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows23 e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g23 MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok
+INSERT INTO knows23 VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT
+FROM mem.main.chk23();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows23 WHERE tag = 'g';
+
+query IT
+FROM mem.main.chk23();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+PRAGMA disable_checkpoint_on_shutdown;
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET GLOBAL duckpgq_path_finding_operator = true;
+
+# The index is read without foreign keys on the edge table (scenario 19 has them), and folds only when a scenario asks for it
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
+SET GLOBAL duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+ATTACH ':memory:' AS mem;
+
+statement ok
+CREATE OR REPLACE MACRO mem.main.chk23() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows23 e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows23 e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g23 MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+query IT
+FROM mem.main.chk23();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows23', 'knows23_csr');
+----
+true
+
+query IT
+FROM mem.main.chk23();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows23', 'knows23_csr');
+----
+true
+
+query IT
+FROM mem.main.chk23();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows23 VALUES (10, 11, 'g2'), (11, 12, 'g2');
+
+query IT
+FROM mem.main.chk23();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+PRAGMA disable_checkpoint_on_shutdown;
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET GLOBAL duckpgq_path_finding_operator = true;
+
+# The index is read without foreign keys on the edge table (scenario 19 has them), and folds only when a scenario asks for it
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
+SET GLOBAL duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+ATTACH ':memory:' AS mem;
+
+statement ok
+CREATE OR REPLACE MACRO mem.main.chk23() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows23 e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows23 e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g23 MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+query IT
+FROM mem.main.chk23();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows23 WHERE tag = 'g2';
+
+query IT
+FROM mem.main.chk23();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows23', 'knows23_csr');
+----
+true
+
+query IT
+FROM mem.main.chk23();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+PRAGMA disable_checkpoint_on_shutdown;
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET GLOBAL duckpgq_path_finding_operator = true;
+
+# The index is read without foreign keys on the edge table (scenario 19 has them), and folds only when a scenario asks for it
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
+SET GLOBAL duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+ATTACH ':memory:' AS mem;
+
+statement ok
+CREATE OR REPLACE MACRO mem.main.chk23() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows23 e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows23 e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g23 MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+query IT
+FROM mem.main.chk23();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows23', 'knows23_csr');
+----
+true
+
+query IT
+FROM mem.main.chk23();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows23', 'knows23_csr');
+----
+true
+
+query IT
+FROM mem.main.chk23();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# The rows of the two deleted groups were in the log at a restart. They were loaded without a change group, the folds
+# do not account for a row of that kind that they cannot fetch, and so the rows stay in the log. The rows a reader
+# sees do not depend on it.
+
+query T
+SELECT duckpgq_csr_index_stats('knows23', 'knows23_csr') || ';' || regexp_extract(duckpgq_csr_index_fold_stats('knows23', 'knows23_csr'), 'folds=\d+');
+----
+epochs=2;delta=4;tombstones=0;folds=2
+
+# ----------------------------------------------------------------------------------------------------
+# 24. A restart with the write-ahead log replayed between the insert and the delete, and between the delete and the fold of an older transaction
+
+statement ok
+CREATE TABLE knows24(src BIGINT, dst BIGINT, tag VARCHAR);
+
+statement ok
+CREATE TABLE other24(x BIGINT);
+
+statement ok
+INSERT INTO other24 SELECT range FROM range(100);
+
+statement ok
+INSERT INTO knows24 VALUES (1, 2, 'base'), (2, 3, 'base');
+
+statement ok
+CREATE PROPERTY GRAPH g24 VERTEX TABLES (person LABEL Person) EDGE TABLES (knows24 SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows24_csr ON knows24 USING CSR (src, dst);
+
+statement ok
+CREATE OR REPLACE MACRO mem.main.chk24() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows24 e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows24 e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g24 MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+statement ok
+INSERT INTO knows24 VALUES (10, 11, 'g'), (11, 12, 'g');
+
+query IT
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+PRAGMA disable_checkpoint_on_shutdown;
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET GLOBAL duckpgq_path_finding_operator = true;
+
+# The index is read without foreign keys on the edge table (scenario 19 has them), and folds only when a scenario asks for it
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
+SET GLOBAL duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+ATTACH ':memory:' AS mem;
+
+statement ok
+CREATE OR REPLACE MACRO mem.main.chk24() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows24 e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows24 e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g24 MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+query IT
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok r
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok old
+BEGIN;
+
+query IT old
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+INSERT INTO knows24 VALUES (12, 13, 'h');
+
+query IT old
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok r
+BEGIN;
+
+query IT r
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT old
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+DELETE FROM knows24 WHERE tag = 'g' OR tag = 'h';
+
+query IT old
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk24();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I old
+SELECT duckpgq_csr_index_fold('knows24', 'knows24_csr');
+----
+true
+
+query IT old
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk24();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows24', 'knows24_csr');
+----
+true
+
+query IT old
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk24();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows24', 'knows24_csr');
+----
+true
+
+query IT old
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12
+
+query I old
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT r
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk24();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok old
+COMMIT;
+
+query IT r
+FROM mem.main.chk24();
+----
+0	1>2 2>3 10>11 11>12 12>13
+
+query I r
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query IT
+FROM mem.main.chk24();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok r
+COMMIT;
+
+query IT
+FROM mem.main.chk24();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+statement ok
+PRAGMA disable_checkpoint_on_shutdown;
+
+restart
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET GLOBAL duckpgq_path_finding_operator = true;
+
+# The index is read without foreign keys on the edge table (scenario 19 has them), and folds only when a scenario asks for it
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
+SET GLOBAL duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+ATTACH ':memory:' AS mem;
+
+statement ok
+CREATE OR REPLACE MACRO mem.main.chk24() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows24 e
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows24 e ON e.src = walk.d WHERE walk.l < 20),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g24 MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT (SELECT count(*) FROM operator FULL JOIN reference USING (s, d, l)
+        WHERE operator.s IS NULL OR reference.s IS NULL) AS bad,
+       (SELECT coalesce(string_agg(s || '>' || d, ' ' ORDER BY s, d), 'none') FROM operator WHERE l = 1) AS seen;
+
+query IT
+FROM mem.main.chk24();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows24', 'knows24_csr');
+----
+true
+
+query IT
+FROM mem.main.chk24();
+----
+0	1>2 2>3
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true

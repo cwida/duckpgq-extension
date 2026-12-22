@@ -1,4 +1,5 @@
 #include "duckpgq/core/functions/table/match.hpp"
+#include "duckpgq/core/option/duckpgq_option.hpp"
 #include "duckpgq/core/functions/table/match_cheapest_path.hpp"
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
 #include "duckpgq/core/functions/table/match_path_finding.hpp"
@@ -16,9 +17,11 @@
 namespace duckdb {
 
 // The translation of path_length, vertices or edges of a path, given [path] as the list of the path's rowids: vertex,
-// edge, vertex and so on. element_id of a path is that list itself.
+// edge, vertex and so on. element_id of a path is that list itself. With [vertex_key_values] the vertices of
+// vertices and element_id are keys instead of rowids, see PGQMatchFunction::PathVertexKeyValues.
 static unique_ptr<ParsedExpression> PGQPathFunctionExpression(const string &function_name,
-                                                              unique_ptr<ParsedExpression> path) {
+                                                              unique_ptr<ParsedExpression> path,
+                                                              const vector<string> &vertex_key_values) {
 	if (function_name == "path_length") {
 		vector<unique_ptr<ParsedExpression>> len_children;
 		len_children.push_back(std::move(path));
@@ -33,15 +36,21 @@ static unique_ptr<ParsedExpression> PGQPathFunctionExpression(const string &func
 		slice_children.push_back(ConstantExpression::Integer(function_name == "vertices" ? 1 : 2));
 		slice_children.push_back(ConstantExpression::Integer(-1));
 		slice_children.push_back(ConstantExpression::Integer(2));
-		return make_uniq<FunctionExpression>("list_slice", std::move(slice_children));
+		unique_ptr<ParsedExpression> slice = make_uniq<FunctionExpression>("list_slice", std::move(slice_children));
+		if (function_name == "vertices") {
+			return PGQMatchFunction::PathWithVertexKeys(std::move(slice), vertex_key_values, false);
+		}
+		return slice;
 	}
-	return path;
+	return PGQMatchFunction::PathWithVertexKeys(std::move(path), vertex_key_values, true);
 }
 
 // The translation of a path function of a fixed-length path, from the rowid columns of its elements: the length is a
-// constant and the lists are list_value of the columns, so that no list of the whole path is built.
+// constant and the lists are list_value of the columns, so that no list of the whole path is built. With
+// [vertex_key_values] the vertices are keys, as in PGQPathFunctionExpression.
 static unique_ptr<ParsedExpression> PGQFixedLengthPathFunctionExpression(const string &function_name,
-                                                                         vector<unique_ptr<ParsedExpression>> rowids) {
+                                                                         vector<unique_ptr<ParsedExpression>> rowids,
+                                                                         const vector<string> &vertex_key_values) {
 	if (function_name == "path_length") {
 		const auto edge_count = static_cast<int64_t>(rowids.size() / 2);
 		return make_uniq<CastExpression>(LogicalType::BIGINT, ConstantExpression::Integer(edge_count));
@@ -52,9 +61,13 @@ static unique_ptr<ParsedExpression> PGQFixedLengthPathFunctionExpression(const s
 		for (idx_t i = function_name == "vertices" ? 0 : 1; i < rowids.size(); i += 2) {
 			elements.push_back(std::move(rowids[i]));
 		}
-		return PGQRowidList(std::move(elements));
+		auto list = PGQRowidList(std::move(elements));
+		if (function_name == "vertices") {
+			return PGQMatchFunction::PathWithVertexKeys(std::move(list), vertex_key_values, false);
+		}
+		return list;
 	}
-	return PGQRowidList(std::move(rowids));
+	return PGQMatchFunction::PathWithVertexKeys(PGQRowidList(std::move(rowids)), vertex_key_values, true);
 }
 
 //! Builds the translation of a call of the path function named by its argument (in lower case).
@@ -109,16 +122,26 @@ static bool PGQReplacePathFunctions(unique_ptr<ParsedExpression> &expression,
 
 void PGQMatchFunction::CheckNamedSubpath(SubPath &subpath, MatchExpression &original_ref,
                                          CreatePropertyGraphInfo &pg_table, unique_ptr<SelectNode> &final_select_node,
-                                         vector<unique_ptr<ParsedExpression>> &conditions, PathFindingCSRs &csrs) {
+                                         vector<unique_ptr<ParsedExpression>> &conditions, PathFindingCSRs &csrs,
+                                         PathFindingOperatorPlan &operator_plan) {
+	if (DeferPathFunctions(subpath, original_ref, pg_table, operator_plan)) {
+		return;
+	}
+	// With duckpgq_path_finding_operator, vertices(p) and element_id(p) name a vertex by its key, also for a path
+	// that the operator leaves to this translation, so that the setting decides the form and not the route.
+	// Without the setting they list rowids.
+	const auto vertex_key_values =
+	    GetPathFindingOption(operator_plan.context) ? PathVertexKeyValues(subpath, pg_table) : vector<string>();
 	PGQPathFunctionTranslator translate = [&](const string &function_name) {
 		if (function_name == PGQ_PATH_COST_FUNCTION) {
 			throw BinderException("path_cost(%s) requires an ANY CHEAPEST path pattern", subpath.path_variable);
 		}
 		auto path_rowids = CreatePathRowids(subpath.path_list, pg_table, final_select_node, conditions, csrs);
 		if (path_rowids.IsFixedLength()) {
-			return PGQFixedLengthPathFunctionExpression(function_name, path_rowids.TakeRowidColumns());
+			return PGQFixedLengthPathFunctionExpression(function_name, path_rowids.TakeRowidColumns(),
+			                                            vertex_key_values);
 		}
-		return PGQPathFunctionExpression(function_name, path_rowids.TakeList());
+		return PGQPathFunctionExpression(function_name, path_rowids.TakeList(), vertex_key_values);
 	};
 	if (PGQIsCheapestPath(subpath.path_list)) {
 		// The search of ANY CHEAPEST computes the cost of the cheapest walk, not the walk itself.

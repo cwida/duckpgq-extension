@@ -34,7 +34,8 @@ void DropPropertyGraphFunction::DropPropertyGraphFunc(ClientContext &context, Ta
 	auto pg_info = bind_data.drop_pg_info;
 	auto duckpgq_state = GetDuckPGQState(context);
 
-	if (!duckpgq_state->TryGetPropertyGraph(context, pg_info->GetQualifiedName())) {
+	auto property_graph = duckpgq_state->TryGetPropertyGraph(context, pg_info->GetQualifiedName());
+	if (!property_graph) {
 		if (pg_info->missing_ok) {
 			return; // Do nothing
 		}

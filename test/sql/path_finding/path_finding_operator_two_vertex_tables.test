@@ -1,0 +1,67 @@
+# name: test/sql/path_finding/path_finding_operator_two_vertex_tables.test
+# description: a quantified edge over an edge table between two vertex tables keeps the SQL translation, also with a CSR index: the keys of the two tables overlap, and the operator numbers the vertices of one table
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# Person 1 and School 1 have the same key
+statement ok
+CREATE TABLE Person(id BIGINT PRIMARY KEY);
+
+statement ok
+CREATE TABLE School(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO Person VALUES (1), (2), (3);
+
+statement ok
+INSERT INTO School VALUES (1), (2);
+
+statement ok
+CREATE TABLE studyAt(pid BIGINT REFERENCES Person(id), sid BIGINT REFERENCES School(id));
+
+statement ok
+INSERT INTO studyAt VALUES (1, 2), (2, 1), (3, 1);
+
+statement ok
+CREATE PROPERTY GRAPH pg VERTEX TABLES (Person, School)
+    EDGE TABLES (studyAt SOURCE KEY (pid) REFERENCES Person (id) DESTINATION KEY (sid) REFERENCES School (id));
+
+query II
+SELECT * FROM GRAPH_TABLE (pg MATCH (a:Person)-[e:studyAt]->{1,3}(b:School) COLUMNS (a.id AS a, b.id AS b)) ORDER BY ALL;
+----
+1	2
+2	1
+3	1
+
+# The same rows with the operator on, without an index and with one: no path from person 3 over "vertex 1" to school 2
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+query II
+SELECT * FROM GRAPH_TABLE (pg MATCH (a:Person)-[e:studyAt]->{1,3}(b:School) COLUMNS (a.id AS a, b.id AS b)) ORDER BY ALL;
+----
+1	2
+2	1
+3	1
+
+statement ok
+CREATE INDEX study_csr ON studyAt USING CSR (pid, sid);
+
+query II
+SELECT * FROM GRAPH_TABLE (pg MATCH (a:Person)-[e:studyAt]->{1,3}(b:School) COLUMNS (a.id AS a, b.id AS b)) ORDER BY ALL;
+----
+1	2
+2	1
+3	1
+
+query III
+SELECT * FROM GRAPH_TABLE (pg MATCH p = ANY SHORTEST (a:Person)-[e:studyAt]->{1,3}(b:School)
+    COLUMNS (a.id AS a, b.id AS b, path_length(p) AS len)) ORDER BY ALL;
+----
+1	2	1
+2	1	1
+3	1	1

@@ -1,0 +1,75 @@
+# name: test/sql/path_finding/path_finding_global_csr_lookup.test
+# description: The path-finding operator over a global CSR (marker(src, dst, csr_id)) reports a missing CSR and a NULL CSR id as invalid input, and searches a CSR that no edge reached as a graph without edges
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+statement ok
+CREATE TABLE gv AS SELECT range AS id FROM range(50);
+
+statement ok
+CREATE TABLE ce(s BIGINT, d BIGINT);
+
+statement ok
+CREATE TABLE cp AS SELECT i AS k, i AS src, CASE WHEN i = 3 THEN i ELSE (i + 1) % 50 END AS dst FROM range(5) t(i);
+
+# ---- No CSR has the id
+statement error
+SELECT k, iterativelengthoperator(src, dst, csr_id) AS len FROM cp, (SELECT 7::BIGINT AS csr_id) c;
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+statement error
+SELECT k, shortestpathoperator(src, dst, csr_id) AS path FROM cp, (SELECT 7::BIGINT AS csr_id) c;
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+# ---- The edge table is empty: the aggregate over create_csr_edge sees no row and yields no id
+statement error
+WITH csr_cte AS (
+    SELECT CAST(min(create_csr_edge(
+        0,
+        (SELECT count(a.id) FROM gv a),
+        CAST((SELECT sum(create_csr_vertex(0, (SELECT count(a.id) FROM gv a), sub.dense_id, sub.cnt))
+              FROM (SELECT a.rowid AS dense_id, count(k.s) AS cnt FROM gv a
+                    LEFT JOIN ce k ON k.s = a.id GROUP BY a.rowid) sub) AS BIGINT),
+        (SELECT count() FROM ce k JOIN gv a ON a.id = k.s JOIN gv c ON c.id = k.d),
+        a.rowid, c.rowid, k.rowid)) AS BIGINT) AS csr_id
+    FROM ce k JOIN gv a ON a.id = k.s JOIN gv c ON c.id = k.d)
+SELECT k, iterativelengthoperator(src, dst, csr_id) AS len FROM cp, csr_cte;
+----
+Invalid Input Error: iterativelengthoperator: the CSR id is NULL. Is the graph populated?
+
+# The connection is usable after the error
+query I
+SELECT count(*) FROM cp;
+----
+5
+
+# ---- The vertices of the CSR are created and no edge reaches it: a graph without edges, in which a vertex reaches
+# only itself. Run twice: the CSR goes with its query, so the id is free again.
+loop i 0 2
+
+query II
+WITH csr_cte AS (
+    SELECT CAST(0 * (SELECT sum(create_csr_vertex(0, (SELECT count(a.id) FROM gv a), sub.dense_id, sub.cnt))
+                     FROM (SELECT a.rowid AS dense_id, count(k.s) AS cnt FROM gv a
+                           LEFT JOIN ce k ON k.s = a.id GROUP BY a.rowid) sub) AS BIGINT) AS csr_id)
+SELECT k, iterativelengthoperator(src, dst, csr_id) AS len FROM cp, csr_cte ORDER BY k;
+----
+0	NULL
+1	NULL
+2	NULL
+3	0
+4	NULL
+
+endloop
+
+# The CSR was removed after the query
+statement error
+SELECT k, iterativelengthoperator(src, dst, csr_id) AS len FROM cp, (SELECT 0::BIGINT AS csr_id) c;
+----
+Invalid Input Error: CSR not found. Is the graph populated?

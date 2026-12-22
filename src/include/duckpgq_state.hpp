@@ -61,6 +61,11 @@ public:
 	CSRVertexValuesBase &GetCSRVertexValues(int32_t id, const string &function_name,
 	                                        const std::function<unique_ptr<CSRVertexValuesBase>()> &make);
 
+	//! Execution decisions of the most recent path-finding operator in this connection, for benchmark harnesses
+	void ResetPathFindingStrategy();
+	void RecordPathFindingStrategy(const string &key, const string &value);
+	string GetPathFindingStrategy();
+
 	void RetrievePropertyGraphs(const shared_ptr<Connection> &context);
 	void ProcessPropertyGraphs(ClientContext &context, unique_ptr<QueryResult> &property_graphs, bool is_vertex);
 	void PopulateEdgeSpecificFields(unique_ptr<DataChunk> &chunk, idx_t row_idx, PropertyGraphTable &table);
@@ -78,6 +83,11 @@ public:
 	std::unordered_map<int32_t, unique_ptr<CSR>> csr_list;
 	std::mutex csr_lock;
 	std::unordered_set<int32_t> csr_to_delete;
+
+	//! key=value pairs in the order they were recorded, see duckpgq_path_finding_strategy()
+	vector<std::pair<string, string>> path_finding_strategy;
+	std::mutex path_finding_strategy_lock;
+
 	//! Results of the algorithm kernels, keyed by the id of the CSR they were computed from and the kernel
 	std::unordered_map<int32_t, std::unordered_map<string, unique_ptr<CSRVertexValuesBase>>> csr_vertex_values;
 

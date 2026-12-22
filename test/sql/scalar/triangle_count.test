@@ -133,6 +133,10 @@ SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
 ----
 0
 
+# One thread, so that the memory of the query does not depend on the machine
+statement ok
+SET threads = 1;
+
 statement ok
 SET memory_limit = '50MB';
 
@@ -148,6 +152,9 @@ Out of Memory Error: failed to reserve memory
 
 statement ok
 RESET memory_limit;
+
+statement ok
+RESET threads;
 
 query I
 SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';

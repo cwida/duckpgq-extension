@@ -147,6 +147,9 @@ static string CSREdgeTableRefSQL(const PropertyGraphTable &edge_table, const str
 //! left_alias.left_keys[i] = right_alias.right_keys[i] for every key column
 static string KeyJoinSQL(const vector<Identifier> &left_keys, const string &left_alias,
                          const vector<Identifier> &right_keys, const string &right_alias) {
+	if (left_keys.size() != right_keys.size()) {
+		throw BinderException("Vertex columns and edge columns size mismatch");
+	}
 	vector<string> equalities;
 	for (idx_t i = 0; i < left_keys.size(); i++) {
 		equalities.push_back(DuckPGQSQL::Column(left_keys[i], left_alias) + " = " +
