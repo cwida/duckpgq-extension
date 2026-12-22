@@ -52,10 +52,19 @@ shared_ptr<PropertyGraphTable> ValidateSingleSourceEdgeTable(ClientContext &cont
                                                              const string &function_name, idx_t source_index);
 //! Scalar subquery of the rowid of the vertex of [vertex_table] whose [key] equals [source]; NULL when there is none
 string SourceVertexRowidSQL(const PropertyGraphTable &vertex_table, const Identifier &key, const Value &source);
+//! A column of an algorithm's result: [function_name](csr_id, rowid[, extra_arguments]) AS [alias]
+struct AlgorithmColumn {
+	string function_name;
+	string alias;
+};
 //! SELECT of every source vertex's key and [function_name](csr_id, rowid[, extra_arguments]) AS [function_alias], made
 //! to depend on the CSR CTE csr_cte
 unique_ptr<SelectNode> CreateSelectNode(const shared_ptr<PropertyGraphTable> &edge_pg_entry,
                                         const string &function_name, const string &function_alias, int32_t csr_id,
+                                        const string &extra_arguments = "");
+//! CreateSelectNode with one column per entry of [columns], each called with the same arguments
+unique_ptr<SelectNode> CreateSelectNode(const shared_ptr<PropertyGraphTable> &edge_pg_entry,
+                                        const vector<AlgorithmColumn> &columns, int32_t csr_id,
                                         const string &extra_arguments = "");
 unique_ptr<TableRef> CreateTableFunctionSubquery(unique_ptr<SelectNode> select_node,
                                                  unique_ptr<CommonTableExpressionInfo> cte, const string &cte_name,
