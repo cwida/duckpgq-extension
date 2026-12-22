@@ -158,8 +158,9 @@ FROM GRAPH_TABLE (g2 MATCH ANY SHORTEST (x:P)-[e:D]-+(y:P) COLUMNS (x.name AS x,
 ----
 Constraint Error: Non-existent/non-unique vertices detected
 
+# The algorithms build their CSR for the column they compute, so the query reads it
 statement error
-SELECT count() FROM weakly_connected_component(g2, P, D);
+SELECT count(componentId) FROM weakly_connected_component(g2, P, D);
 ----
 Constraint Error: Non-existent/non-unique vertices detected
 

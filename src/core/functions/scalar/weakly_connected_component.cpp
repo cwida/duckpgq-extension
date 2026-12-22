@@ -30,7 +30,8 @@ static void Link(vector<int64_t> &forest, int64_t node_a, int64_t node_b) {
 }
 
 //! Writes to component, which has vertex_count elements, the rowid of a vertex of the component of every vertex: the
-//! root of its tree after the edges were linked in the order of the CSR. The edges count in both directions.
+//! root of its tree after the edges were linked in the order of the CSR. Linking joins both ends of an edge, so the
+//! components are the same over a directed and an undirected CSR.
 static void ComputeWeaklyConnectedComponents(ClientContext &context, const int64_t *v, const vector<int64_t> &e,
                                              idx_t vertex_count, vector<int64_t> &component) {
 	D_ASSERT(component.size() == vertex_count);
