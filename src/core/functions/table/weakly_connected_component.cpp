@@ -7,11 +7,12 @@
 
 namespace duckdb {
 
-// Main binding function
+// The union-find joins both ends of an edge, so one direction of every edge is enough: the directed CSR, which
+// needs neither the reverse edges nor their deduplication
 unique_ptr<TableRef>
 WeaklyConnectedComponentFunction::WeaklyConnectedComponentBindReplace(ClientContext &context,
                                                                       TableFunctionBindInput &input) {
-	return CreateUndirectedAlgorithmQuery(context, input, "weakly_connected_component", "componentId", "wcc");
+	return CreateDirectedAlgorithmQuery(context, input, "weakly_connected_component", "componentId", "wcc");
 }
 
 //------------------------------------------------------------------------------

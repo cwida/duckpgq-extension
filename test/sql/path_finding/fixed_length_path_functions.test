@@ -1,0 +1,85 @@
+# name: test/sql/path_finding/fixed_length_path_functions.test
+# description: Path functions of a path without a searched edge come from the rowid columns of its elements, without a list of the whole path (cwida/duckpgq-extension#525)
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE P(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO P VALUES (10), (11), (12), (13);
+
+statement ok
+CREATE TABLE E(s BIGINT NOT NULL, d BIGINT NOT NULL);
+
+statement ok
+INSERT INTO E VALUES (10, 11), (11, 12), (12, 13);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (P) EDGE TABLES (
+  E SOURCE KEY (s) REFERENCES P (id) DESTINATION KEY (d) REFERENCES P (id) LABEL e);
+
+# A path of two edges: the rowids of its elements in order, and the constant length 2.
+query IIITTT
+FROM GRAPH_TABLE (g MATCH p = (a:P)-[x:e]->(b:P)-[y:e]->(c:P)
+  COLUMNS (a.id, c.id, path_length(p), vertices(p), edges(p), element_id(p))) ORDER BY 1;
+----
+10	12	2	[0, 1, 2]	[0, 1]	[0, 0, 1, 1, 2]
+11	13	2	[1, 2, 3]	[1, 2]	[1, 1, 2, 2, 3]
+
+# No list of the whole path is built and sliced.
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH p = (a:P)-[x:e]->(b:P)-[y:e]->(c:P)
+  COLUMNS (path_length(p), vertices(p), edges(p), element_id(p)));
+----
+physical_plan	<!REGEX>:.*(list_concat|list_slice).*
+
+# The types are those of a path with a searched edge.
+query TT
+SELECT column_name, column_type FROM (DESCRIBE FROM GRAPH_TABLE (g MATCH p = (a:P)-[x:e]->(b:P)
+  COLUMNS (element_id(p), vertices(p), edges(p), path_length(p))));
+----
+element_id(p)	BIGINT[]
+vertices(p)	BIGINT[]
+edges(p)	BIGINT[]
+path_length(p)	BIGINT
+
+# An undirected edge is traversed in either direction; the path starts at a.
+query IITT
+FROM GRAPH_TABLE (g MATCH p = (a:P)-[x:e]-(b:P) WHERE a.id = 11
+  COLUMNS (b.id, path_length(p), vertices(p), element_id(p))) ORDER BY 1;
+----
+10	1	[1, 0]	[1, 0, 0]
+12	1	[1, 2]	[1, 1, 2]
+
+# A {0,0} edge traverses nothing: the path is its one vertex, and its edges an empty BIGINT[].
+query IITTTT
+FROM GRAPH_TABLE (g MATCH p = (a:P)-[x:e]->{0,0}(b:P) WHERE a.id = 10
+  COLUMNS (a.id, path_length(p), vertices(p), edges(p), typeof(edges(p)), element_id(p)));
+----
+10	0	[0]	[]	BIGINT[]	[0]
+
+# Fixed edges around a searched edge: the rowid columns and the searched path join without repeating a vertex.
+query IIITTT
+FROM GRAPH_TABLE (g MATCH p = (a:P)-[x:e]->(b:P)-[y:e]->{1,2}(c:P)-[z:e]->(d:P)
+  COLUMNS (a.id, d.id, path_length(p), vertices(p), edges(p), element_id(p))) ORDER BY 1, 2;
+----
+10	13	3	[0, 1, 2, 3]	[0, 1, 2]	[0, 0, 1, 1, 2, 2, 3]
+
+# path_length alone references no vertex, with and without vertex-join elimination.
+query I
+SELECT sum(l) FROM GRAPH_TABLE (g MATCH p = (a:P)-[x:e]->(b:P)-[y:e]->(c:P) COLUMNS (path_length(p) AS l));
+----
+4
+
+statement ok
+SET duckpgq_vertex_join_elimination = false;
+
+query I
+SELECT sum(l) FROM GRAPH_TABLE (g MATCH p = (a:P)-[x:e]->(b:P)-[y:e]->(c:P) COLUMNS (path_length(p) AS l));
+----
+4

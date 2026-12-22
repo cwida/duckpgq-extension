@@ -1,0 +1,396 @@
+# name: test/sql/grammar_extension/graph_table_serialization.test
+# description: A GRAPH_TABLE reference is stored as the call duckpgq_match('<the clause as text>'): views and macros in a database file, statements that are serialized
+# group: [grammar_extension]
+
+require duckpgq
+
+load {TEST_DIR}/graph_table_serialization.db
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE person (id BIGINT PRIMARY KEY, name VARCHAR);
+
+statement ok
+CREATE TABLE city (id BIGINT PRIMARY KEY, name VARCHAR);
+
+statement ok
+CREATE TABLE knows (src BIGINT, dst BIGINT, weight DOUBLE);
+
+statement ok
+CREATE TABLE lives (src BIGINT, dst BIGINT);
+
+statement ok
+INSERT INTO person VALUES (1, 'Ann'), (2, 'Bob'), (3, 'Cas'), (4, 'O''Neil');
+
+statement ok
+INSERT INTO city VALUES (10, 'Delft'), (11, 'Edam');
+
+statement ok
+INSERT INTO knows VALUES (1, 2, 1.5), (2, 3, 2.5), (3, 4, 1.0);
+
+statement ok
+INSERT INTO lives VALUES (1, 10), (2, 10), (4, 11);
+
+statement ok
+CREATE PROPERTY GRAPH g
+VERTEX TABLES (person, city)
+EDGE TABLES (
+    knows SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id),
+    lives SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES city (id));
+
+statement ok
+CREATE TABLE "Stop Place" ("Stop Id" BIGINT PRIMARY KEY, "Full Name" VARCHAR);
+
+statement ok
+CREATE TABLE "Bus Line" ("From" BIGINT, "To" BIGINT);
+
+statement ok
+INSERT INTO "Stop Place" VALUES (1, 'Central'), (2, 'Harbour');
+
+statement ok
+INSERT INTO "Bus Line" VALUES (1, 2);
+
+statement ok
+CREATE PROPERTY GRAPH "Transit Map"
+VERTEX TABLES ("Stop Place" LABEL "Stop")
+EDGE TABLES ("Bus Line" SOURCE KEY ("From") REFERENCES "Stop Place" ("Stop Id")
+                        DESTINATION KEY ("To") REFERENCES "Stop Place" ("Stop Id") LABEL "Line");
+
+# Views and a macro in a database file: each commit serializes the query
+
+# a table alias with column names
+statement ok
+CREATE VIEW edge_view AS SELECT * FROM GRAPH_TABLE (g
+    MATCH (a:person)-[k:knows]->(b:person)
+    COLUMNS (a.name AS a, b.name AS b)) AS t(x, y);
+
+# a path variable, a path search, a quantifier and a path function
+statement ok
+CREATE VIEW path_view AS SELECT * FROM GRAPH_TABLE (g
+    MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->{1,3}(b:person)
+    COLUMNS (b.name AS b, path_length(p) AS hops));
+
+# a string literal with a quote in it, and label disjunctions
+statement ok
+CREATE VIEW literal_view AS SELECT * FROM GRAPH_TABLE (g
+    MATCH (a:person WHERE a.name = 'O''Neil' OR a.name LIKE 'A%')-[e:knows|lives]->(b:person|city)
+    COLUMNS (a.name AS a, b.name AS b));
+
+# names that need quotes
+statement ok
+CREATE VIEW quoted_view AS SELECT * FROM GRAPH_TABLE ("Transit Map"
+    MATCH (a:"Stop")-[l:"Line"]->(b:"Stop")
+    COLUMNS (a."Full Name" AS "From Stop", b."Full Name" AS "To Stop"));
+
+# the clause inside a CTE of a larger query
+statement ok
+CREATE VIEW nested_view AS
+WITH f AS (SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.id AS a_id, b.id AS b_id)))
+SELECT p.name, count(*) AS friends FROM f JOIN person p ON p.id = f.a_id GROUP BY ALL;
+
+statement ok
+CREATE MACRO friends(min_id) AS TABLE
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.id AS a_id, b.name AS b))
+WHERE a_id >= min_id;
+
+# before the database is opened again a view holds the parsed clause, and prints it
+query T
+SELECT sql FROM duckdb_views() WHERE view_name = 'edge_view';
+----
+CREATE VIEW edge_view AS SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a."name" AS a, b."name" AS b)) AS t(x, y);
+
+query II
+SELECT * FROM edge_view ORDER BY ALL;
+----
+Ann	Bob
+Bob	Cas
+Cas	O'Neil
+
+# The views are read from the file, on a connection that does not have the grammar
+restart
+
+statement ok
+RESET active_grammar_extensions;
+
+statement error
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person) COLUMNS (a.id));
+----
+Parser Error
+
+query II
+SELECT * FROM edge_view ORDER BY ALL;
+----
+Ann	Bob
+Bob	Cas
+Cas	O'Neil
+
+query TI
+SELECT * FROM path_view ORDER BY ALL;
+----
+Bob	1
+Cas	2
+O'Neil	3
+
+query TT
+SELECT * FROM literal_view ORDER BY ALL;
+----
+Ann	Bob
+Ann	Delft
+O'Neil	Edam
+
+query TT
+SELECT "From Stop", "To Stop" FROM quoted_view;
+----
+Central	Harbour
+
+query TI
+SELECT * FROM nested_view ORDER BY ALL;
+----
+Ann	1
+Bob	1
+Cas	1
+
+query IT
+SELECT * FROM friends(2) ORDER BY ALL;
+----
+2	Cas
+3	O'Neil
+
+# what was read from the file is the call, with the alias of the reference outside it
+query T
+SELECT sql FROM duckdb_views() WHERE view_name = 'edge_view';
+----
+CREATE VIEW edge_view AS SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a."name" AS a, b."name" AS b))') AS t(x, y);
+
+# the quote of the string literal is doubled once more inside the text
+query T
+SELECT sql FROM duckdb_views() WHERE view_name = 'literal_view';
+----
+CREATE VIEW literal_view AS SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person WHERE ((a."name" = ''O''''Neil'') OR (a."name" ~~ ''A%'')))-[e:knows|lives]->(b:person|city) COLUMNS (a."name" AS a, b."name" AS b))');
+
+# The call can be written as well: it is the SQL of such a view, and it needs no grammar
+
+query II
+SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.id, b.id))') AS t(x, y)
+ORDER BY ALL;
+----
+1	2
+2	3
+3	4
+
+# as written by hand, in any case and spacing
+query I
+SELECT * FROM duckpgq_match('graph_table(g match (a:Person where a.id>2) columns (a.id))') ORDER BY ALL;
+----
+3
+4
+
+# a view over the call is stored as any view over a table function
+statement ok
+CREATE VIEW call_view AS
+SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person)-[k:lives]->(c:city) COLUMNS (a.name AS a, c.name AS c))');
+
+# this view and the macro are read from the write-ahead log
+statement ok
+PRAGMA disable_checkpoint_on_shutdown;
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE VIEW logged_view AS
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:lives]->(c:city WHERE c.name = 'Delft') COLUMNS (a.name AS a));
+
+statement ok
+CREATE MACRO in_city(city_name) AS TABLE
+SELECT a FROM GRAPH_TABLE (g MATCH (a:person)-[k:lives]->(c:city) COLUMNS (a.name AS a, c.name AS c))
+WHERE c = city_name;
+
+restart
+
+statement ok
+RESET active_grammar_extensions;
+
+query TT
+SELECT * FROM call_view ORDER BY ALL;
+----
+Ann	Delft
+Bob	Delft
+O'Neil	Edam
+
+query T
+SELECT * FROM logged_view ORDER BY ALL;
+----
+Ann
+Bob
+
+query T
+SELECT * FROM in_city('Edam');
+----
+O'Neil
+
+# a parameter of the statement may also occur in the text
+statement ok
+PREPARE shared_parameter AS
+SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person WHERE a.id >= $1) COLUMNS (a.id))') WHERE id <= $1 + 1
+ORDER BY ALL;
+
+query I
+EXECUTE shared_parameter(2);
+----
+2
+3
+
+# What the call rejects
+
+statement error
+SELECT * FROM duckpgq_match();
+----
+Binder Error: duckpgq_match can only be used through GRAPH_TABLE
+
+statement error
+SELECT * FROM duckpgq_match(NULL);
+----
+Invalid Input Error: duckpgq_match: the text of the GRAPH_TABLE clause is NULL
+
+statement error
+SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person) COLUMNS (a.id))', 'x');
+----
+Binder Error: No function matches the given name and argument types
+
+statement error
+SELECT * FROM duckpgq_match(42);
+----
+Binder Error: No function matches the given name and argument types
+
+statement error
+SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person COLUMNS (a.id))');
+----
+Invalid Input Error: duckpgq_match: the argument is not a GRAPH_TABLE clause: syntax error at or near "COLUMNS"
+
+statement error
+SELECT * FROM duckpgq_match('person');
+----
+Invalid Input Error: duckpgq_match takes one GRAPH_TABLE clause and nothing else (an alias goes after the call), not: person
+
+statement error
+SELECT * FROM duckpgq_match('SELECT 1');
+----
+Invalid Input Error: duckpgq_match: the argument is not a GRAPH_TABLE clause
+
+# nothing may follow the clause: it would be left out of the rows without a word
+statement error
+SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person) COLUMNS (a.id)) WHERE id > 1');
+----
+Invalid Input Error: duckpgq_match takes one GRAPH_TABLE clause and nothing else
+
+statement error
+SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person) COLUMNS (a.id)) AS t(x)');
+----
+Invalid Input Error: duckpgq_match takes one GRAPH_TABLE clause and nothing else
+
+statement error
+SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person) COLUMNS (a.id)), city');
+----
+Invalid Input Error: duckpgq_match takes one GRAPH_TABLE clause and nothing else
+
+statement error
+SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person) COLUMNS (a.id)) LIMIT 1');
+----
+Invalid Input Error: duckpgq_match takes one GRAPH_TABLE clause and nothing else
+
+statement error
+SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person) COLUMNS (a.id)); SELECT 1');
+----
+Invalid Input Error: duckpgq_match takes one GRAPH_TABLE clause, not 2 statements
+
+# a parameter in the text alone is not a parameter of the statement
+statement error
+PREPARE inner_parameter AS
+SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person WHERE a.id = $min_id) COLUMNS (a.id))');
+----
+Binder Error: duckpgq_match: parameter $min_id occurs only inside the text of the GRAPH_TABLE clause
+
+statement error
+SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person WHERE a.id = $min_id) COLUMNS (a.id))');
+----
+Binder Error: duckpgq_match: parameter $min_id occurs only inside the text of the GRAPH_TABLE clause
+
+# the clause is bound as GRAPH_TABLE binds it
+statement error
+SELECT * FROM duckpgq_match('GRAPH_TABLE (nope MATCH (a:person) COLUMNS (a.id))');
+----
+Binder Error: Property graph nope does not exist
+
+statement error
+SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person) COLUMNS (a.nope))');
+----
+Binder Error: Property a.nope is never registered
+
+# Statements that are serialized before they run: SELECT and the three that change data
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE friendship (a VARCHAR, b VARCHAR, hops BIGINT);
+
+foreach verification none serialize_statement
+
+statement ok
+SET debug_verify_statement = '{verification}';
+
+query TT
+SELECT * FROM GRAPH_TABLE (g
+    MATCH (a:person WHERE a.name = 'O''Neil' OR a.name LIKE 'A%')-[e:knows|lives]->(b:person|city)
+    COLUMNS (a.name AS a, b.name AS b)) AS t(x, y)
+ORDER BY ALL;
+----
+Ann	Bob
+Ann	Delft
+O'Neil	Edam
+
+# correlated with the table next to it
+query TT
+SELECT c.name, t.a FROM city c, GRAPH_TABLE (g
+    MATCH (a:person)-[k:lives]->(b:city WHERE b.id = c.id)
+    COLUMNS (a.name AS a)) t
+ORDER BY ALL;
+----
+Delft	Ann
+Delft	Bob
+Edam	O'Neil
+
+statement ok
+DELETE FROM friendship;
+
+statement ok
+INSERT INTO friendship
+SELECT a, b, hops FROM GRAPH_TABLE (g
+    MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)
+    COLUMNS (a.name AS a, b.name AS b, path_length(p) AS hops));
+
+statement ok
+UPDATE friendship SET hops = hops + 10
+WHERE b IN (SELECT b FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = 1)-[k:knows]->(b:person) COLUMNS (b.name AS b)));
+
+statement ok
+DELETE FROM friendship
+WHERE a IN (SELECT a FROM GRAPH_TABLE (g MATCH (a:person)-[k:lives]->(c:city WHERE c.name = 'Edam') COLUMNS (a.name AS a)));
+
+query TTI
+SELECT * FROM friendship ORDER BY ALL;
+----
+Ann	Bob	11
+Ann	Cas	2
+Ann	O'Neil	3
+Bob	Cas	1
+Bob	O'Neil	2
+Cas	O'Neil	1
+
+endloop
+
+statement ok
+SET debug_verify_statement = 'none';

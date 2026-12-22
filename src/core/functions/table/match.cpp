@@ -1,5 +1,6 @@
 #include "duckpgq/core/functions/table/match.hpp"
 #include "duckpgq/core/functions/table/match_cheapest_path.hpp"
+#include "duckpgq/core/functions/table/match_clause_text.hpp"
 #include "duckpgq/core/functions/table/match_column_stars.hpp"
 #include "duckpgq/core/functions/table/match_element_labels.hpp"
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
@@ -17,6 +18,7 @@
 #include "duckpgq_state.hpp"
 
 #include "duckdb/common/enums/set_operation_type.hpp"
+#include "duckdb/function/function_set.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/config.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
@@ -303,12 +305,11 @@ static string PGQMatchNumberSQL(idx_t branch_idx, idx_t branch_count) {
 unique_ptr<TableRef> PGQMatchFunction::MatchBindReplace(ClientContext &context, TableFunctionBindInput &bind_input) {
 	auto duckpgq_state = GetDuckPGQState(context);
 
+	// The pattern comes parsed from GRAPH_TABLE, or as the text of the clause from a stored reference. Rewrite a copy:
+	// the expansion consumes the expression, and a prepared statement can be bound again.
 	auto match_info = dynamic_cast<DuckPGQMatchInfo *>(bind_input.ref.bind_info.get());
-	if (!match_info) {
-		throw BinderException("duckpgq_match can only be used through GRAPH_TABLE");
-	}
-	// Rewrite a copy: the expansion consumes the expression, and a prepared statement can be bound again.
-	auto match_expression = unique_ptr_cast<ParsedExpression, MatchExpression>(match_info->match->Copy());
+	auto match_expression = match_info ? unique_ptr_cast<ParsedExpression, MatchExpression>(match_info->match->Copy())
+	                                   : PGQParseClauseText(context, bind_input);
 	auto *ref = match_expression.get();
 	QualifiedName graph_name(Identifier(ref->pg_catalog), Identifier(ref->pg_schema), Identifier(ref->pg_name));
 	auto *pg_table = duckpgq_state->GetPropertyGraph(context, graph_name);
@@ -561,7 +562,12 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 // Register functions
 //------------------------------------------------------------------------------
 void CoreTableFunctions::RegisterMatchTableFunction(ExtensionLoader &loader) {
-	loader.RegisterFunction(PGQMatchFunction());
+	// Without an argument for GRAPH_TABLE, which passes the pattern in bind_info; with the clause as text for a
+	// stored reference
+	TableFunctionSet match_functions(GraphTableRef::FUNCTION_NAME);
+	match_functions.AddFunction(PGQMatchFunction(vector<LogicalType>()));
+	match_functions.AddFunction(PGQMatchFunction(vector<LogicalType> {LogicalType::VARCHAR}));
+	loader.RegisterFunction(match_functions);
 	auto &config = DBConfig::GetConfig(loader.GetDatabaseInstance());
 	config.AddExtensionOption(Identifier(VertexEliminationPlanner::SETTING_NAME),
 	                          "Leave vertex tables out of the MATCH translation when the query only uses their key, "

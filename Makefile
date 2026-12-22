@@ -15,10 +15,11 @@ test_cpp:
 	./build/release/extension/duckpgq/duckpgq_cpp_test
 
 # The SQL tests under DuckDB's statement verification (duckdb/test/configs): every statement runs from a copy of
-# itself, from the text it prints, or prepared. DuckDB's test runner runs each config it is given in turn. The
-# paths are absolute because the runner is started from this directory or from duckdb/, depending on the version
-# of extension-ci-tools.
-VERIFICATION_CONFIGS = verify_statement_copy verify_statement_to_string verify_statement_prepare
+# itself, from the text it prints, prepared, or serialized and read back. DuckDB's test runner runs each config it
+# is given in turn. The paths are absolute because the runner is started from this directory or from duckdb/,
+# depending on the version of extension-ci-tools.
+VERIFICATION_CONFIGS = verify_statement_copy verify_statement_to_string verify_statement_prepare \
+	verify_statement_serialization
 VERIFICATION_FLAGS = $(foreach config,$(VERIFICATION_CONFIGS),\
 	--test-config "$(PROJ_DIR)duckdb/test/configs/$(config).json")
 

@@ -1,0 +1,70 @@
+# name: test/sql/grammar_extension/graph_table_json_serialization.test
+# description: json_serialize_sql writes a GRAPH_TABLE reference as the call duckpgq_match('<the clause as text>'), which runs when the statement is read back
+# group: [grammar_extension]
+
+require duckpgq
+
+require json
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE person (id BIGINT PRIMARY KEY, name VARCHAR);
+
+statement ok
+CREATE TABLE knows (src BIGINT, dst BIGINT);
+
+statement ok
+INSERT INTO person VALUES (1, 'Ann'), (2, 'Bob'), (3, 'O''Neil');
+
+statement ok
+INSERT INTO knows VALUES (1, 2), (2, 3);
+
+statement ok
+CREATE PROPERTY GRAPH g
+VERTEX TABLES (person)
+EDGE TABLES (knows SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id));
+
+query T
+SELECT json_extract(json_serialize_sql('SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.name AS a, b.name AS b)) AS t(x, y)'), '$.error');
+----
+false
+
+query T
+SELECT json_deserialize_sql(json_serialize_sql('SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a.name AS a, b.name AS b)) AS t(x, y)'));
+----
+SELECT * FROM duckpgq_match('GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person) COLUMNS (a."name" AS a, b."name" AS b))') AS t(x, y)
+
+query TT
+SELECT * FROM json_execute_serialized_sql(json_serialize_sql('SELECT * FROM GRAPH_TABLE (g MATCH (a:person)-[k:knows]->(b:person WHERE b.name = ''O''''Neil'') COLUMNS (a.name AS a, b.name AS b)) AS t(x, y)'));
+----
+Bob	O'Neil
+
+# a statement that was serialized is read back without the grammar
+statement ok
+SET VARIABLE stored = json_serialize_sql('SELECT x FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person) COLUMNS (b.name AS x, path_length(p) AS hops)) ORDER BY hops');
+
+statement ok
+RESET active_grammar_extensions;
+
+statement error
+SELECT * FROM GRAPH_TABLE (g MATCH (a:person) COLUMNS (a.id));
+----
+Parser Error
+
+query T
+SELECT * FROM json_execute_serialized_sql(getvariable('stored'));
+----
+Ann
+Bob
+O'Neil
+
+# a parameter of the statement is not written, so one inside the clause has no value when the statement is read back
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement error
+SELECT * FROM json_execute_serialized_sql(json_serialize_sql('SELECT * FROM GRAPH_TABLE (g MATCH (a:person WHERE a.id = $1) COLUMNS (a.id))'));
+----
+Binder Error: duckpgq_match: parameter $1 occurs only inside the text of the GRAPH_TABLE clause
