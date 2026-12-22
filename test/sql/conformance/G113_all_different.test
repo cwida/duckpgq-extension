@@ -1,0 +1,168 @@
+# name: test/sql/conformance/G113_all_different.test
+# description: 8.5 <all_different predicate> (G113): ALL_DIFFERENT(x, y, ...) holds when the element references are bound to pairwise different elements
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE Person(id BIGINT PRIMARY KEY, name VARCHAR); INSERT INTO Person VALUES (1, 'Daniel'), (2, 'Tavneet'), (3, 'Gabor');
+
+statement ok
+CREATE TABLE Company(id BIGINT PRIMARY KEY, name VARCHAR); INSERT INTO Company VALUES (10, 'CWI');
+
+# 1 -> 2 -> 3, and 2 -> 1: the edges (1, 2) and (2, 1) are two elements between the same vertices.
+statement ok
+CREATE TABLE knows(src BIGINT, dst BIGINT); INSERT INTO knows VALUES (1, 2), (2, 3), (2, 1);
+
+statement ok
+CREATE TABLE worksAt(personId BIGINT, companyId BIGINT); INSERT INTO worksAt VALUES (1, 10), (2, 10);
+
+statement ok
+CREATE PROPERTY GRAPH pg
+VERTEX TABLES (Person, Company)
+EDGE TABLES (
+    knows SOURCE KEY (src) REFERENCES Person (id) DESTINATION KEY (dst) REFERENCES Person (id) LABEL knows,
+    worksAt SOURCE KEY (personId) REFERENCES Person (id) DESTINATION KEY (companyId) REFERENCES Company (id) LABEL worksAt
+);
+
+# Vertex references: the walks of two edges that visit three different vertices.
+query III
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person)-[y:knows]->(c:Person) WHERE ALL_DIFFERENT(a, b, c) COLUMNS (a.name, b.name, c.name));
+----
+Daniel	Tavneet	Gabor
+
+# Edge references: an undirected walk of two different edges. Between 1 and 2 there are two edges, so the walks 1-2-1
+# and 2-1-2 are found once per order of the two.
+query III
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]-(b:Person)-[y:knows]-(c:Person) WHERE ALL_DIFFERENT(x, y) COLUMNS (a.id, b.id, c.id)) ORDER BY ALL;
+----
+1	2	1
+1	2	1
+1	2	3
+1	2	3
+2	1	2
+2	1	2
+3	2	1
+3	2	1
+
+# Every pair differs, not only neighbouring ones.
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person)-[y:knows]->(c:Person) WHERE ALL_DIFFERENT(c, b, a) COLUMNS (a.id));
+----
+1
+
+# A reference bound twice to one element is not different from itself.
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (a:Person) WHERE ALL_DIFFERENT(a, a) COLUMNS (a.id));
+----
+0
+
+# The predicate negated, and inside AND.
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person)-[y:knows]->(c:Person) WHERE NOT ALL_DIFFERENT(a, b, c) COLUMNS (a.id));
+----
+2
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person)-[y:knows]->(c:Person) WHERE ALL_DIFFERENT(a, c) AND c.id = 1 COLUMNS (a.id));
+----
+0
+
+# In the WHERE of an element pattern.
+query III
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person)-[y:knows]->(c:Person WHERE ALL_DIFFERENT(a, c)) COLUMNS (a.name, b.name, c.name));
+----
+Daniel	Tavneet	Gabor
+
+# A boolean value in COLUMNS, named as written without AS.
+query IIT
+SELECT a_id, c_id, "ALL_DIFFERENT(a, c)" FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person)-[y:knows]->(c:Person) COLUMNS (a.id AS a_id, c.id AS c_id, ALL_DIFFERENT(a, c))) ORDER BY ALL;
+----
+1	1	false
+1	3	true
+2	2	false
+
+# Elements of different tables always differ: here only p and q are compared.
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (p:Person)-[w:worksAt]->(c:Company), (q:Person) WHERE ALL_DIFFERENT(p, c, q) COLUMNS (p.id));
+----
+4
+
+query TT
+FROM GRAPH_TABLE (pg MATCH (p:Person)-[w:worksAt]->(c:Company) COLUMNS (p.name, ALL_DIFFERENT(p, c) AS different)) ORDER BY 1;
+----
+Daniel	true
+Tavneet	true
+
+# With a label disjunction each pair is compared in the tables it is bound to: of the 4 x 4 pairs of vertices, the 4
+# that pair a vertex with itself are left out.
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (a:Person|Company), (b:Person|Company) WHERE ALL_DIFFERENT(a, b) COLUMNS (a.id));
+----
+12
+
+# A table listed twice under different labels holds different elements, although the rows are the same.
+statement ok
+CREATE PROPERTY GRAPH twice VERTEX TABLES (Person AS p1 LABEL P1, Person AS p2 LABEL P2);
+
+query IT
+FROM GRAPH_TABLE (twice MATCH (a:P1), (b:P2) WHERE a.id = b.id COLUMNS (a.id, ALL_DIFFERENT(a, b) AS different)) ORDER BY 1;
+----
+1	true
+2	true
+3	true
+
+# With vertex-join elimination the rowids of a and c are still needed, so both are kept; the result is the same.
+foreach elimination true false
+
+statement ok
+SET duckpgq_vertex_join_elimination = {elimination};
+
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person)-[y:knows]->(c:Person) WHERE ALL_DIFFERENT(a, c) COLUMNS (x.src, y.dst));
+----
+1	3
+
+endloop
+
+# The operands are at least two element variables of the MATCH.
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person) WHERE ALL_DIFFERENT(a) COLUMNS (a.id));
+----
+<REGEX>:Binder Error:.*ALL_DIFFERENT takes at least two element variables, got 1.*
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person) WHERE ALL_DIFFERENT(a, 'b') COLUMNS (a.id));
+----
+<REGEX>:Binder Error:.*ALL_DIFFERENT: the operand 'b' is not an element variable.*
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person) WHERE ALL_DIFFERENT(a, z) COLUMNS (a.id));
+----
+<REGEX>:Binder Error:.*ALL_DIFFERENT: z is not an element variable of the MATCH.*
+
+# They are all vertex variables or all edge variables.
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person) WHERE ALL_DIFFERENT(x, a) COLUMNS (a.id));
+----
+<REGEX>:Binder Error:.*ALL_DIFFERENT: x and a are not both vertex variables or both edge variables.*
+
+# Each is bound to exactly one element: not the variable of a quantified edge, nor one on the optional side of ?.
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->{1,2}(b:Person)-[y:knows]->(c:Person) WHERE ALL_DIFFERENT(x, y) COLUMNS (a.id));
+----
+<REGEX>:Binder Error:.*x is the variable of a quantified edge, which is bound to a list of edges.*
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->?(b:Person) WHERE ALL_DIFFERENT(a, b) COLUMNS (a.id));
+----
+<REGEX>:Binder Error:.*ALL_DIFFERENT: b is on the optional side of an edge quantified with \?.*
+
+# Outside GRAPH_TABLE there is nothing to translate the predicate into.
+statement error
+SELECT all_different(1, 2);
+----
+<REGEX>:Catalog Error:.*all_different does not exist.*

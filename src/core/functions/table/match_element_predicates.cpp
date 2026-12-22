@@ -145,6 +145,79 @@ string PGQPropertyExistsSQL(const FunctionExpression &function, const PGQElement
 	return PGQTruthValueOfBound({variable}, table.FindPropertyColumn(property) != nullptr);
 }
 
+struct PGQElementOperand {
+	string variable;
+	reference<const PropertyGraphTable> table;
+};
+
+// The operands of SAME or ALL_DIFFERENT (8.5, 8.6): at least two element variables, each bound to exactly one element,
+// all vertex variables or all edge variables.
+vector<PGQElementOperand> PGQElementListOperands(const FunctionExpression &function, const string &predicate,
+                                                 const PGQElementScope &scope) {
+	auto &arguments = function.GetArguments();
+	if (arguments.size() < 2) {
+		throw BinderException("%s takes at least two element variables, got %d", predicate, arguments.size());
+	}
+	vector<PGQElementOperand> operands;
+	for (idx_t i = 0; i < arguments.size(); i++) {
+		string variable;
+		auto &table = PGQSingletonElement(PGQArgument(function, i), scope, predicate, variable);
+		if (scope.element_bindings.at(variable).conditional) {
+			throw BinderException("%s: %s is on the optional side of an edge quantified with ?, which may be bound to "
+			                      "no element; a variable bound to exactly one element is required",
+			                      predicate, variable);
+		}
+		if (!operands.empty() && operands[0].table.get().is_vertex_table != table.is_vertex_table) {
+			throw BinderException("%s: %s and %s are not both vertex variables or both edge variables", predicate,
+			                      operands[0].variable, variable);
+		}
+		operands.push_back(PGQElementOperand {std::move(variable), table});
+	}
+	return operands;
+}
+
+// An element is a row of one element table, which its main label names (as in ELEMENT_ID); a table listed twice in
+// the graph under different labels holds different elements.
+bool PGQSameElementTable(const PropertyGraphTable &left, const PropertyGraphTable &right) {
+	return left.SameTableIdentity(right) && left.main_label == right.main_label;
+}
+
+// The comparison of the rowids of two elements of the same table.
+string PGQRowidComparison(const PGQElementOperand &left, const PGQElementOperand &right, const string &comparison) {
+	return DuckPGQSQL::Column(string("rowid"), left.variable) + " " + comparison + " " +
+	       DuckPGQSQL::Column(string("rowid"), right.variable);
+}
+
+// 8.6: every operand is the element of the first one; an element of another table never is.
+string PGQSameSQL(const FunctionExpression &function, const PGQElementScope &scope) {
+	auto operands = PGQElementListOperands(function, "SAME", scope);
+	vector<string> comparisons;
+	for (idx_t i = 1; i < operands.size(); i++) {
+		if (!PGQSameElementTable(operands[0].table, operands[i].table)) {
+			return "false";
+		}
+		comparisons.push_back(PGQRowidComparison(operands[0], operands[i], "="));
+	}
+	return "(" + StringUtil::Join(comparisons, " AND ") + ")";
+}
+
+// 8.5: the operands differ pairwise; two elements of different tables always do.
+string PGQAllDifferentSQL(const FunctionExpression &function, const PGQElementScope &scope) {
+	auto operands = PGQElementListOperands(function, "ALL_DIFFERENT", scope);
+	vector<string> comparisons;
+	for (idx_t i = 0; i < operands.size(); i++) {
+		for (idx_t j = i + 1; j < operands.size(); j++) {
+			if (PGQSameElementTable(operands[i].table, operands[j].table)) {
+				comparisons.push_back(PGQRowidComparison(operands[i], operands[j], "<>"));
+			}
+		}
+	}
+	if (comparisons.empty()) {
+		return "true";
+	}
+	return "(" + StringUtil::Join(comparisons, " AND ") + ")";
+}
+
 } // namespace
 
 bool PGQIsPropertyExists(const ParsedExpression &expression) {
@@ -168,6 +241,10 @@ bool PGQRewriteElementPredicate(unique_ptr<ParsedExpression> &expression, const 
 		condition = PGQIsEndpointSQL(function, scope, true);
 	} else if (StringUtil::CIEquals(name, PGQElementPredicate::IS_DESTINATION_OF)) {
 		condition = PGQIsEndpointSQL(function, scope, false);
+	} else if (StringUtil::CIEquals(name, PGQElementPredicate::SAME)) {
+		condition = PGQSameSQL(function, scope);
+	} else if (StringUtil::CIEquals(name, PGQElementPredicate::ALL_DIFFERENT)) {
+		condition = PGQAllDifferentSQL(function, scope);
 	} else if (PGQIsPropertyExists(function)) {
 		condition = PGQPropertyExistsSQL(function, scope);
 	} else {
