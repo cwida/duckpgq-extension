@@ -322,9 +322,9 @@ Not tracked:
 ## 9. Where the code deviates today
 
 - **Long functions in the translation.** The stages have files of their own (cwida/duckpgq-extension#413), but
-  `CreatePathFindingFunction` (`match_path_finding.cpp`) is about 150 lines, `ProcessPathList` (`match.cpp`) about
-  125 and `PGQExpandLabelDisjunctions` (`match_label_disjunctions.cpp`) about 110. They should be split into named
-  steps the way `TranslateMatch` is.
+  `ProcessPathList` (`match.cpp`) is about 125 lines, `PGQExpandLabelDisjunctions` (`match_label_disjunctions.cpp`)
+  about 110 and `CreatePathRowids` (`match_path_finding.cpp`) about 80. They should be split into named steps the
+  way `TranslateMatch` is.
 - **`shortest_path.cpp` (769 lines)** has `ShortestPathFunction` at about 170 lines and the bounded search with its
   multi-lane form. The multi-lane BFS driver is written out in five files (`iterativelength.cpp` and
   `iterativelength2.cpp` differ only in the expansion step). Most CSR functions look up `csr_list` themselves, the
