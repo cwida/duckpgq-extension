@@ -1,0 +1,192 @@
+# name: test/sql/path_finding/csr_index_scheduler_threads.test
+# description: the parallel steps of a CSR index and of the path-finding operator run as tasks of DuckDB's scheduler: the same rows under SET threads = 1, 2 and 16, and an interrupt or an out-of-memory error raised inside a step reaches the user as that error
+# group: [path_finding]
+
+require duckpgq
+
+load {TEST_DIR}/csr_index_scheduler_threads.db
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+# Folds only when asked
+statement ok
+SET duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+CREATE TABLE person(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO person SELECT range FROM range(100000);
+
+# 256 sources with 16 destinations each (searched in lanes) and 2000 single pairs
+statement ok
+CREATE TABLE pairs AS
+SELECT (hash(s + 77) % 100000)::BIGINT AS src, (hash(s * 1000 + d + 99) % 100000)::BIGINT AS dst FROM range(256) a(s), range(16) b(d)
+UNION ALL
+SELECT (hash(i + 5) % 100000)::BIGINT, (hash(i + 6) % 100000)::BIGINT FROM range(2000) t(i);
+
+# The edges of the build route, which no index covers
+statement ok
+CREATE TABLE build_edges AS SELECT (hash(i) % 100000)::BIGINT AS src, (hash(i + 123456789) % 100000)::BIGINT AS dst FROM range(300000) t(i);
+
+foreach threads 1 2 16
+
+statement ok
+SET threads = {threads};
+
+statement ok
+CREATE TABLE knows_{threads}(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
+
+statement ok
+INSERT INTO knows_{threads} SELECT (hash(i) % 100000)::BIGINT, (hash(i + 123456789) % 100000)::BIGINT FROM range(300000) t(i);
+
+# ---- CREATE INDEX
+statement ok
+CREATE INDEX csr_{threads} ON knows_{threads} USING CSR (src, dst) WITH (reverse = true);
+
+query II
+SELECT count(len), sum(len) FROM (SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|csr_index_scheduler_threads|main|knows_{threads}|csr_{threads}') AS len FROM pairs);
+----
+5696	57900
+
+# ---- A fold, by a scan of the table and by a merge
+statement ok
+INSERT INTO knows_{threads} SELECT (hash(i) % 100000)::BIGINT, (hash(i + 123456789) % 100000)::BIGINT FROM range(300000, 400000) t(i);
+
+statement ok
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=false';
+
+statement ok
+SELECT duckpgq_csr_index_fold('knows_{threads}', 'csr_{threads}');
+
+statement ok
+RESET duckpgq_path_finding_debug;
+
+statement ok
+INSERT INTO knows_{threads} SELECT (hash(i) % 100000)::BIGINT, (hash(i + 123456789) % 100000)::BIGINT FROM range(400000, 500000) t(i);
+
+statement ok
+SELECT duckpgq_csr_index_fold('knows_{threads}', 'csr_{threads}');
+
+query II
+SELECT count(len), sum(len) FROM (SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|csr_index_scheduler_threads|main|knows_{threads}|csr_{threads}') AS len FROM pairs);
+----
+6046	43596
+
+# ---- Unfolded changes: inserts, and deletes whose tombstones are resolved in parallel
+statement ok
+INSERT INTO knows_{threads} SELECT (hash(i) % 100000)::BIGINT, (hash(i + 123456789) % 100000)::BIGINT FROM range(500000, 600000) t(i);
+
+statement ok
+DELETE FROM knows_{threads} WHERE src % 5 = 0;
+
+query I
+SELECT split_part(duckpgq_csr_index_stats('knows_{threads}', 'csr_{threads}'), ';', 2) != 'delta=0';
+----
+true
+
+query II
+SELECT count(len), sum(len) FROM (SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|csr_index_scheduler_threads|main|knows_{threads}|csr_{threads}') AS len FROM pairs);
+----
+4925	35663
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# ---- The build route: the operator builds the CSR from the edges of the query
+query II
+SELECT count(len), sum(len) FROM (
+    SELECT iterativelengthoperator(p.src, p.dst, struct_pack(src := k.src, dst := k.dst), 100000::BIGINT, 300000::BIGINT, 'graph:build') AS len
+    FROM pairs p, build_edges k);
+----
+5696	57900
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+false
+
+# The epochs of an index stay pinned
+statement ok
+DROP INDEX csr_{threads};
+
+endloop
+
+# ---- Errors raised inside a parallel step. 4 000 000 edges: an epoch of about 41 MB, a scan of tens of milliseconds
+statement ok
+SET threads = 4;
+
+statement ok
+CREATE TABLE big(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
+
+statement ok
+INSERT INTO big SELECT range % 50000, (range * 7919 + 13) % 49999 FROM range(4000000);
+
+statement ok
+CHECKPOINT;
+
+statement ok
+CREATE INDEX big_csr ON big USING CSR (src, dst);
+
+statement ok
+INSERT INTO big VALUES (1, 2);
+
+# The fold scans the table
+statement ok
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=false';
+
+# An interrupt in the chunks of the scan
+# A search under a limit of one millisecond runs on a connection of its own, which gets the settings of the main
+# connection and then the limit and is not used again: under the limit any later statement, a RESET included, may
+# exceed it on a busy machine.
+statement ok limited1
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok limited1
+SET duckpgq_path_finding_operator = true;
+
+statement ok limited1
+SET duckpgq_csr_index_fold_ratio = 0;
+
+statement ok limited1
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=false';
+
+statement ok limited1
+SET max_execution_time = 1;
+
+statement error limited1
+SELECT duckpgq_csr_index_fold('big', 'big_csr');
+----
+INTERRUPT Error: Query exceeded maximum execution time
+
+# The edge lists the chunks of the scan collect do not fit next to the epoch
+statement ok
+SET memory_limit = '80MiB';
+
+statement error
+SELECT duckpgq_csr_index_fold('big', 'big_csr');
+----
+Out of Memory Error
+
+statement ok
+SET memory_limit = '2GiB';
+
+# The index is as it was, and the fold runs once there is room
+query I
+SELECT duckpgq_csr_index_stats('big', 'big_csr');
+----
+epochs=1;delta=1;tombstones=0
+
+statement ok
+SELECT duckpgq_csr_index_fold('big', 'big_csr');
+
+query I
+SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|csr_index_scheduler_threads|main|big|big_csr') FROM (SELECT 1::BIGINT AS src, 2::BIGINT AS dst);
+----
+1

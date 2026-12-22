@@ -1,0 +1,526 @@
+# name: test/sql/path_finding/csr_index_fold_deleted_groups_concurrent.test_slow
+# description: Writers insert change groups and delete them entirely (at once, in parts, after a rollback, after a commit that failed), folders fold the CSR index from fresh and from older transactions, and readers hold a transaction open: every read of the index has the edges of the reader's snapshot
+# group: [path_finding]
+
+require duckpgq
+
+load {TEST_DIR}/csr_index_fold_deleted_groups_concurrent.db
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET GLOBAL duckpgq_path_finding_operator = true;
+
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+# No fold on its own, except for the last reader (below)
+
+statement ok
+SET GLOBAL duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+CREATE TABLE person(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO person SELECT range FROM range(1, 49);
+
+# w is the writer of a row and g its group; the rows of w = -1 stay
+
+statement ok
+CREATE TABLE knows(src BIGINT, dst BIGINT, w INTEGER, g INTEGER);
+
+statement ok
+INSERT INTO knows SELECT (hash(1, e, 1) % 48)::BIGINT + 1, (hash(1, e, 2) % 48)::BIGINT + 1, -1, 0 FROM range(30) t(e);
+
+# A transaction that deletes a row of this table fails at its commit when the table was altered since
+
+statement ok
+CREATE TABLE other(x BIGINT);
+
+statement ok
+INSERT INTO other SELECT range FROM range(1200);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (person LABEL Person) EDGE TABLES (knows SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows_csr ON knows USING CSR (src, dst);
+
+# The check of a reader, in one statement and so in one snapshot: the number of pairs of vertices whose shortest path length
+# differs between the operator over the index and a search over the edge table. An edge is a pair at distance 1, so a
+# missing or a surplus edge of the index is a difference. The macro is in an in-memory catalog because a macro with
+# GRAPH_TABLE cannot be stored in a file.
+
+statement ok
+ATTACH ':memory:' AS mem;
+
+statement ok
+CREATE MACRO mem.main.snapshot_check() AS TABLE
+WITH RECURSIVE walk(s, d, l) AS (
+    SELECT src, dst, 1 FROM knows
+    UNION
+    SELECT walk.s, e.dst, walk.l + 1 FROM walk JOIN knows e ON e.src = walk.d WHERE walk.l < 48),
+reference AS (SELECT s, d, min(l) AS l FROM walk GROUP BY s, d),
+operator AS (FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:Person)-[k:Knows]->+(b:Person)
+                               COLUMNS (a.id AS s, b.id AS d, path_length(p) AS l)))
+SELECT count(*) AS bad FROM operator FULL JOIN reference USING (s, d, l)
+WHERE operator.s IS NULL OR reference.s IS NULL;
+
+# What became of the transactions whose commit can fail: the rows of the group that are in the table afterwards
+
+statement ok
+CREATE TABLE mem.main.outcomes(kind VARCHAR, remaining BIGINT);
+
+query I
+SELECT bad FROM mem.main.snapshot_check();
+----
+0
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# Connections 0 to 3 write, 4 alters the other table, 5 to 6 fold (5 from a transaction that it opened earlier),
+# 7 to 9 read (9 without a transaction of its own and with automatic folds)
+
+concurrentloop threadid 0 10
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+onlyif threadid=9
+statement ok
+SET duckpgq_csr_index_fold_ratio = 0.5;
+
+loop i 0 150
+
+# A group, deleted at once
+
+onlyif threadid<4
+statement ok
+INSERT INTO knows SELECT (hash(1, {threadid}, {i} * 10, e, 1) % 48)::BIGINT + 1, (hash(1, {threadid}, {i} * 10, e, 2) % 48)::BIGINT + 1, {threadid}, {i} * 10 FROM range(1 + (hash(1, {threadid}, {i} * 10) % 4)::BIGINT) t(e);
+
+onlyif threadid<4
+statement ok
+DELETE FROM knows WHERE w = {threadid} AND g = {i} * 10;
+
+# A group that stays for a moment, so that transactions start between its insert and its delete
+
+onlyif threadid<4
+statement ok
+INSERT INTO knows SELECT (hash(1, {threadid}, {i} * 10 + 6, e, 1) % 48)::BIGINT + 1, (hash(1, {threadid}, {i} * 10 + 6, e, 2) % 48)::BIGINT + 1, {threadid}, {i} * 10 + 6 FROM range(1 + (hash(1, {threadid}, {i} * 10 + 6) % 4)::BIGINT) t(e);
+
+onlyif threadid<4
+statement ok
+SELECT sleep_ms(3);
+
+onlyif threadid<4
+statement ok
+DELETE FROM knows WHERE w = {threadid} AND g = {i} * 10 + 6;
+
+onlyif threadid<4
+statement ok
+SELECT sleep_ms(1);
+
+# The same pairs again, deleted in two parts
+
+onlyif threadid<4
+statement ok
+INSERT INTO knows SELECT (hash(1, {threadid}, {i} * 10, e, 1) % 48)::BIGINT + 1, (hash(1, {threadid}, {i} * 10, e, 2) % 48)::BIGINT + 1, {threadid}, {i} * 10 FROM range(1 + (hash(1, {threadid}, {i} * 10) % 4)::BIGINT) t(e);
+
+onlyif threadid<4
+statement ok
+DELETE FROM knows WHERE w = {threadid} AND g = {i} * 10 AND src % 2 = 0;
+
+onlyif threadid<4
+statement ok
+DELETE FROM knows WHERE w = {threadid} AND g = {i} * 10;
+
+# A delete that is rolled back, then made
+
+onlyif threadid<4
+statement ok
+INSERT INTO knows SELECT (hash(1, {threadid}, {i} * 10 + 1, e, 1) % 48)::BIGINT + 1, (hash(1, {threadid}, {i} * 10 + 1, e, 2) % 48)::BIGINT + 1, {threadid}, {i} * 10 + 1 FROM range(1 + (hash(1, {threadid}, {i} * 10 + 1) % 4)::BIGINT) t(e);
+
+onlyif threadid<4
+statement ok
+BEGIN;
+
+onlyif threadid<4
+statement ok
+DELETE FROM knows WHERE w = {threadid} AND g = {i} * 10 + 1;
+
+onlyif threadid<4
+statement ok
+ROLLBACK;
+
+onlyif threadid<4
+statement ok
+DELETE FROM knows WHERE w = {threadid} AND g = {i} * 10 + 1;
+
+# Two groups of one transaction, deleted by one statement
+
+onlyif threadid<4
+statement ok
+BEGIN;
+
+onlyif threadid<4
+statement ok
+INSERT INTO knows SELECT (hash(1, {threadid}, {i} * 10 + 2, e, 1) % 48)::BIGINT + 1, (hash(1, {threadid}, {i} * 10 + 2, e, 2) % 48)::BIGINT + 1, {threadid}, {i} * 10 + 2 FROM range(1 + (hash(1, {threadid}, {i} * 10 + 2) % 4)::BIGINT) t(e);
+
+onlyif threadid<4
+statement ok
+INSERT INTO knows SELECT (hash(1, {threadid}, {i} * 10 + 3, e, 1) % 48)::BIGINT + 1, (hash(1, {threadid}, {i} * 10 + 3, e, 2) % 48)::BIGINT + 1, {threadid}, {i} * 10 + 3 FROM range(1 + (hash(1, {threadid}, {i} * 10 + 3) % 4)::BIGINT) t(e);
+
+onlyif threadid<4
+statement ok
+COMMIT;
+
+onlyif threadid<4
+statement ok
+DELETE FROM knows WHERE w = {threadid} AND g IN ({i} * 10 + 2, {i} * 10 + 3);
+
+# Two groups of two commits, and a delete of both whose commit fails when the other table was altered meanwhile;
+# then the delete is made
+
+onlyif threadid<4
+statement ok
+INSERT INTO knows SELECT (hash(1, {threadid}, {i} * 10 + 4, e, 1) % 48)::BIGINT + 1, (hash(1, {threadid}, {i} * 10 + 4, e, 2) % 48)::BIGINT + 1, {threadid}, {i} * 10 + 4 FROM range(1 + (hash(1, {threadid}, {i} * 10 + 4) % 4)::BIGINT) t(e);
+
+onlyif threadid<4
+statement ok
+INSERT INTO knows SELECT (hash(8, {threadid}, {i} * 10 + 4, e, 1) % 48)::BIGINT + 1, (hash(8, {threadid}, {i} * 10 + 4, e, 2) % 48)::BIGINT + 1, {threadid}, {i} * 10 + 4 FROM range(1 + (hash(8, {threadid}, {i} * 10 + 4) % 4)::BIGINT) t(e);
+
+onlyif threadid<4
+statement ok
+BEGIN;
+
+onlyif threadid<4
+statement maybe
+DELETE FROM knows WHERE w = {threadid} AND g = {i} * 10 + 4;
+----
+<REGEX>:.*
+
+onlyif threadid<4
+statement maybe
+DELETE FROM other WHERE x = {threadid} * 300 + {i};
+----
+<REGEX>:.*
+
+onlyif threadid<4
+statement maybe
+SELECT sleep_ms(1);
+----
+<REGEX>:.*
+
+onlyif threadid<4
+statement maybe
+COMMIT;
+----
+<REGEX>:.*
+
+onlyif threadid<4
+statement maybe
+ROLLBACK;
+----
+<REGEX>:.*
+
+onlyif threadid<4
+statement ok
+INSERT INTO mem.main.outcomes SELECT 'delete', count(*) FROM knows WHERE w = {threadid} AND g = {i} * 10 + 4;
+
+onlyif threadid<4
+statement ok
+DELETE FROM knows WHERE w = {threadid} AND g = {i} * 10 + 4;
+
+# An insert whose commit fails in the same way; its rows, if any, are deleted
+
+onlyif threadid<4
+statement ok
+BEGIN;
+
+onlyif threadid<4
+statement maybe
+INSERT INTO knows SELECT (hash(1, {threadid}, {i} * 10 + 5, e, 1) % 48)::BIGINT + 1, (hash(1, {threadid}, {i} * 10 + 5, e, 2) % 48)::BIGINT + 1, {threadid}, {i} * 10 + 5 FROM range(1 + (hash(1, {threadid}, {i} * 10 + 5) % 4)::BIGINT) t(e);
+----
+<REGEX>:.*
+
+onlyif threadid<4
+statement maybe
+DELETE FROM other WHERE x = {threadid} * 300 + 150 + {i};
+----
+<REGEX>:.*
+
+onlyif threadid<4
+statement maybe
+SELECT sleep_ms(1);
+----
+<REGEX>:.*
+
+onlyif threadid<4
+statement maybe
+COMMIT;
+----
+<REGEX>:.*
+
+onlyif threadid<4
+statement maybe
+ROLLBACK;
+----
+<REGEX>:.*
+
+onlyif threadid<4
+statement ok
+INSERT INTO mem.main.outcomes SELECT 'insert', count(*) FROM knows WHERE w = {threadid} AND g = {i} * 10 + 5;
+
+onlyif threadid<4
+statement ok
+DELETE FROM knows WHERE w = {threadid} AND g = {i} * 10 + 5;
+
+# The other table is altered all the time
+
+onlyif threadid=4
+statement maybe
+ALTER TABLE other ADD COLUMN IF NOT EXISTS extra BIGINT;
+----
+<REGEX>:.*
+
+onlyif threadid=4
+statement ok
+SELECT sleep_ms(2);
+
+onlyif threadid=4
+statement maybe
+ALTER TABLE other DROP COLUMN IF EXISTS extra;
+----
+<REGEX>:.*
+
+onlyif threadid=4
+statement ok
+SELECT sleep_ms(2);
+
+onlyif threadid=4
+statement maybe
+ALTER TABLE other ADD COLUMN IF NOT EXISTS extra BIGINT;
+----
+<REGEX>:.*
+
+onlyif threadid=4
+statement ok
+SELECT sleep_ms(2);
+
+onlyif threadid=4
+statement maybe
+ALTER TABLE other DROP COLUMN IF EXISTS extra;
+----
+<REGEX>:.*
+
+onlyif threadid=4
+statement ok
+SELECT sleep_ms(2);
+
+onlyif threadid=4
+statement maybe
+ALTER TABLE other ADD COLUMN IF NOT EXISTS extra BIGINT;
+----
+<REGEX>:.*
+
+onlyif threadid=4
+statement ok
+SELECT sleep_ms(2);
+
+onlyif threadid=4
+statement maybe
+ALTER TABLE other DROP COLUMN IF EXISTS extra;
+----
+<REGEX>:.*
+
+onlyif threadid=4
+statement ok
+SELECT sleep_ms(2);
+
+onlyif threadid=4
+statement maybe
+ALTER TABLE other ADD COLUMN IF NOT EXISTS extra BIGINT;
+----
+<REGEX>:.*
+
+onlyif threadid=4
+statement ok
+SELECT sleep_ms(2);
+
+onlyif threadid=4
+statement maybe
+ALTER TABLE other DROP COLUMN IF EXISTS extra;
+----
+<REGEX>:.*
+
+onlyif threadid=4
+statement ok
+SELECT sleep_ms(2);
+
+# Folds: from a transaction that started before the changes of the last milliseconds, and from fresh ones
+
+onlyif threadid=5
+statement ok
+BEGIN;
+
+onlyif threadid=5
+statement ok
+SELECT count(*) FROM knows;
+
+onlyif threadid=5
+statement ok
+SELECT sleep_ms(8);
+
+onlyif threadid=5
+statement ok
+SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
+
+onlyif threadid=5
+statement ok
+COMMIT;
+
+onlyif threadid>5&&threadid<7
+statement ok
+SELECT sleep_ms(15);
+
+onlyif threadid>5&&threadid<7
+statement ok
+SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
+
+onlyif threadid>5&&threadid<7
+statement ok
+SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
+
+onlyif threadid>5&&threadid<7
+statement ok
+SELECT sleep_ms(15);
+
+# Readers: three reads of one snapshot, with the folds and the commits of the others in between
+
+onlyif threadid>6&&threadid<9
+statement ok
+BEGIN;
+
+onlyif threadid>6
+query I
+SELECT bad FROM mem.main.snapshot_check();
+----
+0
+
+onlyif threadid>6
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+onlyif threadid>6
+statement ok
+SELECT sleep_ms(5);
+
+onlyif threadid>6
+query I
+SELECT bad FROM mem.main.snapshot_check();
+----
+0
+
+onlyif threadid>6
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+onlyif threadid>6
+statement ok
+SELECT sleep_ms(5);
+
+onlyif threadid>6
+query I
+SELECT bad FROM mem.main.snapshot_check();
+----
+0
+
+onlyif threadid>6
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+onlyif threadid>6&&threadid<9
+statement ok
+COMMIT;
+
+endloop
+
+endloop
+
+# Every group is deleted: the rows that stay, read from the index, before and after the folds
+
+query I
+SELECT count(*) FROM knows;
+----
+30
+
+query I
+SELECT bad FROM mem.main.snapshot_check();
+----
+0
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
+----
+true
+
+query I
+SELECT bad FROM mem.main.snapshot_check();
+----
+0
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+query I
+SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
+----
+true
+
+query I
+SELECT bad FROM mem.main.snapshot_check();
+----
+0
+
+query I
+SELECT duckpgq_path_finding_strategy() LIKE '%csr=index%';
+----
+true
+
+# Two folds by transactions that see every change leave nothing in the log
+
+query T
+SELECT duckpgq_csr_index_stats('knows', 'knows_csr');
+----
+epochs=2;delta=0;tombstones=0
+
+query T
+SELECT regexp_extract(duckpgq_csr_index_size('knows', 'knows_csr'), 'edges=\d+');
+----
+edges=30
+
+# Commits of both kinds failed, and commits of both kinds succeeded
+
+query TI
+SELECT kind, count(*) FILTER (remaining > 0) BETWEEN 1 AND count(*) - 1 FROM mem.main.outcomes GROUP BY kind ORDER BY kind;
+----
+delete	true
+insert	true

@@ -1,0 +1,178 @@
+# name: test/sql/conformance/G114_same.test
+# description: 8.6 <same predicate> (G114): SAME(x, y, ...) holds when all element references are bound to the same element
+# group: [conformance]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE Person(id BIGINT PRIMARY KEY, name VARCHAR); INSERT INTO Person VALUES (1, 'Daniel'), (2, 'Tavneet'), (3, 'Gabor');
+
+statement ok
+CREATE TABLE Company(id BIGINT PRIMARY KEY, name VARCHAR); INSERT INTO Company VALUES (10, 'CWI');
+
+# 1 -> 2 -> 3, and 2 -> 1: the edges (1, 2) and (2, 1) are two elements between the same vertices.
+statement ok
+CREATE TABLE knows(src BIGINT, dst BIGINT); INSERT INTO knows VALUES (1, 2), (2, 3), (2, 1);
+
+statement ok
+CREATE TABLE worksAt(personId BIGINT, companyId BIGINT); INSERT INTO worksAt VALUES (1, 10), (2, 10);
+
+statement ok
+CREATE PROPERTY GRAPH pg
+VERTEX TABLES (Person, Company)
+EDGE TABLES (
+    knows SOURCE KEY (src) REFERENCES Person (id) DESTINATION KEY (dst) REFERENCES Person (id) LABEL knows,
+    worksAt SOURCE KEY (personId) REFERENCES Person (id) DESTINATION KEY (companyId) REFERENCES Company (id) LABEL worksAt
+);
+
+# Two vertex references bound to the same vertex: the walks that return to their start.
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person)-[y:knows]->(c:Person) WHERE SAME(a, c) COLUMNS (a.name, b.name)) ORDER BY 1;
+----
+Daniel	Tavneet
+Tavneet	Daniel
+
+# Two edge references: an undirected walk that goes back along the edge it came by.
+query III
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]-(b:Person)-[y:knows]-(c:Person) WHERE SAME(x, y) COLUMNS (a.id, b.id, c.id)) ORDER BY ALL;
+----
+1	2	1
+1	2	1
+2	1	2
+2	1	2
+2	3	2
+3	2	3
+
+# More than two references: all of them are bound to one element.
+query III
+SELECT DISTINCT * FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person), (c:Person)-[y:knows]->(d:Person), (e:Person) WHERE SAME(a, c, e) COLUMNS (a.id AS a_id, c.id AS c_id, e.id AS e_id)) ORDER BY ALL;
+----
+1	1	1
+2	2	2
+
+# A reference is the same as itself.
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (a:Person) WHERE SAME(a, a) COLUMNS (a.id));
+----
+3
+
+# The predicate negated, and inside OR.
+query III
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person)-[y:knows]->(c:Person) WHERE NOT SAME(a, c) COLUMNS (a.name, b.name, c.name));
+----
+Daniel	Tavneet	Gabor
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person)-[y:knows]->(c:Person) WHERE SAME(a, c) OR c.id = 3 COLUMNS (a.id));
+----
+3
+
+# In the WHERE of an element pattern.
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person)-[y:knows]->(c:Person WHERE SAME(a, c)) COLUMNS (a.name, b.name)) ORDER BY 1;
+----
+Daniel	Tavneet
+Tavneet	Daniel
+
+# A boolean value in COLUMNS, named as written without AS.
+query IIT
+SELECT a_id, c_id, "SAME(a, c)" FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person)-[y:knows]->(c:Person) COLUMNS (a.id AS a_id, c.id AS c_id, SAME(a, c))) ORDER BY ALL;
+----
+1	1	true
+1	3	false
+2	2	true
+
+# Elements of different tables are never the same element.
+query TT
+FROM GRAPH_TABLE (pg MATCH (p:Person)-[w:worksAt]->(c:Company) COLUMNS (p.name, SAME(p, c) AS same)) ORDER BY 1;
+----
+Daniel	false
+Tavneet	false
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (p:Person)-[k:knows]->(q:Person)-[w:worksAt]->(c:Company) WHERE SAME(k, w) COLUMNS (p.id));
+----
+0
+
+# A table listed twice under different labels holds different elements, although the rows are the same.
+statement ok
+CREATE PROPERTY GRAPH twice VERTEX TABLES (Person AS p1 LABEL P1, Person AS p2 LABEL P2);
+
+query IT
+FROM GRAPH_TABLE (twice MATCH (a:P1), (b:P2) WHERE a.id = b.id COLUMNS (a.id, SAME(a, b) AS same)) ORDER BY 1;
+----
+1	false
+2	false
+3	false
+
+# With vertex-join elimination the rowid of c is still needed, so c is kept; the result is the same.
+foreach elimination true false
+
+statement ok
+SET duckpgq_vertex_join_elimination = {elimination};
+
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person)-[y:knows]->(c:Person) WHERE SAME(a, c) COLUMNS (a.id, b.id)) ORDER BY 1;
+----
+1	2
+2	1
+
+query II
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person)-[y:knows]->(c:Person) WHERE NOT SAME(a, c) COLUMNS (a.id, b.id)) ORDER BY 1;
+----
+1	2
+
+endloop
+
+# The operands are at least two element variables of the MATCH.
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person) WHERE SAME(a) COLUMNS (a.id));
+----
+<REGEX>:Binder Error:.*SAME takes at least two element variables, got 1.*
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person) WHERE SAME(a.id, b.id) COLUMNS (a.id));
+----
+<REGEX>:Binder Error:.*SAME: the operand a.id is not an element variable.*
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person) WHERE SAME(a, z) COLUMNS (a.id));
+----
+<REGEX>:Binder Error:.*SAME: z is not an element variable of the MATCH.*
+
+# They are all vertex variables or all edge variables.
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->(b:Person) WHERE SAME(a, b, x) COLUMNS (a.id));
+----
+<REGEX>:Binder Error:.*SAME: a and x are not both vertex variables or both edge variables.*
+
+# Each is bound to exactly one element: not the variable of a quantified edge, nor one on the optional side of ?.
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->{1,2}(b:Person)-[y:knows]->(c:Person) WHERE SAME(x, y) COLUMNS (a.id));
+----
+<REGEX>:Binder Error:.*x is the variable of a quantified edge, which is bound to a list of edges.*
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (a:Person)-[x:knows]->?(b:Person) WHERE SAME(a, b) COLUMNS (a.id));
+----
+<REGEX>:Binder Error:.*SAME: b is on the optional side of an edge quantified with \?.*
+
+statement error
+FROM GRAPH_TABLE (pg MATCH (c:Person)-[y:knows]->(a:Person)-[x:knows]->?(b:Person) WHERE SAME(y, x) COLUMNS (a.id));
+----
+<REGEX>:Binder Error:.*SAME: x is on the optional side of an edge quantified with \?.*
+
+# The vertex before the edge quantified with ? is always bound.
+query I
+SELECT count(*) FROM GRAPH_TABLE (pg MATCH (c:Person), (a:Person)-[x:knows]->?(b:Person) WHERE SAME(a, c) COLUMNS (a.id));
+----
+4
+
+# Outside GRAPH_TABLE there is nothing to translate the predicate into.
+statement error
+SELECT same(1, 2);
+----
+<REGEX>:Catalog Error:.*same does not exist.*

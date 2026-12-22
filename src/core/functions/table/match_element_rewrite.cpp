@@ -64,12 +64,17 @@ const PropertyGraphTable &PGQSingletonElement(const ParsedExpression &argument, 
 }
 
 static void PGQCollectElementBindings(const vector<unique_ptr<PathReference>> &path_list,
-                                      PGQMatchFunctionContext &context, bool in_quantifier) {
+                                      PGQMatchFunctionContext &context, bool in_quantifier, bool in_optional) {
+	// The vertex after an edge quantified with ? is unmatched together with the edge (AddOptionalSegment).
+	bool after_optional = false;
 	for (auto &path_reference : path_list) {
+		const bool optional = in_optional || after_optional;
+		after_optional = false;
 		if (path_reference->path_reference_type == PGQPathReferenceType::PATH_ELEMENT) {
 			auto &element = path_reference->Cast<PathElement>();
 			auto &binding = context.element_bindings[element.variable_binding];
 			binding.singleton = binding.singleton && !in_quantifier;
+			binding.conditional = binding.conditional || optional;
 			continue;
 		}
 		auto &subpath = path_reference->Cast<SubPath>();
@@ -79,7 +84,9 @@ static void PGQCollectElementBindings(const vector<unique_ptr<PathReference>> &p
 		// `?` binds its variables to at most one element (a conditional singleton); any other quantifier makes them
 		// group variables. A subpath {1,1} also wraps an element with a WHERE, so it cannot count as quantified.
 		const bool quantified = !subpath.optional && (subpath.lower != 1 || subpath.upper != 1);
-		PGQCollectElementBindings(subpath.path_list, context, in_quantifier || quantified);
+		PGQCollectElementBindings(subpath.path_list, context, in_quantifier || quantified,
+		                          optional || subpath.optional);
+		after_optional = subpath.optional;
 	}
 }
 
@@ -316,7 +323,7 @@ void PGQRewriteMatchFunctions(ClientContext &context, MatchExpression &match,
 	function_context.matchnum_sql = matchnum_sql;
 	PGQCollectElementStructs(context, function_context);
 	for (auto &path_pattern : match.path_patterns) {
-		PGQCollectElementBindings(path_pattern->path_elements, function_context, false);
+		PGQCollectElementBindings(path_pattern->path_elements, function_context, false, false);
 	}
 	for (auto &path_pattern : match.path_patterns) {
 		PGQRewritePathList(path_pattern->path_elements, function_context);

@@ -1,0 +1,163 @@
+# name: test/sql/path_finding/reach_result_budget.test
+# description: reach mode materializes every (vertex, distance) a source reached; the entries are charged against memory_limit minus the working-set cap and a result that does not fit fails with an out-of-memory error instead of growing the process past the limit, on the lane waves and the per-source searches
+# group: [path_finding]
+
+require duckpgq
+
+# Without the foreign keys (duckpgq_csr_index_requires_foreign_key = false): the test runs under memory_limit = 24MiB,
+# and the indexes behind a primary key on 210,000 vertices and two foreign keys on 420,000 edges do not fit under it.
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+# The kernel choices below are those of a limit of 16 sources for every query shape (the limits by shape have their
+# own test, few_sources_limit_by_shape.test)
+statement ok
+SET duckpgq_path_finding_debug = 'few_sources_limit=16';
+
+# A ring of 210000 vertices: every source reaches every vertex, so k sources yield k x 210000 entries
+statement ok
+CREATE TABLE pv AS SELECT range AS id FROM range(210000);
+
+statement ok
+CREATE TABLE pe AS SELECT id AS src, (id + 1) % 210000 AS dst FROM pv UNION ALL SELECT id, (id + 977) % 210000 FROM pv;
+
+statement ok
+CREATE INDEX pe_csr ON pe USING CSR (src, dst);
+
+statement ok
+CREATE TABLE lane_sources AS SELECT range * 3281 AS s FROM range(64);
+
+statement ok
+CREATE TABLE few_sources AS SELECT range * 14000 AS s FROM range(15);
+
+# 64 sources x 210000 vertices = 13.4M entries, 16 bytes each in the budget while they sit in the recorder's growing
+# vectors: 215 MB against a cap of 48 MiB (three quarters of memory_limit). The ring is 105000 levels deep, so no
+# lane ever takes the dense byte form (reach_dense_results.test covers that form)
+# The graph shape probe would search these sources one by one (the ring is deep): off, this part is about the lanes
+statement ok
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,deep_graph_levels=0';
+
+statement ok
+SET memory_limit = '64MiB';
+
+# The entries are reserved with the buffer manager as they are charged, so with the index and the working set
+# already counted the limit itself is reached before the cap of 48 MiB on the result alone
+statement error
+SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM lane_sources);
+----
+Out of Memory Error
+
+query I
+SELECT s LIKE '%source_group_kernel=lane_waves%' AND s LIKE '%reach_result_cap_mb=48%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# 15 sources run as per-source searches and extract exactly 3.15M entries of 8 bytes, 25 MB, against an 18 MiB cap;
+# which of the cap and the limit itself is reached first depends on the order the workers finish in
+statement ok
+SET memory_limit = '24MiB';
+
+statement error
+SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM few_sources);
+----
+Out of Memory Error
+
+query I
+SELECT s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# With room for the result both run and reach the whole ring
+statement ok
+SET memory_limit = '2GiB';
+
+query I
+SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM lane_sources);
+----
+13440000
+
+query I
+SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM few_sources);
+----
+3150000
+
+query I
+SELECT s LIKE '%reach_result_cap_mb=1536%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# An explicit working-set cap at or above half of memory_limit leaves the result half of the limit
+statement ok
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,deep_graph_levels=0,working_set_cap=1073741824';
+
+statement ok
+SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM few_sources);
+
+query I
+SELECT s LIKE '%reach_result_cap_mb=1024%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,deep_graph_levels=0';
+
+statement ok
+RESET memory_limit;
+
+# ---- The cap itself. A working-set cap of 200 MiB under a memory_limit of 256 MiB leaves the result half of the
+# limit, 128 MiB, and the index and the working sets of four threads stay well under the other half: the result
+# reaches its cap while the buffer manager still has room, and the error is the one that names the reach result.
+statement ok
+SET threads = 4;
+
+statement ok
+SET memory_limit = '256MiB';
+
+# On the lanes: 64 sources x 210000 vertices x 16 bytes, 215 MB
+statement ok
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,deep_graph_levels=0,working_set_cap=209715200';
+
+statement error
+SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM lane_sources);
+----
+<REGEX>:Out of Memory Error: the reach result exceeds 128.0 MiB: the sources' reached sets hold more than 128.* MiB \(DuckDB's memory_limit minus the path-finding working-set cap\). Run fewer sources per query, list the destinations, or raise memory_limit.*
+
+query I
+SELECT s LIKE '%source_group_kernel=lane_waves%' AND s LIKE '%reach_result_cap_mb=128%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# On the per-source searches: 100 sources x 210000 vertices x 8 bytes, 168 MB
+statement ok
+CREATE TABLE many_sources AS SELECT range * 2099 AS s FROM range(100);
+
+statement ok
+SET duckpgq_path_finding_debug = 'few_sources_limit=1000000,deep_graph_levels=0,working_set_cap=209715200';
+
+statement error
+SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM many_sources);
+----
+<REGEX>:Out of Memory Error: the reach result exceeds 128.0 MiB: the sources' reached sets hold more than 128.* MiB.*
+
+query I
+SELECT s LIKE '%source_group_kernel=per_source%' AND s LIKE '%reach_result_cap_mb=128%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# The failed queries gave their reservations back: a result under the cap (25 MB) runs under the same limit
+query I
+SELECT count(*) FROM (SELECT reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_csr') AS r FROM few_sources);
+----
+3150000
+
+statement ok
+SET duckpgq_path_finding_debug = 'few_sources_limit=16,deep_graph_levels=0';
+
+statement ok
+RESET memory_limit;
+
+statement ok
+RESET threads;

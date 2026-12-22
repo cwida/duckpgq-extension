@@ -1,0 +1,199 @@
+# name: test/sql/path_finding/path_finding_operator_transaction_local_vertices.test
+# description: Vertices inserted in the open transaction: an error without a CSR index, the committed result with one
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE lv(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO lv SELECT range FROM range(10);
+
+statement ok
+CREATE TABLE le_b(src BIGINT REFERENCES lv(id), dst BIGINT REFERENCES lv(id));
+
+statement ok
+INSERT INTO le_b VALUES (0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 3), (5, 5), (5, 6), (7, 8);
+
+statement ok
+CREATE TABLE le_i(src BIGINT REFERENCES lv(id), dst BIGINT REFERENCES lv(id));
+
+statement ok
+INSERT INTO le_i FROM le_b;
+
+statement ok
+CREATE INDEX le_i_csr ON le_i USING CSR (src, dst) WITH (reverse = true);
+
+statement ok
+CREATE PROPERTY GRAPH lb_b VERTEX TABLES (lv LABEL V)
+EDGE TABLES (le_b SOURCE KEY (src) REFERENCES lv (id) DESTINATION KEY (dst) REFERENCES lv (id) LABEL E);
+
+statement ok
+CREATE PROPERTY GRAPH lb_i VERTEX TABLES (lv LABEL V)
+EDGE TABLES (le_i SOURCE KEY (src) REFERENCES lv (id) DESTINATION KEY (dst) REFERENCES lv (id) LABEL E);
+
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+statement ok
+BEGIN;
+
+statement ok
+INSERT INTO lv VALUES (10), (11);
+
+# The row id of a vertex of the open transaction is outside the CSR the query builds: before, the two new vertices
+# were missing from the result of ->* without a word
+statement error
+SELECT s, d, len FROM GRAPH_TABLE (lb_b MATCH p = ANY SHORTEST (a:V)-[e:E]->*(b:V)
+    COLUMNS (a.id AS s, b.id AS d, path_length(p) AS len)) WHERE s >= 9;
+----
+Not implemented Error: Path finding over vertex table "lv" is not supported while it has rows inserted in the current transaction, unless the edge table has a CSR index: commit the rows first
+
+# The error ends the transaction, as every error does
+statement ok
+ROLLBACK;
+
+statement ok
+BEGIN;
+
+statement ok
+INSERT INTO lv VALUES (10), (11);
+
+statement ok
+INSERT INTO le_b VALUES (4, 10), (10, 11), (11, 0);
+
+# Before: Constraint Error: Path-finding graph endpoint is outside the vertex rowid range
+statement error
+SELECT count(*) FROM GRAPH_TABLE (lb_b MATCH p = ANY SHORTEST (a:V)-[e:E]->+(b:V) COLUMNS (a.id AS s, b.id AS d));
+----
+Not implemented Error: Path finding over vertex table "lv" is not supported while it has rows inserted in the current transaction
+
+statement ok
+ROLLBACK;
+
+statement ok
+BEGIN;
+
+statement ok
+INSERT INTO lv VALUES (10), (11);
+
+statement ok
+INSERT INTO le_b VALUES (4, 10), (10, 11), (11, 0);
+
+statement ok
+INSERT INTO le_i VALUES (4, 10), (10, 11), (11, 0);
+
+# The CSR index numbers vertices by key and reads the transaction's own rows
+query III
+SELECT s, d, len FROM GRAPH_TABLE (lb_i MATCH p = ANY SHORTEST (a:V)-[e:E]->*(b:V)
+    COLUMNS (a.id AS s, b.id AS d, path_length(p) AS len)) WHERE s >= 9 OR d >= 10 ORDER BY ALL;
+----
+0	10	5
+0	11	6
+1	10	4
+1	11	5
+2	10	3
+2	11	4
+3	10	2
+3	11	3
+4	10	1
+4	11	2
+9	9	0
+10	0	2
+10	1	3
+10	2	4
+10	3	5
+10	4	6
+10	10	0
+10	11	1
+11	0	1
+11	1	2
+11	2	3
+11	3	4
+11	4	5
+11	10	6
+11	11	0
+
+query II
+SELECT count(*), sum(len) FROM GRAPH_TABLE (lb_i MATCH p = ANY SHORTEST (a:V)-[e:E]->+(b:V)
+    COLUMNS (path_length(p) AS len));
+----
+52	160
+
+statement ok
+COMMIT;
+
+# Committed, the query without an index gives the rows the index gave inside the transaction, with the setting off
+# and on
+foreach setting false true
+
+statement ok
+SET duckpgq_path_finding_operator = {setting};
+
+query III
+SELECT s, d, len FROM GRAPH_TABLE (lb_b MATCH p = ANY SHORTEST (a:V)-[e:E]->*(b:V)
+    COLUMNS (a.id AS s, b.id AS d, path_length(p) AS len)) WHERE s >= 9 OR d >= 10 ORDER BY ALL;
+----
+0	10	5
+0	11	6
+1	10	4
+1	11	5
+2	10	3
+2	11	4
+3	10	2
+3	11	3
+4	10	1
+4	11	2
+9	9	0
+10	0	2
+10	1	3
+10	2	4
+10	3	5
+10	4	6
+10	10	0
+10	11	1
+11	0	1
+11	1	2
+11	2	3
+11	3	4
+11	4	5
+11	10	6
+11	11	0
+
+query II
+SELECT count(*), sum(len) FROM GRAPH_TABLE (lb_b MATCH p = ANY SHORTEST (a:V)-[e:E]->+(b:V)
+    COLUMNS (path_length(p) AS len));
+----
+52	160
+
+endloop
+
+# Edges inserted and deleted in the open transaction are no obstacle: their vertices have committed row ids
+statement ok
+BEGIN;
+
+statement ok
+DELETE FROM le_b WHERE src = 11;
+
+statement ok
+INSERT INTO le_b VALUES (6, 7);
+
+foreach setting false true
+
+statement ok
+SET duckpgq_path_finding_operator = {setting};
+
+query II
+SELECT count(*), sum(len) FROM GRAPH_TABLE (lb_b MATCH p = ANY SHORTEST (a:V)-[e:E]->+(b:V)
+    COLUMNS (path_length(p) AS len));
+----
+37	86
+
+endloop
+
+statement ok
+ROLLBACK;

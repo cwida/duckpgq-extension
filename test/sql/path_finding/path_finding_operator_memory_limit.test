@@ -1,0 +1,211 @@
+# name: test/sql/path_finding/path_finding_operator_memory_limit.test
+# description: what the path-finding operator and the build of a CSR index allocate is reserved with the buffer manager first, so under a small memory_limit a query fails with an Out of Memory Error instead of exceeding it, and the memory is returned
+# group: [path_finding]
+
+require duckpgq
+
+# The SQL/PGQ grammar is connection-local and must be activated explicitly.
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# The indexes of this test need no foreign keys: it is about the memory of the searches and the builds
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+# One thread, so the order of the reservations and with it the one that fails is the same in every run
+statement ok
+SET threads = 1;
+
+# 1,000,000 vertices with two edges each; any vertex is reached within 22 edges
+statement ok
+CREATE TABLE v AS SELECT range AS id FROM range(1000000);
+
+statement ok
+CREATE TABLE e AS SELECT id AS src, (id + 1) % 1000000 AS dst FROM v UNION ALL SELECT id, (id * 7 + 3) % 1000000 FROM v;
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (v)
+    EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+statement ok
+CREATE TABLE one_pair AS SELECT 0::BIGINT AS s, 500000::BIGINT AS d;
+
+# ---- A CSR built for the query, searched from one source
+query I
+SELECT hops FROM GRAPH_TABLE (g
+    MATCH p = ANY SHORTEST (a:v WHERE a.id = 0)-[k:e]->*(b:v WHERE b.id = 500000)
+    COLUMNS (path_length(p) AS hops));
+----
+22
+
+query I
+SELECT s LIKE '%csr=built%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# The arrays of the search from one source take 13 bytes per vertex, 12.3 MiB, which the CSR leaves no room for
+statement ok
+SET memory_limit = '32MiB';
+
+statement error
+SELECT hops FROM GRAPH_TABLE (g
+    MATCH p = ANY SHORTEST (a:v WHERE a.id = 0)-[k:e]->*(b:v WHERE b.id = 500000)
+    COLUMNS (path_length(p) AS hops));
+----
+Out of Memory Error: failed to reserve memory data of size 12.3 MiB
+
+# With room for those the limit is reached by a reservation of the build
+statement ok
+SET memory_limit = '40MiB';
+
+statement error
+SELECT hops FROM GRAPH_TABLE (g
+    MATCH p = ANY SHORTEST (a:v WHERE a.id = 0)-[k:e]->*(b:v WHERE b.id = 500000)
+    COLUMNS (path_length(p) AS hops));
+----
+Out of Memory Error: failed to reserve memory
+
+# Nothing of the failed queries stays reserved
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+SET memory_limit = '48MiB';
+
+query I
+SELECT hops FROM GRAPH_TABLE (g
+    MATCH p = ANY SHORTEST (a:v WHERE a.id = 0)-[k:e]->*(b:v WHERE b.id = 500000)
+    COLUMNS (path_length(p) AS hops));
+----
+22
+
+# ---- The build of a CSR index
+# The edges collected from the scan, in lists that double
+statement ok
+SET memory_limit = '32MiB';
+
+statement error
+CREATE INDEX e_csr ON e USING CSR (src, dst);
+----
+Out of Memory Error: failed to reserve memory
+
+# The buckets the edges are partitioned into: 2,000,000 edges of 16 bytes, 30.5 MiB
+statement ok
+SET memory_limit = '64MiB';
+
+statement error
+CREATE INDEX e_csr ON e USING CSR (src, dst);
+----
+Out of Memory Error: failed to reserve memory data of size 30.5 MiB
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+statement ok
+RESET memory_limit;
+
+statement ok
+CREATE INDEX e_csr ON e USING CSR (src, dst);
+
+# ---- A search from one source over the index
+query I
+SELECT iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|e_csr') FROM one_pair;
+----
+22
+
+query I
+SELECT s LIKE '%csr=index%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+CREATE TABLE index_memory AS SELECT memory_usage_bytes AS bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+
+# The index takes 44.4 MiB. The arrays of a search for lengths take 13 bytes per vertex, 12.3 MiB
+statement ok
+SET memory_limit = '56MiB';
+
+statement error
+SELECT iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|e_csr') FROM one_pair;
+----
+Out of Memory Error: failed to reserve memory data of size 12.3 MiB
+
+# With room for the arrays the frontiers, counted level by level as they grow, reach the limit
+statement ok
+SET memory_limit = '60MiB';
+
+statement error
+SELECT iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|e_csr') FROM one_pair;
+----
+Out of Memory Error: failed to reserve memory
+
+# With room for both the search runs; the arrays of a search for paths take 25 bytes per vertex, 23.8 MiB
+statement ok
+SET memory_limit = '66MiB';
+
+query I
+SELECT iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|e_csr') FROM one_pair;
+----
+22
+
+statement error
+SELECT len(shortestpathoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|e|e_csr')) FROM one_pair;
+----
+Out of Memory Error: failed to reserve memory data of size 23.8 MiB
+
+query I
+SELECT memory_usage_bytes = (SELECT bytes FROM index_memory) FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+true
+
+statement ok
+RESET memory_limit;
+
+statement ok
+DROP INDEX e_csr;
+
+# ---- The paths a search returns
+# A path 0 -> 1 -> ... -> 300000: the path to a vertex is as long as its number
+statement ok
+CREATE TABLE line AS SELECT range AS src, range + 1 AS dst FROM range(300000);
+
+statement ok
+CREATE INDEX line_csr ON line USING CSR (src, dst);
+
+statement ok
+CREATE TABLE near AS SELECT 0::BIGINT AS s, (10 + range)::BIGINT AS d FROM range(400);
+
+statement ok
+CREATE TABLE far AS SELECT 0::BIGINT AS s, (299000 - range)::BIGINT AS d FROM range(400);
+
+query I
+SELECT sum(len(p)) FROM (SELECT shortestpathoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|line|line_csr') AS p FROM near);
+----
+168000
+
+statement ok
+CREATE OR REPLACE TABLE index_memory AS SELECT memory_usage_bytes AS bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+
+# 400 paths of 598,000 vertices and edges each, 5.1 MiB a path: 2 GB, counted path by path as they are extracted
+statement ok
+SET memory_limit = '128MiB';
+
+statement error
+SELECT sum(len(p)) FROM (SELECT shortestpathoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|line|line_csr') AS p FROM far);
+----
+Out of Memory Error: failed to reserve memory data of size 5.1 MiB
+
+query I
+SELECT memory_usage_bytes = (SELECT bytes FROM index_memory) FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+true
+
+statement ok
+RESET memory_limit;

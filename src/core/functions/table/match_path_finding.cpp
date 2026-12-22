@@ -382,14 +382,12 @@ PGQPathRowids PGQMatchFunction::CreatePathRowids(vector<unique_ptr<PathReference
 	return path_rowids;
 }
 
-void PGQMatchFunction::AddPathFinding(unique_ptr<SelectNode> &select_node,
-                                      vector<unique_ptr<ParsedExpression>> &conditions, const string &prev_binding,
-                                      const string &edge_binding, const string &next_binding,
-                                      const shared_ptr<PropertyGraphTable> &prev_table,
-                                      const shared_ptr<PropertyGraphTable> &next_table,
-                                      const shared_ptr<PropertyGraphTable> &edge_table,
-                                      CreatePropertyGraphInfo &pg_table, SubPath *subpath, PGQMatchType edge_type,
-                                      VertexJoinMap &vertex_joins, PathFindingCSRs &csrs) {
+void PGQMatchFunction::AddPathFinding(
+    unique_ptr<SelectNode> &select_node, vector<unique_ptr<ParsedExpression>> &conditions, const string &prev_binding,
+    const string &edge_binding, const string &next_binding, const shared_ptr<PropertyGraphTable> &prev_table,
+    const shared_ptr<PropertyGraphTable> &next_table, const shared_ptr<PropertyGraphTable> &edge_table,
+    CreatePropertyGraphInfo &pg_table, SubPath *subpath, PGQMatchType edge_type, VertexJoinMap &vertex_joins,
+    PathFindingCSRs &csrs, PathFindingOperatorPlan &operator_plan) {
 	// Path-finding needs the endpoint tables for their row ids and the CSR; never eliminate them.
 	vertex_joins.MarkRequired(prev_binding);
 	vertex_joins.MarkRequired(next_binding);
@@ -402,6 +400,12 @@ void PGQMatchFunction::AddPathFinding(unique_ptr<SelectNode> &select_node,
 		    make_uniq<OperatorExpression>(ExpressionType::OPERATOR_IS_NOT_NULL,
 		                                  CheapestPathCost(csrs, select_node, edge_table, edge_type, prev_binding,
 		                                                   edge_binding, next_binding, *subpath)));
+		return;
+	}
+	// A shortest-path CTE of a named path already applies the quantifier to this edge; otherwise the path-finding
+	// operator takes the edge when it can.
+	if (csrs.shortest_path_ctes.find(edge_binding) == csrs.shortest_path_ctes.end() &&
+	    PlanPathFindingOperator(prev_binding, next_binding, edge_table, pg_table, *subpath, edge_type, operator_plan)) {
 		return;
 	}
 	// (prev)<-[e]-(next) is (next)-[e]->(prev): search the directed CSR from next to prev.

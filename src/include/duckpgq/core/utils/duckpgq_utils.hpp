@@ -13,8 +13,15 @@ class TableCatalogEntry;
 class BindScalarFunctionInput;
 struct TableFunctionBindInput;
 
-#define LANE_LIMIT         512
+// MS-BFS lanes per wave. A working set holds three bitmaps of this width per vertex (96 bytes at 256), and the sweep
+// of a level is memory bound, so a wider wave serves more sources per pass at more bytes per vertex. A build may
+// override the width (cmake -DDUCKPGQ_LANE_LIMIT=128|512)
+#ifndef LANE_LIMIT
+#define LANE_LIMIT 256
+#endif
 #define VISIT_SIZE_DIVISOR 2
+#define BUCKET_COUNT       256U
+#define BUCKET_MASK        (BUCKET_COUNT - 1)
 
 // Function to get DuckPGQState from ClientContext
 shared_ptr<DuckPGQState> GetDuckPGQState(ClientContext &context, bool throw_error_not_found = false);
