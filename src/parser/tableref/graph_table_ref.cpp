@@ -1,5 +1,6 @@
 #include "duckpgq/parser/tableref/graph_table_ref.hpp"
 
+#include "duckdb/parser/expression/constant_expression.hpp"
 #include "duckdb/parser/expression/function_expression.hpp"
 
 namespace duckdb {
@@ -36,6 +37,18 @@ unique_ptr<TableRef> GraphTableRef::Copy() {
 	copy->column_name_alias = column_name_alias;
 	CopyProperties(*copy);
 	return std::move(copy);
+}
+
+void GraphTableRef::Serialize(Serializer &serializer) const {
+	// DuckDB reads a table function reference back as a plain TableFunctionRef, which has no place for the pattern:
+	// what is stored is such a reference, to the call duckpgq_match('<the clause as text>')
+	vector<unique_ptr<ParsedExpression>> arguments;
+	arguments.push_back(ConstantExpression::String(Match().ToString()));
+	TableFunctionRef stored;
+	stored.function = make_uniq<FunctionExpression>(Identifier(FUNCTION_NAME), std::move(arguments));
+	stored.column_name_alias = column_name_alias;
+	CopyProperties(stored);
+	stored.Serialize(serializer);
 }
 
 } // namespace duckdb

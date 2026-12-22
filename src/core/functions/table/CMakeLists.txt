@@ -12,6 +12,7 @@ set(EXTENSION_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/local_clustering_coefficient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_cheapest_path.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/match_clause_text.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_column_stars.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_edge_joins.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/match_element_labels.cpp

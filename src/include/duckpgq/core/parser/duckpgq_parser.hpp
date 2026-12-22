@@ -6,6 +6,9 @@
 namespace duckdb {
 
 struct CorePGQParser {
+	//! The name of the grammar extension, as listed in active_grammar_extensions
+	static constexpr const char *GRAMMAR_NAME = "duckpgq";
+
 	static void Register(ExtensionLoader &loader) {
 		RegisterPGQParserExtension(loader);
 		RegisterPGQGrammarExtension(loader);
