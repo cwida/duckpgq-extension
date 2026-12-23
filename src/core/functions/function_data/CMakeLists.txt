@@ -7,5 +7,6 @@ set(EXTENSION_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/label_propagation_function_data.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/leiden_function_data.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/local_clustering_coefficient_function_data.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/pagerank_function_data.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/strongly_connected_component_function_data.cpp
     PARENT_SCOPE)

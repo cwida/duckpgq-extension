@@ -380,11 +380,11 @@ unique_ptr<CommonTableExpressionInfo> CreateDirectedCSRCTE(const shared_ptr<Prop
 
 unique_ptr<TableRef> CreateDirectedAlgorithmQuery(ClientContext &context, const TableFunctionBindInput &input,
                                                   const string &function_name, const string &column_name,
-                                                  const string &alias) {
+                                                  const string &alias, const string &extra_arguments) {
 	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, input, function_name);
 
 	auto csr_id = GetDuckPGQState(context)->NextCSRId();
-	auto select_node = CreateSelectNode(edge_pg_entry, function_name, column_name, csr_id);
+	auto select_node = CreateSelectNode(edge_pg_entry, function_name, column_name, csr_id, extra_arguments);
 
 	auto cte = CreateDirectedCSRCTE(edge_pg_entry, "src", "edge", "dst", csr_id);
 	return CreateTableFunctionSubquery(std::move(select_node), std::move(cte), "csr_cte", alias);
