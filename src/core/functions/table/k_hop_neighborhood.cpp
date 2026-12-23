@@ -28,7 +28,7 @@ unique_ptr<TableRef> KHopNeighborhoodFunction::KHopNeighborhoodBindReplace(Clien
 	query << "SELECT " << DuckPGQSQL::Column(key, string("__v")) << ", "
 	      << DuckPGQSQL::Column(string("hops"), string("__n")) << " FROM (SELECT unnest(k_hop_neighborhood(" << csr_id
 	      << ", " << SourceVertexRowidSQL(vertex_table, key, source_key) << ", add(" << k.GetValue<int64_t>() << ", "
-	      << DuckPGQSQL::Column(string("temp"), string("__x")) << ")), recursive := true) FROM "
+	      << DuckPGQSQL::CSRCountColumn("__x") << ")), recursive := true) FROM "
 	      << DuckPGQSQL::CSRCountTableRef("csr_cte", "__x") << ") AS __n JOIN "
 	      << DuckPGQSQL::TableRef(vertex_table, string("__v")) << " ON "
 	      << DuckPGQSQL::Column(string("rowid"), string("__v")) << " = "

@@ -114,8 +114,16 @@ string DuckPGQSQL::CountTable(const PropertyGraphTable &table, const string &ali
 	return "SELECT count(" + Column(key, alias) + ") FROM " + TableRef(table, alias);
 }
 
+// Not a name that a column of an element table has: a graph pattern WHERE is evaluated where the count is in scope.
+static constexpr const char *CSR_COUNT_COLUMN = "__pgq_csr_count";
+
 string DuckPGQSQL::CSRCountQuery(const string &cte_name) {
-	return "SELECT multiply(0, count(" + Column(string("temp"), cte_name) + ")) AS temp FROM " + Identifier(cte_name);
+	return "SELECT multiply(0, count(" + Column(string("temp"), cte_name) + ")) AS " + CSR_COUNT_COLUMN + " FROM " +
+	       Identifier(cte_name);
+}
+
+string DuckPGQSQL::CSRCountColumn(const string &alias) {
+	return Column(string(CSR_COUNT_COLUMN), alias);
 }
 
 string DuckPGQSQL::CSRCountTableRef(const string &cte_name, const string &alias) {

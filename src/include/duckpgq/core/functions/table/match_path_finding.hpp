@@ -12,6 +12,9 @@
 
 namespace duckdb {
 
+//! The name of the CTE that computes the first searched edge of a named path; those of further edges append a number.
+constexpr const char *PGQ_SHORTEST_PATH_CTE = "shortest_path_cte";
+
 //! Throws unless every column [expression] references is a column of the quantified edge [edge_binding] (or
 //! unqualified); [clause] names the expression in the error ("WHERE clause", "COST").
 void PGQCheckQuantifiedEdgeRefs(ParsedExpression &expression, const string &edge_binding, const string &clause);

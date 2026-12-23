@@ -3,6 +3,7 @@
 #include "duckpgq/core/functions/table/match_cheapest_path.hpp"
 #include "duckpgq/core/functions/table/match_edge_joins.hpp"
 #include "duckpgq/core/functions/table/match_element_labels.hpp"
+#include "duckpgq/core/functions/table/match_endpoint_conditions.hpp"
 #include "duckpgq/core/utils/compressed_sparse_row.hpp"
 #include "duckpgq/core/utils/duckpgq_sql.hpp"
 #include "duckpgq/core/utils/duckpgq_utils.hpp"
@@ -129,12 +130,12 @@ static unique_ptr<ParsedExpression> PGQPathQuantifierCondition(const string &pre
 		// The shortest path may be shorter than the lower bound while a longer walk fits: ask for a walk within the
 		// bounds instead of filtering on the shortest length. Only its length is computed, no path is built.
 		expression << "iterativelengthbounded(" << csr.csr_id << ", (" << vertex_count << "), " << prev_id << ", "
-		           << next_id << ", add(" << DuckPGQSQL::Column(string("temp"), csr.count_alias) << ", "
-		           << subpath.lower << "), " << subpath.upper << ") IS NOT NULL";
+		           << next_id << ", add(" << DuckPGQSQL::CSRCountColumn(csr.count_alias) << ", " << subpath.lower
+		           << "), " << subpath.upper << ") IS NOT NULL";
 		return DuckPGQSQL::ParseExpression(expression.str());
 	}
-	expression << "add(" << DuckPGQSQL::Column(string("temp"), csr.count_alias) << ", iterativelength(" << csr.csr_id
-	           << ", (" << vertex_count << "), " << prev_id << ", " << next_id << "))";
+	expression << "add(" << DuckPGQSQL::CSRCountColumn(csr.count_alias) << ", iterativelength(" << csr.csr_id << ", ("
+	           << vertex_count << "), " << prev_id << ", " << next_id << "))";
 	if (subpath.upper == NumericLimits<int64_t>::Maximum()) {
 		expression << " >= " << subpath.lower;
 		return DuckPGQSQL::ParseExpression(expression.str());
@@ -184,7 +185,7 @@ PGQShortestPathCTE(CreatePropertyGraphInfo &pg_table, const SubPath &edge_subpat
 	     << PGQPathFindingVertexId(*edge_table, to_table, to_binding);
 	if (bounded) {
 		// Adding the CSR count column (always 0) makes the call depend on the CSR CTE, which must run first.
-		path << ", add(" << DuckPGQSQL::Column(string("temp"), csr.count_alias) << ", " << edge_subpath.lower << "), "
+		path << ", add(" << DuckPGQSQL::CSRCountColumn(csr.count_alias) << ", " << edge_subpath.lower << "), "
 		     << edge_subpath.upper;
 	}
 	path << ")";
@@ -193,7 +194,7 @@ PGQShortestPathCTE(CreatePropertyGraphInfo &pg_table, const SubPath &edge_subpat
 	query << "SELECT " << (reversed ? "list_reverse(" : "");
 	if (heterogeneous) {
 		// The path lists CSR vertex ids at the odd positions; give the destination vertices their own rowids back.
-		const auto offset = DuckPGQSQL::Column(string("n"), string("__pgq_offset"));
+		const auto offset = DuckPGQSQL::Column(string("__pgq_offset"), string("__pgq_offset"));
 		query << "list_transform(" << path.str()
 		      << ", lambda __pgq_element, __pgq_index: CASE WHEN __pgq_index % 2 = 1 AND __pgq_element >= " << offset
 		      << " THEN __pgq_element - " << offset << " ELSE __pgq_element END)";
@@ -206,7 +207,8 @@ PGQShortestPathCTE(CreatePropertyGraphInfo &pg_table, const SubPath &edge_subpat
 	      << DuckPGQSQL::TableRef(*next_vertex_table, next_binding) << " CROSS JOIN "
 	      << DuckPGQSQL::CSRCountTableRef(csr.cte_name, csr.count_alias);
 	if (heterogeneous) {
-		query << " CROSS JOIN (SELECT (" << PathFindingSourceCountSQL(*edge_table) << ") AS n) AS __pgq_offset";
+		query << " CROSS JOIN (SELECT (" << PathFindingSourceCountSQL(*edge_table)
+		      << ") AS __pgq_offset) AS __pgq_offset";
 	}
 
 	auto select_statement = DuckPGQSQL::ParseSelect(query.str());
@@ -268,22 +270,17 @@ unique_ptr<ParsedExpression> PGQPathRowids::TakeList() {
 	return make_uniq<FunctionExpression>("list_concat", std::move(lists));
 }
 
-// The name of the shortest-path CTE of the searched edge [edge_binding], which joins the vertices before and after it.
-// Every searched edge of a path gets its own CTE; a second call for the same path (element_id and path_length of one
-// path, say) reuses it.
-static string PGQShortestPathCTEName(PathFindingCSRs &csrs, unique_ptr<SelectNode> &final_select_node,
-                                     CreatePropertyGraphInfo &pg_table, const SubPath &edge_subpath,
-                                     const string &edge_binding, const PathElement &previous_vertex_element,
-                                     const PathElement &next_vertex_element,
-                                     vector<unique_ptr<ParsedExpression>> &path_finding_conditions,
-                                     const PathFindingCSR &csr, vector<unique_ptr<ParsedExpression>> &conditions) {
-	auto shortest_path_entry = csrs.shortest_path_ctes.find(edge_binding);
-	if (shortest_path_entry != csrs.shortest_path_ctes.end()) {
-		return shortest_path_entry->second;
-	}
+// Adds the shortest-path CTE of the searched edge [edge_binding], joined to the vertices before and after it, and
+// returns its name.
+static string PGQAddShortestPathCTE(PathFindingCSRs &csrs, unique_ptr<SelectNode> &final_select_node,
+                                    CreatePropertyGraphInfo &pg_table, const SubPath &edge_subpath,
+                                    const string &edge_binding, const PathElement &previous_vertex_element,
+                                    const PathElement &next_vertex_element,
+                                    vector<unique_ptr<ParsedExpression>> &path_finding_conditions,
+                                    const PathFindingCSR &csr, vector<unique_ptr<ParsedExpression>> &conditions) {
 	const auto shortest_path_idx = csrs.shortest_path_ctes.size();
 	auto shortest_path_cte_name =
-	    shortest_path_idx == 0 ? string("shortest_path_cte") : "shortest_path_cte" + std::to_string(shortest_path_idx);
+	    PGQ_SHORTEST_PATH_CTE + (shortest_path_idx == 0 ? string() : std::to_string(shortest_path_idx));
 	csrs.shortest_path_ctes[edge_binding] = shortest_path_cte_name;
 	final_select_node->cte_map.map[Identifier(shortest_path_cte_name)] = PGQShortestPathCTE(
 	    pg_table, edge_subpath, previous_vertex_element, next_vertex_element, path_finding_conditions, csr);
@@ -298,14 +295,25 @@ static string PGQShortestPathCTEName(PathFindingCSRs &csrs, unique_ptr<SelectNod
 	return shortest_path_cte_name;
 }
 
-// Appends the path along the searched edge edge_subpath, which its shortest-path CTE computes, to path_rowids. The CTE
-// takes over the WHERE of the vertex patterns around the edge, whose subpaths are null when they have none.
+// Appends the path along the searched edge edge_subpath, which its shortest-path CTE computes, to path_rowids. Every
+// searched edge of a path gets its own CTE; a second call for the same path (element_id and path_length of one path,
+// say) reuses it. The CTE takes over the WHERE of the vertex patterns around the edge, whose subpaths are null when
+// they have none, and what the WHERE of original_ref says about these vertices alone.
 static void PGQAppendSearchedEdge(PGQPathRowids &path_rowids, SubPath &edge_subpath,
                                   const PathElement &previous_vertex_element,
                                   optional_ptr<SubPath> previous_vertex_subpath, const PathElement &next_vertex_element,
-                                  optional_ptr<SubPath> next_vertex_subpath, CreatePropertyGraphInfo &pg_table,
-                                  unique_ptr<SelectNode> &final_select_node,
+                                  optional_ptr<SubPath> next_vertex_subpath, MatchExpression &original_ref,
+                                  CreatePropertyGraphInfo &pg_table, unique_ptr<SelectNode> &final_select_node,
                                   vector<unique_ptr<ParsedExpression>> &conditions, PathFindingCSRs &csrs) {
+	auto edge_element = PGQMatchFunction::GetPathElement(edge_subpath.path_list[0]);
+	auto existing_cte = csrs.shortest_path_ctes.find(edge_element->variable_binding);
+	if (existing_cte != csrs.shortest_path_ctes.end()) {
+		path_rowids.AppendSearchedPath(CreateColumnRefExpression(string("path"), existing_cte->second));
+		return;
+	}
+	if (edge_element->match_type == PGQMatchType::MATCH_EDGE_LEFT_RIGHT) {
+		throw NotImplementedException("Cannot do shortest path for edge type %s", "MATCH_EDGE_LEFT_RIGHT");
+	}
 	vector<unique_ptr<ParsedExpression>> path_finding_conditions;
 	if (previous_vertex_subpath && previous_vertex_subpath->where_clause) {
 		path_finding_conditions.push_back(std::move(previous_vertex_subpath->where_clause));
@@ -313,10 +321,9 @@ static void PGQAppendSearchedEdge(PGQPathRowids &path_rowids, SubPath &edge_subp
 	if (next_vertex_subpath && next_vertex_subpath->where_clause) {
 		path_finding_conditions.push_back(std::move(next_vertex_subpath->where_clause));
 	}
-	auto edge_element = PGQMatchFunction::GetPathElement(edge_subpath.path_list[0]);
-	if (edge_element->match_type == PGQMatchType::MATCH_EDGE_LEFT_RIGHT) {
-		throw NotImplementedException("Cannot do shortest path for edge type %s", "MATCH_EDGE_LEFT_RIGHT");
-	}
+	PGQTakeEndpointConditions(csrs.context, original_ref, pg_table, previous_vertex_element.variable_binding,
+	                          edge_element->variable_binding, next_vertex_element.variable_binding,
+	                          path_finding_conditions);
 	// A left-pointing edge is searched from the next vertex to the previous one, as in AddPathFinding.
 	const bool reversed = edge_element->match_type == PGQMatchType::MATCH_EDGE_LEFT;
 	const auto &csr = PGQMatchFunction::GetPathFindingCSR(
@@ -326,13 +333,13 @@ static void PGQAppendSearchedEdge(PGQPathRowids &path_rowids, SubPath &edge_subp
 	    edge_element->variable_binding,
 	    reversed ? previous_vertex_element.variable_binding : next_vertex_element.variable_binding, edge_subpath);
 	const auto shortest_path_cte_name =
-	    PGQShortestPathCTEName(csrs, final_select_node, pg_table, edge_subpath, edge_element->variable_binding,
-	                           previous_vertex_element, next_vertex_element, path_finding_conditions, csr, conditions);
+	    PGQAddShortestPathCTE(csrs, final_select_node, pg_table, edge_subpath, edge_element->variable_binding,
+	                          previous_vertex_element, next_vertex_element, path_finding_conditions, csr, conditions);
 	path_rowids.AppendSearchedPath(CreateColumnRefExpression(string("path"), shortest_path_cte_name));
 }
 
 PGQPathRowids PGQMatchFunction::CreatePathRowids(vector<unique_ptr<PathReference>> &path_list,
-                                                 CreatePropertyGraphInfo &pg_table,
+                                                 MatchExpression &original_ref, CreatePropertyGraphInfo &pg_table,
                                                  unique_ptr<SelectNode> &final_select_node,
                                                  vector<unique_ptr<ParsedExpression>> &conditions,
                                                  PathFindingCSRs &csrs) {
@@ -361,8 +368,8 @@ PGQPathRowids PGQMatchFunction::CreatePathRowids(vector<unique_ptr<PathReference
 			auto edge_subpath = reinterpret_cast<SubPath *>(path_list[idx_i].get());
 			if (edge_subpath->upper > 1) {
 				PGQAppendSearchedEdge(path_rowids, *edge_subpath, *previous_vertex_element, previous_vertex_subpath,
-				                      *next_vertex_element, next_vertex_subpath, pg_table, final_select_node,
-				                      conditions, csrs);
+				                      *next_vertex_element, next_vertex_subpath, original_ref, pg_table,
+				                      final_select_node, conditions, csrs);
 				// Set next vertex to be previous
 				previous_vertex_element = next_vertex_element;
 				previous_vertex_subpath = next_vertex_subpath;
@@ -424,7 +431,7 @@ void PGQMatchFunction::AddPathFinding(
 	const auto &src_table = reversed ? next_table : prev_table;
 	const auto &dst_table = reversed ? prev_table : next_table;
 	//! START
-	//! FROM (SELECT count(cte<n>.temp) * 0 as temp from cte<n>) __x<n>
+	//! FROM (SELECT count(cte<n>.temp) * 0 as __pgq_csr_count from cte<n>) __x<n>
 	auto &csr = GetPathFindingCSR(csrs, select_node, edge_table, edge_type != PGQMatchType::MATCH_EDGE_ANY, src_binding,
 	                              edge_binding, dst_binding, *subpath);
 	if (csrs.shortest_path_ctes.find(edge_binding) != csrs.shortest_path_ctes.end()) {
@@ -437,15 +444,15 @@ void PGQMatchFunction::AddPathFinding(
 		csr.joined_in_main_query = true;
 	}
 	//! END
-	//! FROM (SELECT count(cte<n>.temp) * 0 as temp from cte<n>) __x<n>
+	//! FROM (SELECT count(cte<n>.temp) * 0 as __pgq_csr_count from cte<n>) __x<n>
 
 	//! START
-	//! WHERE __x<n>.temp + iterativelength(<csr_id>, (SELECT count(c.id)
+	//! WHERE __x<n>.__pgq_csr_count + iterativelength(<csr_id>, (SELECT count(c.id)
 	//!       from dst c, a.rowid, b.rowid) between lower and upper
 	conditions.push_back(
 	    PGQPathQuantifierCondition(src_binding, dst_binding, src_table, dst_table, edge_table, *subpath, csr));
 	//! END
-	//! WHERE __x<n>.temp + iterativelength(<csr_id>, (SELECT count(s.id)
+	//! WHERE __x<n>.__pgq_csr_count + iterativelength(<csr_id>, (SELECT count(s.id)
 	//! from src s, a.rowid, b.rowid) between lower and upper
 }
 

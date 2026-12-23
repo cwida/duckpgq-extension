@@ -142,7 +142,9 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   once and zero times (`PGQExpandZeroOrOneEdges`, after the label disjunctions) and binds the variable of a `{0,0}`
   edge to nulls (`PGQBindZeroLengthEdges`). `match_repeated_vertex.cpp` gives the vertex after a quantified edge
   that returns to the same variable, `(a)-[e]->{1,5}(a)`, a generated variable equal to it on the rowid
-  (`PGQSeparateRepeatedPathEndpoints`), so that path finding sees two endpoints. The path functions of a path
+  (`PGQSeparateRepeatedPathEndpoints`), so that path finding sees two endpoints. `match_endpoint_conditions.cpp`
+  moves the conditions of the `WHERE` after the pattern that restrict an endpoint of a searched edge into its
+  shortest-path CTE (`PGQTakeEndpointConditions`). The path functions of a path
   variable are translated in `match_path_functions.cpp` (`CheckNamedSubpath`). `match_path_finding_operator.cpp`
   holds what the path-finding operator adds behind `duckpgq_path_finding_operator`: `PlanPathFindingOperator` takes
   a quantified edge out of the SQL translation, and `FinishPathFindingOperator` wraps the translated MATCH in the
@@ -258,14 +260,14 @@ sqllogictest runs each statement from its printed text (`test/sql/grammar_extens
 ## 6. What to reuse
 
 - **SQL text.** `DuckPGQSQL` (`duckpgq_sql.hpp`): `Identifier`, `StringLiteral`, `QualifiedTableName`, `TableRef`,
-  `Column` quote correctly; `CountTable` (rows of an element table) and `CSRCountQuery`/`CSRCountTableRef` (the
-  always-zero count that makes a query depend on a CSR CTE) build the recurring subqueries; `ParseSelect`, `ParseCTE`, `ParseSubqueryRef`, `ParseFromTableRef`, `ParseExpression`
+  `Column` quote correctly; `CountTable` (rows of an element table) and `CSRCountQuery`/`CSRCountTableRef`/`CSRCountColumn`
+  (the always-zero count that makes a query depend on a CSR CTE) build the recurring subqueries; `ParseSelect`, `ParseCTE`, `ParseSubqueryRef`, `ParseFromTableRef`, `ParseExpression`
   turn generated text into AST nodes with an error that says which query failed. Generated SQL is built from these,
   never by concatenating raw names.
 - **AST helpers.** `duckpgq_utils.hpp`: `CreateColumnRefExpression`, `CreateBaseTableRef`, `CreateSelectNode`,
   `CreateTableFunctionSubquery`, `GetPropertyGraphTableEntry` (catalog entry of an element table; throws for a view
   or a missing catalog), `TryGetPropertyGraphTableEntry` and `TryGetTableEntry` (null for anything that is not a
-  table).
+  table), `TryGetCatalogEntry` (the same for an entry of any type).
 - **CSR construction.** `compressed_sparse_row.hpp`: `CreateDirectedCSRCTE` (with `weight_sql` for a weighted
   CSR, and `CreateDirectedAlgorithmQuery`, the table function query around it), `CreateUndirectedCSRCTE` (and
   `CreateUndirectedAlgorithmQuery`) and their
