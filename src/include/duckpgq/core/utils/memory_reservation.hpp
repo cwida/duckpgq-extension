@@ -11,8 +11,44 @@
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/database.hpp"
 #include "duckdb/storage/buffer_manager.hpp"
+#include "duckdb/storage/object_cache.hpp"
 
 namespace duckdb {
+
+//! The bytes DuckPGQ has reserved in a database, over all its connections. None of them can be evicted, so a request
+//! that does not fit under memory_limit next to them is rejected before it reaches the buffer manager, which counts a
+//! request as used memory while it evicts blocks for it: until it gives up, the allocations of every other query would
+//! fail, and the blocks would be evicted for nothing. The sum includes requests the buffer manager is still evicting
+//! blocks for, so a request can be rejected because of one that fails afterwards. Thread safe. One object per
+//! database, kept in its object cache; it must not be used after the database is gone.
+class DuckPGQReservedMemory : public ObjectCacheEntry {
+public:
+	explicit DuckPGQReservedMemory(DatabaseInstance &db);
+
+	static shared_ptr<DuckPGQReservedMemory> Get(DatabaseInstance &db);
+
+	//! Reserves bytes with the buffer manager; throws OutOfMemoryException if they do not fit under memory_limit.
+	void Reserve(idx_t bytes);
+	//! Counts bytes that are in use already: reserves them if they fit, and otherwise counts them beyond memory_limit.
+	void Account(idx_t bytes);
+	//! Returns bytes counted by Reserve() or Account().
+	void Free(idx_t bytes);
+
+	static string ObjectType() {
+		return "duckpgq_reserved_memory";
+	}
+	string GetObjectType() override {
+		return ObjectType();
+	}
+	//! Never evicted
+	optional_idx GetEstimatedCacheMemory() const override {
+		return optional_idx();
+	}
+
+private:
+	BufferManager &buffer_manager;
+	atomic<idx_t> reserved {0};
+};
 
 //! Memory that DuckPGQ allocates itself (the CSR, the working state of the path-finding functions), registered with
 //! the buffer manager of the database. Reserve() counts the bytes against memory_limit before they are allocated, so
@@ -30,12 +66,14 @@ public:
 	}
 	DuckPGQMemoryReservation(const DuckPGQMemoryReservation &) = delete;
 	DuckPGQMemoryReservation &operator=(const DuckPGQMemoryReservation &) = delete;
-	DuckPGQMemoryReservation(DuckPGQMemoryReservation &&other) noexcept : db(std::move(other.db)), size(other.size) {
+	DuckPGQMemoryReservation(DuckPGQMemoryReservation &&other) noexcept
+	    : db(std::move(other.db)), reserved_memory(std::move(other.reserved_memory)), size(other.size) {
 		other.size = 0;
 	}
 	DuckPGQMemoryReservation &operator=(DuckPGQMemoryReservation &&other) noexcept {
 		if (this != &other) {
 			Release();
+			reserved_memory = std::move(other.reserved_memory);
 			db = std::move(other.db);
 			size = other.size;
 			other.size = 0;
@@ -49,7 +87,10 @@ public:
 			return;
 		}
 		D_ASSERT(db);
-		BufferManager::GetBufferManager(*db).ReserveMemory(bytes);
+		if (!reserved_memory) {
+			reserved_memory = DuckPGQReservedMemory::Get(*db);
+		}
+		reserved_memory->Reserve(bytes);
 		size += bytes;
 	}
 	//! Adds count elements of type T.
@@ -62,13 +103,13 @@ public:
 		if (bytes > size) {
 			Reserve(bytes - size);
 		} else if (bytes < size) {
-			BufferManager::GetBufferManager(*db).FreeReservedMemory(size - bytes);
+			reserved_memory->Free(size - bytes);
 			size = bytes;
 		}
 	}
 	void Release() {
-		if (db && size > 0) {
-			BufferManager::GetBufferManager(*db).FreeReservedMemory(size);
+		if (size > 0) {
+			reserved_memory->Free(size);
 		}
 		size = 0;
 	}
@@ -79,6 +120,8 @@ public:
 private:
 	//! Kept alive so that the buffer manager outlives the reservation.
 	shared_ptr<DatabaseInstance> db;
+	//! Looked up by the first Reserve()
+	shared_ptr<DuckPGQReservedMemory> reserved_memory;
 	idx_t size = 0;
 };
 

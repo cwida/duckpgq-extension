@@ -82,6 +82,7 @@ public:
 private:
 	//! Kept alive so that the buffer manager outlives the budget
 	shared_ptr<DatabaseInstance> db;
+	shared_ptr<DuckPGQReservedMemory> reserved_memory;
 	idx_t cap_bytes;
 	atomic<idx_t> charged_bytes {0};
 };

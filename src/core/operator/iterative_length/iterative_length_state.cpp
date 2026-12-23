@@ -86,13 +86,13 @@ void ReachResult::Release() {
 // ReachResultBudget
 //===--------------------------------------------------------------------===//
 ReachResultBudget::ReachResultBudget(ClientContext &context, idx_t cap_bytes_p)
-    : db(context.db), cap_bytes(cap_bytes_p) {
+    : db(context.db), reserved_memory(DuckPGQReservedMemory::Get(*db)), cap_bytes(cap_bytes_p) {
 }
 
 ReachResultBudget::~ReachResultBudget() {
 	auto charged = charged_bytes.load();
 	if (charged > 0) {
-		BufferManager::GetBufferManager(*db).FreeReservedMemory(charged);
+		reserved_memory->Free(charged);
 	}
 }
 
@@ -100,7 +100,7 @@ void ReachResultBudget::Release(idx_t bytes) {
 	if (bytes == 0) {
 		return;
 	}
-	BufferManager::GetBufferManager(*db).FreeReservedMemory(bytes);
+	reserved_memory->Free(bytes);
 	charged_bytes.fetch_sub(bytes);
 }
 
@@ -118,7 +118,7 @@ void ReachResultBudget::Charge(idx_t bytes) {
 		    StringUtil::BytesToHumanReadableString(cap_bytes), StringUtil::BytesToHumanReadableString(total));
 	}
 	try {
-		BufferManager::GetBufferManager(*db).ReserveMemory(bytes);
+		reserved_memory->Reserve(bytes);
 	} catch (...) {
 		charged_bytes.fetch_sub(bytes);
 		throw;

@@ -338,7 +338,8 @@ shows in `duckdb_memory()`. None of it is evictable or spilled to disk.
   partly built epoch returns its buffers. A failed load keeps the stored state pending, so the next use tries
   again. The automatic fold is skipped instead (section 5).
 - "Accounted" means that `MemoryReservation` first reserves the growth, which evicts other blocks, and when that
-  fails adds it to the pool's counter anyway. A commit or a read query is therefore never failed for the change log
+  fails adds it to the pool's counter anyway. Growth that cannot fit next to what DuckPGQ has reserved is added
+  without evicting anything (`DuckPGQReservedMemory::Account`). A commit or a read query is therefore never failed for the change log
   or the overlay; the pool can exceed the limit by them, and the fold ratio bounds them.
 - A merge fold shares unchanged partitions, their row ids and the ordered part of the dictionary between the two
   retained epochs, so they are held once.
