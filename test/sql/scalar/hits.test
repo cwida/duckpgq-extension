@@ -1,0 +1,224 @@
+# name: test/sql/scalar/hits.test
+# description: HITS hub and authority scores over a directed graph
+# group: [scalar]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# The graph of cwida/duckpgq-extension#422 with the edge 1 -> 4 added, whose largest singular value is unique
+statement ok
+CREATE TABLE person(id INT PRIMARY KEY, name VARCHAR);
+
+statement ok
+INSERT INTO person VALUES (1,'Ann'),(2,'Bob'),(3,'Cy'),(4,'Di'),(5,'Ed'),(6,'Flo');
+
+statement ok
+CREATE TABLE knows(src INT, dst INT);
+
+statement ok
+INSERT INTO knows VALUES (1,2),(1,3),(1,4),(2,4),(3,4),(4,5),(5,1),(5,6);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (person LABEL Person)
+EDGE TABLES (knows SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id) LABEL Knows);
+
+# Both columns sum to 1; the edges 4 -> 5, 5 -> 1 and 5 -> 6 lie in weaker parts of the graph and end at 0
+query III
+SELECT id, round(hub, 6), round(authority, 6) FROM hits('g', 'Person', 'Knows') ORDER BY id;
+----
+1	0.5	0.0
+2	0.25	0.25
+3	0.25	0.25
+4	0.0	0.5
+5	0.0	0.0
+6	0.0	0.0
+
+query III
+SELECT id, round(hub, 6), round(authority, 6) FROM hits('g', 'Person', 'Knows', max_iterations := 50, tolerance := 1e-8) ORDER BY id;
+----
+1	0.5	0.0
+2	0.25	0.25
+3	0.25	0.25
+4	0.0	0.5
+5	0.0	0.0
+6	0.0	0.0
+
+query II
+SELECT round(sum(hub), 10), round(sum(authority), 10) FROM hits('g', 'Person', 'Knows');
+----
+1.0	1.0
+
+# One iteration from hub scores of 1/6: authorities 1, 1, 1, 3, 1, 1 over 8, then hubs 5, 3, 3, 1, 2, 0 over 14
+query III
+SELECT id, round(hub * 14, 10), round(authority * 8, 10) FROM hits('g', 'Person', 'Knows', max_iterations := 1, tolerance := 0) ORDER BY id;
+----
+1	5.0	1.0
+2	3.0	1.0
+3	3.0	1.0
+4	1.0	3.0
+5	2.0	1.0
+6	0.0	1.0
+
+# A tolerance of 0 runs all iterations
+query III
+SELECT id, round(hub, 6), round(authority, 6) FROM hits('g', 'Person', 'Knows', max_iterations := 200, tolerance := 0) ORDER BY id;
+----
+1	0.5	0.0
+2	0.25	0.25
+3	0.25	0.25
+4	0.0	0.5
+5	0.0	0.0
+6	0.0	0.0
+
+# The graph of cwida/duckpgq-extension#422 has three singular values equal to sqrt(2), so its scores depend on the
+# start vector. The uniform start gives the same scores on every run.
+statement ok
+DELETE FROM knows WHERE src = 1 AND dst = 4;
+
+query III
+SELECT id, round(hub, 6), round(authority, 6) FROM hits('g', 'Person', 'Knows') ORDER BY id;
+----
+1	0.25	0.166667
+2	0.25	0.166667
+3	0.25	0.166667
+4	0.0	0.333333
+5	0.25	0.0
+6	0.0	0.166667
+
+statement ok
+CREATE TABLE first_run AS SELECT * FROM hits('g', 'Person', 'Knows');
+
+loop i 0 5
+
+query I
+SELECT count(*) FROM (SELECT * FROM hits('g', 'Person', 'Knows') EXCEPT SELECT * FROM first_run);
+----
+0
+
+endloop
+
+# A vertex without edges has neither a hub nor an authority score
+statement ok
+INSERT INTO person VALUES (7, 'Gus');
+
+query III
+SELECT id, round(hub, 6), round(authority, 6) FROM hits('g', 'Person', 'Knows') WHERE id = 7;
+----
+7	0.0	0.0
+
+# A graph without edges: every score is 0
+statement ok
+DELETE FROM knows;
+
+query III
+SELECT id, hub, authority FROM hits('g', 'Person', 'Knows') ORDER BY id;
+----
+1	0.0	0.0
+2	0.0	0.0
+3	0.0	0.0
+4	0.0	0.0
+5	0.0	0.0
+6	0.0	0.0
+7	0.0	0.0
+
+# An empty vertex table
+statement ok
+DELETE FROM person;
+
+query III
+SELECT id, hub, authority FROM hits('g', 'Person', 'Knows');
+----
+
+# Invalid parameters
+statement error
+SELECT * FROM hits('g', 'Person', 'Knows', max_iterations := 0);
+----
+Invalid Input Error: The max_iterations of hits must be a positive integer, got 0.
+
+statement error
+SELECT * FROM hits('g', 'Person', 'Knows', max_iterations := -3);
+----
+Invalid Input Error: The max_iterations of hits must be a positive integer, got -3.
+
+statement error
+SELECT * FROM hits('g', 'Person', 'Knows', max_iterations := NULL);
+----
+Invalid Input Error: The max_iterations of hits must be a positive integer, got NULL.
+
+statement error
+SELECT * FROM hits('g', 'Person', 'Knows', tolerance := -0.5);
+----
+Invalid Input Error: The tolerance of hits must be a finite, non-negative number, got -0.5.
+
+statement error
+SELECT * FROM hits('g', 'Person', 'Knows', tolerance := NULL);
+----
+Invalid Input Error: The tolerance of hits must be a finite, non-negative number, got NULL.
+
+statement error
+SELECT * FROM hits('g', 'Person', 'Knows', tolerance := 'nan'::DOUBLE);
+----
+Invalid Input Error: The tolerance of hits must be a finite, non-negative number, got nan.
+
+statement error
+SELECT * FROM hits('g', 'Person', 'Knows', tolerance := 'inf'::DOUBLE);
+----
+Invalid Input Error: The tolerance of hits must be a finite, non-negative number, got inf.
+
+statement error
+SELECT * FROM hits('g', 'Person', 'Unknown');
+----
+Binder Error
+
+# The scalar functions check their constant arguments too
+statement error
+SELECT hits_hub(0, 0, 0, 0.1);
+----
+Invalid Input Error: The max_iterations of hits must be a positive integer, got 0.
+
+statement error
+SELECT hits_authority(0, 0, 10, -1.0);
+----
+Invalid Input Error: The tolerance of hits must be a finite, non-negative number, got -1.0.
+
+statement error
+SELECT hits_hub(0, range, range, 0.1) FROM range(3);
+----
+Invalid Input Error: The max_iterations of hits must be constant.
+
+# The scores do not depend on the number of threads that built the CSR. The edge table spans several row groups,
+# so that the CSR is built by several threads and the order of a vertex's neighbours in it changes with the threads.
+statement ok
+CREATE TABLE v AS SELECT range AS id FROM range(50000);
+
+statement ok
+CREATE TABLE e AS SELECT DISTINCT (hash(range) % 50000)::BIGINT AS src, (hash(range + 2000000) % 50000)::BIGINT AS dst FROM range(2000000);
+
+statement ok
+CREATE PROPERTY GRAPH big VERTEX TABLES (v)
+EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+statement ok
+SET threads = 1;
+
+statement ok
+CREATE TABLE one_thread AS SELECT * FROM hits('big', 'v', 'e');
+
+statement ok
+SET threads = 8;
+
+loop i 0 3
+
+query I
+SELECT count(*) FROM (SELECT * FROM hits('big', 'v', 'e') EXCEPT SELECT * FROM one_thread);
+----
+0
+
+endloop
+
+query II
+SELECT round(sum(hub), 8), round(sum(authority), 8) FROM one_thread;
+----
+1.0	1.0

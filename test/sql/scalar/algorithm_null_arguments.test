@@ -62,6 +62,21 @@ SELECT * FROM pagerank('g', 'v', NULL);
 Invalid Input Error: pagerank: the edge label must not be NULL
 
 statement error
+SELECT * FROM hits(NULL, 'v', 'e');
+----
+Invalid Input Error: hits: the property graph name must not be NULL
+
+statement error
+SELECT * FROM hits('g', NULL, 'e');
+----
+Invalid Input Error: hits: the vertex label must not be NULL
+
+statement error
+SELECT * FROM hits('g', 'v', NULL);
+----
+Invalid Input Error: hits: the edge label must not be NULL
+
+statement error
 SELECT * FROM weakly_connected_component(NULL, 'v', 'e');
 ----
 Invalid Input Error: weakly_connected_component: the property graph name must not be NULL

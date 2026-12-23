@@ -30,6 +30,7 @@ struct CoreScalarFunctions {
 		RegisterPushPullIterativeLengthOperatorScalarFunction(loader);
 		RegisterWeaklyConnectedComponentScalarFunction(loader);
 		RegisterPageRankScalarFunctions(loader);
+		RegisterHITSScalarFunctions(loader);
 		RegisterPathFindingStrategyScalarFunction(loader);
 		RegisterCSRIndexScalarFunctions(loader);
 		RegisterLeidenScalarFunction(loader);
@@ -61,6 +62,7 @@ private:
 	static void RegisterPushPullIterativeLengthOperatorScalarFunction(ExtensionLoader &loader);
 	static void RegisterWeaklyConnectedComponentScalarFunction(ExtensionLoader &loader);
 	static void RegisterPageRankScalarFunctions(ExtensionLoader &loader);
+	static void RegisterHITSScalarFunctions(ExtensionLoader &loader);
 	static void RegisterPathFindingStrategyScalarFunction(ExtensionLoader &loader);
 	static void RegisterCSRIndexScalarFunctions(ExtensionLoader &loader);
 	static void RegisterLeidenScalarFunction(ExtensionLoader &loader);
