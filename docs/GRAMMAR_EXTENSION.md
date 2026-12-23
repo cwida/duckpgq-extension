@@ -97,9 +97,24 @@ ALTER PROPERTY GRAPH g ALTER {VERTEX | EDGE} TABLE t ALTER LABEL l DROP PROPERTI
 ### GRAPH_TABLE
 
 - `GRAPH_TABLE (...)` and `GRAPH TABLE (...)` as a table reference anywhere DuckDB accepts one: FROM lists, joins,
-  CTEs, subqueries, `CREATE TABLE AS`, `INSERT ... SELECT`, `COPY`, `EXPLAIN`, and prepared statements. Views over
-  `GRAPH_TABLE` work in in-memory databases only: a file-backed database cannot serialize the pattern carried in
-  `bind_info` and rejects the `CREATE VIEW` at commit. The view's reader also needs the grammar active.
+  CTEs, subqueries, `CREATE TABLE AS`, `INSERT ... SELECT`, `COPY`, `EXPLAIN`, prepared statements, views and table
+  macros.
+- A view or a table macro over `GRAPH_TABLE` in a database file is stored with the clause as text, in the call
+  `duckpgq_match('GRAPH_TABLE (...)')`. With the extension loaded it returns its rows on a connection that has not
+  activated the grammar as well. The graph is looked up where the view is read, in the registry of the database the
+  instance was opened on (see above), so a view in a database that is only attached finds its graph when that
+  registry has it. Once the database has been opened again, `duckdb_views()` reports that call where it reported
+  the clause before; both are SQL that creates the view. The same form is what `json_serialize_sql` writes.
+- The call can be written as well: `duckpgq_match` takes the text of one clause and returns what the clause returns,
+  with the grammar or without it, and an alias goes after the call. A text that is not a clause, or that has
+  anything after the clause, is an `Invalid Input Error`. A prepared-statement parameter in the text gets the value
+  of the same parameter of the statement, and is a `Binder Error` when the statement has no such parameter.
+- The clause prints as `GRAPH_TABLE (...)` text that parses to the same clause, so the SQL that `duckdb_views()`
+  reports for a view, or `duckdb_functions()` for a table macro, creates it again. The text is canonical, not the
+  text that was typed: `:` for `IS`, `-[]->` for an abbreviated edge, `{0,n}` for `{,n}`, the stars of the named
+  vertices where `COLUMNS` was left out, DuckDB's own printing of the expressions, and a predicate on an element
+  variable as the call it parses to (`__pgq_is_directed(e)` for `e IS DIRECTED`, in `COLUMNS` with the predicate as
+  written for its name).
 - Path patterns with vertex and edge elements, `:label` or `IS label`, element-local and pattern-level `WHERE`, and
   an optional `COLUMNS (...)`. Without `COLUMNS`, every vertex binding's columns are exposed.
 - Label disjunctions `:A|B|...` on vertices and edges. `PathElement::label_disjunction` keeps the labels; the match
@@ -131,16 +146,40 @@ ALTER PROPERTY GRAPH g ALTER {VERTEX | EDGE} TABLE t ALTER LABEL l DROP PROPERTI
 
 - `DROP PROPERTY GRAPH [IF EXISTS] name` transforms to the existing `DropPropertyGraphInfo` inside an
   `ExtensionStatement`, planned onto the `drop_property_graph` table function like CREATE.
+- `CREATE`, `ALTER` and `DROP PROPERTY GRAPH` print as text that parses to the same statement
+  (`CreatePropertyGraphInfo::ToString`, `AlterPropertyGraphInfo::ToString`, `DropPropertyGraphInfo::ToString`, with
+  `PropertyGraphTable::ToString` for an element table), and their `Copy` is a statement of its own: the edge tables
+  of the copy reference the copy's vertex tables. The text is canonical: every element table has its `LABEL`, no
+  `PROPERTIES` clause stands for all columns, and an edge table names a vertex table of the statement by its alias
+  if it has one. `DuckPGQParseData::ToString` prints a `DROP` through `DropPropertyGraphInfo`, because
+  `DropStatement` prints through `DropInfo`, which knows DuckDB's catalog types only.
 - `DESCRIBE`, `SHOW`, and `SUMMARIZE PROPERTY GRAPH name` join DuckDB's native `DescribeStatement` family and rewrite
   to `SELECT * FROM describe_property_graph('name')` or `summarize_property_graph('name')`. They therefore also work
   as subqueries, e.g. `FROM (DESCRIBE PROPERTY GRAPH g)`. `describe_property_graph` now takes the graph name as its
   argument instead of reading parser state.
 
-The GRAPH_TABLE transform builds the existing `MatchExpression` and returns a native `TableFunctionRef` to
-`duckpgq_match`.
+The GRAPH_TABLE transform builds the existing `MatchExpression` and returns a `GraphTableRef`, a `TableFunctionRef`
+to `duckpgq_match`.
 The pattern travels in `TableFunctionRef::bind_info`, DuckDB's process-local slot that survives statement copies,
-so it is never bound as a scalar argument and prepared statements can be rebound. `duckpgq_match` takes no
-arguments and its `bind_replace` reads the pattern from `bind_input.ref.bind_info`, rewriting a copy of it.
+so it is never bound as a scalar argument and prepared statements can be rebound. For `GRAPH_TABLE`,
+`duckpgq_match` takes no arguments and its `bind_replace` reads the pattern from `bind_input.ref.bind_info`,
+rewriting a copy of it.
+`GraphTableRef` exists for what `TableFunctionRef` cannot know of the pattern: it prints the reference as the
+clause (`MatchExpression::ToString`, `PathPattern::ToString` and the `ToString` of `SubPath` and `PathElement`),
+compares two references by their patterns, copies to a `GraphTableRef`, and serializes.
+
+DuckDB refuses to serialize a `TableFunctionRef` with `bind_info`, and reads every table function reference back as
+a plain `TableFunctionRef`, which has no place for a pattern. `GraphTableRef::Serialize` therefore writes a plain
+reference to the call `duckpgq_match('<the clause as text>')`, with the alias, the column names and the sample of
+the original. That form needs no class of the extension to be read, and it prints as SQL that runs. The second
+overload of `duckpgq_match`, with one `VARCHAR` argument, binds it: `PGQParseClauseText`
+(`match_clause_text.cpp`) parses `SELECT * FROM <text>`, checks that the statement is that one clause and nothing
+more, and hands the pattern to the same translation. Its parser has DuckDB's built-in settings and the PGQ grammar
+alone (`CompiledGrammar::Create`), not the settings or the other grammar extensions of the connection that reads,
+so that the text parses to the clause that printed it on every connection. Two things follow. The text in a database file was printed by the version that wrote it, so the
+grammar has to keep accepting what earlier versions printed. And the position that an error in a stored clause
+reports is one in the stored text, shown against the query that reads the view, as it is for any view that DuckDB
+reads from a file.
 The old plan-time interception of SELECT statements and the operator-extension bind hook are removed.
 
 ## Integration
@@ -179,6 +218,36 @@ The focused suite verifies activation/reset and connection isolation, ordinary S
 quoted/schema-qualified names, table/property aliases, property modes, labels, inferred/explicit references,
 conflict policies, the SQL `PREPARE` limitation, GRAPH_TABLE in every table-reference position, the graph-management
 statements, and syntax/semantic errors.
+
+The text form of `GRAPH_TABLE` has two tests. `graph_table_to_string.test` checks the SQL of views per grammar rule
+and, with `SET debug_verify_statement = 'reparse_statement'`, runs its queries from their printed text. `make
+test_cpp` parses, prints and parses again every `GRAPH_TABLE` clause found in `test/sql`, and compares the two parse
+trees; it binds nothing, so it also covers the clauses that the binder rejects.
+`property_graph_statement_text.test` runs `CREATE`, `ALTER` and `DROP PROPERTY GRAPH` as parsed, from a copy and
+from the printed text, and compares the graphs they leave behind.
+`graph_table_serialization.test` creates views and macros in a database file and reads them after the database is
+opened again, from a checkpoint and from the write-ahead log, on a connection without the grammar; it also covers
+the written call with its errors and, with `SET debug_verify_statement = 'serialize_statement'`, statements that
+are serialized before they run. `graph_table_json_serialization.test` does the round trip of `json_serialize_sql`.
+
+The whole suite also runs under four of DuckDB's statement verification configs (`duckdb/test/configs`), in CI and
+locally with `make test_configs`:
+
+| Config | Each statement runs | Suite |
+|---|---|---|
+| `verify_statement_copy.json` | from a copy of the parsed statement | passes |
+| `verify_statement_to_string.json` | from the text the parsed statement prints | passes |
+| `verify_statement_prepare.json` | prepared, then executed | passes |
+| `verify_statement_serialization.json` | serialized and read back, for `SELECT`, `INSERT`, `UPDATE` and `DELETE` | passes |
+
+In CI the configs run on the build that is tested anyway. The distribution workflow sets `DUCKPGQ_TEST_CONFIGS=1`
+for the test step of a build (its `test_config` input), and with that variable `make test_release` gives DuckDB's
+test runner (`duckdb/scripts/ci/run_tests.py`) five configs: `test/configs/plain.json`, an empty config for the
+tests as they are written, and the four above. The runner runs the suite once per config on the same binaries,
+goes on after a config that fails and names the failed configs at the end. The Makefile passes the configs by
+absolute path, because the runner is started from the repository or from `duckdb/`, depending on the version of
+`extension-ci-tools`. On Windows the test step runs the tests as they are written only; the configs have not been
+tried there.
 
 The full suite (`./build/release/test/unittest 'test/sql/*'`) passes. Every legacy test activates the grammar right
 after its `require` lines, once per connection it uses, because activation is connection-local. Expected

@@ -1,0 +1,89 @@
+# name: test/sql/scalar/cheapest_path_length_negative_cycle.test
+# description: cheapest_path_length fails when a source reaches a cycle of negative weight (cwida/duckpgq-extension#362)
+# group: [scalar]
+
+require duckpgq
+
+# 0 -> 1 -> 2 <-> 3 where 2 <-> 3 weighs -2 in all; 4 -> 5 is a negative edge on no cycle
+statement ok
+CREATE TABLE v(id BIGINT);
+INSERT INTO v VALUES (0), (1), (2), (3), (4), (5);
+
+statement ok
+CREATE TABLE e(src BIGINT, dst BIGINT, w BIGINT);
+INSERT INTO e VALUES (0, 1, 2), (1, 2, -1), (2, 3, -1), (3, 2, -1), (4, 5, -3);
+
+# A query drops the CSR it searched, so every search below builds it again: CSR 0 has the weights as BIGINT,
+# CSR 1 has half of them as DOUBLE.
+statement ok
+CREATE MACRO build_int_csr() AS TABLE
+SELECT CREATE_CSR_EDGE(0, (SELECT count(*) FROM v),
+    CAST((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(*) FROM v), sub.dense_id, sub.cnt))
+          FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt
+                FROM v a LEFT JOIN e k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count(*) FROM e), a.rowid, c.rowid, k.rowid, k.w) AS temp
+FROM e k JOIN v a ON a.id = k.src JOIN v c ON c.id = k.dst;
+
+statement ok
+CREATE MACRO build_double_csr() AS TABLE
+SELECT CREATE_CSR_EDGE(1, (SELECT count(*) FROM v),
+    CAST((SELECT sum(CREATE_CSR_VERTEX(1, (SELECT count(*) FROM v), sub.dense_id, sub.cnt))
+          FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt
+                FROM v a LEFT JOIN e k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count(*) FROM e), a.rowid, c.rowid, k.rowid, k.w::DOUBLE / 2) AS temp
+FROM e k JOIN v a ON a.id = k.src JOIN v c ON c.id = k.dst;
+
+# The source reaches the cycle, so no walk from it is cheapest, also not to 1, which is before the cycle
+statement ok
+FROM build_int_csr();
+
+statement error
+SELECT cheapest_path_length(0, 6, 0, 1);
+----
+cheapest_path_length: a source vertex reaches a cycle whose edge weights add up to less than zero
+
+statement ok
+FROM build_int_csr();
+
+statement error
+SELECT cheapest_path_length(0, 6, 2, 3);
+----
+cheapest_path_length: a source vertex reaches a cycle whose edge weights add up to less than zero
+
+# One row of a batch that reaches the cycle fails the query
+statement ok
+FROM build_int_csr();
+
+statement error
+SELECT cheapest_path_length(0, 6, s, 5) FROM (VALUES (4::BIGINT), (5::BIGINT), (1::BIGINT)) t(s);
+----
+cheapest_path_length: a source vertex reaches a cycle whose edge weights add up to less than zero
+
+# Sources that do not reach the cycle keep their answers, negative weights included
+statement ok
+FROM build_int_csr();
+
+query III rowsort
+SELECT s, d, cheapest_path_length(0, 6, s, d) FROM (VALUES (4::BIGINT, 5::BIGINT), (5::BIGINT, 4::BIGINT), (4::BIGINT, 4::BIGINT), (5::BIGINT, 0::BIGINT)) t(s, d);
+----
+4	4	0
+4	5	-3
+5	0	NULL
+5	4	NULL
+
+# With DOUBLE weights the distances would fall until subtracting no longer changes them
+statement ok
+FROM build_double_csr();
+
+statement error
+SELECT cheapest_path_length(1, 6, 1, 0);
+----
+cheapest_path_length: a source vertex reaches a cycle whose edge weights add up to less than zero
+
+statement ok
+FROM build_double_csr();
+
+query I
+SELECT cheapest_path_length(1, 6, 4, 5);
+----
+-1.5

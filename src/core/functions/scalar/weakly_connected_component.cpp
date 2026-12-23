@@ -1,6 +1,6 @@
 #include "duckdb/planner/expression/bound_function_expression.hpp"
 #include "duckpgq/common.hpp"
-#include <duckpgq/core/functions/function_data/weakly_connected_component_function_data.hpp>
+#include "duckpgq/core/functions/function_data/csr_id_function_data.hpp"
 #include <duckpgq/core/functions/scalar.hpp>
 #include <duckpgq/core/utils/csr_vertex_values.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
@@ -20,17 +20,21 @@ static int64_t FindTreeRoot(vector<int64_t> &forest, int64_t node) {
 	}
 }
 
-//! Joins the trees of [node_a] and [node_b] in [forest]
+//! Joins the trees of [node_a] and [node_b] in [forest]. The higher root goes below the lower one: every tree keeps its
+//! lowest node as the root, and the paths stay shorter than when the order of the edges decides which root goes below.
 static void Link(vector<int64_t> &forest, int64_t node_a, int64_t node_b) {
 	auto root_a = FindTreeRoot(forest, node_a);
 	auto root_b = FindTreeRoot(forest, node_b);
-	if (root_a != root_b) {
+	if (root_a < root_b) {
+		forest[NumericCast<idx_t>(root_b)] = root_a;
+	} else if (root_b < root_a) {
 		forest[NumericCast<idx_t>(root_a)] = root_b;
 	}
 }
 
-//! Writes to component, which has vertex_count elements, the rowid of a vertex of the component of every vertex: the
-//! root of its tree after the edges were linked in the order of the CSR. The edges count in both directions.
+//! Writes to component, which has vertex_count elements, the lowest rowid of the component of every vertex: the root of
+//! its tree after all edges were linked. Linking joins both ends of an edge, so the components are the same over a
+//! directed and an undirected CSR, and they do not depend on the order of the edges.
 static void ComputeWeaklyConnectedComponents(ClientContext &context, const int64_t *v, const vector<int64_t> &e,
                                              idx_t vertex_count, vector<int64_t> &component) {
 	D_ASSERT(component.size() == vertex_count);
@@ -53,7 +57,7 @@ static void ComputeWeaklyConnectedComponents(ClientContext &context, const int64
 
 static void WeaklyConnectedComponentFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
-	auto &info = func_expr.BindInfo()->Cast<WeaklyConnectedComponentFunctionData>();
+	auto &info = func_expr.BindInfo()->Cast<CSRIdFunctionData>();
 	auto &context = state.GetContext();
 
 	// Computed once per query, under the lock of its slot, so every thread reads the same components
@@ -71,8 +75,7 @@ static void WeaklyConnectedComponentFunction(DataChunk &args, ExpressionState &s
 //------------------------------------------------------------------------------
 void CoreScalarFunctions::RegisterWeaklyConnectedComponentScalarFunction(ExtensionLoader &loader) {
 	ScalarFunction function("weakly_connected_component", {LogicalType::INTEGER, LogicalType::BIGINT},
-	                        LogicalType::BIGINT, WeaklyConnectedComponentFunction,
-	                        WeaklyConnectedComponentFunctionData::WeaklyConnectedComponentBind);
+	                        LogicalType::BIGINT, WeaklyConnectedComponentFunction, CSRIdFunctionData::Bind);
 	// A CSR id that is not a CSR of the query is reported as an error.
 	function.SetFallible();
 	loader.RegisterFunction(function);

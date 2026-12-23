@@ -1,0 +1,380 @@
+# name: test/sql/path_finding/csr_index_unfolded_new_vertices.test
+# description: Edges to and from vertices that only the unfolded change log of a CSR index knows are traversed by every kernel at every thread count: lengths, reach and paths over a directed, a reverse and an undirected index, with deletes in the log and in a transaction with uncommitted inserts, against the iterativelength scalar over a CSR built from the tables
+# group: [path_finding]
+
+require duckpgq
+
+# The new keys (70000, -5, ...) have no row in a vertex table, which the foreign keys forbid
+statement ok
+SET GLOBAL duckpgq_csr_index_requires_foreign_key = false;
+
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+# Nothing folds: the edges added below stay in the change log
+statement ok
+SET duckpgq_csr_index_fold_ratio = 0;
+
+# 2000 edges over the keys 0..199: an epoch of eight destination ranges, so that 16 threads split a range between
+# several tasks
+statement ok
+CREATE TABLE knows(src BIGINT, dst BIGINT);
+
+statement ok
+INSERT INTO knows SELECT range % 200, (range * 7919 + 13 + (range // 200) * 104729) % 200 FROM range(2000);
+
+statement ok
+CREATE INDEX knows_csr ON knows USING CSR (src, dst);
+
+statement ok
+CREATE INDEX knows_rev ON knows USING CSR (src, dst) WITH (reverse = true);
+
+statement ok
+CREATE INDEX knows_und ON knows USING CSR (src, dst) WITH (undirected = true);
+
+# Eight new vertices, numbered above the epoch's in this order: 70000, 70001, -5, 70002, 70003, -6, 70004, 70005
+statement ok
+INSERT INTO knows VALUES (5, 70000), (70000, 70001), (70001, 6), (-5, 7), (8, -5), (70001, 70002), (70002, 70003), (70003, 9), (-6, -5), (3, -6), (9, 70004), (70004, 10), (150, 70005);
+
+# Deletes of edges to new vertices: 70004 keeps its edge to 10, 70005 is no vertex any more
+statement ok
+DELETE FROM knows WHERE (src = 9 AND dst = 70004) OR dst = 70005;
+
+statement ok
+CREATE TABLE sources AS SELECT * FROM (VALUES (5), (8), (-5), (70000), (70002), (3), (9), (150), (70004)) t(s);
+
+statement ok
+CREATE TABLE destinations AS SELECT * FROM (VALUES (70000), (70001), (70002), (70003), (70004), (70005), (-5), (-6), (6), (7), (10), (199)) t(d);
+
+statement ok
+CREATE TABLE all_pairs AS SELECT s, d FROM sources, destinations;
+
+# One destination per source: the per-source kernel searches these from both ends where the index has a reverse side
+statement ok
+CREATE TABLE one_pairs AS SELECT * FROM (VALUES (5, 70002), (8, -5), (3, 7), (9, 70004), (70000, 70003), (-5, 199), (70002, 10), (150, -6)) t(s, d);
+
+# The kernels by the debug hook that selects them, and what duckpgq_path_finding_strategy() says of each
+statement ok
+CREATE TABLE kernels AS SELECT * FROM (VALUES
+    ('few_sources_limit=0', '%scheduling=source_grouped;%source_group_kernel=lane_waves;%'),
+    ('source_group_ratio=0', '%;batches=%;scheduling=grouped;%'),
+    ('few_sources_limit=1000000', '%scheduling=source_grouped;%source_group_kernel=per_source;%')) t(debug, strategy);
+
+# The reference: the iterativelength scalar of the SQL translation over a CSR built from the tables, for the pairs of
+# all_pairs and of every source with every vertex. It uses neither the operator nor an index. reference_vertices is
+# rebuilt with it, so its row ids are dense.
+statement ok
+CREATE TABLE reference_vertices AS SELECT id FROM (SELECT src AS id FROM knows UNION SELECT dst FROM knows) ORDER BY id;
+
+statement ok
+CREATE MACRO reference_lengths(undirected) AS TABLE
+WITH e AS (
+    SELECT src, dst FROM knows UNION ALL SELECT dst, src FROM knows WHERE undirected),
+wanted AS (
+    SELECT s, d FROM all_pairs UNION SELECT s, id FROM sources, reference_vertices),
+csr_cte AS (
+    SELECT CAST(min(create_csr_edge(
+        0,
+        (SELECT count(a.id) FROM reference_vertices a),
+        CAST((SELECT sum(create_csr_vertex(0, (SELECT count(a.id) FROM reference_vertices a), sub.dense_id, sub.cnt))
+              FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM reference_vertices a
+                    LEFT JOIN e k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+        (SELECT count() FROM e k JOIN reference_vertices a ON a.id = k.src JOIN reference_vertices c ON c.id = k.dst),
+        a.rowid, c.rowid, 0)) AS BIGINT) * 0 AS temp
+    FROM e k JOIN reference_vertices a ON a.id = k.src JOIN reference_vertices c ON c.id = k.dst)
+SELECT w.s, w.d, r.len
+FROM wanted w LEFT JOIN (
+    SELECT w.s, w.d, iterativelength(0, (SELECT count(*) FROM reference_vertices), s.rowid, d.rowid) + temp AS len
+    FROM wanted w JOIN reference_vertices s ON s.id = w.s JOIN reference_vertices d ON d.id = w.d, csr_cte) r
+ON r.s = w.s AND r.d = w.d;
+
+statement ok
+CREATE TABLE ref_directed AS FROM reference_lengths(false);
+
+statement ok
+CREATE TABLE ref_undirected AS FROM reference_lengths(true);
+
+# What the reference says of the new vertices: reached over the log, 70004 only as a source, 70005 not at all
+query IIIIII
+SELECT (SELECT len FROM ref_directed WHERE s = 5 AND d = 70003),
+       (SELECT len FROM ref_directed WHERE s = 3 AND d = -5),
+       (SELECT len FROM ref_directed WHERE s = 9 AND d = 70004),
+       (SELECT len FROM ref_directed WHERE s = 70004 AND d = 10),
+       (SELECT count(len) FROM ref_directed WHERE d = 70005),
+       (SELECT len FROM ref_undirected WHERE s = 9 AND d = 70004);
+----
+4	2	NULL	1	0	4
+
+statement ok
+SET threads = 16;
+
+foreach threads 1 8 16 32
+
+statement ok
+SET threads = {threads};
+
+# ---- Lengths: lanes per source group, lanes per pair, a search per source
+foreach debug few_sources_limit=0 source_group_ratio=0 few_sources_limit=1000000
+
+statement ok
+SET duckpgq_path_finding_debug = '{debug}';
+
+foreach index knows_csr knows_rev
+
+statement ok
+CREATE OR REPLACE TABLE got AS SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|{index}') AS len FROM all_pairs;
+
+query I
+SELECT s LIKE '%csr=index;%' AND s LIKE (SELECT strategy FROM kernels WHERE debug = '{debug}') FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query II
+SELECT count(*), count(*) FILTER (g.len IS DISTINCT FROM r.len) FROM got g JOIN ref_directed r ON r.s = g.s AND r.d = g.d;
+----
+108	0
+
+endloop
+
+statement ok
+CREATE OR REPLACE TABLE got AS SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_und') AS len FROM all_pairs;
+
+query I
+SELECT s LIKE '%csr=index;%' AND s LIKE (SELECT strategy FROM kernels WHERE debug = '{debug}') FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query II
+SELECT count(*), count(*) FILTER (g.len IS DISTINCT FROM r.len) FROM got g JOIN ref_undirected r ON r.s = g.s AND r.d = g.d;
+----
+108	0
+
+endloop
+
+# ---- Reach: lanes and a search per source
+foreach debug few_sources_limit=0 few_sources_limit=1000000
+
+statement ok
+SET duckpgq_path_finding_debug = '{debug}';
+
+foreach index knows_csr knows_rev
+
+statement ok
+CREATE OR REPLACE TABLE got AS SELECT s, r[1] AS d, r[2] AS len FROM (SELECT s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|{index}') AS r FROM sources);
+
+query I
+SELECT s LIKE 'mode=reach;%csr=index;%' AND s LIKE (SELECT strategy FROM kernels WHERE debug = '{debug}') FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query III
+SELECT (SELECT count(*) FROM got) > 1800,
+       (SELECT count(*) FROM (SELECT * FROM got EXCEPT ALL SELECT r.* FROM ref_directed r JOIN sources ON sources.s = r.s WHERE r.len IS NOT NULL)),
+       (SELECT count(*) FROM (SELECT r.* FROM ref_directed r JOIN sources ON sources.s = r.s WHERE r.len IS NOT NULL EXCEPT ALL SELECT * FROM got));
+----
+true	0	0
+
+endloop
+
+statement ok
+CREATE OR REPLACE TABLE got AS SELECT s, r[1] AS d, r[2] AS len FROM (SELECT s, reachoperator(s, s, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_und') AS r FROM sources);
+
+query I
+SELECT s LIKE 'mode=reach;%csr=index;%' AND s LIKE (SELECT strategy FROM kernels WHERE debug = '{debug}') FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query III
+SELECT (SELECT count(*) FROM got) > 1800,
+       (SELECT count(*) FROM (SELECT * FROM got EXCEPT ALL SELECT r.* FROM ref_undirected r JOIN sources ON sources.s = r.s WHERE r.len IS NOT NULL)),
+       (SELECT count(*) FROM (SELECT r.* FROM ref_undirected r JOIN sources ON sources.s = r.s WHERE r.len IS NOT NULL EXCEPT ALL SELECT * FROM got));
+----
+true	0	0
+
+endloop
+
+# ---- One destination per source: searched from both ends over the reverse side and over the undirected index
+statement ok
+SET duckpgq_path_finding_debug = 'few_sources_limit=1000000';
+
+statement ok
+CREATE OR REPLACE TABLE got AS SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_rev') AS len FROM one_pairs;
+
+query I
+SELECT s LIKE '%csr=index;%source_group_kernel=per_source;%bidirectional_searches=8;%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query II
+SELECT count(*), count(*) FILTER (g.len IS DISTINCT FROM r.len) FROM got g JOIN ref_directed r ON r.s = g.s AND r.d = g.d;
+----
+8	0
+
+statement ok
+CREATE OR REPLACE TABLE got AS SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_und') AS len FROM one_pairs;
+
+query I
+SELECT s LIKE '%csr=index;%source_group_kernel=per_source;%bidirectional_searches=8;%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query II
+SELECT count(*), count(*) FILTER (g.len IS DISTINCT FROM r.len) FROM got g JOIN ref_undirected r ON r.s = g.s AND r.d = g.d;
+----
+8	0
+
+# ---- Paths: as long as the reference's length, from the source to the destination, over rows of the edge table
+statement ok
+SET duckpgq_path_finding_debug = '';
+
+foreach index knows_csr knows_rev
+
+statement ok
+CREATE OR REPLACE TABLE got_paths AS SELECT s, d, shortestpathoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|{index}') AS path FROM all_pairs;
+
+query I
+SELECT s LIKE 'mode=shortestpath;%csr=index;%source_group_kernel=per_source;%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query III
+SELECT count(*),
+       count(*) FILTER (((len(g.path) - 1) // 2) IS DISTINCT FROM r.len),
+       count(*) FILTER (g.path[1] <> g.s OR g.path[len(g.path)] <> g.d)
+FROM got_paths g JOIN ref_directed r ON r.s = g.s AND r.d = g.d;
+----
+108	0	0
+
+query I
+SELECT count(*) FROM (
+    SELECT path[2 * i - 1] AS a, path[2 * i] AS e, path[2 * i + 1] AS b
+    FROM got_paths, range(1, (len(path) - 1) // 2 + 1) t(i) WHERE path IS NOT NULL) step
+LEFT JOIN knows k ON k.rowid = step.e WHERE k.src IS DISTINCT FROM step.a OR k.dst IS DISTINCT FROM step.b;
+----
+0
+
+endloop
+
+endloop
+
+# ---- A transaction with uncommitted inserts of new vertices reads a private epoch. The reference is taken once the
+# rows are committed; the second round inserts the same edges again, which changes no length
+statement ok
+CREATE TABLE txn_pairs AS SELECT * FROM (VALUES (5, 80002), (70003, 80001), (80000, 11), (12, 80003), (80003, 80000), (3, 80002), (8, 80003), (-6, 11)) t(s, d);
+
+statement ok
+CREATE OR REPLACE TABLE all_pairs AS SELECT s, d FROM txn_pairs;
+
+foreach threads 16 32
+
+statement ok
+SET threads = {threads};
+
+statement ok
+BEGIN;
+
+statement ok
+INSERT INTO knows VALUES (70003, 80000), (80000, 80001), (80001, 80002), (80002, 11), (12, 80003), (-5, 80003), (80003, 80004);
+
+statement ok
+SET duckpgq_path_finding_debug = 'few_sources_limit=0';
+
+statement ok
+CREATE OR REPLACE TABLE got_lanes AS SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_csr') AS len FROM txn_pairs;
+
+query I
+SELECT s LIKE '%csr=index;%source_group_kernel=lane_waves;%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+SET duckpgq_path_finding_debug = 'source_group_ratio=0';
+
+statement ok
+CREATE OR REPLACE TABLE got_pair_lanes AS SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_und') AS len FROM txn_pairs;
+
+query I
+SELECT s LIKE '%csr=index;batches=%;scheduling=grouped;%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+SET duckpgq_path_finding_debug = 'few_sources_limit=1000000';
+
+statement ok
+CREATE OR REPLACE TABLE got_both_ends AS SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_rev') AS len FROM txn_pairs;
+
+query I
+SELECT s LIKE '%csr=index;%source_group_kernel=per_source;%bidirectional_searches=8;%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+COMMIT;
+
+statement ok
+CREATE OR REPLACE TABLE reference_vertices AS SELECT id FROM (SELECT src AS id FROM knows UNION SELECT dst FROM knows) ORDER BY id;
+
+statement ok
+CREATE OR REPLACE TABLE ref_directed AS FROM reference_lengths(false);
+
+statement ok
+CREATE OR REPLACE TABLE ref_undirected AS FROM reference_lengths(true);
+
+query IIII
+SELECT count(*), count(len), max(len), sum(len) FROM ref_directed r JOIN txn_pairs p ON p.s = r.s AND p.d = r.d;
+----
+8	7	10	29
+
+query III
+SELECT (SELECT count(*) FROM got_lanes g JOIN ref_directed r ON r.s = g.s AND r.d = g.d WHERE g.len IS DISTINCT FROM r.len),
+       (SELECT count(*) FROM got_pair_lanes g JOIN ref_undirected r ON r.s = g.s AND r.d = g.d WHERE g.len IS DISTINCT FROM r.len),
+       (SELECT count(*) FROM got_both_ends g JOIN ref_directed r ON r.s = g.s AND r.d = g.d WHERE g.len IS DISTINCT FROM r.len);
+----
+0	0	0
+
+endloop
+
+# ---- Committed, the rows of the transactions are in the log
+statement ok
+SET threads = 16;
+
+statement ok
+SET duckpgq_path_finding_debug = 'few_sources_limit=0';
+
+statement ok
+CREATE OR REPLACE TABLE got AS SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_csr') AS len FROM txn_pairs;
+
+query I
+SELECT s LIKE '%csr=index;%source_group_kernel=lane_waves;%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query II
+SELECT count(*), count(*) FILTER (g.len IS DISTINCT FROM r.len) FROM got g JOIN ref_directed r ON r.s = g.s AND r.d = g.d;
+----
+8	0
+
+# ---- The same queries after a fold: the new vertices are vertices of the epoch
+query I
+SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
+----
+true
+
+query I
+SELECT duckpgq_csr_index_stats('knows', 'knows_csr') LIKE 'epochs=2;%';
+----
+true
+
+statement ok
+CREATE OR REPLACE TABLE got AS SELECT s, d, iterativelengthoperator(s, d, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_csr') AS len FROM txn_pairs;
+
+query I
+SELECT s LIKE '%csr=index;%source_group_kernel=lane_waves;%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query II
+SELECT count(*), count(*) FILTER (g.len IS DISTINCT FROM r.len) FROM got g JOIN ref_directed r ON r.s = g.s AND r.d = g.d;
+----
+8	0

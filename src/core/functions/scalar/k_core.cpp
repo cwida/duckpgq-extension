@@ -1,6 +1,6 @@
 #include "duckdb/planner/expression/bound_function_expression.hpp"
 #include "duckpgq/common.hpp"
-#include "duckpgq/core/functions/function_data/k_core_function_data.hpp"
+#include "duckpgq/core/functions/function_data/csr_id_function_data.hpp"
 #include "duckpgq/core/utils/csr_vertex_values.hpp"
 #include "duckpgq/core/utils/duckpgq_utils.hpp"
 #include "duckpgq/core/utils/interrupt_checker.hpp"
@@ -85,7 +85,7 @@ static void ComputeCoreNumbers(ClientContext &context, const int64_t *v, const v
 
 static void KCoreFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
-	auto &info = func_expr.BindInfo()->Cast<KCoreFunctionData>();
+	auto &info = func_expr.BindInfo()->Cast<CSRIdFunctionData>();
 	auto &context = state.GetContext();
 
 	auto &core_numbers = ComputeCSRVertexValues<int64_t>(
@@ -101,7 +101,7 @@ static void KCoreFunction(DataChunk &args, ExpressionState &state, Vector &resul
 //------------------------------------------------------------------------------
 void CoreScalarFunctions::RegisterKCoreScalarFunction(ExtensionLoader &loader) {
 	ScalarFunction function("k_core", {LogicalType::INTEGER, LogicalType::BIGINT}, LogicalType::BIGINT, KCoreFunction,
-	                        KCoreFunctionData::KCoreBind);
+	                        CSRIdFunctionData::Bind);
 	// A CSR id that is not a CSR of the query is reported as an error.
 	function.SetFallible();
 	loader.RegisterFunction(function);

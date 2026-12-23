@@ -1,0 +1,188 @@
+# name: test/sql/path_finding/pair_search_directory.test
+# description: the directory of the partitions that hold edges of each vertex, part of every epoch of a CSR index: a search from both ends asks only the partitions listed for a vertex (pair_search_directory of duckpgq_path_finding_debug, default true; false asks every partition); the lengths are the same either way, also with edges and deletions after the epoch and after a fold
+# group: [path_finding]
+
+require duckpgq
+
+
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+statement ok
+SET threads = 4;
+
+# No fold on its own: the edges and deletions below stay in the delta until the fold is asked for
+statement ok
+SET duckpgq_csr_index_fold_ratio = 0;
+
+# Ten partitions of 128 vertices
+statement ok
+SET duckpgq_path_finding_debug = 'partition_vertices=128';
+
+# A directed ring with chords on 0..1189; 1190..1199 only have edges into the ring, 1200..1209 only from it
+statement ok
+CREATE TABLE pv(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO pv SELECT range AS id FROM range(1210);
+
+statement ok
+CREATE TABLE pe_rows AS SELECT id AS src, (id + 1) % 1190 AS dst FROM pv WHERE id < 1190 UNION ALL SELECT id, (id + 13) % 1190 FROM pv WHERE id < 1190 UNION ALL SELECT id, (id + 211) % 1190 FROM pv WHERE id < 1190 UNION ALL SELECT id, (id - 1190) * 97 FROM pv WHERE id >= 1190 AND id < 1200 UNION ALL SELECT (id - 1200) * 53, id FROM pv WHERE id >= 1200;
+
+statement ok
+CREATE TABLE pe(src BIGINT REFERENCES pv(id), dst BIGINT REFERENCES pv(id));
+
+statement ok
+INSERT INTO pe SELECT * FROM pe_rows;
+
+statement ok
+CREATE INDEX pe_rev ON pe USING CSR (src, dst) WITH (reverse = true);
+
+statement ok
+CREATE TABLE pairs AS SELECT range AS k, (range * 13) % 1210 AS src, CASE WHEN range % 50 = 7 THEN (range * 13) % 1210 WHEN range % 7 = 3 THEN 1190 + range % 10 WHEN range % 11 = 5 THEN 1200 + range % 10 ELSE (range * 37 + 5) % 1190 END AS dst FROM range(1200);
+
+# ---- Without the directory: every partition is asked (and the per-source kernel for the other 1168 pairs whatever
+# the counts say)
+statement ok
+SET duckpgq_path_finding_debug = 'partition_vertices=128,pairs_cost_ratio_percent=100000000,pair_search_directory=false';
+
+# The reference of this file: the lengths of the iterativelength scalar of the SQL translation over a CSR built from
+# the tables, for the pairs in reference_pairs. It shares nothing with the operator or the index. The keys of pv are
+# its row ids.
+statement ok
+CREATE TABLE reference_pairs(src BIGINT, dst BIGINT);
+
+statement ok
+CREATE MACRO reference_lengths() AS TABLE
+WITH csr_cte AS (
+    SELECT CAST(min(create_csr_edge(
+        0,
+        (SELECT count(a.id) FROM pv a),
+        CAST((SELECT sum(create_csr_vertex(0, (SELECT count(a.id) FROM pv a), sub.dense_id, sub.cnt))
+              FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM pv a
+                    LEFT JOIN pe k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+        (SELECT count() FROM pe k JOIN pv a ON a.id = k.src JOIN pv c ON c.id = k.dst),
+        a.rowid, c.rowid, k.rowid)) AS BIGINT) * 0 AS temp
+    FROM pe k JOIN pv a ON a.id = k.src JOIN pv c ON c.id = k.dst)
+SELECT src, dst, iterativelength(0, (SELECT count(*) FROM pv), s.rowid, d.rowid) + temp AS len
+FROM reference_pairs JOIN pv s ON s.id = src JOIN pv d ON d.id = dst, csr_cte;
+
+statement ok
+CREATE TABLE expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs;
+
+query I
+SELECT s LIKE '%pairs_cost_choice=per_source%' AND s NOT LIKE '%pair_directory%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# The lengths without the directory are those of the reference
+statement ok
+INSERT INTO reference_pairs SELECT DISTINCT src, dst FROM pairs;
+
+statement ok
+CREATE TABLE reference AS FROM reference_lengths();
+
+query II
+SELECT count(*), count(*) FILTER (WHERE expected.len IS DISTINCT FROM reference.len) FROM expected JOIN pairs USING (k) JOIN reference USING (src, dst);
+----
+1200	0
+
+query II
+SELECT count(*), count(len) FROM expected;
+----
+1200	1024
+
+statement ok
+SET duckpgq_path_finding_debug = 'partition_vertices=128,pairs_cost_ratio_percent=100000000';
+
+# ---- With the directory of the index
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%pairs_cost_choice=per_source%' AND s LIKE '%pair_directory=index;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%pair_directory=index;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# A query of fewer pairs than the cost rule needs uses it as well
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 200) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%source_group_kernel=per_source%' AND s LIKE '%pair_directory=index;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# Paths over the directory: each as long as the length says
+query I
+SELECT count(*) FROM (SELECT k, shortestpathoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS path FROM pairs WHERE k < 300) got JOIN expected USING (k) WHERE len(got.path) // 2 IS DISTINCT FROM expected.len;
+----
+0
+
+# ---- Edges and deletions after the epoch: the directory lists the epoch's partitions, the delta is asked beside it
+statement ok
+INSERT INTO pe SELECT 1190 + range, 1200 + range FROM range(10);
+
+statement ok
+DELETE FROM pe WHERE src < 40 AND dst = (src + 211) % 1190;
+
+statement ok
+SET duckpgq_path_finding_debug = 'partition_vertices=128,pairs_cost_ratio_percent=100000000,pair_search_directory=false';
+
+statement ok
+CREATE TABLE expected_changed AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs;
+
+query I
+SELECT count(*) > 0 FROM expected_changed JOIN expected USING (k) WHERE expected_changed.len IS DISTINCT FROM expected.len;
+----
+true
+
+# ... and those of the reference over the changed table
+statement ok
+CREATE TABLE reference_changed AS FROM reference_lengths();
+
+query II
+SELECT count(*), count(*) FILTER (WHERE expected_changed.len IS DISTINCT FROM reference_changed.len) FROM expected_changed JOIN pairs USING (k) JOIN reference_changed USING (src, dst);
+----
+1200	0
+
+statement ok
+SET duckpgq_path_finding_debug = 'partition_vertices=128,pairs_cost_ratio_percent=100000000';
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected_changed USING (k) WHERE got.len IS DISTINCT FROM expected_changed.len;
+----
+0
+
+query I
+SELECT s LIKE '%pair_directory=index;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+# ---- After a fold the epoch is another one, with its own directory: the same lengths
+statement ok
+SELECT duckpgq_csr_index_fold('pe', 'pe_rev');
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected_changed USING (k) WHERE got.len IS DISTINCT FROM expected_changed.len;
+----
+0
+
+query I
+SELECT s LIKE '%pair_directory=index;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true

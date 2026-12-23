@@ -1,0 +1,332 @@
+# name: test/sql/path_finding/few_sources_limit_by_shape.test
+# description: the number of sources up to which a query keeps the per-source kernel depends on its shape: pairs that are searched from both ends (fewer than the cost rule's sample and one batch of lanes, 288; without the rule _few_sources_limit_pairs, 512), other lengths queries (_few_sources_limit_lengths, 1: the lanes from two sources on) and reach (_few_sources_limit_reach, 8); an explicit _few_sources_limit overrides all three
+# group: [path_finding]
+
+require duckpgq
+
+
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+# The source count alone decides here
+statement ok
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0';
+
+# 1190 vertices on a ring with chords
+statement ok
+CREATE TABLE pv(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO pv SELECT range AS id FROM range(1190);
+
+statement ok
+CREATE TABLE pe_rows AS SELECT id AS src, (id + 1) % 1190 AS dst FROM pv UNION ALL SELECT id, (id + 13) % 1190 FROM pv UNION ALL SELECT id, (id + 211) % 1190 FROM pv;
+
+statement ok
+CREATE TABLE pe(src BIGINT REFERENCES pv(id), dst BIGINT REFERENCES pv(id));
+
+statement ok
+INSERT INTO pe SELECT * FROM pe_rows;
+
+statement ok
+CREATE INDEX pe_rev ON pe USING CSR (src, dst) WITH (reverse = true);
+
+statement ok
+CREATE INDEX pe_fwd ON pe USING CSR (src, dst);
+
+# k distinct sources with one destination each
+statement ok
+CREATE TABLE pairs AS SELECT range AS k, (range * 11) % 1190 AS src, (range * 37 + 5) % 1190 AS dst FROM range(600);
+
+# The reference of this file: the lengths of the iterativelength scalar of the SQL translation over a CSR built from
+# the tables, for the pairs in reference_pairs. It shares nothing with the operator or the index. The keys of pv are
+# its row ids.
+statement ok
+CREATE TABLE reference_pairs(src BIGINT, dst BIGINT);
+
+statement ok
+CREATE MACRO reference_lengths() AS TABLE
+WITH csr_cte AS (
+    SELECT CAST(min(create_csr_edge(
+        0,
+        (SELECT count(a.id) FROM pv a),
+        CAST((SELECT sum(create_csr_vertex(0, (SELECT count(a.id) FROM pv a), sub.dense_id, sub.cnt))
+              FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt FROM pv a
+                    LEFT JOIN pe k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+        (SELECT count() FROM pe k JOIN pv a ON a.id = k.src JOIN pv c ON c.id = k.dst),
+        a.rowid, c.rowid, k.rowid)) AS BIGINT) * 0 AS temp
+    FROM pe k JOIN pv a ON a.id = k.src JOIN pv c ON c.id = k.dst)
+SELECT src, dst, iterativelength(0, (SELECT count(*) FROM pv), s.rowid, d.rowid) + temp AS len
+FROM reference_pairs JOIN pv s ON s.id = src JOIN pv d ON d.id = dst, csr_cte;
+
+statement ok
+CREATE TABLE expected AS SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs;
+
+# The operator's lengths are those of the reference
+statement ok
+INSERT INTO reference_pairs SELECT DISTINCT src, dst FROM pairs;
+
+statement ok
+CREATE TABLE reference AS FROM reference_lengths();
+
+query II
+SELECT count(*), count(*) FILTER (WHERE expected.len IS DISTINCT FROM reference.len) FROM expected JOIN pairs USING (k) JOIN reference USING (src, dst);
+----
+600	0
+
+# ---- Pairs over an index with a reverse side: searched from both ends while there are fewer of them than the
+# cost rule's sample and one batch of lanes (32 + 256), up to 287 sources
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 287) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_shape=pairs%' AND s LIKE '%few_sources_limit=287;%' AND s LIKE '%source_group_kernel=per_source%' AND s LIKE '%bidirectional_searches=287%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 288) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+# From 288 pairs they choose their kernel by the cost rule (pairs_cost_rule.test)
+query I
+SELECT s LIKE '%few_sources_shape=pairs%' AND s LIKE '%source_group_kernel=pairs_cost_rule%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# Without the rule: searched from both ends up to _few_sources_limit_pairs (512) sources, lanes above
+statement ok
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,pairs_cost_rule=false';
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 512) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_shape=pairs%' AND s LIKE '%few_sources_limit=512;%' AND s LIKE '%source_group_kernel=per_source%' AND s LIKE '%bidirectional_searches=512%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 513) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_shape=pairs%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0';
+
+# ---- The same pairs without the other direction at hand (no reverse side), or with the search from both ends
+# switched off: the limit of the other lengths queries, 1 (the lanes from two sources on)
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_fwd') AS len FROM pairs WHERE k < 2) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%few_sources_limit=1;%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_fwd') AS len FROM pairs WHERE k < 1) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# The limit is a parameter: with 8
+statement ok
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,few_sources_limit_lengths=8';
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_fwd') AS len FROM pairs WHERE k < 8) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_limit=8;%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,bidirectional_pair=false';
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 9) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# ---- Several destinations per source, without the cost rule (with it the rule decides which groups run as
+# searches from both ends, pairs_cost_split.test): 9 sources x 20 destinations run on the lanes, and so do 2; one
+# source runs per source
+statement ok
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,pairs_cost_rule=false';
+
+statement ok
+CREATE TABLE lists AS SELECT s.k, s.src, d.id AS dst FROM (SELECT k, src FROM pairs WHERE k < 9) s, (SELECT id FROM pv WHERE id % 60 = 3) d;
+
+statement ok
+CREATE TABLE lists_expected AS SELECT k, dst, len FROM (SELECT k, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists);
+
+query I
+SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_groups=9;%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+DELETE FROM reference_pairs;
+
+statement ok
+INSERT INTO reference_pairs SELECT DISTINCT src, dst FROM lists;
+
+statement ok
+CREATE TABLE lists_reference AS FROM reference_lengths();
+
+query II
+SELECT count(*), count(*) FILTER (WHERE lists_expected.len IS DISTINCT FROM lists_reference.len) FROM lists_expected JOIN lists USING (k, dst) JOIN lists_reference USING (src, dst);
+----
+180	0
+
+query I
+SELECT count(*) FROM (SELECT k, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists WHERE k < 2) got JOIN lists_expected USING (k, dst) WHERE got.len IS DISTINCT FROM lists_expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_groups=2;%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query I
+SELECT count(*) FROM (SELECT k, dst, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM lists WHERE k < 1) got JOIN lists_expected USING (k, dst) WHERE got.len IS DISTINCT FROM lists_expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_shape=lengths%' AND s LIKE '%source_groups=1;%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0';
+
+# ---- Reach: 9 sources on the lanes, 8 per source, the same rows
+statement ok
+CREATE TABLE reach_lanes AS SELECT k, r[1] AS dst, r[2] AS len FROM (SELECT k, reachoperator(src, src, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS r FROM pairs WHERE k < 9);
+
+query I
+SELECT s LIKE '%few_sources_shape=reach%' AND s LIKE '%few_sources_limit=8;%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+CREATE TABLE reach_single AS SELECT k, r[1] AS dst, r[2] AS len FROM (SELECT k, reachoperator(src, src, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS r FROM pairs WHERE k < 8);
+
+query I
+SELECT s LIKE '%few_sources_shape=reach%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+query II
+SELECT (SELECT count(*) FROM (SELECT * FROM reach_lanes WHERE k < 8 EXCEPT ALL SELECT * FROM reach_single)),
+       (SELECT count(*) FROM (SELECT * FROM reach_single EXCEPT ALL SELECT * FROM reach_lanes WHERE k < 8));
+----
+0	0
+
+# ... and those of the reference for every vertex: a reach has a row for a vertex exactly when the reference has a
+# length for it
+statement ok
+DELETE FROM reference_pairs;
+
+statement ok
+INSERT INTO reference_pairs SELECT src, id FROM pairs, pv WHERE k < 9;
+
+statement ok
+CREATE TABLE reach_reference AS SELECT k, r.dst, r.len FROM reference_lengths() r JOIN pairs USING (src) WHERE k < 9 AND r.len IS NOT NULL;
+
+query III
+SELECT (SELECT count(*) FROM reach_reference),
+       (SELECT count(*) FROM (SELECT * FROM reach_lanes EXCEPT ALL SELECT * FROM reach_reference)),
+       (SELECT count(*) FROM (SELECT * FROM reach_reference EXCEPT ALL SELECT * FROM reach_lanes));
+----
+10710	0	0
+
+# ---- The limits are settings (the one for pairs applies without the cost rule)
+statement ok
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,pairs_cost_rule=false,few_sources_limit_pairs=100';
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 101) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_shape=pairs%' AND s LIKE '%few_sources_limit=100;%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# ---- An explicit limit overrides the three: 16 for every shape, 0 the lanes always, a large value
+# the per-source kernel always
+statement ok
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,few_sources_limit=16';
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 17) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_shape=explicit%' AND s LIKE '%few_sources_limit=16;%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+CREATE OR REPLACE TABLE reach_single AS SELECT k, r[1] AS dst, r[2] AS len FROM (SELECT k, reachoperator(src, src, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS r FROM pairs WHERE k < 16);
+
+query I
+SELECT s LIKE '%few_sources_shape=explicit%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,few_sources_limit=0';
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs WHERE k < 2) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_shape=explicit%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+SET duckpgq_path_finding_debug = 'deep_graph_levels=0,few_sources_limit=1000000';
+
+query I
+SELECT count(*) FROM (SELECT k, iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|pe|pe_rev') AS len FROM pairs) got JOIN expected USING (k) WHERE got.len IS DISTINCT FROM expected.len;
+----
+0
+
+query I
+SELECT s LIKE '%few_sources_shape=explicit%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true

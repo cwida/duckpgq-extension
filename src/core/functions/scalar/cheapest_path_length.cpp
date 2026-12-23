@@ -103,7 +103,13 @@ int16_t TemplatedBatchBellmanFord(CSR *csr, DataChunk &args, int64_t input_size,
 			next.push_back(src);
 		}
 	}
-	while (!next.empty()) {
+	// Pass p accounts for every path of at most p edges. Without a cycle of negative weight reachable from a source,
+	// no distance improves after pass input_size - 1; an improvement in pass input_size is such a cycle.
+	for (int64_t pass = 0; !next.empty(); pass++) {
+		if (pass == input_size) {
+			throw InvalidInputException(
+			    "%s: a source vertex reaches a cycle whose edge weights add up to less than zero", name);
+		}
 		interrupt.Step(next.size());
 		std::swap(frontier, next);
 		next.clear();

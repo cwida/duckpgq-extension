@@ -1,0 +1,215 @@
+# name: test/sql/path_finding/csr_index_failed_commit_delete.test
+# description: A delete of a commit that fails late is reverted by an append of the same row to the CSR index (IndexRemovalType::REVERT_MAIN_INDEX). The edge stays there once: no delta edge is logged for a row the epoch holds, so a fold does not write it twice and a later committed delete removes it. With a merge fold and with a fold that scans the table, for an edge of the epoch, for an edge a fold took in from the log, and for an edge still in the log.
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+# No fold on its own: the changes stay in the log until a fold is asked for
+statement ok
+SET duckpgq_csr_index_fold_ratio = 1000;
+
+statement ok
+CREATE TABLE person(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO person SELECT range FROM range(1, 11);
+
+foreach merge true false
+
+statement ok
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold={merge}';
+
+statement ok
+CREATE TABLE knows_{merge}(eid BIGINT, src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
+
+statement ok
+INSERT INTO knows_{merge} VALUES (1, 1, 2), (2, 2, 3), (3, 3, 4);
+
+statement ok
+CREATE TABLE other_{merge}(x BIGINT);
+
+statement ok
+INSERT INTO other_{merge} VALUES (1), (2), (3), (4);
+
+statement ok
+CREATE PROPERTY GRAPH g_{merge}
+VERTEX TABLES (person LABEL Person)
+EDGE TABLES (knows_{merge} SOURCE KEY (src) REFERENCES person(id) DESTINATION KEY (dst) REFERENCES person(id) LABEL Knows);
+
+statement ok
+CREATE INDEX knows_csr_{merge} ON knows_{merge} USING CSR (src, dst);
+
+# ---- An edge of the epoch: a transaction deletes it and a row of another table that is altered before it commits
+statement ok con2
+BEGIN;
+
+statement ok con2
+DELETE FROM knows_{merge} WHERE eid = 2;
+
+statement ok con2
+DELETE FROM other_{merge} WHERE x = 1;
+
+statement ok con1
+ALTER TABLE other_{merge} ADD COLUMN y BIGINT;
+
+# The commit fails at the entry of the other table, after the delete of the edge was committed: it is reverted
+statement error con2
+COMMIT;
+----
+<REGEX>:.*another transaction has.*
+
+query I
+SELECT list(eid || ':' || src || '->' || dst ORDER BY eid) FROM knows_{merge};
+----
+['1:1->2', '2:2->3', '3:3->4']
+
+# The revert logged no edge
+query I
+SELECT duckpgq_csr_index_stats('knows_{merge}', 'knows_csr_{merge}') LIKE 'epochs=1;delta=0;%';
+----
+true
+
+query I
+SELECT len FROM GRAPH_TABLE (g_{merge} MATCH p = ANY SHORTEST (a:Person WHERE a.id = 1)-[k:Knows]->*(b:Person WHERE b.id = 4)
+    COLUMNS (path_length(p) AS len));
+----
+3
+
+# A fold between the reverted delete and a committed one: the epoch has the three edges of the table
+statement ok
+SELECT duckpgq_csr_index_fold('knows_{merge}', 'knows_csr_{merge}');
+
+query I
+SELECT duckpgq_csr_index_size('knows_{merge}', 'knows_csr_{merge}') LIKE 'edges=3;%';
+----
+true
+
+statement ok
+DELETE FROM knows_{merge} WHERE eid = 2;
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (g_{merge} MATCH p = ANY SHORTEST (a:Person WHERE a.id = 1)-[k:Knows]->*(b:Person WHERE b.id = 4)
+    COLUMNS (path_length(p) AS len));
+----
+0
+
+query I
+SELECT len FROM GRAPH_TABLE (g_{merge} MATCH p = ANY SHORTEST (a:Person WHERE a.id = 1)-[k:Knows]->*(b:Person WHERE b.id = 2)
+    COLUMNS (path_length(p) AS len));
+----
+1
+
+# ---- An edge a fold took in from the log (4 -> 5, inserted after the index was created, then folded)
+statement ok
+INSERT INTO knows_{merge} VALUES (4, 4, 5), (5, 5, 6);
+
+statement ok
+SELECT duckpgq_csr_index_fold('knows_{merge}', 'knows_csr_{merge}');
+
+statement ok con2
+BEGIN;
+
+statement ok con2
+DELETE FROM knows_{merge} WHERE eid = 4;
+
+statement ok con2
+DELETE FROM other_{merge} WHERE x = 2;
+
+statement ok con1
+ALTER TABLE other_{merge} ADD COLUMN z BIGINT;
+
+statement error con2
+COMMIT;
+----
+<REGEX>:.*another transaction has.*
+
+query I
+SELECT len FROM GRAPH_TABLE (g_{merge} MATCH p = ANY SHORTEST (a:Person WHERE a.id = 3)-[k:Knows]->*(b:Person WHERE b.id = 6)
+    COLUMNS (path_length(p) AS len));
+----
+3
+
+statement ok
+SELECT duckpgq_csr_index_fold('knows_{merge}', 'knows_csr_{merge}');
+
+query I
+SELECT duckpgq_csr_index_size('knows_{merge}', 'knows_csr_{merge}') LIKE 'edges=4;%';
+----
+true
+
+statement ok
+DELETE FROM knows_{merge} WHERE eid = 4;
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (g_{merge} MATCH p = ANY SHORTEST (a:Person WHERE a.id = 3)-[k:Knows]->*(b:Person WHERE b.id = 6)
+    COLUMNS (path_length(p) AS len));
+----
+0
+
+# ---- An edge still in the log (6 -> 7): the reverted delete, a fold, a committed delete
+statement ok
+INSERT INTO knows_{merge} VALUES (6, 6, 7), (7, 7, 8);
+
+statement ok con2
+BEGIN;
+
+statement ok con2
+DELETE FROM knows_{merge} WHERE eid = 6;
+
+statement ok con2
+DELETE FROM other_{merge} WHERE x = 3;
+
+statement ok con1
+ALTER TABLE other_{merge} ADD COLUMN w BIGINT;
+
+statement error con2
+COMMIT;
+----
+<REGEX>:.*another transaction has.*
+
+query I
+SELECT len FROM GRAPH_TABLE (g_{merge} MATCH p = ANY SHORTEST (a:Person WHERE a.id = 5)-[k:Knows]->*(b:Person WHERE b.id = 8)
+    COLUMNS (path_length(p) AS len));
+----
+3
+
+statement ok
+SELECT duckpgq_csr_index_fold('knows_{merge}', 'knows_csr_{merge}');
+
+# Edges of the table: 1->2, 3->4, 5->6, 6->7, 7->8
+query I
+SELECT duckpgq_csr_index_size('knows_{merge}', 'knows_csr_{merge}') LIKE 'edges=5;%';
+----
+true
+
+statement ok
+DELETE FROM knows_{merge} WHERE eid = 6;
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (g_{merge} MATCH p = ANY SHORTEST (a:Person WHERE a.id = 5)-[k:Knows]->*(b:Person WHERE b.id = 8)
+    COLUMNS (path_length(p) AS len));
+----
+0
+
+query I
+SELECT len FROM GRAPH_TABLE (g_{merge} MATCH p = ANY SHORTEST (a:Person WHERE a.id = 7)-[k:Knows]->*(b:Person WHERE b.id = 8)
+    COLUMNS (path_length(p) AS len));
+----
+1
+
+# After a last fold the epoch is the table
+statement ok
+SELECT duckpgq_csr_index_fold('knows_{merge}', 'knows_csr_{merge}');
+
+query II
+SELECT duckpgq_csr_index_size('knows_{merge}', 'knows_csr_{merge}') LIKE 'edges=4;%', (SELECT count(*) FROM knows_{merge});
+----
+true	4
+
+endloop

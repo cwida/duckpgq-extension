@@ -1,0 +1,113 @@
+# name: test/sql/path_finding/csr_index_interrupt.test
+# description: building an epoch of a CSR index can be interrupted, so max_execution_time ends a fold or a read that scans the edge table, and the index is left as it was
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+# Folds only when asked, and by a scan of the table: 2 million edges take tens of milliseconds on any machine
+statement ok
+SET duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=false';
+
+statement ok
+CREATE TABLE person(id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO person SELECT range FROM range(0, 200000);
+
+statement ok
+CREATE TABLE knows(src BIGINT REFERENCES person(id), dst BIGINT REFERENCES person(id));
+
+statement ok
+INSERT INTO knows SELECT range % 200000, (range * 7919 + 13) % 200000 FROM range(0, 2000000);
+
+statement ok
+CREATE INDEX knows_csr ON knows USING CSR (src, dst);
+
+statement ok
+INSERT INTO knows VALUES (1, 2);
+
+query I
+SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_csr') FROM (SELECT 1::BIGINT AS src, 2::BIGINT AS dst);
+----
+1
+
+# ---- A fold
+# A search under a limit of one millisecond runs on a connection of its own, which gets the settings of the main
+# connection and then the limit and is not used again: under the limit any later statement, a RESET included, may
+# exceed it on a busy machine.
+statement ok limited1
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok limited1
+SET duckpgq_path_finding_operator = true;
+
+statement ok limited1
+SET duckpgq_csr_index_fold_ratio = 0;
+
+statement ok limited1
+SET duckpgq_path_finding_debug = 'csr_index_merge_fold=false';
+
+statement ok limited1
+SET max_execution_time = 1;
+
+statement error limited1
+SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
+----
+Query exceeded maximum execution time
+
+# No epoch was installed and the change log still holds the insert
+query TT
+SELECT duckpgq_csr_index_stats('knows', 'knows_csr'), split_part(duckpgq_csr_index_fold_stats('knows', 'knows_csr'), ';', 1);
+----
+epochs=1;delta=1;tombstones=0	folds=0
+
+# The next fold runs
+statement ok
+SELECT duckpgq_csr_index_fold('knows', 'knows_csr');
+
+query TT
+SELECT split_part(duckpgq_csr_index_stats('knows', 'knows_csr'), ';', 1), split_part(duckpgq_csr_index_fold_stats('knows', 'knows_csr'), ';', 1);
+----
+epochs=2	folds=1
+
+# ---- A read by a transaction with changes of its own, which scans the table for an epoch of its own
+statement ok
+BEGIN;
+
+statement ok
+INSERT INTO knows VALUES (2, 1);
+
+# The read runs in the transaction that inserted, so the limit stays on this connection; 10 milliseconds leave
+# room for the ROLLBACK and the RESET, and the scan of 2 million edges takes longer on any machine
+statement ok
+SET max_execution_time = 10;
+
+statement error
+SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_csr') FROM (SELECT 2::BIGINT AS src, 1::BIGINT AS dst);
+----
+Query exceeded maximum execution time
+
+statement ok
+ROLLBACK;
+
+statement ok
+RESET max_execution_time;
+
+query I
+SELECT iterativelengthoperator(src, dst, 0::BIGINT, 0::BIGINT, 'csr-index|memory|main|knows|knows_csr') FROM (SELECT 1::BIGINT AS src, 2::BIGINT AS dst);
+----
+1
+
+query T
+SELECT split_part(duckpgq_csr_index_stats('knows', 'knows_csr'), ';', 1);
+----
+epochs=2

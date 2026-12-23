@@ -1,0 +1,370 @@
+# name: test/sql/path_finding/path_finding_operator.test
+# description: Test the experimental path-finding physical operator
+# group: [path_finding]
+
+require duckpgq
+
+# The SQL/PGQ grammar is connection-local and must be activated explicitly.
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+set duckpgq_path_finding_operator=true;
+
+query I
+SELECT delete_csr(2147483647);
+----
+false
+
+statement ok
+CREATE TABLE person(id BIGINT);
+
+statement ok
+CREATE TABLE person_knows_person(person1id BIGINT, person2id BIGINT);
+
+statement ok
+INSERT INTO person(id) VALUES
+(0), (1), (2), (3), (4), (5), (6), (7), (8), (9);
+
+statement ok
+INSERT INTO person_knows_person(person1id, person2id) VALUES
+(0, 1), (1, 2), (2, 3), (3, 4), (4, 5),
+(5, 6), (6, 7), (7, 8), (8, 9), (9, 0),
+(0, 2), (1, 3), (2, 4), (3, 5), (4, 6),
+(5, 7), (6, 8), (7, 9), (8, 0), (9, 1);
+
+statement ok
+CREATE TABLE pairs(src BIGINT, dst BIGINT);
+
+statement ok
+INSERT INTO pairs(src, dst) VALUES
+(0, 5), (1, 6), (2, 7), (3, 8), (4, 9);
+
+query III
+with csr_cte as (
+SELECT cast(min(create_csr_edge(
+        0,
+        (SELECT count(a.id) FROM person a),
+        CAST (
+            (SELECT sum(create_csr_vertex(
+                0,
+                (SELECT count(a.id) FROM person a),
+                sub.dense_id,
+                sub.cnt))
+            FROM (
+                SELECT a.rowid as dense_id, count(k.person1id) as cnt
+                FROM person a
+                LEFT JOIN person_knows_person k ON k.person1id = a.id
+                GROUP BY a.rowid) sub
+            )
+        AS BIGINT),
+        (select count() FROM person_knows_person k JOIN person a on a.id = k.person1id JOIN person c on c.id = k.person2id),
+        a.rowid,
+        c.rowid,
+        k.rowid)) as bigint) as csr_id
+    FROM person_knows_person k
+    JOIN person a on a.id = k.person1id
+    JOIN person c on c.id = k.person2id)
+SELECT src, dst, iterativelengthoperator(src, dst, csr_id) AS len FROM pairs, csr_cte ORDER BY src, dst;
+----
+0	5	3
+1	6	3
+2	7	3
+3	8	3
+4	9	3
+
+statement ok
+CREATE TEMP VIEW cached_path_lengths AS
+SELECT src, dst, iterativelengthoperator(
+       src, dst,
+       struct_pack(src := pathfinding_edge_src, dst := pathfinding_edge_dst),
+       10::BIGINT, 20::BIGINT,
+       'test-person-forward') AS len
+FROM pairs,
+    (SELECT a.rowid::BIGINT AS pathfinding_edge_src,
+            c.rowid::BIGINT AS pathfinding_edge_dst
+     FROM person_knows_person k
+     JOIN person a on a.id = k.person1id
+     JOIN person c on c.id = k.person2id) pathfinding_edges;
+
+query III
+SELECT src, dst, len FROM cached_path_lengths ORDER BY src, dst;
+----
+0	5	3
+1	6	3
+2	7	3
+3	8	3
+4	9	3
+
+query III
+SELECT src, dst, len FROM cached_path_lengths ORDER BY src, dst;
+----
+0	5	3
+1	6	3
+2	7	3
+3	8	3
+4	9	3
+
+# One exact source keeps the original pair chunks. It must preserve duplicate rows and input order.
+statement ok
+CREATE TABLE single_source_pairs(src BIGINT, dst BIGINT);
+
+statement ok
+INSERT INTO single_source_pairs VALUES
+(0, 5),
+(0, 1),
+(0, 5),
+(0, 0),
+(0, 3);
+
+statement ok
+SET duckpgq_path_finding_debug = 'source_group_ratio=1';
+
+query III
+SELECT src, dst, iterativelengthoperator(
+        src, dst,
+        struct_pack(src := pathfinding_edge_src, dst := pathfinding_edge_dst),
+        10::BIGINT, 20::BIGINT,
+        'test-person-single-source') AS len
+FROM single_source_pairs,
+    (SELECT a.rowid::BIGINT AS pathfinding_edge_src,
+            c.rowid::BIGINT AS pathfinding_edge_dst
+     FROM person_knows_person k
+     JOIN person a on a.id = k.person1id
+     JOIN person c on c.id = k.person2id) pathfinding_edges;
+----
+0	5	3
+0	1	1
+0	5	3
+0	0	0
+0	3	2
+
+# Every pair has the same source: the pairs are the destination list of one group as they are, without the pass
+# that assigns each pair to its source's group (that pass records source_group_order)
+query I
+SELECT s LIKE 'mode=iterativelength;pairs=5;distinct_src=1;%' AND s LIKE '%;scheduling=source_grouped;csr=built;source_groups=1;%' AND s NOT LIKE '%source_group_order%' AND s LIKE '%;source_group_kernel=per_source;%' FROM (SELECT duckpgq_path_finding_strategy() || ';' AS s);
+----
+true
+
+statement ok
+SET duckpgq_path_finding_debug = 'source_group_ratio=4';
+
+statement ok
+CREATE TABLE single_destination_pairs AS
+SELECT range::BIGINT AS src, 5::BIGINT AS dst
+FROM range(5);
+
+# Many sources for one destination would select the reverse search; endpoint inputs only build the forward CSR,
+# so the operator falls back to a forward search instead of failing.
+query I
+SELECT sum(len)
+FROM (
+    SELECT iterativelengthoperator(
+            src, dst,
+            struct_pack(src := pathfinding_edge_src, dst := pathfinding_edge_dst),
+            10::BIGINT, 20::BIGINT,
+            'test-person-single-destination') AS len
+    FROM single_destination_pairs,
+        (SELECT a.rowid::BIGINT AS pathfinding_edge_src,
+                c.rowid::BIGINT AS pathfinding_edge_dst
+         FROM person_knows_person k
+         JOIN person a on a.id = k.person1id
+         JOIN person c on c.id = k.person2id) pathfinding_edges
+);
+----
+9
+
+statement error
+SELECT sum(len)
+FROM (
+    SELECT iterativelengthoperator(
+        src, dst,
+        10::BIGINT, 20::BIGINT,
+        'test-person-cache-miss') AS len
+    FROM pairs
+);
+----
+Constraint Error: The cache-only path-finding form needs a CSR index; no index snapshot was found for key 'test-person-cache-miss'
+
+# The metadata-driven count phase must also initialize an empty graph without receiving an endpoint chunk.
+query II
+SELECT count(*), count(len)
+FROM (
+    SELECT src, dst, iterativelengthoperator(
+        src, dst,
+        struct_pack(src := pathfinding_edge_src, dst := pathfinding_edge_dst),
+        10::BIGINT, 0::BIGINT,
+        'test-person-empty') AS len
+    FROM pairs,
+        (SELECT 0::BIGINT AS pathfinding_edge_src,
+                0::BIGINT AS pathfinding_edge_dst
+         WHERE false) pathfinding_edges
+);
+----
+5	0
+
+query III
+with csr_cte as (
+SELECT cast(min(create_csr_edge(
+        0,
+        (SELECT count(a.id) FROM person a),
+        CAST (
+            (SELECT sum(create_csr_vertex(
+                0,
+                (SELECT count(a.id) FROM person a),
+                sub.dense_id,
+                sub.cnt))
+            FROM (
+                SELECT a.rowid as dense_id, count(k.person1id) as cnt
+                FROM person a
+                LEFT JOIN person_knows_person k ON k.person1id = a.id
+                GROUP BY a.rowid) sub
+            )
+        AS BIGINT),
+        (select count() FROM person_knows_person k JOIN person a on a.id = k.person1id JOIN person c on c.id = k.person2id),
+        a.rowid,
+        c.rowid,
+        k.rowid)) as bigint) as csr_id
+    FROM person_knows_person k
+    JOIN person a on a.id = k.person1id
+    JOIN person c on c.id = k.person2id)
+SELECT src, dst, pushpulliterativelengthoperator(src, dst, csr_id) AS len FROM pairs, csr_cte ORDER BY src, dst;
+----
+0	5	3
+1	6	3
+2	7	3
+3	8	3
+4	9	3
+
+statement ok
+CREATE TABLE directed_person(id BIGINT);
+
+statement ok
+CREATE TABLE directed_knows(person1id BIGINT, person2id BIGINT);
+
+statement ok
+INSERT INTO directed_person(id) VALUES (0), (1), (2), (3), (4);
+
+statement ok
+INSERT INTO directed_knows(person1id, person2id) VALUES (0, 1), (1, 2), (2, 3);
+
+statement ok
+CREATE TABLE directed_pairs(src BIGINT, dst BIGINT);
+
+statement ok
+CREATE TABLE directed_small_pairs(src BIGINT, dst BIGINT);
+
+statement ok
+INSERT INTO directed_small_pairs(src, dst) VALUES
+(0, 3), (3, 0), (2, 2), (4, 0);
+
+statement ok
+INSERT INTO directed_pairs(src, dst) VALUES
+(0, 3), (3, 0), (2, 2), (4, 0),
+(0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3),
+(0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3),
+(0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3),
+(0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3),
+(0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3),
+(0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3),
+(0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3), (0, 3),
+(0, 3), (0, 3), (0, 3), (0, 3);
+
+query IIIII
+with csr_cte as (
+SELECT cast(min(create_csr_edge(
+        0,
+        (SELECT count(a.id) FROM directed_person a),
+        CAST (
+            (SELECT sum(create_csr_vertex(
+                0,
+                (SELECT count(a.id) FROM directed_person a),
+                sub.dense_id,
+                sub.cnt))
+            FROM (
+                SELECT a.rowid as dense_id, count(k.person1id) as cnt
+                FROM directed_person a
+                LEFT JOIN directed_knows k ON k.person1id = a.id
+                GROUP BY a.rowid) sub
+            )
+        AS BIGINT),
+        (select count() FROM directed_knows k JOIN directed_person a on a.id = k.person1id JOIN directed_person c on c.id = k.person2id),
+        a.rowid,
+        c.rowid,
+        k.rowid)) as bigint) as csr_id
+    FROM directed_knows k
+    JOIN directed_person a on a.id = k.person1id
+    JOIN directed_person c on c.id = k.person2id)
+SELECT count(*) AS pair_count, count(len) AS reachable_count, sum(len) AS total_len, min(len) AS min_len, max(len) AS max_len
+FROM (
+    SELECT src, dst, iterativelengthoperator(src, dst, csr_id) AS len
+    FROM directed_pairs, csr_cte
+);
+----
+71	69	204	0	3
+
+query IIIII
+with csr_cte as (
+SELECT cast(min(create_csr_edge(
+        0,
+        (SELECT count(a.id) FROM directed_person a),
+        CAST (
+            (SELECT sum(create_csr_vertex(
+                0,
+                (SELECT count(a.id) FROM directed_person a),
+                sub.dense_id,
+                sub.cnt))
+            FROM (
+                SELECT a.rowid as dense_id, count(k.person1id) as cnt
+                FROM directed_person a
+                LEFT JOIN directed_knows k ON k.person1id = a.id
+                GROUP BY a.rowid) sub
+            )
+        AS BIGINT),
+        (select count() FROM directed_knows k JOIN directed_person a on a.id = k.person1id JOIN directed_person c on c.id = k.person2id),
+        a.rowid,
+        c.rowid,
+        k.rowid)) as bigint) as csr_id
+    FROM directed_knows k
+    JOIN directed_person a on a.id = k.person1id
+    JOIN directed_person c on c.id = k.person2id)
+SELECT count(*) AS pair_count, count(len) AS reachable_count, sum(len) AS total_len, min(len) AS min_len, max(len) AS max_len
+FROM (
+    SELECT src, dst, pushpulliterativelengthoperator(src, dst, csr_id) AS len
+    FROM directed_pairs, csr_cte
+);
+----
+71	69	204	0	3
+
+query III
+with csr_cte as (
+SELECT cast(min(create_csr_edge(
+        0,
+        (SELECT count(a.id) FROM person a),
+        CAST (
+            (SELECT sum(create_csr_vertex(
+                0,
+                (SELECT count(a.id) FROM person a),
+                sub.dense_id,
+                sub.cnt))
+            FROM (
+                SELECT a.rowid as dense_id, count(k.person1id) as cnt
+                FROM person a
+                LEFT JOIN person_knows_person k ON k.person1id = a.id
+                GROUP BY a.rowid) sub
+            )
+        AS BIGINT),
+        (select count() FROM person_knows_person k JOIN person a on a.id = k.person1id JOIN person c on c.id = k.person2id),
+        a.rowid,
+        c.rowid,
+        k.rowid)) as bigint) as csr_id
+    FROM person_knows_person k
+    JOIN person a on a.id = k.person1id
+    JOIN person c on c.id = k.person2id)
+SELECT src, dst, iterativelengthoperator(src, dst, csr_id) AS len FROM pairs, csr_cte ORDER BY src, dst;
+----
+0	5	3
+1	6	3
+2	7	3
+3	8	3
+4	9	3

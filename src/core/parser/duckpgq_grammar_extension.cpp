@@ -9,7 +9,7 @@ namespace {
 
 class DuckPGQGrammarExtension final : public GrammarExtension {
 public:
-	DuckPGQGrammarExtension() : GrammarExtension("duckpgq", "SQL/PGQ property graph syntax") {
+	DuckPGQGrammarExtension() : GrammarExtension(CorePGQParser::GRAMMAR_NAME, "SQL/PGQ property graph syntax") {
 	}
 
 	vector<GrammarChange> GetChanges() const override {

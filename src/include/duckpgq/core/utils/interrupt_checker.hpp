@@ -22,6 +22,13 @@ public:
 	explicit InterruptChecker(ClientContext &context_p) : context(context_p) {
 	}
 
+	//! Checks now, whatever has been counted: for the start of a pass that is long or of unknown length (a phase of
+	//! an operator's kernel), where one clock read costs nothing next to the pass.
+	void Check() {
+		pending = 0;
+		context.BlockingInterruptCheck();
+	}
+
 	//! Counts units of work, such as vertices or edges visited.
 	void Step(idx_t units = 1) {
 		pending += units;

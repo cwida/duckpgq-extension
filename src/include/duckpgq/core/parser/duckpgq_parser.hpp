@@ -6,6 +6,9 @@
 namespace duckdb {
 
 struct CorePGQParser {
+	//! The name of the grammar extension, as listed in active_grammar_extensions
+	static constexpr const char *GRAMMAR_NAME = "duckpgq";
+
 	static void Register(ExtensionLoader &loader) {
 		RegisterPGQParserExtension(loader);
 		RegisterPGQGrammarExtension(loader);
@@ -38,9 +41,8 @@ struct DuckPGQParseData : ParserExtensionParseData {
 		return make_uniq_base<ParserExtensionParseData, DuckPGQParseData>(statement->Copy());
 	}
 
-	string ToString() const override {
-		return statement->ToString();
-	};
+	//! The statement as text that parses to the same statement
+	string ToString() const override;
 
 	explicit DuckPGQParseData(unique_ptr<SQLStatement> statement) : statement(std::move(statement)) {
 	}

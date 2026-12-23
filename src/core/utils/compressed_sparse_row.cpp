@@ -3,14 +3,21 @@
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/execution/expression_executor.hpp"
 #include "duckpgq/core/utils/duckpgq_sql.hpp"
+#include "duckpgq/core/utils/duckpgq_utils.hpp"
 #include "duckdb/parser/tableref/subqueryref.hpp"
 
 namespace duckdb {
 
+const int64_t *CSR::Offsets() const {
+	static_assert(sizeof(atomic<int64_t>) == sizeof(int64_t) && std::atomic<int64_t>::is_always_lock_free,
+	              "the offsets of a complete CSR are read as plain int64_t");
+	return reinterpret_cast<const int64_t *>(v.get());
+}
+
 void CSR::InitializeWithoutEdges() {
 	D_ASSERT(initialized_v && !initialized_e);
 	// The degrees of v may count edges whose other end has no vertex; none of them was inserted
-	std::fill(v, v + vsize, 0);
+	std::fill(v.get(), v.get() + vsize, 0);
 	initialized_e = true;
 }
 
@@ -146,6 +153,9 @@ static string CSREdgeTableRefSQL(const PropertyGraphTable &edge_table, const str
 //! left_alias.left_keys[i] = right_alias.right_keys[i] for every key column
 static string KeyJoinSQL(const vector<Identifier> &left_keys, const string &left_alias,
                          const vector<Identifier> &right_keys, const string &right_alias) {
+	if (left_keys.size() != right_keys.size()) {
+		throw BinderException("Vertex columns and edge columns size mismatch");
+	}
 	vector<string> equalities;
 	for (idx_t i = 0; i < left_keys.size(); i++) {
 		equalities.push_back(DuckPGQSQL::Column(left_keys[i], left_alias) + " = " +
@@ -328,6 +338,18 @@ unique_ptr<CommonTableExpressionInfo> CreateUndirectedCSRCTE(const shared_ptr<Pr
 	return DuckPGQSQL::ParseCTE(query.str());
 }
 
+unique_ptr<TableRef> CreateUndirectedAlgorithmQuery(ClientContext &context, const TableFunctionBindInput &input,
+                                                    const string &function_name, const string &column_name,
+                                                    const string &alias, const string &extra_arguments) {
+	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, input, function_name);
+
+	auto csr_id = GetDuckPGQState(context)->NextCSRId();
+	auto select_node = CreateSelectNode(edge_pg_entry, function_name, column_name, csr_id, extra_arguments);
+
+	auto cte = CreateUndirectedCSRCTE(edge_pg_entry, select_node, csr_id);
+	return CreateTableFunctionSubquery(std::move(select_node), std::move(cte), "csr_cte", alias);
+}
+
 unique_ptr<SubqueryExpression> GetCountUndirectedEdgeTable() {
 	return DuckPGQSQL::ParseScalarSubquery(CSRCountUndirectedEdgeTableSQL());
 }
@@ -354,6 +376,18 @@ unique_ptr<CommonTableExpressionInfo> CreateDirectedCSRCTE(const shared_ptr<Prop
 	query << ") AS temp FROM "
 	      << EdgeEndpointsJoinSQL(*edge_table, edge_query, edge_binding, prev_binding, next_binding);
 	return DuckPGQSQL::ParseCTE(query.str());
+}
+
+unique_ptr<TableRef> CreateDirectedAlgorithmQuery(ClientContext &context, const TableFunctionBindInput &input,
+                                                  const string &function_name, const string &column_name,
+                                                  const string &alias) {
+	auto edge_pg_entry = ValidateVertexAndEdgeTable(context, input, function_name);
+
+	auto csr_id = GetDuckPGQState(context)->NextCSRId();
+	auto select_node = CreateSelectNode(edge_pg_entry, function_name, column_name, csr_id);
+
+	auto cte = CreateDirectedCSRCTE(edge_pg_entry, "src", "edge", "dst", csr_id);
+	return CreateTableFunctionSubquery(std::move(select_node), std::move(cte), "csr_cte", alias);
 }
 
 string PathFindingSourceCountSQL(const PropertyGraphTable &edge_table) {

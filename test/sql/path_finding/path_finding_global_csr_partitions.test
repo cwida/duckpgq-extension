@@ -1,0 +1,226 @@
+# name: test/sql/path_finding/path_finding_global_csr_partitions.test
+# description: The partitions built from a global CSR (marker(src, dst, csr_id)) have rows sorted by destination in both orientations, and their two internal parameters are validated
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+# More workers than partitions, so that the lane kernel splits a partition between tasks by destination range
+statement ok
+SET threads = 8;
+
+# Every edge points into the first 20 of 5000 vertices: the partitions are that range and the rest. The edges are
+# inserted in no order, so a source's row in the global CSR is not sorted by destination.
+statement ok
+CREATE TABLE gv AS SELECT range AS id FROM range(5000);
+
+statement ok
+CREATE TABLE ge AS SELECT s, d FROM (
+    SELECT s.range AS s, (hash(s.range * 7 + j.range) % 20)::BIGINT AS d, hash(s.range, j.range) AS o
+    FROM range(5000) s, range(6) j WHERE s.range < 20 OR hash(s.range) % 3 = 0) ORDER BY o;
+
+statement ok
+CREATE TABLE gp AS SELECT row_number() OVER (ORDER BY s) AS k, s AS src, (hash(s + 999) % 20)::BIGINT AS dst
+FROM (SELECT DISTINCT s FROM ge ORDER BY hash(s) LIMIT 300);
+
+# The same graph and pairs with every edge turned around: searched in reverse orientation (few destinations)
+statement ok
+CREATE TABLE gr AS SELECT d AS s, s AS d FROM ge;
+
+statement ok
+CREATE TABLE gq AS SELECT k, (hash(k + 5) % 20)::BIGINT AS src,
+       CASE WHEN k % 2 = 0 THEN (SELECT min(s) FROM ge WHERE s >= 20) ELSE (SELECT max(s) FROM ge) END AS dst FROM gp;
+
+# The macro reads the edges and pairs of the current case from ce and cp
+statement ok
+CREATE TABLE ce AS FROM ge;
+
+statement ok
+CREATE TABLE cp AS FROM gp;
+
+statement ok
+CREATE MACRO global_csr_lengths() AS TABLE
+WITH csr_cte AS (
+    SELECT CAST(min(create_csr_edge(
+        0,
+        (SELECT count(a.id) FROM gv a),
+        CAST((SELECT sum(create_csr_vertex(0, (SELECT count(a.id) FROM gv a), sub.dense_id, sub.cnt))
+              FROM (SELECT a.rowid AS dense_id, count(k.s) AS cnt FROM gv a
+                    LEFT JOIN ce k ON k.s = a.id GROUP BY a.rowid) sub) AS BIGINT),
+        (SELECT count() FROM ce k JOIN gv a ON a.id = k.s JOIN gv c ON c.id = k.d),
+        a.rowid, c.rowid, k.rowid)) AS BIGINT) AS csr_id
+    FROM ce k JOIN gv a ON a.id = k.s JOIN gv c ON c.id = k.d)
+SELECT k, iterativelengthoperator(src, dst, csr_id) AS len FROM cp, csr_cte;
+
+# The reference: the scalar function of the SQL translation over the same CSR
+statement ok
+CREATE MACRO scalar_lengths() AS TABLE
+WITH csr_cte AS (
+    SELECT CAST(min(create_csr_edge(
+        0,
+        (SELECT count(a.id) FROM gv a),
+        CAST((SELECT sum(create_csr_vertex(0, (SELECT count(a.id) FROM gv a), sub.dense_id, sub.cnt))
+              FROM (SELECT a.rowid AS dense_id, count(k.s) AS cnt FROM gv a
+                    LEFT JOIN ce k ON k.s = a.id GROUP BY a.rowid) sub) AS BIGINT),
+        (SELECT count() FROM ce k JOIN gv a ON a.id = k.s JOIN gv c ON c.id = k.d),
+        a.rowid, c.rowid, k.rowid)) AS BIGINT) AS csr_id
+    FROM ce k JOIN gv a ON a.id = k.s JOIN gv c ON c.id = k.d)
+SELECT k, csr_id * 0 + iterativelength(0, (SELECT count(*) FROM gv), src, dst) AS len FROM cp, csr_cte;
+
+statement ok
+SET duckpgq_path_finding_operator = false;
+
+statement ok
+CREATE TABLE forward_lengths AS FROM scalar_lengths();
+
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+query III
+SELECT count(*), count(len), sum(len) FROM forward_lengths;
+----
+300	300	540
+
+# ---- Forward, on the per-source search, which does not split a row by destination
+statement ok
+SET duckpgq_path_finding_debug = 'reverse_orientation_ratio=0,few_sources_limit=100000';
+
+query I
+SELECT count(*) FROM global_csr_lengths() got JOIN forward_lengths USING (k) WHERE got.len IS DISTINCT FROM forward_lengths.len;
+----
+0
+
+query I
+SELECT s LIKE '%orientation=forward%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# The lanes of a source group each (edges of an unsorted row were left out: longer paths)
+statement ok
+SET duckpgq_path_finding_debug = 'reverse_orientation_ratio=0,few_sources_limit=0';
+
+query I
+SELECT count(*) FROM global_csr_lengths() got JOIN forward_lengths USING (k) WHERE got.len IS DISTINCT FROM forward_lengths.len;
+----
+0
+
+query I
+SELECT s LIKE '%orientation=forward%' AND s LIKE '%source_group_kernel=lane_waves%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# The lanes of one pair each
+statement ok
+SET duckpgq_path_finding_debug = 'reverse_orientation_ratio=0,source_group_ratio=0';
+
+query I
+SELECT count(*) FROM global_csr_lengths() got JOIN forward_lengths USING (k) WHERE got.len IS DISTINCT FROM forward_lengths.len;
+----
+0
+
+# ---- Reverse: the partitions of the other orientation, built from the same CSR
+statement ok
+CREATE OR REPLACE TABLE ce AS FROM gr;
+
+statement ok
+CREATE OR REPLACE TABLE cp AS FROM gq;
+
+statement ok
+SET duckpgq_path_finding_operator = false;
+
+statement ok
+CREATE TABLE reverse_lengths AS FROM scalar_lengths();
+
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+query III
+SELECT count(*), count(len), sum(len) FROM reverse_lengths;
+----
+300	300	526
+
+statement ok
+SET duckpgq_path_finding_debug = 'few_sources_limit=100000';
+
+query I
+SELECT count(*) FROM global_csr_lengths() got JOIN reverse_lengths USING (k) WHERE got.len IS DISTINCT FROM reverse_lengths.len;
+----
+0
+
+query I
+SELECT s LIKE '%orientation=reverse%' AND s LIKE '%source_group_kernel=per_source%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+statement ok
+SET duckpgq_path_finding_debug = 'few_sources_limit=0';
+
+query I
+SELECT count(*) FROM global_csr_lengths() got JOIN reverse_lengths USING (k) WHERE got.len IS DISTINCT FROM reverse_lengths.len;
+----
+0
+
+statement ok
+SET duckpgq_path_finding_debug = 'source_group_ratio=0';
+
+query I
+SELECT count(*) FROM global_csr_lengths() got JOIN reverse_lengths USING (k) WHERE got.len IS DISTINCT FROM reverse_lengths.len;
+----
+0
+
+query I
+SELECT s LIKE '%orientation=reverse%' AND s LIKE '%scheduling=grouped%' FROM (SELECT duckpgq_path_finding_strategy() AS s);
+----
+true
+
+# ---- The partitioning's parameters: threads x multiplier light partitions share the edges the heavy ones leave.
+# A multiplier of 0 divided by zero and ended the process; a fraction above 1 left a negative number of edges.
+statement error
+SET duckpgq_path_finding_debug = 'light_partition_multiplier=0';
+----
+<REGEX>:Invalid Input Error.*light_partition_multiplier must be between 1.0 and 65536.0, not '0'.*
+
+statement error
+SET duckpgq_path_finding_debug = 'light_partition_multiplier=-1';
+----
+<REGEX>:Invalid Input Error.*light_partition_multiplier must be between 1.0 and 65536.0.*
+
+statement error
+SET duckpgq_path_finding_debug = 'heavy_partition_fraction=1.5';
+----
+<REGEX>:Invalid Input Error.*heavy_partition_fraction must be between 0.0 and 1.0, not '1.5'.*
+
+statement error
+SET duckpgq_path_finding_debug = 'heavy_partition_fraction=-0.1';
+----
+<REGEX>:Invalid Input Error.*heavy_partition_fraction must be between 0.0 and 1.0.*
+
+statement error
+SET duckpgq_path_finding_debug = 'heavy_partition_fraction=nan';
+----
+<REGEX>:Invalid Input Error.*heavy_partition_fraction must be between 0.0 and 1.0.*
+
+# The ends of the ranges are values
+statement ok
+CREATE OR REPLACE TABLE ce AS FROM ge;
+
+statement ok
+CREATE OR REPLACE TABLE cp AS FROM gp;
+
+statement ok
+SET duckpgq_path_finding_debug = 'reverse_orientation_ratio=0,few_sources_limit=0,light_partition_multiplier=3,heavy_partition_fraction=1';
+
+query I
+SELECT count(*) FROM global_csr_lengths() got JOIN forward_lengths USING (k) WHERE got.len IS DISTINCT FROM forward_lengths.len;
+----
+0
+
+statement ok
+SET duckpgq_path_finding_debug = 'reverse_orientation_ratio=0,few_sources_limit=0,light_partition_multiplier=1,heavy_partition_fraction=0';
+
+query I
+SELECT count(*) FROM global_csr_lengths() got JOIN forward_lengths USING (k) WHERE got.len IS DISTINCT FROM forward_lengths.len;
+----
+0

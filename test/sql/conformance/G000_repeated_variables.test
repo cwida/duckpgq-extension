@@ -67,3 +67,159 @@ statement error
 FROM GRAPH_TABLE (pg MATCH (a:Person)-[k:Knows]->(b:Person), (a:School) COLUMNS (a.name));
 ----
 Binder Error: Variable a is declared with labels Person and School, which belong to different tables
+
+# A quantified edge from a vertex variable back to itself (10.7, G035, G036; issue #510). The persons 1 to 5 lie on the
+# cycles 1 -> 2 -> 4 -> 5 -> 1 and 1 -> 3 -> 4 -> 5 -> 1, both of length 4; person 6 lies on none.
+statement ok
+CREATE TABLE cperson(id INT PRIMARY KEY, name VARCHAR);
+
+statement ok
+INSERT INTO cperson VALUES (1, 'Ann'), (2, 'Bob'), (3, 'Cy'), (4, 'Di'), (5, 'Ed'), (6, 'Flo');
+
+statement ok
+CREATE TABLE cknows(src INT, dst INT, w INT);
+
+statement ok
+INSERT INTO cknows VALUES (1, 2, 1), (1, 3, 1), (2, 4, 1), (3, 4, 1), (4, 5, 1), (5, 1, 1), (5, 6, 1);
+
+statement ok
+CREATE PROPERTY GRAPH cg VERTEX TABLES (cperson LABEL CPerson)
+EDGE TABLES (cknows SOURCE KEY (src) REFERENCES cperson (id) DESTINATION KEY (dst) REFERENCES cperson (id) LABEL CKnows);
+
+# Both endpoints of the walk are the same vertex: the rows of (a)-[k]->{1,5}(b) WHERE a.id = b.id.
+query I
+FROM GRAPH_TABLE (cg MATCH (a:CPerson)-[k:CKnows]->{1,5}(b:CPerson) WHERE a.id = b.id COLUMNS (a.id)) ORDER BY ALL;
+----
+1
+2
+3
+4
+5
+
+query I
+FROM GRAPH_TABLE (cg MATCH (a:CPerson)-[k:CKnows]->{1,5}(a:CPerson) COLUMNS (a.id)) ORDER BY ALL;
+----
+1
+2
+3
+4
+5
+
+# Against the edge direction, with the second occurrence unlabelled.
+query I
+FROM GRAPH_TABLE (cg MATCH (a:CPerson)<-[k:CKnows]-{1,5}(a) COLUMNS (a.id)) ORDER BY ALL;
+----
+1
+2
+3
+4
+5
+
+# An upper bound below the length of every cycle leaves no walk back.
+query I
+FROM GRAPH_TABLE (cg MATCH (a:CPerson)-[k:CKnows]->{1,3}(a) COLUMNS (a.id));
+----
+
+# With a lower bound of 0 the walk of no edge returns every vertex to itself.
+query I
+FROM GRAPH_TABLE (cg MATCH (a:CPerson)-[k:CKnows]->{0,5}(a) COLUMNS (a.id)) ORDER BY ALL;
+----
+1
+2
+3
+4
+5
+6
+
+# The WHERE of either occurrence applies to the one vertex: a.id < 3 and a.name <> 'Bob' leave person 1.
+query II
+FROM GRAPH_TABLE (cg MATCH (a:CPerson WHERE a.id < 3)-[k:CKnows]->{1,5}(a WHERE a.name <> 'Bob') COLUMNS (*));
+----
+1	Ann
+
+# The pattern continues from the repeated vertex.
+query II
+FROM GRAPH_TABLE (cg MATCH (a:CPerson)-[k:CKnows]->{1,5}(a)-[j:CKnows]->(c:CPerson) COLUMNS (a.id, c.id AS c_id))
+ORDER BY ALL;
+----
+1	2
+1	3
+2	4
+3	4
+4	5
+5	1
+5	6
+
+# Two quantified edges through the same vertex: a cycle and a second one.
+query I
+FROM GRAPH_TABLE (cg MATCH (a:CPerson)-[k:CKnows]->{1,4}(a)-[j:CKnows]->{1,4}(a) COLUMNS (a.id)) ORDER BY ALL;
+----
+1
+2
+3
+4
+5
+
+# ANY SHORTEST, unbounded: the shortest walk back is a cycle of length 4, which starts and ends at the vertex. Which of
+# the two cycles through 1, 4 and 5 is found is not fixed.
+query IIII
+FROM GRAPH_TABLE (cg MATCH p = ANY SHORTEST (a:CPerson)-[k:CKnows]->+(a:CPerson)
+                  COLUMNS (a.id, path_length(p) AS len, vertices(p)[1] = element_id(a).rowid AS starts,
+                           vertices(p)[-1] = element_id(a).rowid AS ends)) ORDER BY ALL;
+----
+1	4	true	true
+2	4	true	true
+3	4	true	true
+4	4	true	true
+5	4	true	true
+
+# The same with two variables and an equality.
+query II
+FROM GRAPH_TABLE (cg MATCH p = ANY SHORTEST (a:CPerson)-[k:CKnows]->+(b:CPerson) WHERE a.id = b.id
+                  COLUMNS (a.id, path_length(p) AS len)) ORDER BY ALL;
+----
+1	4
+2	4
+3	4
+4	4
+5	4
+
+query II
+FROM GRAPH_TABLE (cg MATCH p = ANY SHORTEST (a:CPerson)<-[k:CKnows]-+(a) COLUMNS (a.id, path_length(p) AS len))
+ORDER BY ALL;
+----
+1	4
+2	4
+3	4
+4	4
+5	4
+
+# Bounded, against the edge direction: the path reads from a back to a along 2 <- 1 <- 5 <- 4 <- 2.
+query III
+FROM GRAPH_TABLE (cg MATCH p = ANY SHORTEST (a:CPerson WHERE a.id = 2)<-[k:CKnows]-{2,5}(a:CPerson)
+                  COLUMNS (a.id, path_length(p) AS len, vertices(p) AS v));
+----
+2	4	[1, 0, 4, 3, 1]
+
+# ANY CHEAPEST over * includes the walk of no edge, of cost 0.
+query II
+FROM GRAPH_TABLE (cg MATCH p = ANY CHEAPEST (a:CPerson)-[k:CKnows COST k.w]->*(a) COLUMNS (a.id, path_cost(p) AS c))
+ORDER BY ALL;
+----
+1	0
+2	0
+3	0
+4	0
+5	0
+6	0
+
+# The undirected form, which every person with an edge satisfies by going back and forth.
+query I
+FROM GRAPH_TABLE (cg MATCH (a:CPerson)-[k:CKnows]-{1,5}(a) COLUMNS (a.id)) ORDER BY ALL;
+----
+1
+2
+3
+4
+5
+6

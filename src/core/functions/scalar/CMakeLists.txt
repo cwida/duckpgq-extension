@@ -8,18 +8,25 @@ set(EXTENSION_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/csr_get_w_type.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/dijkstra.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/graph_coloring.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/hits.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/iterativelength.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/iterativelength2.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/iterativelength_bidirectional.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/iterativelength_operator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/k_core.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/k_hop_neighborhood.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/label_propagation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/leiden.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/pagerank.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/path_finding_strategy.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/csr_index_functions.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/reachability.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/shortest_path.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/shortest_path_operator.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/reach_operator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/single_source_cheapest_path.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/strongly_connected_component.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/triangle_count.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/csr_creation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/local_clustering_coefficient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/weakly_connected_component.cpp

@@ -46,26 +46,8 @@ struct CreatePropertyGraphInfo : public CreateInfo {
 public:
 	unique_ptr<CreateInfo> Copy() const override;
 
-	string ToString() const override {
-		string result = "-CREATE PROPERTY GRAPH " + property_graph_name + " ";
-		result += "VERTEX TABLES ( ";
-		for (idx_t i = 0; i < vertex_tables.size(); i++) {
-			result += vertex_tables[i]->ToString();
-			if (i != vertex_tables.size() - 1) {
-				result += ", ";
-			}
-		}
-		result += " ) ";
-		result += "EDGE TABLES ( ";
-		for (idx_t i = 0; i < edge_tables.size(); i++) {
-			result += edge_tables[i]->ToString();
-			if (i != edge_tables.size() - 1) {
-				result += ", ";
-			}
-		}
-		result += " ) ";
-		return result;
-	}
+	//! The statement as the grammar reads it
+	string ToString() const override;
 
 	static size_t LevenshteinDistance(const string &s1, const string &s2) {
 		const size_t len1 = s1.size(), len2 = s2.size();
@@ -220,5 +202,11 @@ public:
 	void Serialize(Serializer &serializer) const override;
 	//! Deserializes a blob back into a CreatePropertyGraphInfo
 	static unique_ptr<CreateInfo> Deserialize(Deserializer &deserializer);
+
+protected:
+	//! Copies the element tables and their labels into [result], whose edge tables reference its own vertex tables
+	void CopyElementTables(CreatePropertyGraphInfo &result) const;
+	//! " VERTEX TABLES (...) EDGE TABLES (...)", each keyword preceded by [prefix]; a list without tables is left out
+	string ElementTablesToString(const string &prefix) const;
 };
 } // namespace duckdb
