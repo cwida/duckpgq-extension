@@ -9,199 +9,123 @@
 #include <duckpgq/core/functions/scalar.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
 #include <duckpgq/core/utils/interrupt_checker.hpp>
+#include <duckpgq/core/utils/lane_search.hpp>
 #include <duckpgq/core/utils/memory_reservation.hpp>
 
 namespace duckdb {
 
-static bool IterativeLength(int64_t v_size, int64_t *V, vector<int64_t> &E, vector<int64_t> &edge_ids,
-                            vector<std::vector<int64_t>> &parents_v, vector<std::vector<int64_t>> &parents_e,
-                            vector<std::bitset<LANE_LIMIT>> &seen, vector<std::bitset<LANE_LIMIT>> &visit,
-                            vector<std::bitset<LANE_LIMIT>> &next) {
-	bool change = false;
-	for (auto v = 0; v < v_size; v++) {
-		next[v] = 0;
+namespace {
+
+//! The lanes of shortestpath: a multi-lane BFS that keeps, per vertex and lane, the vertex and the edge it was first
+//! reached through, from which the path to the destination is read back.
+class ShortestPathSearch {
+public:
+	ShortestPathSearch(ClientContext &context, const CSR &csr, int64_t v_size_p, Vector &result_p)
+	    : v_size(v_size_p), v(csr.Offsets()), e(csr.e), edge_ids(csr.edge_ids), memory(context), result(result_p),
+	      result_writer(FlatVector::ScatterWriter<list_entry_t>(result_p)) {
+		auto size = NumericCast<idx_t>(v_size);
+		memory.Reserve<LaneSet>(3 * v_size);
+		memory.Reserve<int64_t>(2 * v_size * LANE_LIMIT);
+		seen.resize(size);
+		visit.resize(size);
+		next.resize(size);
+		parent_vertex.resize(size * LANE_LIMIT);
+		parent_edge.resize(size * LANE_LIMIT);
 	}
-	//! Keep track of edge id through which the node was reached
-	for (auto v = 0; v < v_size; v++) {
-		if (visit[v].any()) {
-			for (auto e = V[v]; e < V[v + 1]; e++) {
-				auto n = E[e];
-				auto edge_id = edge_ids[e];
-				next[n] = next[n] | visit[v];
-				for (auto l = 0; l < LANE_LIMIT; l++) {
-					parents_v[n][l] = ((parents_v[n][l] == -1) && visit[v][l]) ? v : parents_v[n][l];
-					parents_e[n][l] = ((parents_e[n][l] == -1) && visit[v][l]) ? edge_id : parents_e[n][l];
+
+	void Clear() {
+		for (int64_t i = 0; i < v_size; i++) {
+			seen[i] = 0;
+			visit[i] = 0;
+		}
+		std::fill(parent_vertex.begin(), parent_vertex.end(), NO_PARENT);
+		std::fill(parent_edge.begin(), parent_edge.end(), NO_PARENT);
+	}
+	void Start(idx_t lane, int64_t source, int64_t) {
+		visit[source][lane] = true;
+		// the source is its own parent, reached through no edge
+		parent_vertex[Slot(source, lane)] = source;
+		parent_edge[Slot(source, lane)] = SOURCE_EDGE;
+	}
+	bool Expand(int64_t) {
+		auto change = ExpandLanes(v_size, v, e, seen, visit, next, [&](int64_t i, int64_t offset, int64_t n) {
+			for (idx_t lane = 0; lane < LANE_LIMIT; lane++) {
+				if (visit[i][lane] && parent_vertex[Slot(n, lane)] == NO_PARENT) {
+					parent_vertex[Slot(n, lane)] = i;
+					parent_edge[Slot(n, lane)] = edge_ids[offset];
 				}
 			}
+		});
+		std::swap(visit, next);
+		return change;
+	}
+	bool Reached(idx_t lane, int64_t destination) const {
+		return seen[destination][lane];
+	}
+	void WriteNull(idx_t row) {
+		result_writer.SetInvalid(row);
+	}
+	void WriteSameVertex(idx_t row, int64_t vertex) {
+		path.assign(1, vertex);
+		WritePath(row);
+	}
+	void WriteFound(idx_t row, idx_t lane, int64_t source, int64_t destination, int64_t) {
+		// [destination, edge, vertex, ..., edge, source], reversed below
+		path.clear();
+		path.push_back(destination);
+		path.push_back(parent_edge[Slot(destination, lane)]);
+		auto vertex = parent_vertex[Slot(destination, lane)];
+		while (vertex != source) {
+			if (vertex == NO_PARENT || vertex == parent_vertex[Slot(vertex, lane)]) {
+				result_writer.SetInvalid(row);
+				return;
+			}
+			path.push_back(vertex);
+			path.push_back(parent_edge[Slot(vertex, lane)]);
+			vertex = parent_vertex[Slot(vertex, lane)];
+		}
+		path.push_back(source);
+		std::reverse(path.begin(), path.end());
+		WritePath(row);
+	}
+
+private:
+	static constexpr int64_t NO_PARENT = -1;
+	static constexpr int64_t SOURCE_EDGE = -2;
+
+	static idx_t Slot(int64_t vertex, idx_t lane) {
+		return NumericCast<idx_t>(vertex) * LANE_LIMIT + lane;
+	}
+	void WritePath(idx_t row) {
+		auto &entry = result_writer[row];
+		entry.offset = ListVector::GetListSize(result);
+		entry.length = path.size();
+		for (auto id : path) {
+			ListVector::PushBack(result, Value::BIGINT(id));
 		}
 	}
 
-	for (auto v = 0; v < v_size; v++) {
-		next[v] = next[v] & ~seen[v];
-		seen[v] = seen[v] | next[v];
-		change |= next[v].any();
-	}
-	return change;
-}
+	const int64_t v_size;
+	const int64_t *v;
+	const vector<int64_t> &e;
+	const vector<int64_t> &edge_ids;
+	DuckPGQMemoryReservation memory;
+	vector<LaneSet> seen;
+	vector<LaneSet> visit;
+	vector<LaneSet> next;
+	//! Per vertex and lane (Slot) the vertex and the edge through which the lane first reached it
+	vector<int64_t> parent_vertex;
+	vector<int64_t> parent_edge;
+	//! The path being written, kept between rows
+	vector<int64_t> path;
+	Vector &result;
+	VectorScatterWriter<list_entry_t> result_writer;
+};
+
+} // namespace
 
 static void ShortestPathFunction(DataChunk &args, ExpressionState &state, Vector &result) {
-	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
-	auto &info = func_expr.BindInfo()->Cast<IterativeLengthFunctionData>();
-	auto duckpgq_state = GetDuckPGQState(info.context);
-
-	auto &csr = duckpgq_state->GetCompleteCSR(info.csr_id, "shortestpath");
-	int64_t v_size = args.data[1].GetValue(0).GetValue<int64_t>();
-
-	auto *v = reinterpret_cast<int64_t *>(csr.v);
-	vector<int64_t> &e = csr.e;
-	vector<int64_t> &edge_ids = csr.edge_ids;
-
-	auto src_values = args.data[2].Values<int64_t>();
-	auto dst_values = args.data[3].Values<int64_t>();
-
-	// paths are reconstructed per batch of lanes, the NULL rows are answered when they are reached
-	result.SetVectorType(VectorType::FLAT_VECTOR);
-	auto result_writer = FlatVector::ScatterWriter<list_entry_t>(result);
-
-	// create temp SIMD arrays
-	DuckPGQMemoryReservation memory(info.context);
-	memory.Reserve<std::bitset<LANE_LIMIT>>(3 * v_size);
-	// parents_v and parents_e: per vertex a vector of LANE_LIMIT parents
-	memory.Reserve<std::vector<int64_t>>(2 * v_size);
-	memory.Reserve<int64_t>(2 * v_size * LANE_LIMIT);
-	vector<std::bitset<LANE_LIMIT>> seen(v_size);
-	vector<std::bitset<LANE_LIMIT>> visit1(v_size);
-	vector<std::bitset<LANE_LIMIT>> visit2(v_size);
-	vector<std::vector<int64_t>> parents_v(v_size, std::vector<int64_t>(LANE_LIMIT, -1));
-	vector<std::vector<int64_t>> parents_e(v_size, std::vector<int64_t>(LANE_LIMIT, -1));
-
-	// maps lane to search number
-	int64_t lane_to_num[LANE_LIMIT];
-	for (int64_t lane = 0; lane < LANE_LIMIT; lane++) {
-		lane_to_num[lane] = -1; // inactive
-	}
-	uint64_t total_len = 0;
-
-	InterruptChecker interrupt(state.GetContext());
-	int64_t started_searches = 0;
-	while (started_searches < args.size()) {
-		// empty visit vectors
-		for (auto i = 0; i < v_size; i++) {
-			seen[i] = 0;
-			visit1[i] = 0;
-			for (auto j = 0; j < LANE_LIMIT; j++) {
-				parents_v[i][j] = -1;
-				parents_e[i][j] = -1;
-			}
-		}
-
-		// add search jobs to free lanes
-		uint64_t active = 0;
-		for (int64_t lane = 0; lane < LANE_LIMIT; lane++) {
-			lane_to_num[lane] = -1;
-			while (started_searches < args.size()) {
-				int64_t search_num = started_searches++;
-				auto src_entry = src_values[search_num];
-				auto dst_entry = dst_values[search_num];
-				if (!src_entry.IsValid() || !dst_entry.IsValid() || !IsCSRVertex(src_entry.GetValue(), v_size) ||
-				    !IsCSRVertex(dst_entry.GetValue(), v_size)) {
-					// a NULL source or destination, or one that is not a vertex, has no path
-					result_writer.SetInvalid(search_num);
-				} else {
-					auto source = src_entry.GetValue();
-					visit1[source][lane] = true;
-					parents_v[source][lane] = source; // Mark source with source id
-					parents_e[source][lane] = -2; // Mark the source with -2, there is no incoming edge for the source.
-					lane_to_num[lane] = search_num; // active lane
-					active++;
-					break;
-				}
-			}
-		}
-
-		//! make passes while a lane is still active
-		for (int64_t iter = 1; active; iter++) {
-			interrupt.Step(NumericCast<idx_t>(v_size));
-			//! Perform one step of bfs exploration
-			if (!IterativeLength(v_size, v, e, edge_ids, parents_v, parents_e, seen, (iter & 1) ? visit1 : visit2,
-			                     (iter & 1) ? visit2 : visit1)) {
-				break;
-			}
-			int64_t finished_searches = 0;
-			// detect lanes that finished
-			for (int64_t lane = 0; lane < LANE_LIMIT; lane++) {
-				int64_t search_num = lane_to_num[lane];
-				if (search_num >= 0) { // active lane
-					//! Check if dst for a source has been seen
-					if (seen[dst_values[search_num].GetValue()][lane]) {
-						finished_searches++;
-					}
-				}
-			}
-			if (finished_searches == LANE_LIMIT) {
-				break;
-			}
-		}
-		//! Reconstruct the paths
-		for (int64_t lane = 0; lane < LANE_LIMIT; lane++) {
-			int64_t search_num = lane_to_num[lane];
-			if (search_num == -1) { // empty lanes
-				continue;
-			}
-
-			//! Searches that have stopped have found a path
-			auto source_v = src_values[search_num].GetValue();
-			auto destination = dst_values[search_num].GetValue();
-			auto &entry = result_writer[search_num];
-			if (source_v == destination) {
-				unique_ptr<Vector> output = make_uniq<Vector>(LogicalType::LIST(LogicalType::BIGINT));
-				ListVector::PushBack(*output, source_v);
-				ListVector::Append(result, ListVector::GetChild(*output), ListVector::GetListSize(*output));
-				entry.length = ListVector::GetListSize(*output);
-				entry.offset = total_len;
-				total_len += entry.length;
-				continue;
-			}
-			std::vector<int64_t> output_vector;
-
-			auto parent_vertex = parents_v[destination][lane]; // Take the parent vertex of the destination vertex
-			auto parent_edge = parents_e[destination][lane];   // Take the parent edge of the destination vertex
-
-			output_vector.push_back(destination);
-			output_vector.push_back(parent_edge);
-			bool found = true;
-			while (parent_vertex != source_v) { // Continue adding vertices until we
-				                                // have reached the source vertex
-				//! -1 is used to signify no parent
-				if (parent_vertex == -1 || parent_vertex == parents_v[parent_vertex][lane]) {
-					result_writer.SetInvalid(search_num);
-					found = false;
-					break;
-				}
-				output_vector.push_back(parent_vertex);
-				parent_edge = parents_e[parent_vertex][lane];
-				parent_vertex = parents_v[parent_vertex][lane];
-				output_vector.push_back(parent_edge);
-			}
-
-			if (!found) {
-				continue;
-			}
-			output_vector.push_back(source_v);
-			std::reverse(output_vector.begin(), output_vector.end());
-			auto output = make_uniq<Vector>(LogicalType::LIST(LogicalType::BIGINT));
-			for (auto val : output_vector) {
-				Value value_to_insert = val;
-				ListVector::PushBack(*output, value_to_insert);
-			}
-
-			entry.length = ListVector::GetListSize(*output);
-			entry.offset = total_len;
-			ListVector::Append(result, ListVector::GetChild(*output), ListVector::GetListSize(*output));
-			total_len += entry.length;
-		}
-	}
-	duckpgq_state->csr_to_delete.insert(info.csr_id);
+	ExecuteLaneSearches<ShortestPathSearch>(args, state, result, "shortestpath");
 }
 
 //------------------------------------------------------------------------------
@@ -491,7 +415,7 @@ BoundedInput ReadBoundedInput(DataChunk &args, ExpressionState &state, Vector &r
 	                    duckpgq_state,
 	                    info.csr_id,
 	                    v_size,
-	                    reinterpret_cast<int64_t *>(csr.v),
+	                    csr.Offsets(),
 	                    csr.e,
 	                    csr.edge_ids,
 	                    {},
@@ -733,22 +657,27 @@ static void IterativeLengthBoundedFunction(DataChunk &args, ExpressionState &sta
 // Register functions
 //------------------------------------------------------------------------------
 void CoreScalarFunctions::RegisterShortestPathScalarFunction(ExtensionLoader &loader) {
-	loader.RegisterFunction(ScalarFunction(
+	ScalarFunction shortest_path(
 	    "shortestpath", {LogicalType::INTEGER, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT},
-	    LogicalType::LIST(LogicalType::BIGINT), ShortestPathFunction,
-	    IterativeLengthFunctionData::IterativeLengthBind));
-	loader.RegisterFunction(ScalarFunction("shortestpathbounded",
-	                                       {LogicalType::INTEGER, LogicalType::BIGINT, LogicalType::BIGINT,
-	                                        LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT},
-	                                       LogicalType::LIST(LogicalType::BIGINT), ShortestPathBoundedFunction,
-	                                       IterativeLengthFunctionData::IterativeLengthBind, nullptr,
-	                                       InitBoundedPathState));
-	loader.RegisterFunction(ScalarFunction("iterativelengthbounded",
-	                                       {LogicalType::INTEGER, LogicalType::BIGINT, LogicalType::BIGINT,
-	                                        LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT},
-	                                       LogicalType::BIGINT, IterativeLengthBoundedFunction,
-	                                       IterativeLengthFunctionData::IterativeLengthBind, nullptr,
-	                                       InitBoundedLengthState));
+	    LogicalType::LIST(LogicalType::BIGINT), ShortestPathFunction, IterativeLengthFunctionData::IterativeLengthBind);
+	ScalarFunction shortest_path_bounded("shortestpathbounded",
+	                                     {LogicalType::INTEGER, LogicalType::BIGINT, LogicalType::BIGINT,
+	                                      LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT},
+	                                     LogicalType::LIST(LogicalType::BIGINT), ShortestPathBoundedFunction,
+	                                     IterativeLengthFunctionData::IterativeLengthBind, nullptr,
+	                                     InitBoundedPathState);
+	ScalarFunction length_bounded("iterativelengthbounded",
+	                              {LogicalType::INTEGER, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT,
+	                               LogicalType::BIGINT, LogicalType::BIGINT},
+	                              LogicalType::BIGINT, IterativeLengthBoundedFunction,
+	                              IterativeLengthFunctionData::IterativeLengthBind, nullptr, InitBoundedLengthState);
+	// A CSR id that is not a CSR of the query, or buffers over the memory limit, are reported as an error.
+	shortest_path.SetFallible();
+	shortest_path_bounded.SetFallible();
+	length_bounded.SetFallible();
+	loader.RegisterFunction(shortest_path);
+	loader.RegisterFunction(shortest_path_bounded);
+	loader.RegisterFunction(length_bounded);
 }
 
 } // namespace duckdb

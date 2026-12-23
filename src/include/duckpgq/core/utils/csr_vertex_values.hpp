@@ -68,7 +68,7 @@ const vector<T> &ComputeCSRVertexValues(ClientContext &context, int32_t csr_id, 
 		return slot.values;
 	}
 	auto &csr = GetCompleteCSR(context, csr_id, function_name);
-	auto *v = reinterpret_cast<int64_t *>(csr.v);
+	auto v = csr.Offsets();
 	auto vertex_count = csr.VertexCount();
 	slot.memory = DuckPGQMemoryReservation(context);
 	slot.memory.Reserve(vertex_count * sizeof(T));

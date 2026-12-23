@@ -480,7 +480,7 @@ static void LeidenFunction(DataChunk &args, ExpressionState &state, Vector &resu
 		std::lock_guard<std::mutex> guard(info.state_lock);
 		if (!info.computed) {
 			auto &csr = duckpgq_state->GetCompleteCSR(info.csr_id, "leiden");
-			auto *v = reinterpret_cast<int64_t *>(csr.v);
+			auto v = csr.Offsets();
 			auto vertex_count = csr.VertexCount();
 			info.community_memory = DuckPGQMemoryReservation(info.context);
 			info.community_memory.Reserve(vertex_count * sizeof(int64_t));

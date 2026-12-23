@@ -49,12 +49,15 @@ public:
 	optional_ptr<CreatePropertyGraphInfo> TryGetPropertyGraph(ClientContext &context, const QualifiedName &pg_name);
 	//! Fills in the default catalog and schema, deciding whether a lone qualifier is a schema or a catalog.
 	static QualifiedName ResolvePropertyGraphName(ClientContext &context, const QualifiedName &pg_name);
-	CSR *GetCSR(int32_t id);
-	//! Like GetCSR, but returns nullptr when no CSR with this id exists. Takes csr_lock for the lookup.
+	//! CSR [id] for the function [function_name], as it is: for the functions that inspect a CSR. Throws an
+	//! InvalidInputException when there is no CSR [id]; csr_list only holds CSRs whose vertices are built. Takes
+	//! csr_lock.
+	CSR &GetCSR(int32_t id, const string &function_name);
+	//! Like GetCSR, but returns nullptr when no CSR with this id exists, for the kernels to which a missing CSR is a
+	//! graph without edges. Takes csr_lock for the lookup.
 	optional_ptr<CSR> TryGetCSR(int32_t id);
-	//! CSR [id] of the running query for the kernel [function_name], with its edges in place. create_csr_edge
-	//! runs once per edge, so a CSR that no edge reached is completed here as a graph without edges. Throws an
-	//! InvalidInputException when there is no CSR [id] or its vertices are not built. Takes csr_lock.
+	//! Like GetCSR, with the edges in place: for the kernels that search the CSR. create_csr_edge runs once per edge,
+	//! so a CSR that no edge reached is completed here as a graph without edges. Takes csr_lock.
 	CSR &GetCompleteCSR(int32_t id, const string &function_name);
 	//! The per-vertex values kernel [function_name] computes from CSR [id] in the running query, made empty by [make]
 	//! on first use and dropped with the CSR at the end of the query. Takes csr_lock.
@@ -98,6 +101,9 @@ public:
 
 private:
 	std::atomic<int32_t> next_csr_id {0};
+
+	//! The lookup of GetCSR, for a caller that holds csr_lock.
+	CSR &FindCSR(int32_t id, const string &function_name);
 
 	static void CreateInternalTable(Connection &connection);
 	//! Writes the committed state of the graphs in [changed] to __duckpgq_internal in one transaction.

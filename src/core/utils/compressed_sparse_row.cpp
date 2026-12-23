@@ -8,10 +8,16 @@
 
 namespace duckdb {
 
+const int64_t *CSR::Offsets() const {
+	static_assert(sizeof(atomic<int64_t>) == sizeof(int64_t) && std::atomic<int64_t>::is_always_lock_free,
+	              "the offsets of a complete CSR are read as plain int64_t");
+	return reinterpret_cast<const int64_t *>(v.get());
+}
+
 void CSR::InitializeWithoutEdges() {
 	D_ASSERT(initialized_v && !initialized_e);
 	// The degrees of v may count edges whose other end has no vertex; none of them was inserted
-	std::fill(v, v + vsize, 0);
+	std::fill(v.get(), v.get() + vsize, 0);
 	initialized_e = true;
 }
 

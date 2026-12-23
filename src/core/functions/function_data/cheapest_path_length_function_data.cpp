@@ -11,11 +11,11 @@ static LogicalType CheapestPathLengthType(bool integer_weights) {
 unique_ptr<FunctionData> CheapestPathLengthFunctionData::CheapestPathLengthBind(BindScalarFunctionInput &input) {
 	auto &context = input.GetClientContext();
 	auto csr_id = BindCSRId(input);
-	CSR *csr = GetDuckPGQState(context)->GetCSR(csr_id);
-	if (!(csr->initialized_v && csr->initialized_e && csr->initialized_w)) {
+	auto &csr = GetDuckPGQState(context)->GetCSR(csr_id, CHEAPEST_PATH_LENGTH);
+	if (!(csr.initialized_e && csr.initialized_w)) {
 		throw ConstraintException("Need to initialize CSR before doing cheapest path");
 	}
-	auto integer_weights = csr->WeightType() == CSRWeightType::INT64;
+	auto integer_weights = csr.WeightType() == CSRWeightType::INT64;
 	input.GetBoundFunction().SetReturnType(CheapestPathLengthType(integer_weights));
 	return make_uniq<CheapestPathLengthFunctionData>(csr_id, integer_weights, false);
 }
