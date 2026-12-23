@@ -1,0 +1,74 @@
+# name: test/sql/path_finding/csr_index_reserved_memory.test
+# description: The change log of a CSR index counts as memory DuckPGQ has reserved: a search that cannot fit next to it is rejected before the blocks of other tables are evicted for it (cwida/duckpgq-extension#539)
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET temp_directory = '{TEST_DIR}/csr_index_reserved_memory';
+
+statement ok
+SET threads = 1;
+
+# No automatic fold: the change log keeps its entries
+statement ok
+SET duckpgq_csr_index_fold_ratio = 0;
+
+statement ok
+CREATE TABLE v AS SELECT range AS id FROM range(4000000);
+
+statement ok
+CREATE TABLE e AS SELECT 0 AS src, range AS dst FROM range(1, 10) UNION ALL SELECT range, 0 FROM range(1, 10);
+
+statement ok
+CREATE PROPERTY GRAPH star VERTEX TABLES (v)
+    EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+# An index on another table, with a change log of 1 000 000 edges (about 82 MiB)
+statement ok
+CREATE TABLE person (id BIGINT PRIMARY KEY);
+
+statement ok
+INSERT INTO person SELECT range FROM range(1000);
+
+statement ok
+CREATE TABLE knows (src BIGINT REFERENCES person (id), dst BIGINT REFERENCES person (id));
+
+statement ok
+INSERT INTO knows VALUES (1, 2);
+
+statement ok
+CREATE INDEX knows_csr ON knows USING CSR (src, dst);
+
+statement ok
+INSERT INTO knows SELECT range % 1000, (range * 7) % 1000 FROM range(1000000);
+
+query I
+SELECT duckpgq_csr_index_stats('knows', 'knows_csr');
+----
+epochs=1;delta=1000000;tombstones=0
+
+query I
+SELECT memory_usage_bytes > 65000000 FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+true
+
+# The search needs 366.2 MiB for its lane sets and 30.5 MiB for its CSR. That fits under the limit, but not next to the
+# change log.
+statement ok
+SET memory_limit = '475MB';
+
+statement error
+SELECT hops FROM GRAPH_TABLE (star
+    MATCH p = ANY SHORTEST (a:v WHERE a.id = 1)-[k:e]->*(b:v WHERE b.id = 2)
+    COLUMNS (path_length(p) AS hops));
+----
+Out of Memory Error: failed to reserve memory data of size 366.2 MiB
+
+query I
+SELECT sum(temporary_storage_bytes) FROM duckdb_memory();
+----
+0

@@ -1,0 +1,57 @@
+# name: test/sql/path_finding/memory_limit_concurrent.test
+# description: A search that cannot fit under memory_limit fails without making the queries of other connections run out of memory (cwida/duckpgq-extension#539)
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE v AS SELECT range AS id FROM range(2000000);
+
+statement ok
+CREATE TABLE e AS SELECT 0 AS src, range AS dst FROM range(1, 10) UNION ALL SELECT range, 0 FROM range(1, 10);
+
+statement ok
+CREATE PROPERTY GRAPH star VERTEX TABLES (v)
+    EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+statement ok
+SET threads = 4;
+
+# The lane sets of the search take 3 * 32 bytes per vertex, 183.1 MiB, which do not fit next to the CSR of the query
+# (15.3 MiB). The aggregates of the other connections have nothing to do with the graph and fit under the limit. They
+# take less time than a search, so there are more of them.
+statement ok
+SET memory_limit = '200MB';
+
+concurrentloop i 0 4
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+loop j 0 100
+
+onlyif i=0&&j<20
+statement error
+SELECT hops FROM GRAPH_TABLE (star
+    MATCH p = ANY SHORTEST (a:v WHERE a.id = 1)-[k:e]->*(b:v WHERE b.id = 2)
+    COLUMNS (path_length(p) AS hops));
+----
+Out of Memory Error: failed to reserve memory
+
+skipif i=0
+query I
+SELECT count(*) FROM (SELECT range % 1000 AS g, count(*) FROM range(100000) GROUP BY g);
+----
+1000
+
+endloop
+
+endloop
+
+query I
+SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0

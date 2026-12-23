@@ -77,9 +77,9 @@ statement ok
 CREATE PROPERTY GRAPH star VERTEX TABLES (v)
     EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
 
-# One thread, so that the memory of the query does not depend on the machine
+# Several threads: a search that is rejected does not make the other threads of its query fail first (#539)
 statement ok
-SET threads = 1;
+SET threads = 4;
 
 statement ok
 SET memory_limit = '64MB';

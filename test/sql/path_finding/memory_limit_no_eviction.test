@@ -1,0 +1,45 @@
+# name: test/sql/path_finding/memory_limit_no_eviction.test
+# description: A search that cannot fit under memory_limit is rejected before the blocks of other tables are evicted for it (cwida/duckpgq-extension#539)
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+SET temp_directory = '{TEST_DIR}/memory_limit_no_eviction';
+
+statement ok
+SET threads = 1;
+
+statement ok
+CREATE TABLE v AS SELECT range AS id FROM range(2000000);
+
+statement ok
+CREATE TABLE e AS SELECT 0 AS src, range AS dst FROM range(1, 10) UNION ALL SELECT range, 0 FROM range(1, 10);
+
+statement ok
+CREATE PROPERTY GRAPH star VERTEX TABLES (v)
+    EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+# About 30 MB that DuckDB can write to the temporary directory
+statement ok
+CREATE TABLE other AS SELECT hash(range) AS h FROM range(4000000);
+
+# The lane sets of the search take 3 * 32 bytes per vertex, 183.1 MiB, which do not fit next to the CSR of the query
+# (15.3 MiB). The joins that build the CSR fit without evicting anything.
+statement ok
+SET memory_limit = '200MB';
+
+statement error
+SELECT hops FROM GRAPH_TABLE (star
+    MATCH p = ANY SHORTEST (a:v WHERE a.id = 1)-[k:e]->*(b:v WHERE b.id = 2)
+    COLUMNS (path_length(p) AS hops));
+----
+Out of Memory Error: failed to reserve memory data of size 183.1 MiB
+
+query I
+SELECT sum(temporary_storage_bytes) FROM duckdb_memory();
+----
+0

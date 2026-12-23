@@ -11,6 +11,7 @@
 #pragma once
 
 #include "duckpgq/common.hpp"
+#include "duckpgq/core/utils/memory_reservation.hpp"
 
 #include "duckdb/common/enums/memory_tag.hpp"
 #include "duckdb/common/optional_ptr.hpp"
@@ -255,10 +256,9 @@ private:
 //! overlay of a snapshot). The memory counts against memory_limit and shows in duckdb_memory(); it is released by
 //! Reset or the destructor.
 //!
-//! Growth never fails: it first reserves the difference through the buffer manager, which evicts other blocks to make
-//! room, and when that is not possible the difference is accounted unconditionally (the memory is already in use), so
-//! the pool exceeds the limit by it. A commit or a read query is therefore not failed for this memory; what it tracks
-//! is bounded by the fold ratio.
+//! Growth never fails for lack of memory (DuckPGQReservedMemory::Account): when the difference cannot be reserved it is
+//! accounted regardless (the memory is already in use), so the pool exceeds the limit by it. A commit or a read query
+//! is therefore not failed for this memory; what it tracks is bounded by the fold ratio.
 class MemoryReservation {
 public:
 	MemoryReservation() = default;
@@ -276,7 +276,8 @@ public:
 	}
 
 private:
-	optional_ptr<BufferManager> buffer_manager;
+	//! Looked up by the first Set()
+	shared_ptr<DuckPGQReservedMemory> reserved_memory;
 	idx_t reserved = 0;
 };
 

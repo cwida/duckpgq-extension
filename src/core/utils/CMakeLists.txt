@@ -6,6 +6,7 @@ set(EXTENSION_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/duckpgq_bitmap.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/duckpgq_utils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/managed_array.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/memory_reservation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/parallel_for.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/weighted_csr.cpp
     PARENT_SCOPE)
