@@ -207,8 +207,8 @@ option with its default),
 `CreateSelectNode`, `CreateTableFunctionSubquery` and a CSR CTE builder (`CreateDirectedCSRCTE`,
 `CreateUndirectedCSRCTE`), the way `personalized_pagerank` in `pagerank.cpp` does. Take the CSR id from
 `DuckPGQState::NextCSRId` and pass it to both the CTE builder and `CreateSelectNode`; an algorithm without further
-arguments is that whole query in one call of `CreateDirectedAlgorithmQuery` or (over the undirected CSR, extra
-arguments allowed) `CreateUndirectedAlgorithmQuery`, the way `pagerank` and `k_core.cpp` do. An algorithm that does
+vertex or property arguments is that whole query in one call of `CreateDirectedAlgorithmQuery` or, over the undirected
+CSR, `CreateUndirectedAlgorithmQuery` (both pass constant options on to the kernel as extra arguments), the way `pagerank` and `k_core.cpp` do. An algorithm that does
 not depend on the direction of the edges (`weakly_connected_component`) takes the directed CSR, which is cheaper to
 build. Keep the working state out of the bind data
 (cwida/duckpgq-extension#435), and
@@ -290,7 +290,7 @@ sqllogictest runs each statement from its printed text (`test/sql/grammar_extens
 - **Scalar kernels.** `BindCSRId` (`duckpgq_utils.hpp`) checks and registers the CSR id argument in a bind, and
   `BindConstantArgument` evaluates a further argument that must be constant;
   `ComputeCSRVertexValues<T>` (`csr_vertex_values.hpp`) computes a per-vertex result once per query, under a lock,
-  into a slot per CSR and kernel (and per source for `personalized_pagerank`: the overload with a slot name) that `DuckPGQState` drops with the CSR, so the result stays out of the bind data and
+  into a slot per CSR and kernel (and per source for `personalized_pagerank` or per options for `pagerank`: the overload with a slot name) that `DuckPGQState` drops with the CSR, so the result stays out of the bind data and
   every thread reads the same values (`graph_coloring.cpp`, `pagerank.cpp`, `label_propagation.cpp`, `weakly_connected_component.cpp` and `strongly_connected_component.cpp` use both).
   `RenumberDensely` (`dense_numbering.hpp`) numbers communities 0, 1, ... in rowid order of their first vertex.
 - **Multi-lane searches.** `RunLaneSearches` and `ExecuteLaneSearches` (`lane_search.hpp`) answer one search per row,

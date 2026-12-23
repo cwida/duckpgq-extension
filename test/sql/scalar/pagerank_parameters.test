@@ -1,0 +1,146 @@
+# name: test/sql/scalar/pagerank_parameters.test
+# description: The damping_factor and convergence_threshold of pagerank (cwida/duckpgq-extension#187)
+# group: [scalar]
+
+require duckpgq
+
+# The SQL/PGQ grammar is connection-local and must be activated explicitly.
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE student(id BIGINT); INSERT INTO student FROM range(5);
+
+statement ok
+CREATE TABLE know(src BIGINT, dst BIGINT);
+INSERT INTO know VALUES (0, 1), (0, 2), (0, 3), (3, 0), (1, 2), (1, 3), (2, 3), (4, 3);
+
+statement ok
+CREATE PROPERTY GRAPH pg VERTEX TABLES (student)
+EDGE TABLES (know SOURCE KEY (src) REFERENCES student (id) DESTINATION KEY (dst) REFERENCES student (id));
+
+# The defaults are 0.85 and 1e-6, and either parameter can be given alone
+query I
+SELECT count(*) FROM pagerank('pg', 'student', 'know') a
+JOIN pagerank('pg', 'student', 'know', damping_factor := 0.85, convergence_threshold := 0.000001) b USING (id, pagerank)
+JOIN pagerank('pg', 'student', 'know', damping_factor := 0.85) c USING (id, pagerank)
+JOIN pagerank('pg', 'student', 'know', convergence_threshold := 1e-6) d USING (id, pagerank);
+----
+5
+
+# The spelling of the issue
+query I
+SELECT count(*) FROM pagerank('pg', 'student', 'know', damping_factor = 0.85, convergence_threshold = 0.00001);
+----
+5
+
+# The same values as networkx.pagerank with alpha 0.5 and 0.85 and tol 1e-15
+query IRR
+SELECT id, round(a.pagerank, 10), round(b.pagerank, 10)
+FROM pagerank('pg', 'student', 'know', damping_factor := 0.5, convergence_threshold := 1e-12) a
+JOIN pagerank('pg', 'student', 'know', convergence_threshold := 1e-12) b USING (id) ORDER BY id;
+----
+0	0.2592592593	0.3256597023
+1	0.1432098765	0.122270249
+2	0.1790123457	0.1742351048
+3	0.3185185185	0.3478349439
+4	0.1	0.03
+
+# A walk that always restarts is at every vertex with the same probability
+query IR
+SELECT id, pagerank FROM pagerank('pg', 'student', 'know', damping_factor := 0) ORDER BY id;
+----
+0	0.2
+1	0.2
+2	0.2
+3	0.2
+4	0.2
+
+# No rank changes by 1 or more, so the iteration stops after one pass
+query IR
+SELECT id, round(pagerank, 6) FROM pagerank('pg', 'student', 'know', convergence_threshold := 1) ORDER BY id;
+----
+0	0.2
+1	0.086667
+2	0.171667
+3	0.511667
+4	0.03
+
+# On this graph rounding keeps the ranks changing in their last digit forever; the iteration ends all the same
+statement ok
+CREATE TABLE restless_v AS SELECT range AS id FROM range(10);
+
+statement ok
+CREATE TABLE restless_e AS
+SELECT id AS src, (id * 7 + 1) % 10 AS dst FROM restless_v UNION ALL SELECT id, id // 2 FROM restless_v;
+
+statement ok
+CREATE PROPERTY GRAPH restless VERTEX TABLES (restless_v)
+EDGE TABLES (restless_e SOURCE KEY (src) REFERENCES restless_v (id) DESTINATION KEY (dst) REFERENCES restless_v (id));
+
+query R
+SELECT round(sum(pagerank), 9) FROM pagerank('restless', 'restless_v', 'restless_e', convergence_threshold := 1e-300);
+----
+1.0
+
+# Values out of range are refused
+foreach damping_factor -0.1 1 1.5 NULL 'nan'::DOUBLE 'inf'::DOUBLE
+
+statement error
+FROM pagerank('pg', 'student', 'know', damping_factor := {damping_factor});
+----
+Invalid Input Error: The damping_factor of pagerank must be at least 0 and less than 1, got
+
+endloop
+
+foreach convergence_threshold -0.1 0 NULL 'nan'::DOUBLE 'inf'::DOUBLE
+
+statement error
+FROM pagerank('pg', 'student', 'know', convergence_threshold := {convergence_threshold});
+----
+Invalid Input Error: The convergence_threshold of pagerank must be a positive number, got
+
+endloop
+
+statement error
+FROM pagerank('pg', 'student', 'know', damping := 0.5);
+----
+Invalid named parameter "damping" for function pagerank
+
+# The scalar function takes the same two values, which must be constant. Calls with different values over one CSR do not
+# share their ranks, and without them it uses the defaults.
+statement ok
+CREATE MACRO build_csr() AS TABLE
+SELECT CREATE_CSR_EDGE(0, (SELECT count(*) FROM student),
+    CAST((SELECT sum(CREATE_CSR_VERTEX(0, (SELECT count(*) FROM student), sub.dense_id, sub.cnt))
+          FROM (SELECT a.rowid AS dense_id, count(k.src) AS cnt
+                FROM student a LEFT JOIN know k ON k.src = a.id GROUP BY a.rowid) sub) AS BIGINT),
+    (SELECT count(*) FROM know), a.rowid, c.rowid, k.rowid) AS temp
+FROM know k JOIN student a ON a.id = k.src JOIN student c ON c.id = k.dst;
+
+query IRRR
+WITH csr AS MATERIALIZED (SELECT sum(temp) AS temp FROM build_csr())
+SELECT s.id, round(csr.temp + pagerank(0, s.rowid), 4), round(csr.temp + pagerank(0, s.rowid, 0.5, 1e-6), 4),
+       round(csr.temp + pagerank(0, s.rowid, 0.5, 1), 4)
+FROM student s, csr ORDER BY s.id;
+----
+0	0.3257	0.2593	0.2
+1	0.1223	0.1432	0.1333
+2	0.1742	0.179	0.1833
+3	0.3478	0.3185	0.3833
+4	0.03	0.1	0.1
+
+statement error
+SELECT pagerank(0, 0, 1.0, 1e-6);
+----
+Invalid Input Error: The damping_factor of pagerank must be at least 0 and less than 1, got 1.0.
+
+statement error
+SELECT pagerank(0, 0, 0.85, 0);
+----
+Invalid Input Error: The convergence_threshold of pagerank must be a positive number, got 0.0.
+
+statement error
+SELECT pagerank(0, id, id / 10, 1e-6) FROM student;
+----
+Invalid Input Error: The damping_factor of pagerank must be constant.

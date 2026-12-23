@@ -10,13 +10,10 @@
 
 namespace duckdb {
 
+//! pagerank(graph, vertex_label, edge_label[, damping_factor := 0.85, convergence_threshold := 1e-6])
 class PageRankFunction : public TableFunction {
 public:
-	PageRankFunction()
-	    : TableFunction("pagerank", {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR}, nullptr,
-	                    nullptr) {
-		bind_replace = PageRankBindReplace;
-	}
+	PageRankFunction();
 
 	static unique_ptr<TableRef> PageRankBindReplace(ClientContext &context, TableFunctionBindInput &input);
 };

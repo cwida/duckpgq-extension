@@ -1,23 +1,31 @@
 #include "duckdb/planner/expression/bound_function_expression.hpp"
 #include "duckpgq/common.hpp"
 #include "duckpgq/core/functions/function_data/csr_id_function_data.hpp"
+#include "duckpgq/core/functions/function_data/pagerank_function_data.hpp"
 #include <duckpgq/core/functions/scalar.hpp>
 #include <duckpgq/core/utils/csr_vertex_values.hpp>
 #include <duckpgq/core/utils/duckpgq_utils.hpp>
 #include <duckpgq/core/utils/interrupt_checker.hpp>
 #include <duckpgq/core/utils/memory_reservation.hpp>
 
+#include <cmath>
+
 namespace duckdb {
 
-static constexpr double PAGERANK_DAMPING_FACTOR = 0.85;
-//! The iteration stops when no rank changes by this much or more
-static constexpr double PAGERANK_CONVERGENCE_THRESHOLD = 1e-6;
+//! The number of passes after which every rank changes by less than convergence_threshold, were it not for rounding:
+//! the ranks sum to 1, so the first pass changes them by at most 2 in total, and each further pass shrinks the change
+//! by the damping factor. Rounding errors can keep the change above a tiny threshold forever.
+static double MaxPageRankPasses(double damping_factor, double convergence_threshold) {
+	return 2.0 + MaxValue(0.0, (std::log(convergence_threshold) - std::log(2.0)) / std::log(damping_factor));
+}
 
 //! Writes the PageRank of every vertex to rank, which has vertex_count elements, by power iteration until it converges.
 //! The random walk restarts at restart_source when it is given (personalized PageRank), and otherwise at any vertex
 //! with equal probability. The rank of a vertex without outgoing edges goes to where the walk restarts.
+//! damping_factor and convergence_threshold are those of PageRankFunctionData.
 static void ComputePageRank(ClientContext &context, const int64_t *v, const vector<int64_t> &e, idx_t vertex_count,
-                            optional_idx restart_source, vector<double> &rank) {
+                            optional_idx restart_source, double damping_factor, double convergence_threshold,
+                            vector<double> &rank) {
 	D_ASSERT(rank.size() == vertex_count);
 	if (vertex_count == 0) {
 		return;
@@ -37,6 +45,8 @@ static void ComputePageRank(ClientContext &context, const int64_t *v, const vect
 	vector<double> next_rank(vertex_count);
 
 	InterruptChecker interrupt(context);
+	const auto max_passes = MaxPageRankPasses(damping_factor, convergence_threshold);
+	idx_t passes = 0;
 	double max_delta;
 	do {
 		interrupt.Step(vertex_count + e.size());
@@ -57,24 +67,26 @@ static void ComputePageRank(ClientContext &context, const int64_t *v, const vect
 
 		max_delta = 0.0;
 		for (idx_t i = 0; i < vertex_count; i++) {
-			next_rank[i] = restart_share(i, 1 - PAGERANK_DAMPING_FACTOR) +
-			               PAGERANK_DAMPING_FACTOR * (next_rank[i] + restart_share(i, dangling_rank));
+			next_rank[i] = restart_share(i, 1 - damping_factor) +
+			               damping_factor * (next_rank[i] + restart_share(i, dangling_rank));
 			max_delta = MaxValue(max_delta, std::abs(next_rank[i] - rank[i]));
 		}
 		rank.swap(next_rank);
-	} while (max_delta >= PAGERANK_CONVERGENCE_THRESHOLD);
+		passes++;
+	} while (max_delta >= convergence_threshold && static_cast<double>(passes) < max_passes);
 }
 
 static void PageRankFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
-	auto &info = func_expr.BindInfo()->Cast<CSRIdFunctionData>();
+	auto &info = func_expr.BindInfo()->Cast<PageRankFunctionData>();
 	auto &context = state.GetContext();
 
 	// Computed once per query, under the lock of its slot, so every thread reads the converged ranks
 	auto &rank = ComputeCSRVertexValues<double>(
-	    context, info.csr_id, "pagerank",
+	    context, info.csr_id, "pagerank", info.SlotName(),
 	    [&](const int64_t *v, const vector<int64_t> &e, idx_t vertex_count, vector<double> &values) {
-		    ComputePageRank(context, v, e, vertex_count, optional_idx(), values);
+		    ComputePageRank(context, v, e, vertex_count, optional_idx(), info.damping_factor,
+		                    info.convergence_threshold, values);
 	    });
 	// An id outside the graph has no rank
 	LookUpVertexValues(args.data[1], args.size(), rank, result);
@@ -91,7 +103,9 @@ static const vector<double> &PersonalizedPageRanks(ClientContext &context, int32
 			    throw InvalidInputException("%s: source vertex %d is outside the vertex range", PERSONALIZED_PAGERANK,
 			                                source);
 		    }
-		    ComputePageRank(context, v, e, vertex_count, NumericCast<idx_t>(source), values);
+		    ComputePageRank(context, v, e, vertex_count, NumericCast<idx_t>(source),
+		                    PageRankFunctionData::DEFAULT_DAMPING_FACTOR,
+		                    PageRankFunctionData::DEFAULT_CONVERGENCE_THRESHOLD, values);
 	    });
 }
 
@@ -124,11 +138,16 @@ static void PersonalizedPageRankFunction(DataChunk &args, ExpressionState &state
 // Register functions
 //------------------------------------------------------------------------------
 void CoreScalarFunctions::RegisterPageRankScalarFunctions(ExtensionLoader &loader) {
-	ScalarFunction function("pagerank", {LogicalType::INTEGER, LogicalType::BIGINT}, LogicalType::DOUBLE,
-	                        PageRankFunction, CSRIdFunctionData::Bind);
-	// A CSR id that is not a CSR of the query is reported as an error.
-	function.SetFallible();
-	loader.RegisterFunction(function);
+	ScalarFunctionSet pagerank("pagerank");
+	for (auto &arguments : vector<vector<LogicalType>> {
+	         {LogicalType::INTEGER, LogicalType::BIGINT},
+	         {LogicalType::INTEGER, LogicalType::BIGINT, LogicalType::DOUBLE, LogicalType::DOUBLE}}) {
+		ScalarFunction function(arguments, LogicalType::DOUBLE, PageRankFunction, PageRankFunctionData::PageRankBind);
+		// A CSR id that is not a CSR of the query is reported as an error.
+		function.SetFallible();
+		pagerank.AddFunction(function);
+	}
+	loader.RegisterFunction(pagerank);
 
 	ScalarFunction personalized(PERSONALIZED_PAGERANK, {LogicalType::INTEGER, LogicalType::BIGINT, LogicalType::BIGINT},
 	                            LogicalType::DOUBLE, PersonalizedPageRankFunction, CSRIdFunctionData::Bind);
