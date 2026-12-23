@@ -345,3 +345,25 @@ statement error
 FROM local_clustering_coefficient('het_pg', 'City', 'LivesIn');
 ----
 Binder Error: Edge table het_lives has source table het_person, expected het_city
+
+# The neighbour bitmap is kept per thread across vertices and chunks, and each vertex clears only the bits it set.
+# Ring of 10,000 vertices with chords to the vertex two further, and a self-loop on each: the neighbours of i are
+# i-2, i-1, i+1, i+2 with three edges among them, so every coefficient is 3 / (4 * 3 / 2) = 0.5. A bit left set by
+# the previous vertex (i-3 is a neighbour of i-1 and adjacent to i-1 and i-2) would raise it.
+statement ok
+CREATE TABLE ring_v AS SELECT i AS id FROM range(10000) t(i);
+
+statement ok
+CREATE TABLE ring_e AS SELECT i AS src, (i + 1) % 10000 AS dst FROM range(10000) t(i)
+UNION ALL SELECT i, (i + 2) % 10000 FROM range(10000) t(i)
+UNION ALL SELECT i, i FROM range(10000) t(i);
+
+statement ok
+CREATE PROPERTY GRAPH ring_pg VERTEX TABLES (ring_v) EDGE TABLES (ring_e SOURCE KEY (src) REFERENCES ring_v (id)
+DESTINATION KEY (dst) REFERENCES ring_v (id));
+
+query III
+SELECT count(*), min(local_clustering_coefficient), max(local_clustering_coefficient)
+FROM local_clustering_coefficient(ring_pg, ring_v, ring_e);
+----
+10000	0.5	0.5

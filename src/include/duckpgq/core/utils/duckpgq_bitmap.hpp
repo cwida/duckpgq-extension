@@ -21,6 +21,8 @@ public:
 	DuckPGQBitmap(ClientContext &context, idx_t size);
 	void set(idx_t index);
 	bool test(idx_t index) const;
+	//! Clears one bit; cheaper than reset() when only a few bits were set.
+	void clear(idx_t index);
 	void reset();
 
 private:

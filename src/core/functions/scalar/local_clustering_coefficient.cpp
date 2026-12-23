@@ -9,6 +9,27 @@
 
 namespace duckdb {
 
+//! Per-thread state: the bitmap of the neighbours of the current vertex, made once for the CSR's vertex count and
+//! kept between chunks. Each vertex clears the bits it set, so that the work per vertex follows its degree.
+struct LocalClusteringCoefficientLocalState : public FunctionLocalState {
+	unique_ptr<DuckPGQBitmap> neighbors;
+	idx_t neighbors_size = 0;
+
+	DuckPGQBitmap &GetNeighbors(ClientContext &context, idx_t vertex_count) {
+		if (!neighbors || neighbors_size != vertex_count) {
+			neighbors.reset();
+			neighbors = make_uniq<DuckPGQBitmap>(context, vertex_count);
+			neighbors_size = vertex_count;
+		}
+		return *neighbors;
+	}
+};
+
+static unique_ptr<FunctionLocalState>
+InitLocalClusteringCoefficientState(ExpressionState &, const BoundFunctionExpression &, FunctionData *) {
+	return make_uniq<LocalClusteringCoefficientLocalState>();
+}
+
 static void LocalClusteringCoefficientFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
 	auto &info = func_expr.BindInfo()->Cast<LocalClusteringCoefficientFunctionData>();
@@ -18,7 +39,8 @@ static void LocalClusteringCoefficientFunction(DataChunk &args, ExpressionState 
 	auto &csr = duckpgq_state->GetCompleteCSR(info.csr_id, "local clustering coefficient");
 	auto v = csr.Offsets();
 	vector<int64_t> &e = csr.e;
-	DuckPGQBitmap neighbors(context, csr.vsize);
+	auto &local_state = ExecuteFunctionState::GetFunctionState(state)->Cast<LocalClusteringCoefficientLocalState>();
+	auto &neighbors = local_state.GetNeighbors(context, csr.vsize);
 	InterruptChecker interrupt(context);
 
 	UnaryExecutor::Execute<int64_t, float>(args.data[1], result, args.size(), [&](int64_t src_node) {
@@ -34,7 +56,6 @@ static void LocalClusteringCoefficientFunction(DataChunk &args, ExpressionState 
 		if (number_of_edges < 2) {
 			return optional<float>(0.0f);
 		}
-		neighbors.reset();
 		for (int64_t offset = v[src_node]; offset < v[src_node + 1]; offset++) {
 			if (e[offset] != src_node) {
 				neighbors.set(e[offset]);
@@ -55,6 +76,9 @@ static void LocalClusteringCoefficientFunction(DataChunk &args, ExpressionState 
 				count += other != neighbor && neighbors.test(other);
 			}
 		}
+		for (int64_t offset = v[src_node]; offset < v[src_node + 1]; offset++) {
+			neighbors.clear(e[offset]);
+		}
 		interrupt.Step(NumericCast<idx_t>(edges_read));
 
 		const float num_edges_float = static_cast<float>(number_of_edges);
@@ -69,7 +93,8 @@ static void LocalClusteringCoefficientFunction(DataChunk &args, ExpressionState 
 void CoreScalarFunctions::RegisterLocalClusteringCoefficientScalarFunction(ExtensionLoader &loader) {
 	ScalarFunction function("local_clustering_coefficient", {LogicalType::INTEGER, LogicalType::BIGINT},
 	                        LogicalType::FLOAT, LocalClusteringCoefficientFunction,
-	                        LocalClusteringCoefficientFunctionData::LocalClusteringCoefficientBind);
+	                        LocalClusteringCoefficientFunctionData::LocalClusteringCoefficientBind, nullptr,
+	                        InitLocalClusteringCoefficientState);
 	// A CSR id that is not a CSR of the query is reported as an error.
 	function.SetFallible();
 	loader.RegisterFunction(function);
