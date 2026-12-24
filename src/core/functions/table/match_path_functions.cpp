@@ -3,6 +3,7 @@
 #include "duckpgq/core/functions/table/match_cheapest_path.hpp"
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
 #include "duckpgq/core/functions/table/match_path_finding.hpp"
+#include "duckpgq/core/functions/table/match_path_functions.hpp"
 
 #include "duckpgq/parser/subpath_element.hpp"
 #include "duckdb/parser/expression/cast_expression.hpp"
@@ -12,16 +13,10 @@
 #include "duckdb/parser/expression/lambda_expression.hpp"
 #include "duckdb/parser/parsed_expression_iterator.hpp"
 
-#include <functional>
-
 namespace duckdb {
 
-// The translation of path_length, vertices or edges of a path, given [path] as the list of the path's rowids: vertex,
-// edge, vertex and so on. element_id of a path is that list itself. With [vertex_key_values] the vertices of
-// vertices and element_id are keys instead of rowids, see PGQMatchFunction::PathVertexKeyValues.
-static unique_ptr<ParsedExpression> PGQPathFunctionExpression(const string &function_name,
-                                                              unique_ptr<ParsedExpression> path,
-                                                              const vector<string> &vertex_key_values) {
+unique_ptr<ParsedExpression> PGQPathFunctionExpression(const string &function_name, unique_ptr<ParsedExpression> path,
+                                                       const vector<string> &vertex_key_values) {
 	if (function_name == "path_length") {
 		vector<unique_ptr<ParsedExpression>> len_children;
 		len_children.push_back(std::move(path));
@@ -70,14 +65,6 @@ static unique_ptr<ParsedExpression> PGQFixedLengthPathFunctionExpression(const s
 	return PGQMatchFunction::PathWithVertexKeys(PGQRowidList(std::move(rowids)), vertex_key_values, true);
 }
 
-//! Builds the translation of a call of the path function named by its argument (in lower case).
-using PGQPathFunctionTranslator = std::function<unique_ptr<ParsedExpression>(const string &function_name)>;
-
-// Declared ahead of its definition below because it and PGQReplacePathFunctionsInLambda call each other.
-static bool PGQReplacePathFunctions(unique_ptr<ParsedExpression> &expression,
-                                    const case_insensitive_set_t &path_variables,
-                                    const PGQPathFunctionTranslator &translate);
-
 // Replaces the path-function calls in the body of [lambda], in which its parameters shadow the path variables of the
 // same name, as in PGQRewriteLambda.
 static bool PGQReplacePathFunctionsInLambda(LambdaExpression &lambda, const case_insensitive_set_t &path_variables,
@@ -98,11 +85,8 @@ static bool PGQReplacePathFunctionsInLambda(LambdaExpression &lambda, const case
 	return PGQReplacePathFunctions(lambda.RightMutable(), body_variables, translate);
 }
 
-// Replaces every call of a path function on [path_variables] in [expression], nested calls included, by what
-// [translate] builds for it. Returns whether a call was replaced.
-static bool PGQReplacePathFunctions(unique_ptr<ParsedExpression> &expression,
-                                    const case_insensitive_set_t &path_variables,
-                                    const PGQPathFunctionTranslator &translate) {
+bool PGQReplacePathFunctions(unique_ptr<ParsedExpression> &expression, const case_insensitive_set_t &path_variables,
+                             const PGQPathFunctionTranslator &translate) {
 	auto call = PGQGetPathFunctionCall(*expression, path_variables);
 	if (!call.function_name.empty()) {
 		auto alias = expression->GetAlias();

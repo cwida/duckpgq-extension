@@ -537,6 +537,68 @@ bool PGQMatchFunction::ProjectOperatorPathFunction(FunctionExpression &function,
 	return true;
 }
 
+//! The query that runs the operator: every column of [candidate_query], the pairs, and the operator's result for the
+//! pair under operator_result.alias. Consumes the endpoint input of [operator_result].
+static unique_ptr<SelectStatement> PGQOperatorQuery(PathFindingOperatorResult &operator_result,
+                                                    unique_ptr<SelectStatement> candidate_query) {
+	const string candidate_alias = "__duckpgq_candidate_pairs";
+	const string pair_source_alias = PATH_FINDING_PAIR_SRC;
+	const string pair_destination_alias = PATH_FINDING_PAIR_DST;
+
+	// With a CSR index the marker has no endpoint input: the operator reads the index for its transaction
+	bool use_index = !operator_result.endpoint_input;
+	std::ostringstream path_length_sql;
+	path_length_sql << (operator_result.reach         ? "reachoperator("
+	                    : operator_result.return_path ? "shortestpathoperator("
+	                                                  : "iterativelengthoperator(")
+	                << DuckPGQSQL::Column(pair_source_alias, candidate_alias) << ", "
+	                << DuckPGQSQL::Column(pair_destination_alias, candidate_alias) << ", ";
+	if (!use_index) {
+		path_length_sql << "struct_pack(src := "
+		                << DuckPGQSQL::Column(string(PATH_FINDING_EDGE_SRC), operator_result.endpoint_alias)
+		                << ", dst := "
+		                << DuckPGQSQL::Column(string(PATH_FINDING_EDGE_DST), operator_result.endpoint_alias);
+		if (operator_result.return_path) {
+			path_length_sql << ", id := "
+			                << DuckPGQSQL::Column(string(PATH_FINDING_EDGE_ID), operator_result.endpoint_alias);
+		}
+		path_length_sql << "), ";
+	}
+	path_length_sql << operator_result.vertex_count << "::BIGINT, " << operator_result.edge_count << "::BIGINT, "
+	                << DuckPGQSQL::StringLiteral(operator_result.cache_key);
+	bool bounded = operator_result.upper != NumericLimits<int64_t>::Maximum();
+	if (bounded || operator_result.lower > 0) {
+		// The operator stops expanding beyond the longest path the pattern accepts (0: no bound)
+		path_length_sql << ", " << (bounded ? operator_result.upper : 0) << "::BIGINT";
+	}
+	if (operator_result.lower > 0) {
+		// With a lower bound of 1 a vertex is matched with itself over the shortest cycle, not at length 0
+		path_length_sql << ", " << operator_result.lower << "::BIGINT";
+	}
+	path_length_sql << ")";
+
+	// The length is computed once under the hidden result alias; the outer query renames it to every projected alias
+	std::ostringstream operator_query_sql;
+	operator_query_sql << "SELECT " << DuckPGQSQL::Identifier(candidate_alias) << ".*, " << path_length_sql.str()
+	                   << " AS " << DuckPGQSQL::Identifier(operator_result.alias);
+	operator_query_sql << " FROM " << DuckPGQSQL::Identifier(candidate_alias);
+	if (!use_index) {
+		operator_query_sql << ", " << DuckPGQSQL::Identifier(operator_result.endpoint_alias);
+	}
+	auto operator_query = DuckPGQSQL::ParseSelect(operator_query_sql.str(), "DuckPGQ path-finding operator projection");
+	auto &operator_select_node = operator_query->node->Cast<SelectNode>();
+	if (use_index) {
+		operator_select_node.from_table =
+		    make_uniq<SubqueryRef>(std::move(candidate_query), Identifier(candidate_alias));
+	} else {
+		auto operator_from = make_uniq<JoinRef>(JoinRefType::CROSS);
+		operator_from->left = make_uniq<SubqueryRef>(std::move(candidate_query), Identifier(candidate_alias));
+		operator_from->right = std::move(operator_result.endpoint_input);
+		operator_select_node.from_table = std::move(operator_from);
+	}
+	return operator_query;
+}
+
 unique_ptr<SelectNode> PGQMatchFunction::FinishPathFindingOperator(
     unique_ptr<SelectNode> final_select_node, vector<unique_ptr<ParsedExpression>> final_column_list,
     vector<unique_ptr<ParsedExpression>> &conditions, PathFindingOperatorPlan &plan) {
@@ -595,61 +657,10 @@ unique_ptr<SelectNode> PGQMatchFunction::FinishPathFindingOperator(
 
 	auto candidate_query = make_uniq<SelectStatement>();
 	candidate_query->node = std::move(final_select_node);
-	const string candidate_alias = "__duckpgq_candidate_pairs";
 	const string pair_source_alias = PATH_FINDING_PAIR_SRC;
 	const string pair_destination_alias = PATH_FINDING_PAIR_DST;
 
-	// With a CSR index the marker has no endpoint input: the operator reads the index for its transaction
-	bool use_index = !operator_result.endpoint_input;
-	std::ostringstream path_length_sql;
-	path_length_sql << (operator_result.reach         ? "reachoperator("
-	                    : operator_result.return_path ? "shortestpathoperator("
-	                                                  : "iterativelengthoperator(")
-	                << DuckPGQSQL::Column(pair_source_alias, candidate_alias) << ", "
-	                << DuckPGQSQL::Column(pair_destination_alias, candidate_alias) << ", ";
-	if (!use_index) {
-		path_length_sql << "struct_pack(src := "
-		                << DuckPGQSQL::Column(string(PATH_FINDING_EDGE_SRC), operator_result.endpoint_alias)
-		                << ", dst := "
-		                << DuckPGQSQL::Column(string(PATH_FINDING_EDGE_DST), operator_result.endpoint_alias);
-		if (operator_result.return_path) {
-			path_length_sql << ", id := "
-			                << DuckPGQSQL::Column(string(PATH_FINDING_EDGE_ID), operator_result.endpoint_alias);
-		}
-		path_length_sql << "), ";
-	}
-	path_length_sql << operator_result.vertex_count << "::BIGINT, " << operator_result.edge_count << "::BIGINT, "
-	                << DuckPGQSQL::StringLiteral(operator_result.cache_key);
-	bool bounded = operator_result.upper != NumericLimits<int64_t>::Maximum();
-	if (bounded || operator_result.lower > 0) {
-		// The operator stops expanding beyond the longest path the pattern accepts (0: no bound)
-		path_length_sql << ", " << (bounded ? operator_result.upper : 0) << "::BIGINT";
-	}
-	if (operator_result.lower > 0) {
-		// With a lower bound of 1 a vertex is matched with itself over the shortest cycle, not at length 0
-		path_length_sql << ", " << operator_result.lower << "::BIGINT";
-	}
-	path_length_sql << ")";
-
-	// The length is computed once under the hidden result alias; the outer query renames it to every projected alias
-	std::ostringstream operator_query_sql;
-	operator_query_sql << "SELECT " << DuckPGQSQL::Identifier(candidate_alias) << ".*, " << path_length_sql.str()
-	                   << " AS " << DuckPGQSQL::Identifier(operator_result.alias);
-	operator_query_sql << " FROM " << DuckPGQSQL::Identifier(candidate_alias);
-	if (!use_index) {
-		operator_query_sql << ", " << DuckPGQSQL::Identifier(operator_result.endpoint_alias);
-	}
-	auto operator_query = DuckPGQSQL::ParseSelect(operator_query_sql.str(), "DuckPGQ path-finding operator projection");
-	auto &operator_select_node = operator_query->node->Cast<SelectNode>();
-	if (use_index) {
-		operator_select_node.from_table =
-		    make_uniq<SubqueryRef>(std::move(candidate_query), Identifier(candidate_alias));
-	} else {
-		auto operator_from = make_uniq<JoinRef>(JoinRefType::CROSS);
-		operator_from->left = make_uniq<SubqueryRef>(std::move(candidate_query), Identifier(candidate_alias));
-		operator_from->right = std::move(operator_result.endpoint_input);
-		operator_select_node.from_table = std::move(operator_from);
-	}
+	auto operator_query = PGQOperatorQuery(operator_result, std::move(candidate_query));
 
 	if (operator_result.reach) {
 		// SELECT <columns in their original order> FROM pairs [JOIN destination ON join column = result[1]]
