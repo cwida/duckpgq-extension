@@ -301,7 +301,8 @@ void CoreScalarFunctions::RegisterCSRIndexScalarFunctions(ExtensionLoader &loade
 	                   {LogicalType::LIST(LogicalType::BIGINT), LogicalType::LIST(LogicalType::VARCHAR),
 	                    LogicalType::LIST(LogicalType::VARCHAR), LogicalType::BOOLEAN},
 	                   LogicalType::LIST(LogicalType::BIGINT), PathVertexKeysFunction, PathVertexKeysBind);
-	path_vertex_keys.SetStability(FunctionStability::VOLATILE);
+	// The keys are those of the query's transaction, so another column can use the alias of a column with a call
+	path_vertex_keys.SetStability(FunctionStability::CONSISTENT_WITHIN_QUERY);
 	path_vertex_keys.SetFallible();
 	loader.RegisterFunction(path_vertex_keys);
 	auto snapshot_stats =

@@ -137,9 +137,6 @@ struct PathFindingOperatorResult {
 	string endpoint_alias;
 	string alias;
 	string path_variable;
-	//! Output aliases under which path functions of p are projected, with the function name (path_length,
-	//! element_id, vertices, edges); the operator runs once and the outer query derives every projection
-	vector<std::pair<string, string>> projected_aliases;
 	string cache_key;
 	idx_t vertex_count;
 	idx_t edge_count;
@@ -177,10 +174,15 @@ struct PathFindingOperatorPlan {
 	unique_ptr<PathFindingOperatorResult> result;
 	//! Named subpaths whose path functions wait, see defer_path_functions
 	vector<SubPath *> deferred_subpaths;
-	//! Path variables whose elements are projected (element_id, vertices, edges); their operator returns paths
+	//! Path variables with a deferred element_id, vertices or edges; their operator returns paths, not lengths
 	case_insensitive_set_t path_projections;
 	//! The path variable of the subpath that is being processed, empty outside one
 	string path_variable;
+	//! The path variables of the whole MATCH (PGQPrepareOperatorColumns)
+	case_insensitive_set_t match_path_variables;
+	//! The names by which a column of COLUMNS can refer to the alias of another one, `x` and `alias.x`
+	//! (PGQPrepareOperatorColumns). Such a reference is resolved where the columns are computed, after the operator.
+	case_insensitive_set_t column_aliases;
 	//! Reach mode: the destination variable that is joined back on the operator's output, empty in pair mode
 	string reach_binding;
 
@@ -301,12 +303,11 @@ public:
 	                                    const shared_ptr<PropertyGraphTable> &edge_table,
 	                                    CreatePropertyGraphInfo &pg_table, SubPath &subpath, PGQMatchType edge_type,
 	                                    PathFindingOperatorPlan &plan);
-	//! Records the path variables whose elements the COLUMNS clause projects
-	static void CollectPathProjections(const MatchExpression &ref, PathFindingOperatorPlan &plan);
 	//! Whether the path functions of [subpath] wait for the end of the pattern; records the subpath if so
 	static bool DeferPathFunctions(SubPath &subpath, const MatchExpression &ref, CreatePropertyGraphInfo &pg_table,
 	                               PathFindingOperatorPlan &plan);
-	//! Translates the deferred path functions of the subpaths that the operator does not serve
+	//! Translates the deferred path functions of the subpaths that the operator does not serve, and names the columns
+	//! with those that it does
 	static void TranslateDeferredPathFunctions(MatchExpression &ref, CreatePropertyGraphInfo &pg_table,
 	                                           unique_ptr<SelectNode> &final_select_node,
 	                                           vector<unique_ptr<ParsedExpression>> &conditions, PathFindingCSRs &csrs,
@@ -316,12 +317,10 @@ public:
 	                                 const vector<unique_ptr<ParsedExpression>> &conditions,
 	                                 const case_insensitive_map_t<shared_ptr<PropertyGraphTable>> &alias_map,
 	                                 const OptionalMatches &optional_matches);
-	//! A path function of a path the operator serves becomes a placeholder column; returns whether it did
-	static bool ProjectOperatorPathFunction(FunctionExpression &function, PathFindingOperatorPlan &plan,
-	                                        vector<unique_ptr<ParsedExpression>> &final_column_list);
-	//! Wraps the translated MATCH, the candidate pairs, in the queries that run the operator and filter its result
+	//! Wraps the translated MATCH, the candidate pairs, in the query that runs the operator and the query that filters
+	//! its result and computes column_list, the COLUMNS clause
 	static unique_ptr<SelectNode> FinishPathFindingOperator(unique_ptr<SelectNode> final_select_node,
-	                                                        vector<unique_ptr<ParsedExpression>> final_column_list,
+	                                                        vector<unique_ptr<ParsedExpression>> column_list,
 	                                                        vector<unique_ptr<ParsedExpression>> &conditions,
 	                                                        PathFindingOperatorPlan &plan);
 	//! The tables and key columns that turn the vertex row ids of the path of [subpath] into keys, empty when the

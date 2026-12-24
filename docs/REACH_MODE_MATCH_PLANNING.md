@@ -50,15 +50,15 @@ known. It chooses reach mode when none of the following holds; each of them keep
    exhaustion and is filtered afterwards.
 2. **A condition contains a subquery.** The translation does not look into a subquery, so it cannot know whether
    it refers to the destination.
-3. **A column uses the destination together with another element**, for example `a.id + b.id`, or **contains a
-   subquery**. In reach mode a column is computed either before the operator, without the destination table, or
-   after it, from the destination table alone. `MATCHNUM()` numbers the matches, which are the rows after the
-   operator, so a column with it is of the second kind and keeps the pair mode when it also uses another element
-   (`matchnum() + a.id`). `MATCHNUM()` is a window function by then, and the same holds for any window function
-   in `COLUMNS`.
-4. **The path is projected**: `element_id(p)`, `vertices(p)` or `edges(p)` is a column (`CollectPathProjections`).
-   A path is reconstructed per pair; the reach result has distances only. `path_length(p)` alone is served by reach
-   mode.
+3. **A column uses the destination together with another element**, for example `a.id + b.id`, or a **window
+   function** (which `MATCHNUM()` is by then) together with another element than the destination, or it **has a
+   reference that the translation cannot resolve**: one inside a subquery or an unqualified name that belongs to
+   more than one element or to none (`PGQHasUnresolvedReference`). A path function uses no element, so
+   `path_length(p) * 2`, `path_length(p) + a.id` and `path_length(p) + b.id` are all served by reach mode. A
+   reference to the alias of another column counts for nothing here: that column is judged itself.
+4. **The path is used**: `element_id(p)`, `vertices(p)` or `edges(p)` occurs in a column, also inside a larger
+   expression (`DeferPathFunctions` records it). A path is reconstructed per pair; the reach result has distances
+   only. `path_length(p)` alone is served by reach mode.
 5. **The `MATCH` has an optional segment.** The conditions of an optional segment are kept apart from the ones this
    rule examines.
 6. **The source and the destination are the same variable** (a self pattern).
@@ -71,24 +71,23 @@ parameter, on by default, not a setting.
 Pair mode, for `(a)-[e]->{l,u}(b)`:
 
 ```
-outer:      SELECT * EXCLUDE (pair columns, result) REPLACE (<path functions derived from the result>,
-                                                             <columns with a window function>)
+outer:      SELECT <COLUMNS, over the inputs and the result>
             FROM pairs WHERE <length> BETWEEN l AND u
 operator:   SELECT candidate.*, iterativelengthoperator(src, dst, <graph>) AS result      -- shortestpathoperator
             FROM candidate [, endpoints]                                                 -- when a path is projected
-candidate:  SELECT <a's key or rowid> AS src, <b's key or rowid> AS dst, <columns>
+candidate:  SELECT <a's key or rowid> AS src, <b's key or rowid> AS dst, <inputs>
             FROM a, b, <other elements> WHERE <conditions>
 ```
 
 Reach mode:
 
 ```
-outer:      SELECT <columns in the order of COLUMNS>
+outer:      SELECT <COLUMNS, over the inputs, the result and b>
             FROM pairs [JOIN <destination table> b ON CAST(b.<key or rowid> AS BIGINT) = result[1]]
             WHERE result[2] BETWEEN l AND u
 operator:   SELECT candidate.*, reachoperator(src, src, <graph>) AS result
             FROM candidate [, endpoints]
-candidate:  SELECT <a's key or rowid> AS src, <the same> AS dst, <columns without the destination>
+candidate:  SELECT <a's key or rowid> AS src, <the same> AS dst, <inputs>
             FROM a, <other elements> WHERE <conditions>
 ```
 
@@ -103,11 +102,21 @@ candidate:  SELECT <a's key or rowid> AS src, <the same> AS dst, <columns withou
   searched from both ends, whose two sides would start at the same vertex, but from the source.
 - The destination table is left out of the candidate query (`PathFindingOperatorPlan::IsReachDestination`). The
   marker keeps its two endpoint arguments; the second repeats the source and the operator ignores it.
-- `FinishPathFindingOperator` splits the columns: one that references the destination, or that contains a window
-  function (`MATCHNUM()` is `row_number() OVER ()` by then), is written into the outer query as it is, every other
-  column is computed in the candidate query under its alias and passed through. The outer query lists them in
-  their original order. A column `path_length(p)` becomes `result[2]`. In the candidate query a window function
-  would range over the sources: `MATCHNUM()` would give one number to all the vertices a source reaches.
+- The columns are computed in the outer query, in both modes (`PGQComputeAfterOperator`). The candidate query passes
+  the element columns they read as inputs under generated names, so that columns of the same name do not meet
+  there; in reach mode the columns of the destination come from its table instead. `path_length(p)` becomes
+  `result[2]` in reach mode, wherever it stands in the expression. What depends on the matches cannot be computed
+  before the operator: the candidate query holds the sources, or the pairs with those without a path, so a window
+  function (`MATCHNUM()` is `row_number() OVER ()` by then) or an aggregate would range over the wrong rows there.
+- Unqualified names are resolved before the operator is planned (`PGQPrepareOperatorColumns` in
+  `match_operator_columns.cpp`), in the order of DuckDB's binder. A column of exactly one element table is qualified
+  with its variable. A name that no element table has can be the alias of another column (`a.id AS x, x + 1 AS y`);
+  it stays as written and is resolved in the outer query, where that column is.
+- A column with a reference that is still unresolved (section 2, rule 3) is computed in the candidate query and
+  passed through as a whole. That is not possible when it also needs the outer query: with a path function in the
+  same column `DeferPathFunctions` leaves the path to the SQL translation, and with a window function or a reference
+  to an alias in the same column, or an aggregate in any column, `PGQPrepareOperatorColumns` leaves the whole
+  `MATCH` to it.
 - The destination table is joined only when a column uses it. A query that projects nothing of the destination, such
   as a count per source, has no join.
 - The join column is the vertex key over an index and `rowid` on the build route, matching what the operator
@@ -116,12 +125,6 @@ candidate:  SELECT <a's key or rowid> AS src, <the same> AS dst, <columns withou
   source itself is in the result at length 0; with `{1,u}` it is there only at the length of a cycle.
 - The function also moves conditions on the destination to the outer query. Under the rule of section 2 there are
   none.
-
-In both modes a window function in `COLUMNS` ranges over the matches, which are the rows of the outer query. In
-pair mode the candidate query also holds the pairs without a path, so the outer query computes a column with a
-window function (`PGQMoveWindowColumns`): the candidate query has a placeholder in its position and passes the
-element columns it reads under hidden names, which the outer query excludes again. Such a column with a subquery
-raises a `NotImplementedException`.
 
 ## 4. What the operator returns in reach mode
 
@@ -144,7 +147,7 @@ with an out-of-memory error.
 
 ## 5. Paths in pair mode
 
-A `MATCH` that projects the path stays in pair mode, with `shortestpathoperator`, whose result is the list
+A `MATCH` that uses the path stays in pair mode, with `shortestpathoperator`, whose result is the list
 `[v0, e0, v1, ..., vk]`. The outer query derives `path_length(p)` as half its length, `vertices(p)` and `edges(p)`
 as its even and odd positions, and `element_id(p)` as the list itself.
 

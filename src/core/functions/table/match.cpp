@@ -5,6 +5,7 @@
 #include "duckpgq/core/functions/table/match_element_labels.hpp"
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
 #include "duckpgq/core/functions/table/match_label_disjunctions.hpp"
+#include "duckpgq/core/functions/table/match_operator_columns.hpp"
 #include "duckpgq/core/functions/table/match_optional_segment.hpp"
 #include "duckpgq/core/functions/table/match_property_refs.hpp"
 #include "duckpgq/core/functions/table/match_repeated_vertex.hpp"
@@ -419,10 +420,8 @@ void PGQAppendElementTables(unique_ptr<TableRef> &from_clause, MatchExpression &
 	}
 }
 
-// The select list of the translation, from the COLUMNS clause. A path function the path-finding operator answers is
-// projected from the operator's result.
-vector<unique_ptr<ParsedExpression>> PGQSelectList(vector<unique_ptr<ParsedExpression>> &column_list,
-                                                   PathFindingOperatorPlan &operator_plan) {
+// The select list of the translation, from the COLUMNS clause.
+vector<unique_ptr<ParsedExpression>> PGQSelectList(vector<unique_ptr<ParsedExpression>> &column_list) {
 	vector<unique_ptr<ParsedExpression>> final_column_list;
 
 	for (auto &expression : column_list) {
@@ -443,9 +442,6 @@ vector<unique_ptr<ParsedExpression>> PGQSelectList(vector<unique_ptr<ParsedExpre
 		// Handle FunctionExpression.
 		auto *function_ref = dynamic_cast<FunctionExpression *>(expression.get());
 		if (function_ref != nullptr) {
-			if (PGQMatchFunction::ProjectOperatorPathFunction(*function_ref, operator_plan, final_column_list)) {
-				continue;
-			}
 			if (function_ref->FunctionName() == "path_length") {
 				if (function_ref->GetArgumentsMutable().empty()) {
 					continue;
@@ -509,8 +505,8 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 	}
 	// After the references are resolved and checked against the variables the user wrote.
 	PGQSeparateRepeatedPathEndpoints(ref.path_patterns);
+	PGQPrepareOperatorColumns(ref, pg_table, operator_plan);
 
-	CollectPathProjections(ref, operator_plan);
 	for (auto &path_pattern : ref.path_patterns) {
 		ProcessPathList(path_pattern->path_elements, conditions, final_select_node, alias_map, pg_table,
 		                extra_alias_counter, ref, vertex_joins, csrs, optional_matches, operator_plan);
@@ -527,13 +523,12 @@ unique_ptr<SelectNode> PGQMatchFunction::TranslateMatch(ClientContext &context, 
 	PGQAppendElementTables(final_select_node->from_table, ref, alias_map, pg_table, vertex_elimination,
 	                       optional_matches, operator_plan);
 
-	auto final_column_list = PGQSelectList(ref.column_list, operator_plan);
 	if (operator_plan.result) {
-		return FinishPathFindingOperator(std::move(final_select_node), std::move(final_column_list), conditions,
+		return FinishPathFindingOperator(std::move(final_select_node), std::move(ref.column_list), conditions,
 		                                 operator_plan);
 	}
 	final_select_node->where_clause = CreateWhereClause(conditions);
-	final_select_node->select_list = std::move(final_column_list);
+	final_select_node->select_list = PGQSelectList(ref.column_list);
 	return final_select_node;
 }
 
