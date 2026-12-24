@@ -223,6 +223,15 @@ SELECT distance, path FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'A', 'A')
 ----
 0	[A]
 
+# Every vertex needs both coordinates, also when the graph has no edges.
+statement ok
+UPDATE place SET y = NULL WHERE name = 'E';
+
+statement error
+SELECT distance, path FROM astar('pg', 'place', 'road', 'w', 'x', 'y', 'A', 'A');
+----
+astar: every vertex needs both coordinates
+
 # Property aliases name the coordinates and the weight, and an integer vertex key gives a BIGINT path.
 statement ok
 CREATE TABLE junction(id BIGINT, lon DECIMAL(5, 1), lat DECIMAL(5, 1));

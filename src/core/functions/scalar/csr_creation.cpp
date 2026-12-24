@@ -87,6 +87,19 @@ static void CsrInitializeWeight(DuckPGQState &context, CSR &csr, int64_t e_size,
 	csr.initialized_w = true;
 }
 
+//! create_csr_vertex(csr_id, vertex count, inserted edges): creates the CSR with every degree 0, unless it exists.
+//! Returns the CSR id. The last argument is there to run this after the edges are inserted.
+static void CreateCsrFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
+	auto &info = func_expr.BindInfo()->Cast<CSRFunctionData>();
+	auto &context = state.GetContext();
+	auto duckpgq_state = GetDuckPGQState(context);
+	UnaryExecutor::Execute<int64_t, int32_t>(args.data[1], result, args.size(), [&](int64_t vertex_count) {
+		CsrInitializeVertex(context, *duckpgq_state, info.id, vertex_count);
+		return info.id;
+	});
+}
+
 static void CreateCsrVertexFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &func_expr = state.expr.Cast<BoundFunctionExpression>();
 	auto &info = func_expr.BindInfo()->Cast<CSRFunctionData>();
@@ -203,6 +216,13 @@ ScalarFunctionSet GetCSRVertexFunction() {
 	set.AddFunction(ScalarFunction(
 	    "create_csr_vertex", {LogicalType::INTEGER, LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT},
 	    LogicalType::BIGINT, CreateCsrVertexFunction, CSRFunctionData::CSRVertexBind));
+
+	ScalarFunction create_csr("create_csr_vertex", {LogicalType::INTEGER, LogicalType::BIGINT, LogicalType::BIGINT},
+	                          LogicalType::INTEGER, CreateCsrFunction, CSRFunctionData::CSRBind);
+	// Volatile, so that the optimizer does not run it while planning when the counts are constants.
+	create_csr.SetVolatile();
+	create_csr.SetFallible();
+	set.AddFunction(create_csr);
 
 	return set;
 }

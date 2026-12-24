@@ -1,0 +1,210 @@
+# name: test/sql/scalar/algorithms_dangling_edges.test
+# description: A graph none of whose edges joins to a vertex at both ends is answered like one without edges (cwida/duckpgq-extension#549)
+# group: [scalar]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE v(id BIGINT, x DOUBLE, y DOUBLE);
+
+statement ok
+INSERT INTO v VALUES (1, 0, 0), (2, 1, 0), (3, 2, 0);
+
+# The statistics of the key columns prove that no edge joins, so the optimizer drops the join of the edges to their
+# vertices. Both ends are missing, only the destination, only the source.
+foreach edge (10,11,1) (1,11,1) (10,2,1)
+
+# New tables each time: deleted rows would stay in the statistics
+statement ok
+CREATE TABLE e(src BIGINT, dst BIGINT, w BIGINT);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (v) EDGE TABLES (e SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+statement ok
+INSERT INTO e VALUES {edge};
+
+query IR
+SELECT id, pagerank FROM pagerank('g', 'v', 'e') ORDER BY id;
+----
+1	0.3333333333333333
+2	0.3333333333333333
+3	0.3333333333333333
+
+query IR
+SELECT id, pagerank FROM personalized_pagerank('g', 'v', 'e', 1) ORDER BY id;
+----
+1	1.0
+2	0.0
+3	0.0
+
+query III
+SELECT id, hub, authority FROM hits('g', 'v', 'e') ORDER BY id;
+----
+1	0.0	0.0
+2	0.0	0.0
+3	0.0	0.0
+
+query I
+SELECT count(DISTINCT componentId) FROM weakly_connected_component('g', 'v', 'e');
+----
+3
+
+query I
+SELECT count(DISTINCT componentId) FROM strongly_connected_component('g', 'v', 'e');
+----
+3
+
+# From every vertex: the degree of a vertex with a dangling edge is not read as an offset of the next one
+query II
+SELECT id, hops FROM k_hop_neighborhood('g', 'v', 'e', 1, 3);
+----
+1	0
+
+query II
+SELECT id, hops FROM k_hop_neighborhood('g', 'v', 'e', 2, 3);
+----
+2	0
+
+query II
+SELECT id, distance FROM dijkstra('g', 'v', 'e', 'w', 1) WHERE distance IS NOT NULL;
+----
+1	0
+
+query II
+SELECT id, distance FROM bellman_ford('g', 'v', 'e', 'w', 1) WHERE distance IS NOT NULL;
+----
+1	0
+
+query II
+SELECT distance, path FROM astar('g', 'v', 'e', 'w', 'x', 'y', 2, 2);
+----
+0	[2]
+
+query I
+SELECT count(DISTINCT community) FROM leiden('g', 'v', 'e');
+----
+3
+
+query I
+SELECT sum(local_clustering_coefficient) FROM local_clustering_coefficient('g', 'v', 'e');
+----
+0.0
+
+query I
+SELECT count(*) FROM graph_coloring('g', 'v', 'e') WHERE color = 0;
+----
+3
+
+query I
+SELECT count(*) FROM k_core('g', 'v', 'e') WHERE core_number = 0;
+----
+3
+
+query I
+SELECT count(*) FROM triangle_count('g', 'v', 'e') WHERE triangles = 0;
+----
+3
+
+query I
+SELECT count(DISTINCT community) FROM label_propagation('g', 'v', 'e');
+----
+3
+
+foreach operator false true
+
+statement ok
+SET duckpgq_path_finding_operator = {operator};
+
+# Every vertex reaches only itself, over the path of length 0
+foreach pattern -[x:e]->* <-[x:e]-* -[x:e]-* -[x:e]->{0,3} -[x:e]-{0,3}
+
+query III
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:v){pattern}(b:v) COLUMNS (a.id AS a, b.id AS b, path_length(p) AS l)) ORDER BY a, b;
+----
+1	1	0
+2	2	0
+3	3	0
+
+query II
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:v){pattern}(b:v) COLUMNS (a.id AS a, b.id AS b)) ORDER BY a, b;
+----
+1	1
+2	2
+3	3
+
+endloop
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:v)-[x:e]->+(b:v) COLUMNS (a.id AS a));
+----
+0
+
+endloop
+
+statement ok
+RESET duckpgq_path_finding_operator;
+
+query III
+FROM GRAPH_TABLE (g MATCH p = ANY CHEAPEST (a:v)-[x:e COST x.w]->*(b:v) COLUMNS (a.id AS a, b.id AS b, path_cost(p) AS cost)) ORDER BY a, b;
+----
+1	1	0
+2	2	0
+3	3	0
+
+statement ok
+DROP PROPERTY GRAPH g;
+
+statement ok
+DROP TABLE e;
+
+endloop
+
+# The same for edges that all have their vertices, when the filter of the quantified edge accepts none of them
+statement ok
+CREATE TABLE f(src BIGINT, dst BIGINT);
+
+statement ok
+INSERT INTO f VALUES (1, 2), (2, 3);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (v) EDGE TABLES (f SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES v (id));
+
+foreach arrow -> -
+
+query II
+FROM GRAPH_TABLE (g MATCH ANY SHORTEST (a:v)-[x:f WHERE x.src > 5]{arrow}*(b:v) COLUMNS (a.id AS a, b.id AS b)) ORDER BY a, b;
+----
+1	1
+2	2
+3	3
+
+endloop
+
+# Edges between two vertex tables, whose CSR numbers the vertices of both
+statement ok
+CREATE TABLE t(id BIGINT);
+
+statement ok
+INSERT INTO t VALUES (1), (2);
+
+statement ok
+CREATE TABLE vt(src BIGINT, dst BIGINT);
+
+statement ok
+CREATE PROPERTY GRAPH h VERTEX TABLES (v, t) EDGE TABLES (vt SOURCE KEY (src) REFERENCES v (id) DESTINATION KEY (dst) REFERENCES t (id));
+
+statement ok
+INSERT INTO vt VALUES (1, 11);
+
+foreach pattern -[x:vt]->{1,3} -[x:vt]-{1,3}
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (h MATCH ANY SHORTEST (a:v){pattern}(b:t) COLUMNS (a.id AS a));
+----
+0
+
+endloop
