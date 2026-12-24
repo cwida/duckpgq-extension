@@ -148,7 +148,9 @@ what the syntax decides; anything that needs the catalog or the graph is checked
   variable are translated in `match_path_functions.cpp` (`CheckNamedSubpath`). `match_path_finding_operator.cpp`
   holds what the path-finding operator adds behind `duckpgq_path_finding_operator`: `PlanPathFindingOperator` takes
   a quantified edge out of the SQL translation, and `FinishPathFindingOperator` wraps the translated MATCH in the
-  queries that run the operator; the stages share a `PathFindingOperatorPlan`. `ANY CHEAPEST` with its `COST` and
+  queries that run the operator; the stages share a `PathFindingOperatorPlan`. `match_operator_columns.cpp` holds what
+  the operator needs to know of the columns of `COLUMNS`: it resolves their unqualified names and aliases and decides
+  whether they can be computed around the operator (`PGQPrepareOperatorColumns`). `ANY CHEAPEST` with its `COST` and
   `path_cost(p)` are translated in `match_cheapest_path.cpp` (`PGQMatchFunction::CheapestPathCost`, over the
   weighted CSR of `GetPathFindingCSR`).
   A stored reference arrives as the text of its clause, `duckpgq_match('GRAPH_TABLE (...)')`, which

@@ -1,0 +1,444 @@
+# name: test/sql/path_finding/path_finding_operator_expressions.test
+# description: The path-finding operator serves a path function inside a larger expression of COLUMNS, with the same rows and names as the SQL translation (cwida/duckpgq-extension#556)
+# group: [path_finding]
+
+require duckpgq
+
+require json
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+statement ok
+CREATE TABLE person(id BIGINT PRIMARY KEY, name VARCHAR, j JSON, s STRUCT(f INTEGER));
+
+statement ok
+INSERT INTO person SELECT i, 'n' || i, '{"x": ' || i || '}', {f: i * 10} FROM range(5) t(i);
+
+statement ok
+CREATE TABLE knows(src BIGINT NOT NULL REFERENCES person(id), dst BIGINT NOT NULL REFERENCES person(id));
+
+# The chain 0 -> 1 -> 2 -> 3; 4 knows nobody, so no path leads to it
+statement ok
+INSERT INTO knows VALUES (0, 1), (1, 2), (2, 3);
+
+# since is a column of no other table
+statement ok
+CREATE TABLE likes(liker BIGINT NOT NULL, liked BIGINT NOT NULL, since INTEGER);
+
+statement ok
+INSERT INTO likes VALUES (0, 1, 10), (2, 1, 20);
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (person) EDGE TABLES (
+    knows SOURCE KEY (src) REFERENCES person (id) DESTINATION KEY (dst) REFERENCES person (id),
+    likes SOURCE KEY (liker) REFERENCES person (id) DESTINATION KEY (liked) REFERENCES person (id));
+
+# The SQL translation, the operator with a CSR built for the query, and the operator over an index
+foreach route sql built index
+
+onlyif route=built
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+onlyif route=index
+statement ok
+CREATE INDEX knows_csr ON knows USING CSR (src, dst);
+
+query III
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) * 2 AS doubled, path_length(p)::DOUBLE AS d, b.id)) ORDER BY id;
+----
+0	0.0	1
+2	1.0	2
+4	2.0	3
+
+# The type is that of the expression over a BIGINT
+query II
+SELECT DISTINCT typeof(doubled), typeof(half) FROM GRAPH_TABLE (g
+    MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) * 2 AS doubled, path_length(p) / 2 AS half));
+----
+BIGINT	DOUBLE
+
+# A column without AS is named as written
+query I
+SELECT column_name FROM (DESCRIBE FROM GRAPH_TABLE (g
+    MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p), path_length(p) * 2, path_length(p)::DOUBLE, len(vertices(p)) + a.id)));
+----
+path_length(p)
+(path_length(p) * 2)
+CAST(path_length(p) AS DOUBLE)
+(len(vertices(p)) + a.id)
+
+# The name keeps the reference as written when vertex elimination takes it from the edge before a
+query I
+SELECT column_name FROM (DESCRIBE FROM GRAPH_TABLE (g
+    MATCH (z:person)-[y:knows]->(x:person), p = ANY SHORTEST (a:person)-[k:knows]->*(b:person)
+    WHERE a.id = 1 AND z.id = 0
+    COLUMNS (path_length(p) + x.id)));
+----
+(path_length(p) + x.id)
+
+query IIII
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (len(vertices(p)) AS v, len(edges(p)) + path_length(p) AS e, len(element_id(p)) AS el,
+             vertices(p)[-1] = b.id AS ends_at_b)) ORDER BY v;
+----
+1	0	1	true
+2	2	3	true
+3	4	5	true
+
+# With the source, with the destination and with both
+query III
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id IN (1, 2))-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) * 10 + a.id AS with_a, path_length(p) * 10 + b.id AS with_b,
+             path_length(p) * 10 + a.id * b.id AS with_both)) ORDER BY ALL;
+----
+1	1	1
+2	2	4
+11	12	12
+12	13	16
+21	23	23
+
+# Two uses of a path function under one name, next to other columns of that name
+query IIII
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) + 1 AS n, a.id AS n, b.name AS n, path_length(p) + 1 AS n)) ORDER BY n;
+----
+1	1	n1	1
+2	1	n2	2
+3	1	n3	3
+
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (vertices(p)[1] AS n, a.name AS n)) ORDER BY ALL;
+----
+1	n1
+1	n1
+1	n1
+
+# Window functions and MATCHNUM() range over the matches, of which 4 is none
+query IIII
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) * 2 AS doubled, sum(path_length(p)) OVER () AS total,
+             count(*) OVER (PARTITION BY path_length(p) % 2) AS parity, b.id)) ORDER BY id;
+----
+0	3	2	1
+2	3	1	2
+4	3	2	3
+
+query III
+SELECT count(DISTINCT m), min(m), max(m) FROM GRAPH_TABLE (g
+    MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (matchnum() AS m, path_length(p) * 2 AS doubled));
+----
+3	1	3
+
+query I
+SELECT sum(m) FROM GRAPH_TABLE (g
+    MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (matchnum() * 100 + path_length(p) + a.id AS m));
+----
+606
+
+# An aggregate ranges over the matches as well, also next to one without a path function
+query III
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (max(path_length(p)) AS longest, count(*) AS matches, sum(b.id) AS ids));
+----
+2	3	6
+
+# In a lambda, whose parameter is no column, a struct field and the JSON arrow
+query III
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (list_transform(vertices(p), lambda v: v * 10 + path_length(p) + a.id) AS l,
+             list_transform([{'v': path_length(p)}], lambda x: x.v) AS f,
+             [z + path_length(p) for z in [0, a.id]] AS c)) ORDER BY l;
+----
+[11]	[0]	[0, 1]
+[12, 22]	[1]	[1, 2]
+[13, 23, 33]	[2]	[2, 3]
+
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) + (b.j ->> 'x')::INTEGER AS x, path_length(p) + a.s.f AS sf)) ORDER BY x;
+----
+1	10
+3	11
+5	12
+
+# A subquery, in the column of the path function and in another one
+query I
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) + (SELECT count(*) FROM person x WHERE x.id <= b.id) AS n)) ORDER BY n;
+----
+2
+4
+6
+
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) * 2 AS doubled, (SELECT count(*) FROM person x WHERE x.id <= b.id) AS n)) ORDER BY n;
+----
+0	2
+2	3
+4	4
+
+# count(*) as the only column, and the same path function twice without AS
+query I
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (count(*))) ORDER BY ALL;
+----
+3
+
+query III
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (vertices(p), path_length(p), path_length(p))) ORDER BY ALL;
+----
+[1]	0	0
+[1, 2]	1	1
+[1, 2, 3]	2	2
+
+# A column that refers to the alias of an earlier one, of the source, the destination, a path function or a window
+query IIII
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (a.id AS x, x + 1 AS y, alias.x + 2 AS z, path_length(p) + x AS w)) ORDER BY ALL;
+----
+1	2	3	1
+1	2	3	2
+1	2	3	3
+
+query III
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) AS d, d * 2 AS e, sum(d) OVER () AS s)) ORDER BY ALL;
+----
+0	0	3
+1	2	3
+2	4	3
+
+query IIII
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (b.id AS x, x * a.id AS y, vertices(p) AS v, len(v) + x AS l)) ORDER BY ALL;
+----
+1	1	[1]	2
+2	2	[1, 2]	4
+3	3	[1, 2, 3]	6
+
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (row_number() OVER (ORDER BY b.id) AS r, r * 2 AS s)) ORDER BY ALL;
+----
+1	2
+2	4
+3	6
+
+# The parameter of a lambda hides the alias
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (a.id AS x, list_transform([5], lambda x: x + 1) AS y)) ORDER BY ALL;
+----
+1	[6]
+1	[6]
+1	[6]
+
+# The alias is used inside or next to a subquery
+query III
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (a.id AS x, (SELECT x + 1) AS y, path_length(p) AS d)) ORDER BY ALL;
+----
+1	2	0
+1	2	1
+1	2	2
+
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) AS d, d * (SELECT 2) AS e)) ORDER BY ALL;
+----
+0	0
+1	2
+2	4
+
+# An alias can only be used after it is defined
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (x + 1 AS y, a.id AS x));
+----
+cannot be referenced before it is defined
+
+# An unqualified property of one element, in every kind of column. It takes precedence over an alias of its name.
+query III
+FROM GRAPH_TABLE (g MATCH (c:person)-[e:likes]->(a:person), p = ANY SHORTEST (a:person)-[k:knows]->*(b:person)
+    COLUMNS (since, path_length(p) + since AS n, list_transform([1], lambda v: v + since) AS l)) ORDER BY ALL;
+----
+10	10	[11]
+10	11	[11]
+10	12	[11]
+20	20	[21]
+20	21	[21]
+20	22	[21]
+
+query III
+FROM GRAPH_TABLE (g MATCH (c:person)-[e:likes]->(a:person), p = ANY SHORTEST (a:person)-[k:knows]->*(b:person)
+    COLUMNS (row_number() OVER (ORDER BY since DESC, b.id) AS r, e.liker AS since, since + 1 AS t)) ORDER BY ALL;
+----
+1	2	21
+2	2	21
+3	2	21
+4	0	11
+5	0	11
+6	0	11
+
+query IIII
+FROM GRAPH_TABLE (g MATCH (c:person)-[e:likes]->(a:person), p = ANY SHORTEST (a:person)-[k:knows]->*(b:person)
+    COLUMNS (sum(since) AS s, max(path_length(p)) AS m, sum(since) FILTER (since > 10) AS f, round(geomean(since), 3) AS g)) ORDER BY ALL;
+----
+90	2	60	14.142
+
+query I
+SELECT column_name FROM (DESCRIBE FROM GRAPH_TABLE (g MATCH (c:person)-[e:likes]->(a:person), p = ANY SHORTEST (a:person)-[k:knows]->*(b:person)
+    COLUMNS (since, since + 1, path_length(p) + since, sum(since) OVER ())));
+----
+since
+(since + 1)
+(path_length(p) + since)
+sum(since) OVER ()
+
+# A subquery inside a window function or an aggregate, or next to an aggregate
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (row_number() OVER (ORDER BY (SELECT -b.id)) AS r, b.id)) ORDER BY ALL;
+----
+1	3
+2	2
+3	1
+
+query III
+FROM GRAPH_TABLE (g MATCH (c:person)-[e:likes]->(a:person), p = ANY SHORTEST (a:person)-[k:knows]->*(b:person)
+    COLUMNS (sum((SELECT since)) AS s, max(path_length(p)) AS m, (SELECT 42) AS c)) ORDER BY ALL;
+----
+90	2	42
+
+# An unqualified property of both ends is ambiguous, also in a window function or an aggregate and next to an alias of
+# its name
+foreach expression sum(id)OVER() sum(id) id+1
+
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (a.id AS id, {expression} AS n));
+----
+Ambiguous reference to column name "id"
+
+endloop
+
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) + 1 AS n, id));
+----
+Ambiguous reference to column name "id"
+
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) + id AS n));
+----
+Ambiguous reference to column name "id"
+
+# The functions of two paths in one expression
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person),
+                          q = ANY SHORTEST (b:person)-[l:knows]->*(c:person WHERE c.id = 3)
+    COLUMNS (path_length(p) * 10 + path_length(q) AS pq, len(vertices(p)) AS v)) ORDER BY pq;
+----
+2	1
+11	2
+20	3
+
+endloop
+
+# What the operator serves, over the index
+foreach expression path_length(p) path_length(p)*2 path_length(p)::DOUBLE path_length(p)+a.id path_length(p)+b.id
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS ({expression} AS x));
+----
+physical_plan	<REGEX>:.*Mode: reach.*
+
+endloop
+
+# A column of both ends is computed from the pairs
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) + a.id * b.id AS x));
+----
+physical_plan	<REGEX>:.*Mode: iterativelength.*
+
+foreach expression len(vertices(p)) len(edges(p))+path_length(p) element_id(p)[1]
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS ({expression} AS x));
+----
+physical_plan	<REGEX>:.*Mode: shortestpath.*
+
+endloop
+
+# A subquery in the expression keeps the SQL translation
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) + (SELECT count(*) FROM person) AS x));
+----
+physical_plan	<!REGEX>:.*Mode: (reach|iterativelength|shortestpath).*
+
+# A reference to the alias of another column and an unqualified property of one element keep the operator and its mode
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (b.id AS x, x + a.id AS y, path_length(p) AS d, d * 2 AS e));
+----
+physical_plan	<REGEX>:.*Mode: reach.*
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH (c:person)-[e:likes]->(a:person), p = ANY SHORTEST (a:person)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) + since AS n));
+----
+physical_plan	<REGEX>:.*Mode: reach.*
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH (c:person)-[e:likes]->(a:person), p = ANY SHORTEST (a:person)-[k:knows]->*(b:person)
+    COLUMNS (sum(since) AS s));
+----
+physical_plan	<REGEX>:.*Mode: reach.*
+
+# What is computed neither before nor after the operator keeps the SQL translation
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (a.id AS x, (SELECT x) AS y));
+----
+physical_plan	<!REGEX>:.*Mode: (reach|iterativelength|shortestpath).*
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (row_number() OVER (ORDER BY (SELECT b.id)) AS r));
+----
+physical_plan	<!REGEX>:.*Mode: (reach|iterativelength|shortestpath).*
+
+# The functions of a searched path and of a path of one edge in one expression, with the paths in either order
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->*(b:person), q = (b:person)-[l:likes]->(c:person)
+    COLUMNS (path_length(p) + path_length(q) AS x));
+----
+physical_plan	<REGEX>:.*Mode: iterativelength.*
+
+query II
+EXPLAIN FROM GRAPH_TABLE (g MATCH q = (b:person)-[l:likes]->(c:person), p = ANY SHORTEST (a:person)-[k:knows]->*(b:person)
+    COLUMNS (path_length(p) + path_length(q) AS x));
+----
+physical_plan	<REGEX>:.*Mode: iterativelength.*
+
+# A path function on a name that is no path variable
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person WHERE a.id = 1)-[k:knows]->*(b:person)
+    COLUMNS (path_length(q)));
+----
+path_length does not exist

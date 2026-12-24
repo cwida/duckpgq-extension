@@ -1,6 +1,8 @@
 #include "duckpgq/core/functions/table/match.hpp"
 #include "duckpgq/core/functions/table/match_cheapest_path.hpp"
 #include "duckpgq/core/functions/table/match_element_rewrite.hpp"
+#include "duckpgq/core/functions/table/match_operator_columns.hpp"
+#include "duckpgq/core/functions/table/match_path_functions.hpp"
 
 #include "duckpgq/core/index/csr_index.hpp"
 #include "duckpgq/core/operator/partitioned_csr_geometry.hpp"
@@ -16,6 +18,7 @@
 #include "duckdb/parser/expression/comparison_expression.hpp"
 #include "duckdb/parser/expression/constant_expression.hpp"
 #include "duckdb/parser/expression/function_expression.hpp"
+#include "duckdb/parser/expression/lambda_expression.hpp"
 #include "duckdb/parser/expression/operator_expression.hpp"
 #include "duckdb/parser/parsed_expression_iterator.hpp"
 #include "duckdb/parser/statement/select_statement.hpp"
@@ -37,8 +40,8 @@ static constexpr const char *PATH_FINDING_PAIR_SRC = "__duckpgq_pair_src";
 static constexpr const char *PATH_FINDING_PAIR_DST = "__duckpgq_pair_dst";
 static constexpr const char *PATH_FINDING_ENDPOINTS_ALIAS = "__duckpgq_path_edges";
 static constexpr const char *PATH_FINDING_PAIRS_ALIAS = "__duckpgq_path_pairs";
-//! Prefix of the columns that the candidate query passes to a column the outer query computes (PGQMoveWindowColumns)
-static constexpr const char *PATH_FINDING_WINDOW_INPUT = "__duckpgq_window_input_";
+//! Prefix of the columns that the candidate query passes to the columns of COLUMNS (PGQComputeAfterOperator)
+static constexpr const char *PATH_FINDING_COLUMN_INPUT = "__duckpgq_column_input_";
 //! The largest lower bound of a quantifier the operator answers
 static constexpr int64_t PATH_FINDING_OPERATOR_MAX_LOWER_BOUND = 1;
 
@@ -99,124 +102,43 @@ static unique_ptr<SubqueryRef> CreatePathFindingEndpointSubquery(const PropertyG
 	return DuckPGQSQL::ParseSubqueryRef(query.str(), alias, "DuckPGQ undirected path-finding endpoint input");
 }
 
-//! Whether an expression refers to a column of the pattern element `binding` (as binding.column)
-//! Whether [expression] contains a subquery. The expression iterator does not enter one, so what a subquery
-//! references is not known to the translation.
-static bool PGQContainsSubquery(const ParsedExpression &expression) {
-	if (expression.GetExpressionClass() == ExpressionClass::SUBQUERY) {
-		return true;
-	}
-	bool found = false;
-	ParsedExpressionIterator::EnumerateChildren(
-	    expression, [&](const ParsedExpression &child) { found = found || PGQContainsSubquery(child); });
-	return found;
+//! Adds [expression] to [inputs], the columns of the candidate query, and returns the reference to it in the pairs.
+static unique_ptr<ParsedExpression> PGQPassThroughPairs(unique_ptr<ParsedExpression> expression,
+                                                        vector<unique_ptr<ParsedExpression>> &inputs) {
+	auto input_alias = PATH_FINDING_COLUMN_INPUT + std::to_string(inputs.size());
+	expression->SetAlias(Identifier(input_alias));
+	inputs.push_back(std::move(expression));
+	return DuckPGQSQL::ParseExpression(DuckPGQSQL::Column(input_alias, string(PATH_FINDING_PAIRS_ALIAS)),
+	                                   "DuckPGQ MATCH column input");
 }
 
-//! Whether [expression] contains a window function, which is what MATCHNUM() is rewritten to: a number per row of
-//! the query it is evaluated in.
-static bool PGQContainsWindow(const ParsedExpression &expression) {
-	if (expression.GetExpressionClass() == ExpressionClass::WINDOW) {
-		return true;
-	}
-	bool found = false;
-	ParsedExpressionIterator::EnumerateChildren(
-	    expression, [&](const ParsedExpression &child) { found = found || PGQContainsWindow(child); });
-	return found;
-}
-
-//! The name of a column of COLUMNS in the result, set as its alias when it has none.
-static string PGQEnsureColumnAlias(ParsedExpression &column) {
-	string alias = column.GetAlias().GetIdentifierName();
-	if (alias.empty()) {
-		if (column.GetExpressionClass() == ExpressionClass::COLUMN_REF) {
-			alias = column.Cast<ColumnRefExpression>().ColumnNames().back().GetIdentifierName();
-		} else {
-			alias = column.GetName().GetIdentifierName();
-		}
-		column.SetAlias(Identifier(alias));
-	}
-	return alias;
-}
-
-//! Replaces every reference to a column of an element in [expression] by a reference to a column of the pairs, and
-//! appends the referenced column under that name to [inputs], the columns the candidate query adds for it.
-static void PGQHoistColumnRefs(unique_ptr<ParsedExpression> &expression, vector<unique_ptr<ParsedExpression>> &inputs) {
-	if (expression->GetExpressionClass() == ExpressionClass::SUBQUERY) {
-		// The translation does not look into a subquery, so its references cannot be passed on
-		throw NotImplementedException("A column of COLUMNS with a window function or MATCHNUM() and a subquery is "
-		                              "not supported next to a quantified edge with duckpgq_path_finding_operator; "
-		                              "set duckpgq_path_finding_operator = false");
-	}
+//! Replaces every qualified column reference in [expression] by a reference to a column of the pairs that passes it
+//! through, except those qualified by one of [outer_names] and those to one of [column_aliases], which the query after
+//! the operator resolves itself.
+static void PGQHoistColumnRefs(unique_ptr<ParsedExpression> &expression, const case_insensitive_set_t &outer_names,
+                               const case_insensitive_set_t &column_aliases,
+                               vector<unique_ptr<ParsedExpression>> &inputs) {
 	if (expression->GetExpressionClass() == ExpressionClass::COLUMN_REF) {
-		if (expression->Cast<ColumnRefExpression>().ColumnNames().size() < 2) {
-			return; // no column of an element: a lambda parameter
+		auto &names = expression->Cast<ColumnRefExpression>().ColumnNames();
+		if (names.size() > 1 && !outer_names.count(names[0].GetIdentifierName()) &&
+		    !PGQIsColumnAlias(names, column_aliases)) {
+			expression = PGQPassThroughPairs(std::move(expression), inputs);
 		}
-		auto input_alias = PATH_FINDING_WINDOW_INPUT + std::to_string(inputs.size());
-		expression->SetAlias(Identifier(input_alias));
-		inputs.push_back(std::move(expression));
-		expression = DuckPGQSQL::ParseExpression(DuckPGQSQL::Column(input_alias, string(PATH_FINDING_PAIRS_ALIAS)),
-		                                         "DuckPGQ MATCH window function input");
 		return;
 	}
-	ParsedExpressionIterator::EnumerateChildren(
-	    *expression, [&](unique_ptr<ParsedExpression> &child) { PGQHoistColumnRefs(child, inputs); });
-}
-
-//! A column the outer query of the pair mode computes, as SQL over the pairs.
-struct PGQOuterColumn {
-	string alias;
-	string sql;
-};
-
-//! Pair mode: a window function in COLUMNS, which MATCHNUM() is too, ranges over the matches. The candidate query
-//! holds the pairs, also those without a path, so the outer query computes such a column, after its filter on the
-//! length. The column stays in [columns] as a placeholder that keeps its position, the element columns it reads
-//! are appended to [columns] under the names returned in [input_aliases], and the result is what the outer query
-//! puts in the place of each placeholder.
-static vector<PGQOuterColumn> PGQMoveWindowColumns(vector<unique_ptr<ParsedExpression>> &columns,
-                                                   vector<string> &input_aliases) {
-	vector<PGQOuterColumn> outer_columns;
-	vector<unique_ptr<ParsedExpression>> inputs;
-	for (auto &column : columns) {
-		if (!PGQContainsWindow(*column)) {
-			continue;
+	if (expression->GetExpressionClass() == ExpressionClass::LAMBDA) {
+		auto &lambda = expression->Cast<LambdaExpression>();
+		auto parameters = PGQLambdaParameters(lambda);
+		if (!parameters.empty()) {
+			auto body_names = outer_names;
+			body_names.insert(parameters.begin(), parameters.end());
+			PGQHoistColumnRefs(lambda.RightMutable(), body_names, column_aliases, inputs);
+			return;
 		}
-		auto alias = PGQEnsureColumnAlias(*column);
-		PGQHoistColumnRefs(column, inputs);
-		outer_columns.push_back({alias, column->ToString()});
-		column = DuckPGQSQL::ParseExpression("NULL", alias, "DuckPGQ MATCH window function placeholder");
 	}
-	for (auto &input : inputs) {
-		input_aliases.push_back(input->GetAlias().GetIdentifierName());
-		columns.push_back(std::move(input));
-	}
-	return outer_columns;
-}
-
-//! Whether [expression] has a column reference that is not a column of [binding].
-static bool PGQReferencesOtherThan(const ParsedExpression &expression, const string &binding) {
-	if (expression.GetExpressionClass() == ExpressionClass::COLUMN_REF) {
-		auto &names = expression.Cast<ColumnRefExpression>().ColumnNames();
-		return names.size() < 2 || !StringUtil::CIEquals(names[0].GetIdentifierName(), binding);
-	}
-	bool found = false;
-	ParsedExpressionIterator::EnumerateChildren(
-	    expression, [&](const ParsedExpression &child) { found = found || PGQReferencesOtherThan(child, binding); });
-	return found;
-}
-
-static bool PGQReferencesBinding(const ParsedExpression &expression, const string &binding) {
-	if (expression.GetExpressionClass() == ExpressionClass::COLUMN_REF) {
-		auto &names = expression.Cast<ColumnRefExpression>().ColumnNames();
-		return names.size() >= 2 && StringUtil::CIEquals(names[0].GetIdentifierName(), binding);
-	}
-	bool found = false;
-	ParsedExpressionIterator::EnumerateChildren(expression, [&](const ParsedExpression &child) {
-		if (!found) {
-			found = PGQReferencesBinding(child, binding);
-		}
+	ParsedExpressionIterator::EnumerateChildren(*expression, [&](unique_ptr<ParsedExpression> &child) {
+		PGQHoistColumnRefs(child, outer_names, column_aliases, inputs);
 	});
-	return found;
 }
 
 //! vertices(p) and element_id(p) name a vertex by its key on every route. The index route's paths hold keys; the
@@ -337,9 +259,9 @@ bool PGQMatchFunction::PlanPathFindingOperator(const string &prev_binding, const
 		    PATH_FINDING_PAIR_DST, "DuckPGQ path-finding destination key");
 		plan.result = make_uniq<PathFindingOperatorResult>(PathFindingOperatorResult {
 		    std::move(source_expression), std::move(destination_expression), nullptr, string(),
-		    string(PATH_FINDING_RESULT_ALIAS), path_variable, vector<std::pair<string, string>>(),
-		    CSRIndex::CacheKey(*edge_table, index_name), 0, 0, subpath->lower, subpath->upper, return_path,
-		    next_binding, edge_table->destination_pg_table, edge_table->destination_pk[0].GetIdentifierName()});
+		    string(PATH_FINDING_RESULT_ALIAS), path_variable, CSRIndex::CacheKey(*edge_table, index_name), 0, 0,
+		    subpath->lower, subpath->upper, return_path, next_binding, edge_table->destination_pg_table,
+		    edge_table->destination_pk[0].GetIdentifierName()});
 		return true;
 	}
 	idx_t vertex_count;
@@ -358,51 +280,25 @@ bool PGQMatchFunction::PlanPathFindingOperator(const string &prev_binding, const
 		                                PATH_FINDING_PAIR_DST, "DuckPGQ path-finding destination row ID");
 		plan.result = make_uniq<PathFindingOperatorResult>(PathFindingOperatorResult {
 		    std::move(source_expression), std::move(destination_expression), std::move(endpoints),
-		    std::move(endpoint_alias), string(PATH_FINDING_RESULT_ALIAS), path_variable,
-		    vector<std::pair<string, string>>(), std::move(cache_key), vertex_count, edge_count, subpath->lower,
-		    subpath->upper, return_path, next_binding, edge_table->destination_pg_table, string("rowid")});
+		    std::move(endpoint_alias), string(PATH_FINDING_RESULT_ALIAS), path_variable, std::move(cache_key),
+		    vertex_count, edge_count, subpath->lower, subpath->upper, return_path, next_binding,
+		    edge_table->destination_pg_table, string("rowid")});
 		plan.result->vertex_key_values = EdgeTableVertexKeyValues(*edge_table);
 		return true;
 	}
 	return false;
 }
 
-void PGQMatchFunction::CollectPathProjections(const MatchExpression &ref, PathFindingOperatorPlan &plan) {
-	if (!plan.enabled) {
+//! Collects in [functions] the names of the path functions that [expression] calls on one of [path_variables]
+static void PGQCollectPathFunctions(const ParsedExpression &expression, const case_insensitive_set_t &path_variables,
+                                    case_insensitive_set_t &functions) {
+	auto call = PGQGetPathFunctionCall(expression, path_variables);
+	if (!call.function_name.empty()) {
+		functions.insert(call.function_name);
 		return;
 	}
-	for (auto &expression : ref.column_list) {
-		if (expression->GetExpressionClass() != ExpressionClass::FUNCTION) {
-			continue;
-		}
-		auto &function = expression->Cast<FunctionExpression>();
-		auto function_name = StringUtil::Lower(function.FunctionName().GetIdentifierName());
-		if (function_name != "element_id" && function_name != "vertices" && function_name != "edges") {
-			continue;
-		}
-		auto &arguments = function.GetArguments();
-		if (arguments.empty() || arguments[0].GetExpression().GetExpressionClass() != ExpressionClass::COLUMN_REF) {
-			continue;
-		}
-		auto &column_names = arguments[0].GetExpression().Cast<ColumnRefExpression>().ColumnNames();
-		if (column_names.size() == 1) {
-			plan.path_projections.insert(column_names[0].GetIdentifierName());
-		}
-	}
-}
-
-//! Whether [expression] contains a call of a path function on one of [path_variables]
-static bool PGQContainsPathFunction(const ParsedExpression &expression, const case_insensitive_set_t &path_variables) {
-	if (!PGQGetPathFunctionCall(expression, path_variables).function_name.empty()) {
-		return true;
-	}
-	bool found = false;
-	ParsedExpressionIterator::EnumerateChildren(expression, [&](const ParsedExpression &child) {
-		if (!found) {
-			found = PGQContainsPathFunction(child, path_variables);
-		}
-	});
-	return found;
+	ParsedExpressionIterator::EnumerateChildren(
+	    expression, [&](const ParsedExpression &child) { PGQCollectPathFunctions(child, path_variables, functions); });
 }
 
 bool PGQMatchFunction::DeferPathFunctions(SubPath &subpath, const MatchExpression &ref,
@@ -431,21 +327,28 @@ bool PGQMatchFunction::DeferPathFunctions(SubPath &subpath, const MatchExpressio
 	}
 	const case_insensitive_set_t path_variables {subpath.path_variable};
 	bool has_path_function = false;
+	bool projects_elements = false;
 	for (auto &column : ref.column_list) {
-		auto function_name = PGQGetPathFunctionCall(*column, path_variables).function_name;
-		if (function_name == PGQ_PATH_COST_FUNCTION) {
+		case_insensitive_set_t functions;
+		PGQCollectPathFunctions(*column, path_variables, functions);
+		if (functions.empty()) {
+			continue;
+		}
+		// The column is computed after the operator, from what the candidate query passes on. With a reference that
+		// cannot be passed on it is translated now, to the shortest-path CTE, which keeps the quantified edge with
+		// the SQL translation.
+		if (functions.count(PGQ_PATH_COST_FUNCTION) ||
+		    PGQHasUnresolvedReference(*column, plan.column_aliases, plan.match_path_variables)) {
 			return false;
 		}
-		if (!function_name.empty()) {
-			has_path_function = true;
-		} else if (PGQContainsPathFunction(*column, path_variables)) {
-			// The operator serves a path function that is a column of its own. Inside a larger expression it is
-			// translated now, to the shortest-path CTE, which keeps the quantified edge with the SQL translation.
-			return false;
-		}
+		has_path_function = true;
+		projects_elements = projects_elements || functions.size() > 1 || !functions.count("path_length");
 	}
 	if (!has_path_function) {
 		return false;
+	}
+	if (projects_elements) {
+		plan.path_projections.insert(subpath.path_variable);
 	}
 	// Decided after the pattern is processed: the operator serves the subpath, or TranslateDeferredPathFunctions
 	// expands the shortest-path CTE
@@ -465,6 +368,16 @@ void PGQMatchFunction::TranslateDeferredPathFunctions(MatchExpression &ref, Crea
 		auto uses_operator = plan.result && StringUtil::CIEquals(plan.result->path_variable, subpath->path_variable);
 		if (!uses_operator) {
 			CheckNamedSubpath(*subpath, ref, pg_table, final_select_node, conditions, csrs, plan);
+			continue;
+		}
+		// Named as written, before vertex elimination rewrites the references, see CheckNamedSubpath
+		const case_insensitive_set_t path_variables {subpath->path_variable};
+		for (auto &column : ref.column_list) {
+			case_insensitive_set_t functions;
+			PGQCollectPathFunctions(*column, path_variables, functions);
+			if (!functions.empty() && !column->HasAlias()) {
+				column->SetAlias(Identifier(column->ToString()));
+			}
 		}
 	}
 }
@@ -491,14 +404,15 @@ void PGQMatchFunction::PlanPathFindingReach(PathFindingOperatorPlan &plan, const
 			pinned = true;
 		}
 	}
-	// In reach mode a column is computed either before the operator, without the destination table, or after it,
-	// with nothing but the destination table. A column that needs both sides, or a subquery, whose references are
-	// not known here, keeps the pair mode. The match number (a window function) counts the rows after the operator,
-	// one per match, so it is a column of the second kind: with anything but the destination it needs both sides.
+	// A column that uses the destination together with another element, or a subquery, whose references are not known
+	// here, keeps the pair mode. The match number (a window function) counts the rows after the operator, one per
+	// match, and keeps it with anything but the destination. A path function reads the operator's result only.
+	const auto &path_variables = plan.match_path_variables;
 	for (auto &column : ref.column_list) {
 		bool after_operator = PGQReferencesBinding(*column, result.destination_binding) || PGQContainsWindow(*column);
-		if (PGQContainsSubquery(*column) ||
-		    (after_operator && PGQReferencesOtherThan(*column, result.destination_binding))) {
+		if (PGQHasUnresolvedReference(*column, plan.column_aliases, path_variables) ||
+		    (after_operator &&
+		     PGQReferencesOtherThan(*column, result.destination_binding, plan.column_aliases, path_variables))) {
 			pinned = true;
 		}
 	}
@@ -512,29 +426,6 @@ void PGQMatchFunction::PlanPathFindingReach(PathFindingOperatorPlan &plan, const
 		result.destination_expression = result.source_expression->Copy();
 		result.destination_expression->SetAlias(Identifier(PATH_FINDING_PAIR_DST));
 	}
-}
-
-bool PGQMatchFunction::ProjectOperatorPathFunction(FunctionExpression &function, PathFindingOperatorPlan &plan,
-                                                   vector<unique_ptr<ParsedExpression>> &final_column_list) {
-	if (!plan.result) {
-		return false;
-	}
-	auto &operator_result = *plan.result;
-	const case_insensitive_set_t path_variables {operator_result.path_variable};
-	auto call = PGQGetPathFunctionCall(function, path_variables);
-	if (call.function_name.empty()) {
-		return false;
-	}
-	// The operator runs once; the outer query derives the column from its result under this alias
-	auto projection_alias = function.GetAlias().GetIdentifierName();
-	if (projection_alias.empty()) {
-		projection_alias = call.function_name + "(" + call.path_variable + ")";
-	}
-	operator_result.projected_aliases.emplace_back(projection_alias, call.function_name);
-	final_column_list.push_back(
-	    DuckPGQSQL::ParseExpression(call.function_name == "path_length" ? "NULL::BIGINT" : "NULL::BIGINT[]",
-	                                projection_alias, "DuckPGQ MATCH path function placeholder"));
-	return true;
 }
 
 //! The query that runs the operator: every column of [candidate_query], the pairs, and the operator's result for the
@@ -577,7 +468,7 @@ static unique_ptr<SelectStatement> PGQOperatorQuery(PathFindingOperatorResult &o
 	}
 	path_length_sql << ")";
 
-	// The length is computed once under the hidden result alias; the outer query renames it to every projected alias
+	// The result is computed once under the hidden alias; the outer query derives every path function from it
 	std::ostringstream operator_query_sql;
 	operator_query_sql << "SELECT " << DuckPGQSQL::Identifier(candidate_alias) << ".*, " << path_length_sql.str()
 	                   << " AS " << DuckPGQSQL::Identifier(operator_result.alias);
@@ -599,181 +490,122 @@ static unique_ptr<SelectStatement> PGQOperatorQuery(PathFindingOperatorResult &o
 	return operator_query;
 }
 
-unique_ptr<SelectNode> PGQMatchFunction::FinishPathFindingOperator(
-    unique_ptr<SelectNode> final_select_node, vector<unique_ptr<ParsedExpression>> final_column_list,
-    vector<unique_ptr<ParsedExpression>> &conditions, PathFindingOperatorPlan &plan) {
+//! The length of the path in the operator's result, as SQL over the pairs
+static string PGQOperatorLengthSQL(const PathFindingOperatorResult &operator_result) {
+	const auto result_column = DuckPGQSQL::Column(operator_result.alias, string(PATH_FINDING_PAIRS_ALIAS));
+	if (operator_result.reach) {
+		return result_column + "[2]";
+	}
+	return operator_result.return_path ? "(len(" + result_column + ") // 2)" : result_column;
+}
+
+//! Turns [columns], the COLUMNS clause, into the select list of the query after the operator, and returns the columns
+//! that the candidate query passes to it. The candidate query holds the pairs, also those without a path, so what
+//! depends on the matches (a path function, a window function, an aggregate) is computed after the operator. Only a
+//! column whose references cannot be passed on is computed before it; PGQPrepareOperatorColumns and DeferPathFunctions
+//! made sure that nothing in it depends on the matches or on another column.
+static vector<unique_ptr<ParsedExpression>> PGQComputeAfterOperator(vector<unique_ptr<ParsedExpression>> &columns,
+                                                                    const PathFindingOperatorPlan &plan) {
+	const auto &operator_result = *plan.result;
+	const auto &reach_binding = plan.reach_binding;
+	const auto result_column = DuckPGQSQL::Column(operator_result.alias, string(PATH_FINDING_PAIRS_ALIAS));
+	const auto length_sql = PGQOperatorLengthSQL(operator_result);
+	PGQPathFunctionTranslator translate = [&](const string &function_name) {
+		if (function_name == "path_length") {
+			return DuckPGQSQL::ParseExpression(length_sql, "DuckPGQ MATCH path length");
+		}
+		return PGQPathFunctionExpression(function_name,
+		                                 DuckPGQSQL::ParseExpression(result_column, "DuckPGQ MATCH path result"),
+		                                 operator_result.vertex_key_values);
+	};
+	const case_insensitive_set_t path_variables {operator_result.path_variable};
+	case_insensitive_set_t outer_names {PATH_FINDING_PAIRS_ALIAS};
+	if (!reach_binding.empty()) {
+		outer_names.insert(reach_binding);
+	}
+	vector<unique_ptr<ParsedExpression>> inputs;
+	for (auto &column : columns) {
+		const auto alias = PGQEnsureColumnAlias(*column);
+		if (PGQHasUnresolvedReference(*column, plan.column_aliases, path_variables)) {
+			column = PGQPassThroughPairs(std::move(column), inputs);
+		} else {
+			PGQReplacePathFunctions(column, path_variables, translate);
+			PGQHoistColumnRefs(column, outer_names, plan.column_aliases, inputs);
+		}
+		column->SetAlias(Identifier(alias));
+	}
+	return inputs;
+}
+
+//! Reach mode: takes the conditions on the destination out of [conditions]; the query after the operator, where the
+//! destination table is joined, applies them.
+static vector<unique_ptr<ParsedExpression>>
+PGQTakeDestinationConditions(vector<unique_ptr<ParsedExpression>> &conditions, const string &reach_binding) {
+	vector<unique_ptr<ParsedExpression>> taken;
+	vector<unique_ptr<ParsedExpression>> kept;
+	for (auto &condition : conditions) {
+		auto &target = condition && PGQReferencesBinding(*condition, reach_binding) ? taken : kept;
+		target.push_back(std::move(condition));
+	}
+	conditions = std::move(kept);
+	return taken;
+}
+
+unique_ptr<SelectNode> PGQMatchFunction::FinishPathFindingOperator(unique_ptr<SelectNode> final_select_node,
+                                                                   vector<unique_ptr<ParsedExpression>> column_list,
+                                                                   vector<unique_ptr<ParsedExpression>> &conditions,
+                                                                   PathFindingOperatorPlan &plan) {
 	auto &operator_result = *plan.result;
 	const auto &reach_binding = plan.reach_binding;
-	// Reach mode: predicates and projections on the destination move to the outer query, where the destination
-	// table is joined on the reached vertex; every other projection gets a fixed alias so the outer query can
-	// reproduce the column order
 	vector<unique_ptr<ParsedExpression>> destination_conditions;
-	struct ReachColumn {
-		string alias;
-		//! Set when the column is computed after the operator: it references the destination, or it is the match
-		//! number, which numbers the rows the operator returns and not the sources it is given
-		unique_ptr<ParsedExpression> destination_expression;
-		bool uses_destination;
-	};
-	vector<ReachColumn> reach_columns;
+	bool join_destination = false;
 	if (!reach_binding.empty()) {
-		vector<unique_ptr<ParsedExpression>> kept;
-		for (auto &condition : conditions) {
-			if (condition && PGQReferencesBinding(*condition, reach_binding)) {
-				destination_conditions.push_back(std::move(condition));
-			} else {
-				kept.push_back(std::move(condition));
-			}
-		}
-		conditions = std::move(kept);
-		vector<unique_ptr<ParsedExpression>> candidate_side;
-		for (auto &column : final_column_list) {
-			auto alias = PGQEnsureColumnAlias(*column);
-			bool uses_destination = PGQReferencesBinding(*column, reach_binding);
-			if (uses_destination || PGQContainsWindow(*column)) {
-				reach_columns.push_back({alias, std::move(column), uses_destination});
-			} else {
-				reach_columns.push_back({alias, nullptr, false});
-				candidate_side.push_back(std::move(column));
-			}
-		}
-		final_column_list = std::move(candidate_side);
+		destination_conditions = PGQTakeDestinationConditions(conditions, reach_binding);
+		join_destination =
+		    !destination_conditions.empty() ||
+		    std::any_of(column_list.begin(), column_list.end(), [&](unique_ptr<ParsedExpression> &column) {
+			    return PGQReferencesBinding(*column, reach_binding);
+		    });
 	}
-	// Pair mode: the outer query computes the columns with a window function
-	vector<string> window_input_aliases;
-	vector<PGQOuterColumn> window_columns;
-	if (reach_binding.empty()) {
-		window_columns = PGQMoveWindowColumns(final_column_list, window_input_aliases);
-	}
+	auto inputs = PGQComputeAfterOperator(column_list, plan);
 
 	final_select_node->where_clause = CreateWhereClause(conditions);
-	vector<unique_ptr<ParsedExpression>> candidate_columns;
-	candidate_columns.push_back(std::move(operator_result.source_expression));
-	candidate_columns.push_back(std::move(operator_result.destination_expression));
-	for (auto &column : final_column_list) {
-		candidate_columns.push_back(std::move(column));
+	final_select_node->select_list.clear();
+	final_select_node->select_list.push_back(std::move(operator_result.source_expression));
+	final_select_node->select_list.push_back(std::move(operator_result.destination_expression));
+	for (auto &input : inputs) {
+		final_select_node->select_list.push_back(std::move(input));
 	}
-	final_select_node->select_list = std::move(candidate_columns);
-
 	auto candidate_query = make_uniq<SelectStatement>();
 	candidate_query->node = std::move(final_select_node);
-	const string pair_source_alias = PATH_FINDING_PAIR_SRC;
-	const string pair_destination_alias = PATH_FINDING_PAIR_DST;
-
 	auto operator_query = PGQOperatorQuery(operator_result, std::move(candidate_query));
 
-	if (operator_result.reach) {
-		// SELECT <columns in their original order> FROM pairs [JOIN destination ON join column = result[1]]
-		// WHERE <destination predicates> AND result[2] BETWEEN lower AND upper
-		auto result_column = DuckPGQSQL::Column(operator_result.alias, string(PATH_FINDING_PAIRS_ALIAS));
-		auto length_sql = result_column + "[2]";
-		std::ostringstream reach_sql;
-		reach_sql << "SELECT ";
-		bool first = true;
-		for (auto &column : reach_columns) {
-			reach_sql << (first ? "" : ", ");
-			first = false;
-			bool projected_length = false;
-			for (auto &projected : operator_result.projected_aliases) {
-				if (StringUtil::CIEquals(projected.first, column.alias) && projected.second == "path_length") {
-					projected_length = true;
-				}
-			}
-			if (projected_length) {
-				reach_sql << length_sql;
-			} else if (column.destination_expression) {
-				reach_sql << column.destination_expression->ToString();
-			} else {
-				reach_sql << DuckPGQSQL::Column(column.alias, string(PATH_FINDING_PAIRS_ALIAS));
-			}
-			reach_sql << " AS " << DuckPGQSQL::Identifier(column.alias);
-		}
-		if (first) {
-			reach_sql << length_sql << " AS " << DuckPGQSQL::Identifier(operator_result.alias);
-		}
-		reach_sql << " FROM " << DuckPGQSQL::Identifier(string(PATH_FINDING_PAIRS_ALIAS));
-		bool join_destination =
-		    !destination_conditions.empty() || std::any_of(reach_columns.begin(), reach_columns.end(),
-		                                                   [](const ReachColumn &c) { return c.uses_destination; });
-		if (join_destination) {
-			reach_sql << " JOIN " << DuckPGQSQL::TableRef(*operator_result.destination_table, reach_binding)
-			          << " ON CAST(" << DuckPGQSQL::Column(operator_result.destination_join_column, reach_binding)
-			          << " AS BIGINT) = " << result_column << "[1]";
-		}
-		reach_sql << " WHERE ";
-		for (auto &condition : destination_conditions) {
-			reach_sql << "(" << condition->ToString() << ") AND ";
-		}
-		reach_sql << length_sql;
-		if (operator_result.upper == NumericLimits<int64_t>::Maximum()) {
-			reach_sql << " >= " << operator_result.lower;
-		} else {
-			reach_sql << " BETWEEN " << operator_result.lower << " AND " << operator_result.upper;
-		}
-		auto reach_query = DuckPGQSQL::ParseSelect(reach_sql.str(), "DuckPGQ reach result");
-		auto &reach_select_node = reach_query->node->Cast<SelectNode>();
-		// The parsed FROM is either the pairs subquery or a join of it with the destination table
-		if (join_destination) {
-			auto &join = reach_select_node.from_table->Cast<JoinRef>();
-			join.left = make_uniq<SubqueryRef>(std::move(operator_query), Identifier(string(PATH_FINDING_PAIRS_ALIAS)));
-		} else {
-			reach_select_node.from_table =
-			    make_uniq<SubqueryRef>(std::move(operator_query), Identifier(string(PATH_FINDING_PAIRS_ALIAS)));
-		}
-		return unique_ptr_cast<QueryNode, SelectNode>(std::move(reach_query->node));
+	// SELECT <columns> FROM pairs [JOIN destination ON join column = result[1]]
+	// WHERE [<destination conditions> AND] <length> BETWEEN lower AND upper
+	std::ostringstream outer_sql;
+	outer_sql << "SELECT * FROM " << DuckPGQSQL::Identifier(string(PATH_FINDING_PAIRS_ALIAS));
+	if (join_destination) {
+		outer_sql << " JOIN " << DuckPGQSQL::TableRef(*operator_result.destination_table, reach_binding) << " ON CAST("
+		          << DuckPGQSQL::Column(operator_result.destination_join_column, reach_binding)
+		          << " AS BIGINT) = " << DuckPGQSQL::Column(operator_result.alias, string(PATH_FINDING_PAIRS_ALIAS))
+		          << "[1]";
 	}
-
-	std::ostringstream outer_query_sql;
-	outer_query_sql << "SELECT * EXCLUDE (" << DuckPGQSQL::Identifier(pair_source_alias) << ", "
-	                << DuckPGQSQL::Identifier(pair_destination_alias) << ", "
-	                << DuckPGQSQL::Identifier(operator_result.alias);
-	for (auto &input_alias : window_input_aliases) {
-		outer_query_sql << ", " << DuckPGQSQL::Identifier(input_alias);
+	outer_sql << " WHERE ";
+	for (auto &condition : destination_conditions) {
+		outer_sql << "(" << condition->ToString() << ") AND ";
 	}
-	outer_query_sql << ")";
-	// With a path result, the length is len(path) // 2 and vertices/edges are the even/odd positions
-	const auto result_column = DuckPGQSQL::Column(operator_result.alias, string(PATH_FINDING_PAIRS_ALIAS));
-	const auto length_expression = operator_result.return_path ? "(len(" + result_column + ") // 2)" : result_column;
-	// The build route's path lists vertices by row id; duckpgq_path_vertex_keys turns them into keys
-	auto with_vertex_keys = [&](const string &path, bool interleaved) {
-		return PathWithVertexKeys(DuckPGQSQL::ParseExpression(path), operator_result.vertex_key_values, interleaved)
-		    ->ToString();
-	};
-	bool has_projected_alias = false;
-	for (auto &projected : operator_result.projected_aliases) {
-		string expression = result_column;
-		if (projected.second == "path_length") {
-			expression = length_expression;
-		} else if (projected.second == "vertices") {
-			expression = with_vertex_keys("list_slice(" + result_column + ", 1, -1, 2)", false);
-		} else if (projected.second == "element_id") {
-			expression = with_vertex_keys(expression, true);
-		} else if (projected.second == "edges") {
-			expression = "list_slice(" + result_column + ", 2, -1, 2)";
-		}
-		outer_query_sql << (has_projected_alias ? ", " : " REPLACE (") << expression << " AS "
-		                << DuckPGQSQL::Identifier(projected.first);
-		has_projected_alias = true;
-	}
-	for (auto &window_column : window_columns) {
-		outer_query_sql << (has_projected_alias ? ", " : " REPLACE (") << window_column.sql << " AS "
-		                << DuckPGQSQL::Identifier(window_column.alias);
-		has_projected_alias = true;
-	}
-	if (has_projected_alias) {
-		outer_query_sql << ")";
-	}
-	outer_query_sql << " FROM " << DuckPGQSQL::Identifier(string(PATH_FINDING_PAIRS_ALIAS)) << " WHERE "
-	                << length_expression;
+	outer_sql << PGQOperatorLengthSQL(operator_result);
 	if (operator_result.upper == NumericLimits<int64_t>::Maximum()) {
-		outer_query_sql << " >= " << operator_result.lower;
+		outer_sql << " >= " << operator_result.lower;
 	} else {
-		outer_query_sql << " BETWEEN " << operator_result.lower << " AND " << operator_result.upper;
+		outer_sql << " BETWEEN " << operator_result.lower << " AND " << operator_result.upper;
 	}
-	auto outer_query = DuckPGQSQL::ParseSelect(outer_query_sql.str(), "DuckPGQ path-finding result filter");
+	auto outer_query = DuckPGQSQL::ParseSelect(outer_sql.str(), "DuckPGQ path-finding result");
 	auto &outer_select_node = outer_query->node->Cast<SelectNode>();
-	outer_select_node.from_table =
-	    make_uniq<SubqueryRef>(std::move(operator_query), Identifier(string(PATH_FINDING_PAIRS_ALIAS)));
+	outer_select_node.select_list = std::move(column_list);
+	// The parsed FROM is either the pairs or a join of them with the destination table
+	auto &pairs = join_destination ? outer_select_node.from_table->Cast<JoinRef>().left : outer_select_node.from_table;
+	pairs = make_uniq<SubqueryRef>(std::move(operator_query), Identifier(string(PATH_FINDING_PAIRS_ALIAS)));
 	return unique_ptr_cast<QueryNode, SelectNode>(std::move(outer_query->node));
 }
 
