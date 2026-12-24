@@ -287,13 +287,17 @@ static string CSRUndirectedCSRVertexSQL(const PropertyGraphTable &edge_table, co
 	return query.str();
 }
 
-//! The query of a CSR CTE: create_csr_edge(csr_id, vertex count, degree sum, edge count, [edge_arguments]) AS temp for
+//! The query of a CSR CTE, one row: create_csr_edge(csr_id, vertex count, degree sum, edge count, [edge_arguments]) for
 //! every row of [edges_from]. [vertex_query] builds the vertices with create_csr_vertex and returns the degree sum.
+//! The optimizer drops the SELECT over the edges, with every subquery in it, when the statistics prove that no edge
+//! joins. The create_csr_vertex over the count, which always has a row and runs last, creates the CSR also then.
 static string CSRQuerySQL(int32_t csr_id, const string &vertex_count_query, const string &vertex_query,
                           const string &edge_count_query, const string &edge_arguments, const string &edges_from) {
-	return "SELECT create_csr_edge(" + std::to_string(csr_id) + ", (" + vertex_count_query + "), CAST((" +
-	       vertex_query + ") AS BIGINT), (" + edge_count_query + "), " + edge_arguments + ") AS temp FROM " +
-	       edges_from;
+	const auto id = std::to_string(csr_id);
+	return "SELECT create_csr_vertex(" + id + ", (" + vertex_count_query +
+	       "), count(edges.temp)) AS temp FROM (SELECT create_csr_edge(" + id + ", (" + vertex_count_query +
+	       "), CAST((" + vertex_query + ") AS BIGINT), (" + edge_count_query + "), " + edge_arguments +
+	       ") AS temp FROM " + edges_from + ") AS edges";
 }
 
 //! FROM item for the edges (src, dst, edge) of an undirected CSR: those of [edges_cte] in both directions, one per pair

@@ -53,8 +53,8 @@ public:
 	//! InvalidInputException when there is no CSR [id]; csr_list only holds CSRs whose vertices are built. Takes
 	//! csr_lock.
 	CSR &GetCSR(int32_t id, const string &function_name);
-	//! Like GetCSR, but returns nullptr when no CSR with this id exists, for the kernels to which a missing CSR is a
-	//! graph without edges. Takes csr_lock for the lookup.
+	//! Like GetCSR, but returns nullptr when no CSR with this id exists, for a kernel that checks its other arguments
+	//! before it reports a missing CSR. Takes csr_lock for the lookup.
 	optional_ptr<CSR> TryGetCSR(int32_t id);
 	//! Like GetCSR, with the edges in place: for the kernels that search the CSR. create_csr_edge runs once per edge,
 	//! so a CSR that no edge reached is completed here as a graph without edges. Takes csr_lock.

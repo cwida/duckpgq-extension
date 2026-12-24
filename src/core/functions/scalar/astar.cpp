@@ -179,27 +179,20 @@ static const vector<T> &CSRWeights(const CSR &csr) {
 }
 
 template <class T, class LIST_ENTRY>
-static optional<AStarPath<T>> FindPath(ClientContext &context, optional_ptr<CSR> csr, int64_t source, int64_t target,
+static optional<AStarPath<T>> FindPath(ClientContext &context, const CSR &csr, int64_t source, int64_t target,
                                        const LIST_ENTRY &heuristic_list, DuckPGQMemoryReservation &path_memory) {
-	if (!csr || !csr->initialized_e) {
-		// create_csr_edge never ran a row: no edge has a weight, so the source reaches only itself.
-		if (source == target) {
-			return AStarPath<T> {T(0), vector<int64_t> {source}};
-		}
-		return optional<AStarPath<T>>();
-	}
-	auto vertex_count = NumericCast<int64_t>(csr->VertexCount());
+	auto vertex_count = NumericCast<int64_t>(csr.VertexCount());
 	if (source < 0 || source >= vertex_count || target < 0 || target >= vertex_count) {
 		throw InvalidInputException("astar: the source or target vertex is outside the vertex range");
 	}
-	auto &weights = CSRWeights<T>(*csr);
-	if (weights.size() != csr->e.size()) {
+	auto &weights = CSRWeights<T>(csr);
+	if (weights.size() != csr.e.size()) {
 		throw InternalException("astar: the CSR has no weight of the expected type for every edge");
 	}
 	AStarHeuristic heuristic(context);
 	ReadHeuristic(context, heuristic_list, vertex_count, heuristic);
-	CheckWeightsAndConsistency(context, *csr, vertex_count, weights, heuristic.values);
-	return RunAStar(context, *csr, vertex_count, source, target, weights, heuristic.values, path_memory);
+	CheckWeightsAndConsistency(context, csr, vertex_count, weights, heuristic.values);
+	return RunAStar(context, csr, vertex_count, source, target, weights, heuristic.values, path_memory);
 }
 
 template <class T>
@@ -212,7 +205,7 @@ static void ExecuteAStar(ClientContext &context, DuckPGQState &duckpgq_state, co
 		args.data[4].Flatten();
 	}
 	auto heuristics = args.data[4].Values<VectorListType<double>>();
-	auto csr = duckpgq_state.TryGetCSR(info.csr_id);
+	auto &csr = duckpgq_state.GetCompleteCSR(info.csr_id, ASTAR_NAME);
 
 	auto writer = FlatVector::Writer<VectorStructType<T, VectorListType<int64_t>>>(result, args.size());
 	for (idx_t row = 0; row < args.size(); row++) {

@@ -60,6 +60,45 @@ SELECT cheapest_path_length(99, 2, 0, 1);
 ----
 Invalid Input Error: CSR not found. Is the graph populated?
 
+foreach search dijkstra bellman_ford
+
+statement error
+SELECT {search}(99, 0, 0, true);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+statement error
+SELECT {search}(99, -1, 0, false);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+# The source has to be a vertex, also of a CSR that no edge reached
+foreach source -1 2
+
+statement error
+SELECT {search}(42, {source}, 0, true) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c WHERE c.t IS NOT NULL;
+----
+is outside the vertex range
+
+endloop
+
+query II
+SELECT {search}(42, 1, 0, true), {search}(42, 1, 1, true) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c WHERE c.t IS NOT NULL;
+----
+NULL	0
+
+endloop
+
+statement error
+SELECT astar(99, 0, 0, true, [0.0]);
+----
+Invalid Input Error: CSR not found. Is the graph populated?
+
+statement error
+SELECT astar(42, 5, 5, true, [0.0, 0.0]) FROM (SELECT create_csr_vertex(42, 2, 0, 1) AS t) c WHERE c.t IS NOT NULL;
+----
+Invalid Input Error: astar: the source or target vertex is outside the vertex range
+
 # Edges need the vertex CSR of their id
 statement error
 SELECT create_csr_edge(99, 2, 1, 1, 0, 1, 0);

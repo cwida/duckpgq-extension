@@ -53,34 +53,25 @@ static unique_ptr<FunctionData> SingleSourceCheapestPathBind(BindScalarFunctionI
 static void ComputeDistances(DuckPGQState &duckpgq_state, const SingleSourceCheapestPathFunctionData &info,
                              int64_t source) {
 	auto &state = *info.state;
-	auto csr = duckpgq_state.TryGetCSR(info.csr_id);
-	state.source = source;
-	state.computed = true;
-	if (!csr || !csr->initialized_e) {
-		// create_csr_edge never ran a row: the edge table has no edge with a weight, so the source reaches only itself.
-		if (info.integer_weights) {
-			state.Allocate(source + 1, state.dist_bigint);
-		} else {
-			state.Allocate(source + 1, state.dist_double);
-		}
-		state.reached[source] = true;
-		return;
-	}
-	auto vertex_count = NumericCast<int64_t>(csr->VertexCount());
-	if (!csr->IsVertex(source)) {
+	auto &csr = duckpgq_state.GetCompleteCSR(info.csr_id, info.name);
+	auto vertex_count = NumericCast<int64_t>(csr.VertexCount());
+	if (!csr.IsVertex(source)) {
 		throw InvalidInputException("%s: source vertex %d is outside the vertex range", info.name, source);
 	}
 	if (info.integer_weights) {
-		if (csr->w.size() != csr->e.size()) {
+		if (csr.w.size() != csr.e.size()) {
 			throw InternalException("%s: the CSR has no integer weight for every edge", info.name);
 		}
-		info.search.search_bigint(info.context, *csr, vertex_count, source, csr->w, state, state.dist_bigint);
+		info.search.search_bigint(info.context, csr, vertex_count, source, csr.w, state, state.dist_bigint);
 	} else {
-		if (csr->w_double.size() != csr->e.size()) {
+		if (csr.w_double.size() != csr.e.size()) {
 			throw InternalException("%s: the CSR has no floating-point weight for every edge", info.name);
 		}
-		info.search.search_double(info.context, *csr, vertex_count, source, csr->w_double, state, state.dist_double);
+		info.search.search_double(info.context, csr, vertex_count, source, csr.w_double, state, state.dist_double);
 	}
+	// Only a search that succeeded: the optimizer discards the error of a call that it tries to fold.
+	state.source = source;
+	state.computed = true;
 }
 
 template <class T>
