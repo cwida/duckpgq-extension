@@ -40,6 +40,8 @@ struct DuckPGQSQL {
 	static string CSRCountQuery(const string &cte_name);
 	//! CSRCountQuery as a FROM item named [alias]
 	static string CSRCountTableRef(const string &cte_name, const string &alias);
+	//! The count of the CSRCountQuery named [alias]
+	static string CSRCountColumn(const string &alias);
 
 	static unique_ptr<SelectStatement> ParseSelect(const string &query, const string &context = "DuckPGQ query");
 	static unique_ptr<CommonTableExpressionInfo> ParseCTE(const string &query, const string &context = "DuckPGQ query");

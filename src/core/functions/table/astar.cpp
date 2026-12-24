@@ -57,8 +57,8 @@ unique_ptr<TableRef> AStarFunction::AStarBindReplace(ClientContext &context, Tab
 	      << ", 1) AS i) AS __o JOIN " << DuckPGQSQL::TableRef(vertex_table, string("__p")) << " ON "
 	      << DuckPGQSQL::Column(string("rowid"), string("__p")) << " = "
 	      << DuckPGQSQL::Column(string("rid"), string("__o")) << ") AS " << DuckPGQSQL::Identifier(string("path"))
-	      << " FROM (SELECT astar(" << csr.csr_id << ", add(" << DuckPGQSQL::Column(string("temp"), string("__x"))
-	      << ", " << SourceVertexRowidSQL(vertex_table, key, source_key) << "), "
+	      << " FROM (SELECT astar(" << csr.csr_id << ", add(" << DuckPGQSQL::CSRCountColumn("__x") << ", "
+	      << SourceVertexRowidSQL(vertex_table, key, source_key) << "), "
 	      << SourceVertexRowidSQL(vertex_table, key, target_key) << ", " << (csr.integer_weights ? "true" : "false")
 	      << ", " << StraightLineDistancesSQL(vertex_table, key, target_key, x.column, y.column) << ") AS " << result
 	      << " FROM " << DuckPGQSQL::CSRCountTableRef("csr_cte", "__x") << ") AS __q";

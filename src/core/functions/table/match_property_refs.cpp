@@ -1,6 +1,7 @@
 #include "duckpgq/core/functions/table/match_property_refs.hpp"
 #include "duckpgq/core/functions/table/match.hpp"
 #include "duckpgq/core/functions/table/match_element_predicates.hpp"
+#include "duckpgq/core/functions/table/match_path_finding.hpp"
 
 #include "duckpgq/core/utils/duckpgq_utils.hpp"
 #include "duckdb/common/string_util.hpp"
@@ -333,8 +334,8 @@ void PGQMatchFunction::CheckColumnBinding(
 			continue;
 		}
 		const auto &column_names = column_ref->ColumnNames();
-		// 'shortest_path_cte' is a special table populated by pgq.
-		if (column_names[0] == "shortest_path_cte") {
+		// The shortest-path CTE is a special table populated by pgq.
+		if (column_names[0] == PGQ_SHORTEST_PATH_CTE) {
 			continue;
 		}
 		// 'rowid' is a column duckdb binds automatically.

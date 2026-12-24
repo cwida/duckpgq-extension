@@ -1,0 +1,322 @@
+# name: test/sql/path_finding/endpoint_conditions.test
+# description: A WHERE after the pattern on an endpoint of a named quantified path restricts its search (cwida/duckpgq-extension#463)
+# group: [path_finding]
+
+require duckpgq
+
+statement ok
+SET active_grammar_extensions = ['duckpgq'];
+
+# Two edges from every vertex: i -> i + 1 and i -> i + 100
+statement ok
+CREATE TABLE entity AS SELECT range AS id FROM range(20000);
+
+statement ok
+CREATE TABLE rel AS SELECT range AS src, (range + 1) % 20000 AS dst FROM range(20000)
+    UNION ALL SELECT range, (range + 100) % 20000 FROM range(20000);
+
+statement ok
+CREATE TABLE seeds AS SELECT unnest([10, 5000]) AS id;
+
+statement ok
+CREATE PROPERTY GRAPH big VERTEX TABLES (entity LABEL E)
+EDGE TABLES (rel SOURCE KEY (src) REFERENCES entity (id) DESTINATION KEY (dst) REFERENCES entity (id) LABEL R);
+
+# The search from the selected vertices takes milliseconds, the search between all pairs minutes
+statement ok
+SET max_execution_time = 20000;
+
+query II
+SELECT count(*), max(hops) FROM GRAPH_TABLE (big MATCH p = ANY SHORTEST (a:E)-[r:R]->{1,2}(b:E)
+    WHERE a.id = 10 COLUMNS (b.id, path_length(p) AS hops));
+----
+5	2
+
+query II
+SELECT count(*), max(hops) FROM GRAPH_TABLE (big MATCH p = ANY SHORTEST (a:E)-[r:R]->{1,2}(b:E)
+    WHERE a.id IN (10, 5000) COLUMNS (b.id, path_length(p) AS hops));
+----
+10	2
+
+query II
+SELECT count(*), max(hops) FROM GRAPH_TABLE (big MATCH p = ANY SHORTEST (a:E)-[r:R]->{1,2}(b:E)
+    WHERE a.id IN (SELECT id FROM seeds) COLUMNS (b.id, path_length(p) AS hops));
+----
+10	2
+
+# The seeds in a CTE of the query
+query I
+WITH s AS (SELECT id FROM seeds WHERE id < 100)
+SELECT count(*) FROM GRAPH_TABLE (big MATCH p = ANY SHORTEST (a:E)-[r:R]->{1,2}(b:E)
+    WHERE a.id IN (SELECT id FROM s) COLUMNS (b.id, path_length(p) AS hops));
+----
+5
+
+# An outer table of a lateral GRAPH_TABLE
+query II
+SELECT s.id, count(*) FROM seeds s, GRAPH_TABLE (big MATCH p = ANY SHORTEST (a:E)-[r:R]->{1,2}(b:E)
+    WHERE a.id = s.id COLUMNS (b.id AS bid, path_length(p) AS hops)) GROUP BY s.id ORDER BY s.id;
+----
+10	5
+5000	5
+
+# No upper bound
+query II
+SELECT count(*), max(hops) FROM GRAPH_TABLE (big MATCH p = ANY SHORTEST (a:E)-[r:R]->+(b:E)
+    WHERE a.id = 10 AND b.id = 211 COLUMNS (b.id, path_length(p) AS hops));
+----
+1	3
+
+# A condition on both endpoints
+query I
+SELECT count(*) FROM GRAPH_TABLE (big MATCH p = ANY SHORTEST (a:E)-[r:R]->{1,2}(b:E)
+    WHERE b.id = a.id + 101 AND a.id < 20 COLUMNS (b.id, path_length(p) AS hops));
+----
+20
+
+# A left-pointing edge is searched from b
+query I
+SELECT list(aid ORDER BY aid) FROM GRAPH_TABLE (big MATCH p = ANY SHORTEST (a:E)<-[r:R]-{1,2}(b:E)
+    WHERE b.id = 10 COLUMNS (a.id AS aid, path_length(p) AS hops));
+----
+[11, 12, 110, 111, 210]
+
+# Two path functions share the search
+query II
+SELECT count(*), bool_and(len(rowids) = 2 * hops + 1) FROM GRAPH_TABLE (big MATCH p = ANY SHORTEST (a:E)-[r:R]->{1,2}(b:E)
+    WHERE a.id = 10 COLUMNS (element_id(p) AS rowids, path_length(p) AS hops));
+----
+5	true
+
+# Each of two searched edges gets the condition on its own endpoint
+query I
+SELECT count(*) FROM GRAPH_TABLE (big MATCH p = ANY SHORTEST (a:E)-[r:R]->{1,2}(b:E)-[s:R]->{1,2}(c:E)
+    WHERE a.id = 10 AND c.id = 212 COLUMNS (b.id, path_length(p) AS hops));
+----
+3
+
+statement ok
+PREPARE from_vertex AS SELECT count(*) FROM GRAPH_TABLE (big MATCH p = ANY SHORTEST (a:E)-[r:R]->{1,2}(b:E)
+    WHERE a.id = $1 COLUMNS (b.id, path_length(p) AS hops));
+
+query I
+EXECUTE from_vertex(10);
+----
+5
+
+# The edges the path-finding operator leaves to the SQL translation
+statement ok
+SET duckpgq_path_finding_operator = true;
+
+query I
+SELECT list(aid ORDER BY aid) FROM GRAPH_TABLE (big MATCH p = ANY SHORTEST (a:E)<-[r:R]-{1,2}(b:E)
+    WHERE b.id = 10 COLUMNS (a.id AS aid, path_length(p) AS hops));
+----
+[11, 12, 110, 111, 210]
+
+statement ok
+SET duckpgq_path_finding_operator = false;
+
+statement ok
+RESET max_execution_time;
+
+# Conditions that need more than the endpoints of the searched edge stay behind the search.
+# person 1 -> 2 -> 3 -> 4; 2 and 3 live in city 7 (AMS), 4 in city 8 (UTR)
+statement ok
+CREATE TABLE person AS SELECT * FROM (VALUES (1, 'a', [1, 2]), (2, 'b', [2]), (3, 'c', [3]), (4, 'd', [4])) t(pid, name, tags);
+
+statement ok
+CREATE TABLE city AS SELECT * FROM (VALUES (7, 'AMS', {'mayor': 1}, 25, 1), (8, 'UTR', {'mayor': 2}, 15, 2))
+    t(cid, title, info, temp, n);
+
+statement ok
+CREATE TABLE knows AS SELECT * FROM (VALUES (1, 2), (2, 3), (3, 4)) t(k_src, k_dst);
+
+statement ok
+CREATE TABLE lives AS SELECT * FROM (VALUES (2, 7), (3, 7), (4, 8)) t(l_src, l_dst);
+
+statement ok
+CREATE TABLE wanted AS SELECT 'AMS' AS wanted_title, 1 AS person;
+
+statement ok
+CREATE PROPERTY GRAPH g VERTEX TABLES (person, city)
+EDGE TABLES (knows SOURCE KEY (k_src) REFERENCES person (pid) DESTINATION KEY (k_dst) REFERENCES person (pid),
+    lives SOURCE KEY (l_src) REFERENCES person (pid) DESTINATION KEY (l_dst) REFERENCES city (cid));
+
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)-[l:lives]->(c:city)
+    WHERE a.pid = 1 AND c.title = 'AMS' COLUMNS (b.pid, path_length(p) AS hops)) ORDER BY ALL;
+----
+2	2
+3	3
+
+# A condition over an endpoint and another variable, OR included
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)-[l:lives]->(c:city)
+    WHERE a.pid = 3 OR c.title = 'AMS' COLUMNS (a.pid, b.pid AS bpid)) ORDER BY ALL;
+----
+1	2
+1	3
+2	3
+3	4
+
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)-[l:lives]->(c:city)
+    WHERE a.pid + 6 = l.l_dst COLUMNS (b.pid, path_length(p) AS hops)) ORDER BY ALL;
+----
+2	2
+3	3
+4	3
+
+# A subquery that references another variable, with and without its qualifier
+query I
+SELECT list(pid ORDER BY pid) FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)-[l:lives]->(c:city)
+    WHERE a.pid IN (SELECT person FROM wanted WHERE wanted_title = c.title) COLUMNS (b.pid, path_length(p) AS hops));
+----
+[2, 3]
+
+query I
+SELECT list(pid ORDER BY pid) FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)-[l:lives]->(c:city)
+    WHERE a.pid IN (SELECT person FROM wanted WHERE wanted_title = title) COLUMNS (b.pid, path_length(p) AS hops));
+----
+[2, 3]
+
+# A subquery that references the endpoint
+query I
+SELECT list(pid ORDER BY pid) FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)
+    WHERE EXISTS (SELECT 1 FROM wanted w WHERE w.person = a.pid) COLUMNS (b.pid, path_length(p) AS hops));
+----
+[2, 3, 4]
+
+# A field of a struct column of another variable, with and without a subquery
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)-[l:lives]->(c:city)
+    WHERE a.pid = info.mayor COLUMNS (a.pid, b.pid AS bpid, path_length(p) AS hops)) SELECT pid, bpid ORDER BY ALL;
+----
+1	2
+1	3
+2	4
+
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)-[l:lives]->(c:city)
+    WHERE a.pid IN (SELECT person FROM wanted WHERE person = info.mayor)
+    COLUMNS (a.pid, b.pid AS bpid, path_length(p) AS hops)) SELECT pid, bpid ORDER BY ALL;
+----
+1	2
+1	3
+
+# A function called on a column of another variable
+query I
+SELECT list(pid ORDER BY pid) FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)-[l:lives]->(c:city)
+    WHERE a.pid = 1 AND a.name < c.title.lower() AND c.title.lower() = 'ams' COLUMNS (b.pid, path_length(p) AS hops));
+----
+[2, 3]
+
+# A field of a struct column of an endpoint, of an edge between two vertex tables
+query I
+SELECT list(pid ORDER BY pid) FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[l:lives]->{1,2}(c:city)
+    WHERE info.mayor = 1 COLUMNS (a.pid, path_length(p) AS hops));
+----
+[2, 3]
+
+# Columns named temp and n, with and without a path variable
+query I
+SELECT list(pid ORDER BY pid) FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[l:lives]->{1,2}(c:city)
+    WHERE temp > 20 COLUMNS (a.pid, path_length(p) AS hops));
+----
+[2, 3]
+
+query I
+SELECT list(pid ORDER BY pid) FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[l:lives]->{1,2}(c:city)
+    WHERE n = 1 COLUMNS (a.pid, path_length(p) AS hops));
+----
+[2, 3]
+
+query I
+SELECT list(pid ORDER BY pid) FROM GRAPH_TABLE (g MATCH (a:person)-[l:lives]->{1,2}(c:city)
+    WHERE temp > 20 COLUMNS (a.pid));
+----
+[2, 3]
+
+# The column temp of an outer table, in a subquery
+query I
+SELECT list(pid ORDER BY pid) FROM (SELECT 1 AS temp) o, GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)
+    WHERE a.pid IN (SELECT person + temp FROM wanted) COLUMNS (b.pid, path_length(p) AS hops));
+----
+[3, 4]
+
+# A subquery that references an endpoint without its qualifier
+query I
+SELECT list(pid ORDER BY pid) FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[l:lives]->{1,2}(c:city)
+    WHERE a.pid > (SELECT max(person) FROM wanted WHERE wanted_title = title) COLUMNS (a.pid, path_length(p) AS hops));
+----
+[2, 3]
+
+# A volatile function, also in a macro, is evaluated for the 6 matches and not for the 16 pairs of vertices
+statement ok
+CREATE SEQUENCE evaluations;
+
+statement ok
+CREATE MACRO counted(x) AS x + 0 * nextval('evaluations');
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)
+    WHERE a.pid + b.pid > 0 * nextval('evaluations') COLUMNS (b.pid, path_length(p) AS hops));
+----
+6
+
+query I
+SELECT nextval('evaluations');
+----
+7
+
+query I
+SELECT count(*) FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)
+    WHERE counted(a.pid + b.pid) > 0 COLUMNS (b.pid, path_length(p) AS hops));
+----
+6
+
+query I
+SELECT nextval('evaluations');
+----
+14
+
+# A second edge pattern with the same variable is not searched, but the condition on its endpoint holds
+query I
+SELECT DISTINCT pid FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,2}(b:person)-[k:knows]->{1,2}(c:person)
+    WHERE c.pid = 3 COLUMNS (c.pid, path_length(p) AS hops));
+----
+3
+
+# A GRAPH_TABLE in a subquery that references another variable
+query I
+SELECT list(pid ORDER BY pid) FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)-[l:lives]->(c:city)
+    WHERE a.pid + 1 IN (SELECT x FROM GRAPH_TABLE (g MATCH (y:person WHERE y.pid = c.cid - 5) COLUMNS (y.pid AS x)))
+    COLUMNS (b.pid, path_length(p) AS hops));
+----
+[2, 3, 4]
+
+# A lambda parameter is not a column
+query I
+SELECT list(pid ORDER BY pid) FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)
+    WHERE len(list_filter(a.tags, lambda x: x < 2)) = 1 COLUMNS (b.pid, path_length(p) AS hops));
+----
+[2, 3, 4]
+
+# A name that is ambiguous between the endpoints is still an error
+statement error
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(b:person)
+    WHERE pid = 1 COLUMNS (b.pid, path_length(p) AS hops));
+----
+Ambiguous reference to column name "pid"
+
+# A cycle: both endpoints are the variable a
+statement ok
+INSERT INTO knows VALUES (3, 1);
+
+query II
+FROM GRAPH_TABLE (g MATCH p = ANY SHORTEST (a:person)-[k:knows]->{1,3}(a) WHERE a.pid <> 2 COLUMNS (a.pid, path_length(p) AS hops))
+ORDER BY ALL;
+----
+1	3
+3	3

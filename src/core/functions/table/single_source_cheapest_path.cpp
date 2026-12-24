@@ -23,9 +23,8 @@ SingleSourceCheapestPathFunction::SingleSourceCheapestPathBindReplace(ClientCont
 	auto &vertex_table = *edge_pg_entry->source_pg_table;
 	auto &key = edge_pg_entry->source_pk[0];
 	std::ostringstream query;
-	query << "SELECT " << DuckPGQSQL::Column(key, string("__v")) << ", add("
-	      << DuckPGQSQL::Column(string("temp"), string("__x")) << ", " << name << "(" << csr.csr_id << ", "
-	      << DuckPGQSQL::Column(string("source"), string("__s")) << ", "
+	query << "SELECT " << DuckPGQSQL::Column(key, string("__v")) << ", add(" << DuckPGQSQL::CSRCountColumn("__x")
+	      << ", " << name << "(" << csr.csr_id << ", " << DuckPGQSQL::Column(string("source"), string("__s")) << ", "
 	      << DuckPGQSQL::Column(string("rowid"), string("__v")) << ", " << (csr.integer_weights ? "true" : "false")
 	      << ")) AS distance FROM " << DuckPGQSQL::TableRef(vertex_table, string("__v")) << " CROSS JOIN "
 	      << DuckPGQSQL::CSRCountTableRef("csr_cte", "__x") << " CROSS JOIN (SELECT "

@@ -123,11 +123,10 @@ unique_ptr<ParsedExpression> PGQMatchFunction::CheapestPathCost(PathFindingCSRs 
 	}
 	// Adding the CSR count column (always 0) makes the call depend on the CSR CTE, which must run first.
 	std::ostringstream cost;
-	cost << "add(" << DuckPGQSQL::Column(string("temp"), csr.count_alias) << ", cheapest_path_length(" << csr.csr_id
-	     << ", (" << DuckPGQSQL::CountTable(*edge_table->source_pg_table, src_binding, edge_table->source_pk[0])
-	     << "), " << DuckPGQSQL::Column(string("rowid"), src_binding) << ", "
-	     << DuckPGQSQL::Column(string("rowid"), dst_binding) << ", " << (csr.integer_weights ? "true" : "false")
-	     << "))";
+	cost << "add(" << DuckPGQSQL::CSRCountColumn(csr.count_alias) << ", cheapest_path_length(" << csr.csr_id << ", ("
+	     << DuckPGQSQL::CountTable(*edge_table->source_pg_table, src_binding, edge_table->source_pk[0]) << "), "
+	     << DuckPGQSQL::Column(string("rowid"), src_binding) << ", " << DuckPGQSQL::Column(string("rowid"), dst_binding)
+	     << ", " << (csr.integer_weights ? "true" : "false") << "))";
 	return DuckPGQSQL::ParseExpression(cost.str(), "DuckPGQ MATCH cheapest path cost");
 }
 

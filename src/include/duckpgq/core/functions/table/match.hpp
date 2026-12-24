@@ -280,8 +280,9 @@ public:
 	                           PathFindingCSRs &csrs, PathFindingOperatorPlan &operator_plan);
 
 	//! The rowids of the elements of the named path [path_list]; adds the shortest-path CTEs of its searched edges to
-	//! final_select_node.
-	static PGQPathRowids CreatePathRowids(vector<unique_ptr<PathReference>> &path_list,
+	//! final_select_node, and moves the conditions of the WHERE of original_ref that restrict only the endpoints of a
+	//! searched edge into its CTE.
+	static PGQPathRowids CreatePathRowids(vector<unique_ptr<PathReference>> &path_list, MatchExpression &original_ref,
 	                                      CreatePropertyGraphInfo &pg_table, unique_ptr<SelectNode> &final_select_node,
 	                                      vector<unique_ptr<ParsedExpression>> &conditions, PathFindingCSRs &csrs);
 
@@ -332,7 +333,7 @@ public:
 	// match_cheapest_path.cpp
 
 	//! The total COST of the cheapest walk from prev_binding to next_binding along the quantified edge edge_subpath,
-	//! which has a COST: add(<count>.temp, cheapest_path_length(...)), NULL when there is none. Creates the weighted
+	//! which has a COST: add(<count>, cheapest_path_length(...)), NULL when there is none. Creates the weighted
 	//! CSR with GetPathFindingCSR and joins its count helper into select_node.
 	static unique_ptr<ParsedExpression> CheapestPathCost(PathFindingCSRs &csrs, unique_ptr<SelectNode> &select_node,
 	                                                     const shared_ptr<PropertyGraphTable> &edge_table,

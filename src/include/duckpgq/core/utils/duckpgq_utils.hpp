@@ -35,6 +35,8 @@ Value BindConstantArgument(BindScalarFunctionInput &input, idx_t index, const st
 //! The catalog entry of the table an element table refers to, or null when nothing has its name. Throws a
 //! CatalogException when the name is not a table (e.g. a view), a BinderException when its catalog does not exist.
 optional_ptr<TableCatalogEntry> GetPropertyGraphTableEntry(ClientContext &context, const PropertyGraphTable &table);
+//! The entry [name] resolves to in a lookup of [type], or null when there is none: also when its catalog does not exist
+optional_ptr<CatalogEntry> TryGetCatalogEntry(ClientContext &context, CatalogType type, const QualifiedName &name);
 //! The table [name] resolves to, or null when there is none: also when it is a view or its catalog does not exist
 optional_ptr<TableCatalogEntry> TryGetTableEntry(ClientContext &context, const QualifiedName &name);
 //! TryGetTableEntry for the table an element table refers to

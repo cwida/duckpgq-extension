@@ -136,7 +136,8 @@ void PGQMatchFunction::CheckNamedSubpath(SubPath &subpath, MatchExpression &orig
 		if (function_name == PGQ_PATH_COST_FUNCTION) {
 			throw BinderException("path_cost(%s) requires an ANY CHEAPEST path pattern", subpath.path_variable);
 		}
-		auto path_rowids = CreatePathRowids(subpath.path_list, pg_table, final_select_node, conditions, csrs);
+		auto path_rowids =
+		    CreatePathRowids(subpath.path_list, original_ref, pg_table, final_select_node, conditions, csrs);
 		if (path_rowids.IsFixedLength()) {
 			return PGQFixedLengthPathFunctionExpression(function_name, path_rowids.TakeRowidColumns(),
 			                                            vertex_key_values);
